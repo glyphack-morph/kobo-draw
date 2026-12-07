@@ -730,6 +730,10 @@ function KoboDraw:settings_menu()
             { "full", _("Full (flash, no ghosts)") },
             { "partial", _("Partial (no flash)") },
         }),
+        self:choice_item(_("Refresh while dragging the page"), "drag_refresh", {
+            { "du", _("DU (default)") },
+            { "a2", _("A2") },
+        }),
         self:toggle_item(_("Show pen diagnostics"), "pen_diagnostics"),
         self:toggle_item(_("Debug logging"), "debug_log"),
         self:input_item(_("Display power down delay (ms, 0 = off)"), "display_pwrdown_delay", {

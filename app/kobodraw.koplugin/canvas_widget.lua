@@ -91,6 +91,8 @@ local GESTURE_REDRAW_INTERVAL = 0.15
 -- A drag or zoom with no frame for this long is treated as ended.
 local SETTLE_DELAY = 0.6
 local PREVIEW_INTERVAL = 0.04
+-- The share of the drawable height one tap on Up or Down scrolls.
+local PAGE_STEP = 0.7
 local TEXT_TAP_SLOP = 12
 -- A pen contact shorter than this that did not move is a tap, in seconds.
 local TAP_TIME = 0.4
@@ -374,6 +376,7 @@ function Canvas:new_refresh_state()
         pwrdown_delay = settings:get("display_pwrdown_delay"),
         live_black = settings:get("live_black") and true or false,
         gesture_end_mode = settings:get("gesture_end_refresh") or "full",
+        drag_mode = settings:get("drag_refresh") or "du",
         dither = settings:get("live_dither") and true or nil,
         -- Pending live refresh rect, its sample count and when it was last sent.
         x = 0, y = 0, w = 0, h = 0, pending = 0, last = 0,
@@ -2620,7 +2623,13 @@ end
 -- Refreshes the whole screen with the fast waveform after a drag or zoom
 -- frame was painted into the framebuffer, and tells the hub the view.
 function Canvas:send_rough_frame()
-    Screen:refreshA2(0, 0, self.sw, self.sh)
+    -- DU is the fast waveform confirmed to show on the Libra Colour; with
+    -- A2 the page may stay still until the drag ends.
+    if self.refresh.drag_mode == "a2" then
+        Screen:refreshA2(0, 0, self.sw, self.sh)
+    else
+        Screen:refreshFast(0, 0, self.sw, self.sh)
+    end
     self.refresh.last_update = now_s()
     self:mark_rough()
     if self.sync then
@@ -3013,6 +3022,8 @@ local ACTION_BUTTONS = {
     zoom_out = function(self) self:zoom_by(0.8) end,
     fit = function(self) self:fit() end,
     home = function(self) self:home() end,
+    page_up = function(self) self:page(-1) end,
+    page_down = function(self) self:page(1) end,
     clear = function(self) self:confirm_clear() end,
     notes = function(self) self:leave_for_notes() end,
     sync = function(self) self:sync_now() end,
@@ -3162,6 +3173,15 @@ function Canvas:fit()
     end
     local top, left = self:drawable_top(), self:drawable_left()
     self.view:fit(box, left, top, self.sw - left, self.sh - top, 40)
+    self:gesture_end()
+end
+
+-- Scrolls most of a screen up (-1) or down (1) in one step with one clean
+-- refresh, so moving on while writing needs no drag. A strip of the old
+-- view stays visible to keep the place.
+function Canvas:page(direction)
+    local step = floor((self.sh - self:drawable_top()) * PAGE_STEP)
+    self.view:pan_screen(0, -direction * step)
     self:gesture_end()
 end
 

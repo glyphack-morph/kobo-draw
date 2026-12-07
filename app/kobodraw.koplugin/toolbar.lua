@@ -90,6 +90,8 @@ Toolbar.SIDE_BUTTONS = {
     { id = "zoom_out", label = "-", icon = "zoom-out" },
     { id = "fit", label = "Fit", icon = "fit" },
     { id = "home", label = "Home", icon = "home" },
+    { id = "page_up", label = "Up", icon = "up" },
+    { id = "page_down", label = "Down", icon = "down" },
     { id = "rotate", label = "Turn", icon = "turn" },
     { id = "clean", label = "Clean", icon = "refresh" },
     { id = "light", label = "Light", icon = "light", only_if = "has_frontlight" },

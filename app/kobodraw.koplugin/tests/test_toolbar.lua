@@ -92,18 +92,18 @@ T.case("the open side bar stacks the controls under its toggle", function()
     T.eq(tb:hit(100, 160, s), nil)
     T.same(tb:side_cell_rect("sync"), { 0, 152, 74, 76 })
     T.eq(tb:side_cell_rect("background_off"), nil)
-    T.eq(#tb.side_cells, 13)
+    T.eq(#tb.side_cells, 15)
     T.eq(tb.side_cells[#tb.side_cells].def.id, "close")
     s.has_background = true
     tb:layout(s)
-    T.eq(#tb.side_cells, 14)
+    T.eq(#tb.side_cells, 16)
 end)
 
 T.case("Light, Wi-Fi and Menu show when offered and the side bar still fits sideways", function()
     local tb, s = new_toolbar(), state{ side_open = true, has_frontlight = true, has_wifi = true,
         has_menu = true, has_background = true }
     tb:layout(s)
-    T.eq(#tb.side_cells, 17)
+    T.eq(#tb.side_cells, 19)
     T.eq(tb.side_cells[1].h, 76)
     local ids = {}
     for i, cell in ipairs(tb.side_cells) do ids[i] = cell.def.id end
@@ -116,7 +116,7 @@ T.case("Light, Wi-Fi and Menu show when offered and the side bar still fits side
     local wide = Toolbar.new{ width = 1680, screen_height = 1264 }
     wide:layout(s)
     local last = wide.side_cells[#wide.side_cells]
-    T.truthy(last.h < 76 and last.h >= 60, "cell height " .. last.h)
+    T.truthy(last.h < 76 and last.h >= 56, "cell height " .. last.h)
     T.truthy(last.y + last.h <= 1264, "the side bar must fit a screen lying on its side, ends at " .. last.y + last.h)
     T.eq(wide:hit(10, last.y + last.h - 1, s), "close")
     T.eq(wide:hit(10, wide.side_cells[2].y, s), wide.side_cells[2].def.id)

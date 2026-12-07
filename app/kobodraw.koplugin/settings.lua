@@ -59,6 +59,9 @@ Settings.DEFAULTS = {
     -- ghosts the fast waveform leaves while dragging; "partial" is gentler
     -- but can leave faint traces.
     gesture_end_refresh = "full",
+    -- Waveform of the rough frames shown while the canvas is dragged or
+    -- zoomed: "du" or "a2".
+    drag_refresh = "du",
     -- Draw a status line of pen samples, contacts, pressure, tool type, pen
     -- keys, refresh mode and sync under the toolbar, and log it.
     pen_diagnostics = false,
