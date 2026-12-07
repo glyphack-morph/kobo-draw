@@ -1837,7 +1837,8 @@ function Canvas:pen_move(sx, sy, p, now)
     elseif mode == "scroll" then
         pen.scroll_dx = pen.scroll_dx + sx - pen.last_sx
         pen.scroll_dy = pen.scroll_dy + sy - pen.last_sy
-        if now - pen.scroll_sent >= SCROLL_INTERVAL then
+        -- Until the pen leaves the spot it may still be a tap that clicks.
+        if pen.moved and now - pen.scroll_sent >= SCROLL_INTERVAL then
             pen.scroll_sent = now
             self:send_scroll()
         end
@@ -1881,23 +1882,15 @@ function Canvas:send_scroll()
 end
 
 -- True when the contact that just ended was a tap that clicks on the
--- computer: mouse mode is on, the pen was drawing, writing text or making
--- a shape, it did not move and it lifted quickly. In write in box mode a
--- tap leaves a dot, such as the dot on an i.
+-- computer: mouse mode is on, the pen key that pans was held (the "scroll"
+-- mode), the pen did not move and it lifted quickly. Without the key the
+-- pen draws as always, so mouse mode never leaves stray dots or lines.
 function Canvas:is_click(mode, now)
-    if not self.state.mouse or self.writing or self.pen.moved or now - self.pen.down_at > TAP_TIME then
-        return false
-    end
-    return mode == "draw" or mode == "shape" or mode == "text"
+    return mode == "scroll" and not self.pen.moved and now - self.pen.down_at <= TAP_TIME
 end
 
--- Turns the tap that just ended into a click on the computer. The dot a
--- pen stroke left is taken back from the hub and wiped from the screen.
-function Canvas:click(mode)
-    if mode == "draw" then
-        self:cancel_stroke()
-        self:schedule_cleanup()
-    end
+-- Turns the tap that just ended into a click on the computer.
+function Canvas:click()
     self:send_mouse("click")
 end
 
