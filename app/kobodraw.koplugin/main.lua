@@ -737,6 +737,7 @@ function KoboDraw:settings_menu()
         self:choice_item(_("Refresh while dragging the page"), "drag_refresh", {
             { "du", _("DU (default)") },
             { "a2", _("A2") },
+            { "off", _("Off (page jumps when you let go)") },
         }),
         self:toggle_item(_("Show pen diagnostics"), "pen_diagnostics"),
         self:toggle_item(_("Debug logging"), "debug_log"),

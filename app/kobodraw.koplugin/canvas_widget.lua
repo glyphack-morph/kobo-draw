@@ -87,7 +87,13 @@ local DIAG_HEIGHT = 20
 -- Samples with a contact id but no pressure ever reported before contact
 -- detection switches to the id.
 local NO_PRESSURE_SAMPLES = 40
-local GESTURE_REDRAW_INTERVAL = 0.15
+-- Seconds between rough frames while the page is dragged or zoomed. A
+-- full screen fast update takes about this long, and a frame sent while
+-- the one before is still being shown mixes the two on screen.
+local GESTURE_REDRAW_INTERVAL = 0.25
+-- How long after the last rough frame the clean refresh that ends a drag
+-- waits, so it never lands in the middle of a fast update.
+local ROUGH_SETTLE = 0.35
 -- A drag or zoom with no frame for this long is treated as ended.
 local SETTLE_DELAY = 0.6
 local PREVIEW_INTERVAL = 0.04
@@ -418,6 +424,7 @@ function Canvas:bind_tasks()
     self.cleanup_fn = function() self:cleanup_refresh() end
     self.zoom_end_fn = function() self:finish_zoom() end
     self.settle_fn = function() self:settle() end
+    self.drag_clean_fn = function() self:clean_after_drag() end
     self.lookup_fn = function() self:run_lookup() end
     self.block_fn = function() self:tell_block() end
     self.buried_fn = function() self:check_buried() end
@@ -2593,6 +2600,7 @@ end
 -- Marks the screen as showing a fast drag frame and arms the settle timer.
 function Canvas:mark_rough()
     self.gesture.rough = true
+    UIManager:unschedule(self.drag_clean_fn)
     UIManager:unschedule(self.settle_fn)
     UIManager:scheduleIn(SETTLE_DELAY, self.settle_fn)
 end
@@ -2625,14 +2633,32 @@ function Canvas:send_rough_frame()
         Screen:refreshFast(0, 0, self.sw, self.sh)
     end
     self.refresh.last_update = now_s()
+    self.gesture.last_rough = self.refresh.last_update
     self:mark_rough()
     if self.sync then
         self.sync:send_view(self.note, false)
     end
 end
 
+-- With the drag refresh off the page stays still while it is dragged or
+-- zoomed and jumps to its new place when the drag ends. Returns true when
+-- the frame must not be painted.
+function Canvas:skip_rough_frame()
+    if self.refresh.drag_mode ~= "off" then
+        return false
+    end
+    self:mark_rough()
+    if self.sync then
+        self.sync:send_view(self.note, false)
+    end
+    return true
+end
+
 -- One low rate frame while zooming: the note rendered at the current view.
 function Canvas:gesture_frame()
+    if self:skip_rough_frame() then
+        return
+    end
     self:redraw_all()
     Screen.bb:blitFrom(self.canvas_bb, 0, 0, 0, 0, self.sw, self.sh)
     self:send_rough_frame()
@@ -2658,6 +2684,9 @@ function Canvas:pan_frame()
     local start = self.gesture.pan_start
     if not start then
         return self:gesture_frame()
+    end
+    if self:skip_rough_frame() then
+        return
     end
     local view = self.view
     local dx = floor((start.x - view.x) * view.scale + 0.5)
@@ -2688,15 +2717,37 @@ end
 -- screen image is shown.
 function Canvas:gesture_end()
     UIManager:unschedule(self.settle_fn)
-    self.gesture.rough = false
+    UIManager:unschedule(self.drag_clean_fn)
+    local g = self.gesture
+    g.rough = false
     local colored = self:redraw_all()
     local partial = self.refresh.gesture_end_mode == "partial"
     local has_background = self.background ~= nil
-    self:show_canvas(not partial and not has_background, colored or has_background, partial and "partial" or "full")
+    local last_rough = g.last_rough
+    g.last_rough = nil
+    if last_rough then
+        -- Rough frames were shown: the clean refresh goes through UIManager,
+        -- like the Refresh button, once the last fast update has finished.
+        -- Sent straight to the driver on top of a running fast update it
+        -- can leave the page smeared.
+        g.clean_mode = (partial or has_background) and "partial" or "full"
+        UIManager:scheduleIn(max(0, ROUGH_SETTLE - (now_s() - last_rough)), self.drag_clean_fn)
+    else
+        self:show_canvas(not partial and not has_background, colored or has_background, partial and "partial" or "full")
+    end
     if self.sync then
         self.sync:send_view(self.note, true)
     end
     self.autosaver:mark_dirty()
+end
+
+-- The clean refresh after a drag that showed rough frames.
+function Canvas:clean_after_drag()
+    if not self.active then
+        return
+    end
+    self:take_cleanup_area()
+    UIManager:setDirty(self, self.gesture.clean_mode or "full")
 end
 
 -- Finger gestures are judged once per gesture: a contact that starts while

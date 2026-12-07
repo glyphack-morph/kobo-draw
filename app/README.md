@@ -116,7 +116,7 @@ All of these are in the Draw menu, below New note, Open last note and Notes. Hel
 - Show pen diagnostics: off by default. Draws a small grey status line under the toolbar and writes the same line to the KOReader log every 2 seconds while the pen is used. See "Reading the pen diagnostics" below.
 - Live ink in pure black: on by default. Shows ink black while you write, because the fast refresh cannot show dark grey or colour; the real colour appears with the clean refresh.
 - Dither live refresh: asks the driver to dither the fast refresh. Off by default.
-- Refresh while dragging the page: the fast refresh used for the rough frames while you drag or zoom. DU is the default. A2 is what older versions used; on the Libra Colour it could leave the page still until the drag ended.
+- Refresh while dragging the page: what shows while you drag or zoom. DU (default) shows rough black and white frames about four times a second. Off leaves the page still and shows it at its new place when you let go. A2 is what older versions used; on the Libra Colour it could leave the page still until the drag ended. After rough frames the clean redraw waits until the last fast update has finished and goes through KOReader, like the Refresh button.
 - Refresh after pan or zoom: Full flashes once and leaves a clean page (default). Partial does not flash but can leave faint traces.
 - Debug logging: writes refresh and pen details to the KOReader log. Off by default.
 - Boost CPU while drawing: turns on the second CPU core and the performance governor while the canvas is open. Uses more battery.

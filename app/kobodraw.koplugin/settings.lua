@@ -63,7 +63,8 @@ Settings.DEFAULTS = {
     -- but can leave faint traces.
     gesture_end_refresh = "full",
     -- Waveform of the rough frames shown while the canvas is dragged or
-    -- zoomed: "du" or "a2".
+    -- zoomed: "du" or "a2", or "off" to leave the page still until the
+    -- drag ends.
     drag_refresh = "du",
     -- Draw a status line of pen samples, contacts, pressure, tool type, pen
     -- keys, refresh mode and sync under the toolbar, and log it.
