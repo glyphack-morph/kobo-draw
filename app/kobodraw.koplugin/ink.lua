@@ -1,0 +1,874 @@
+--[[
+Pure note model. A note is an Excalidraw document (see the protocol spec,
+version 2) with a kobodraw block holding its id and times. This module keeps
+the elements with an index from id to element, computes bounding boxes, runs
+undo and redo, implements the stroke and pixel erasers, and turns changes
+into protocol messages.
+
+No KOReader requires. Element fields and defaults come from excalidraw.lua.
+]]
+
+local BoundText = require("kobodraw.boundtext")
+local Excalidraw = require("kobodraw.excalidraw")
+local Geometry = require("kobodraw.geometry")
+local Groups = require("kobodraw.groups")
+local Protocol = require("kobodraw.protocol")
+local codec = require("kobodraw.jsoncodec")
+
+local Ink = {}
+
+Ink.FORMAT = 2
+Ink.DEVICE = Protocol.DEVICE
+Ink.PALETTE = { "#1e1e1e", "#868e96", "#e03131", "#1971c2", "#2f9e44" }
+Ink.BLACK = "#1e1e1e"
+Ink.WIDTHS = { 1, 2, 4 }
+Ink.TEXT_SIZES = { 20, 28, 40 }
+Ink.HISTORY_LIMIT = 100
+-- How far an arrowhead can reach past the points of its arrow, in scene
+-- units: half of a bar arrowhead (15) or a circle around the tip.
+Ink.ARROW_HEAD = 16
+-- How long the id of a deleted element is remembered, in milliseconds.
+Ink.DELETED_LIFE_MS = 30 * 24 * 3600 * 1000
+Ink.ID_PREFIX = { freedraw = "s", rectangle = "r", ellipse = "e", diamond = "d", line = "l", arrow = "a", text = "t" }
+
+local ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+-- Note id like 20261109-143012-k7x2 for the given unix time.
+function Ink.new_note_id(now, random)
+    random = random or math.random
+    local suffix = {}
+    for i = 1, 4 do
+        local k = random(1, #ID_CHARS)
+        suffix[i] = ID_CHARS:sub(k, k)
+    end
+    return os.date("%Y%m%d-%H%M%S", now) .. "-" .. table.concat(suffix)
+end
+
+function Ink.default_name(now)
+    return os.date("%Y-%m-%d %H:%M", now)
+end
+
+local function is_num(v)
+    return type(v) == "number" and v == v
+end
+
+local function has_points(el, exact)
+    local pts = el.points
+    if type(pts) ~= "table" or #pts == 0 or (exact and #pts ~= exact) then
+        return false
+    end
+    for i = 1, #pts do
+        local p = pts[i]
+        if type(p) ~= "table" or not is_num(p[1]) or not is_num(p[2]) then
+            return false
+        end
+    end
+    return true
+end
+
+-- Checks the fields this device reads from an element. Elements of other
+-- types only need id, type and a position.
+function Ink.validate_element(el)
+    if type(el) ~= "table" then return false, "not a table" end
+    if type(el.id) ~= "string" or el.id == "" then return false, "bad id" end
+    if type(el.type) ~= "string" then return false, "bad type" end
+    if not (is_num(el.x) and is_num(el.y)) then return false, "bad position" end
+    local t = el.type
+    if t == "freedraw" then
+        if not has_points(el) then return false, "bad points" end
+        return true
+    end
+    if t == "line" or t == "arrow" then
+        if not has_points(el) or #el.points < 2 then return false, "bad points" end
+        return true
+    end
+    if t == "rectangle" or t == "ellipse" or t == "diamond" then
+        if not (is_num(el.width) and is_num(el.height)) then return false, "bad size" end
+        return true
+    end
+    if t == "text" then
+        if type(el.text) ~= "string" or not is_num(el.fontSize) then return false, "bad text" end
+        return true
+    end
+    return true
+end
+
+-- Canvas box {x1, y1, x2, y2} of an element's geometry: its points, its
+-- sides or its text, without the stroke width.
+function Ink.element_frame(el, measure_text)
+    local t = el.type
+    if t == "freedraw" or t == "line" or t == "arrow" then
+        local pts = el.points
+        local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
+        for i = 1, #pts do
+            local p = pts[i]
+            if p[1] < x1 then x1 = p[1] end
+            if p[1] > x2 then x2 = p[1] end
+            if p[2] < y1 then y1 = p[2] end
+            if p[2] > y2 then y2 = p[2] end
+        end
+        return { el.x + x1, el.y + y1, el.x + x2, el.y + y2 }
+    end
+    if t == "text" then
+        local w, h
+        if measure_text then
+            w, h = measure_text(el)
+        end
+        local box_w = tonumber(el.width) or 0
+        if not w then
+            w, h = box_w, el.height or 0
+        end
+        local x = el.x
+        if el.textAlign == "center" then
+            x = x + (box_w - w) / 2
+        elseif el.textAlign == "right" then
+            x = x + box_w - w
+        end
+        return { x, el.y, x + w, el.y + h }
+    end
+    local w, h = tonumber(el.width) or 0, tonumber(el.height) or 0
+    return { el.x, el.y, el.x + w, el.y + h }
+end
+
+-- Canvas bounding box {x1, y1, x2, y2} of an element, including half its
+-- stroke width (in scene units) and an arrow head.
+function Ink.element_bbox(el, measure_text)
+    local box = Ink.element_frame(el, measure_text)
+    local t = el.type
+    if t == "text" then
+        return box
+    end
+    local half = (el.strokeWidth or 0) / 2
+    if t == "arrow" then
+        half = half + Ink.ARROW_HEAD
+    end
+    return Geometry.box_expand(box, half)
+end
+
+--[[
+Note
+]]
+
+local Note = {}
+Note.__index = Note
+Ink.Note = Note
+
+-- fields: id, name, created, updated (unix seconds), view (Viewport),
+-- elements, deleted (element id to the unix milliseconds it was deleted
+-- at), app_state (extra appState keys to keep), clock (returns unix
+-- milliseconds).
+function Ink.new_note(fields)
+    local self = setmetatable({
+        id = fields.id,
+        name = fields.name or fields.id,
+        created = fields.created or 0,
+        updated = fields.updated or fields.created or 0,
+        device = fields.device or Ink.DEVICE,
+        view = fields.view or Geometry.Viewport.new(0, 0, 1),
+        elements = fields.elements or {},
+        deleted = fields.deleted or {},
+        app_state = fields.app_state or {},
+        clock = fields.clock or function() return os.time() * 1000 end,
+        by_id = {},
+        boxes = {},
+        seq = 0,
+        seed_seq = 0,
+        undo_stack = {},
+        redo_stack = {},
+        group = nil,
+        -- measure_text(el) gives the width and height of a text element and
+        -- measure_line(s, font_size) the width of one line, both in canvas
+        -- units. Without them sizes are estimated from the character count.
+        measure_text = nil,
+        measure_line = nil,
+    }, Note)
+    self:reindex()
+    return self
+end
+
+-- Builds a note from a decoded document. Returns the note and the number of
+-- dropped elements (invalid or marked deleted), or nil and an error.
+function Ink.note_from_table(t, clock)
+    if type(t) ~= "table" then return nil, "not an object" end
+    if t.type ~= "excalidraw" then return nil, "not an excalidraw document" end
+    local meta = t.kobodraw
+    if type(meta) ~= "table" or type(meta.id) ~= "string" or meta.id == "" then
+        return nil, "missing kobodraw.id"
+    end
+    if meta.format ~= nil and meta.format ~= Ink.FORMAT then
+        return nil, "unsupported format"
+    end
+    local elements, dropped, seen = {}, 0, {}
+    for _, el in ipairs(type(t.elements) == "table" and t.elements or {}) do
+        if Ink.validate_element(el) and el.isDeleted ~= true and not seen[el.id] then
+            seen[el.id] = true
+            elements[#elements + 1] = Excalidraw.complete(el)
+        else
+            dropped = dropped + 1
+        end
+    end
+    local app = type(t.appState) == "table" and t.appState or {}
+    local zoom = type(app.zoom) == "table" and app.zoom.value or app.zoom
+    local note = Ink.new_note{
+        deleted = Ink.deleted_times(meta.deleted),
+        id = meta.id,
+        name = type(app.name) == "string" and app.name or meta.id,
+        created = tonumber(meta.created) or 0,
+        updated = tonumber(meta.updated) or 0,
+        device = type(meta.device) == "string" and meta.device or Ink.DEVICE,
+        view = Geometry.Viewport.from_scroll(app.scrollX, app.scrollY, zoom),
+        elements = elements,
+        app_state = app,
+        clock = clock,
+    }
+    return note, dropped
+end
+
+-- The deleted map of a kobodraw block as a plain table of id to time.
+-- Anything that is not a string id with a number is left out.
+function Ink.deleted_times(t)
+    local out = {}
+    if type(t) ~= "table" then
+        return out
+    end
+    for id, at in pairs(t) do
+        if type(id) == "string" and is_num(at) then
+            out[id] = at
+        end
+    end
+    return out
+end
+
+-- Drops deleted ids older than Ink.DELETED_LIFE_MS.
+function Note:forget_old_deleted()
+    local limit = self.clock() - Ink.DELETED_LIFE_MS
+    for id, at in pairs(self.deleted) do
+        if at < limit then
+            self.deleted[id] = nil
+        end
+    end
+end
+
+-- The full document, ready to encode.
+function Note:to_table()
+    local app = {}
+    for k, v in pairs(self.app_state) do
+        app[k] = v
+    end
+    local sx, sy, zoom = self.view:scroll()
+    app.name = self.name
+    app.viewBackgroundColor = app.viewBackgroundColor or "#ffffff"
+    if app.gridSize == nil then
+        app.gridSize = codec.null
+    end
+    app.scrollX = sx
+    app.scrollY = sy
+    app.zoom = codec.object({ value = zoom })
+    local meta = {
+        format = Ink.FORMAT,
+        id = self.id,
+        created = self.created,
+        updated = self.updated,
+        device = self.device,
+    }
+    self:forget_old_deleted()
+    if next(self.deleted) then
+        local deleted = {}
+        for id, at in pairs(self.deleted) do
+            deleted[id] = at
+        end
+        meta.deleted = codec.object(deleted)
+    end
+    return {
+        type = "excalidraw",
+        version = 2,
+        source = Excalidraw.SOURCE,
+        elements = codec.array(self.elements),
+        appState = codec.object(app),
+        files = codec.object({}),
+        kobodraw = codec.object(meta),
+    }
+end
+
+-- Short summary used for listings and the welcome comparison.
+function Note:summary()
+    return { id = self.id, name = self.name, created = self.created, updated = self.updated }
+end
+
+function Note:reindex()
+    self.by_id = {}
+    self.boxes = {}
+    local seq, seed = 0, 0
+    for _, el in ipairs(self.elements) do
+        self.by_id[el.id] = el
+        local n = tonumber(el.id:match("(%d+)$"))
+        if n and n > seq then seq = n end
+        if is_num(el.seed) and el.seed > seed then seed = el.seed end
+    end
+    self.seq = seq
+    self.seed_seq = seed
+end
+
+-- Marks the note as changed at `now` (unix seconds).
+function Note:touch(now)
+    if now and now > self.updated then
+        self.updated = now
+    end
+end
+
+function Note:now_ms()
+    return self.clock()
+end
+
+-- A new element id, unique within the note.
+function Note:next_id(el_type)
+    local prefix = Ink.ID_PREFIX[el_type] or "x"
+    repeat
+        self.seq = self.seq + 1
+    until not self.by_id[prefix .. self.seq] and not self.deleted[prefix .. self.seq]
+    return prefix .. self.seq
+end
+
+-- A new positive seed for an element.
+function Note:next_seed()
+    self.seed_seq = self.seed_seq + 1
+    return self.seed_seq
+end
+
+function Note:index_of(id)
+    local list = self.elements
+    for i = 1, #list do
+        if list[i].id == id then
+            return i
+        end
+    end
+    return nil
+end
+
+function Note:bbox(el)
+    local box = self.boxes[el.id]
+    if box then
+        return box
+    end
+    box = Ink.element_bbox(el, self.measure_text)
+    self.boxes[el.id] = box
+    return box
+end
+
+-- Box around every element, or nil for an empty note.
+function Note:content_box()
+    local box
+    for _, el in ipairs(self.elements) do
+        box = Geometry.box_union(box, self:bbox(el))
+    end
+    return box
+end
+
+-- Elements whose box meets `box`, in drawing order.
+function Note:elements_in_box(box)
+    local out = {}
+    for _, el in ipairs(self.elements) do
+        if Geometry.box_intersects(self:bbox(el), box) then
+            out[#out + 1] = el
+        end
+    end
+    return out
+end
+
+-- History.
+
+local function remove_element(self, id)
+    local pos = self:index_of(id)
+    if not pos then
+        return nil
+    end
+    table.remove(self.elements, pos)
+    self.by_id[id] = nil
+    self.boxes[id] = nil
+    return pos
+end
+
+local function insert_element(self, el, pos)
+    local n = #self.elements + 1
+    if not pos or pos > n then pos = n end
+    if pos < 1 then pos = 1 end
+    table.insert(self.elements, pos, el)
+    self.by_id[el.id] = el
+    self.boxes[el.id] = nil
+    return pos
+end
+
+-- Remembers `el` as deleted now, or right after its own updated time when
+-- that is later.
+function Note:mark_deleted(el)
+    local at = math.max(self.clock(), (tonumber(el.updated) or 0) + 1)
+    self.deleted[el.id] = math.max(self.deleted[el.id] or 0, at)
+end
+
+-- Forgets that `el` was deleted. Its updated time moves past the deletion,
+-- so this copy wins over the deletion wherever the two meet.
+function Note:revive(el)
+    local at = self.deleted[el.id]
+    if not at then
+        return
+    end
+    self.deleted[el.id] = nil
+    if (tonumber(el.updated) or 0) <= at then
+        el.updated = at + 1
+    end
+end
+
+-- Records which elements went away and which came back.
+local function record_deleted(self, removed, added)
+    local back = {}
+    for _, el in ipairs(added) do
+        back[el.id] = true
+        self:revive(el)
+    end
+    for _, el in ipairs(removed) do
+        if not back[el.id] then
+            self:mark_deleted(el)
+        end
+    end
+end
+
+-- Runs a change forward: removes `removed`, then inserts `added`. The first
+-- run records positions so undo and redo restore the exact order. With
+-- change.replace set, added elements go where the first removed one was.
+local function run_forward(self, change)
+    local first_run = change.removed_pos == nil
+    change.removed_pos = change.removed_pos or {}
+    for i, el in ipairs(change.removed) do
+        change.removed_pos[i] = remove_element(self, el.id) or change.removed_pos[i]
+    end
+    if first_run then
+        change.added_pos = {}
+        local base = #self.elements + 1
+        if change.replace and change.removed_pos[1] then
+            base = change.removed_pos[1]
+        end
+        for i, el in ipairs(change.added) do
+            change.added_pos[i] = insert_element(self, el, base + i - 1)
+        end
+        record_deleted(self, change.removed, change.added)
+        return
+    end
+    for i, el in ipairs(change.added) do
+        insert_element(self, el, change.added_pos[i])
+    end
+    record_deleted(self, change.removed, change.added)
+end
+
+local function run_backward(self, change)
+    for i = #change.added, 1, -1 do
+        remove_element(self, change.added[i].id)
+    end
+    for i = #change.removed, 1, -1 do
+        insert_element(self, change.removed[i], change.removed_pos[i])
+    end
+    record_deleted(self, change.added, change.removed)
+end
+
+local function push_limited(stack, entry)
+    stack[#stack + 1] = entry
+    while #stack > Ink.HISTORY_LIMIT do
+        table.remove(stack, 1)
+    end
+end
+
+-- Creates a change. `removed` and `added` are lists of elements.
+function Ink.change(removed, added, replace)
+    return { removed = removed or {}, added = added or {}, replace = replace or false }
+end
+
+-- Applies a change and records it for undo. Inside a group, the change joins
+-- the group's single undo step. Returns the change.
+function Note:apply(change)
+    run_forward(self, change)
+    self.redo_stack = {}
+    if self.group then
+        self.group[#self.group + 1] = change
+        return change
+    end
+    push_limited(self.undo_stack, { change })
+    return change
+end
+
+function Note:begin_group()
+    if not self.group then
+        self.group = {}
+    end
+end
+
+function Note:end_group()
+    local group = self.group
+    self.group = nil
+    if group and #group > 0 then
+        push_limited(self.undo_stack, group)
+    end
+end
+
+function Note:can_undo()
+    return #self.undo_stack > 0
+end
+
+function Note:can_redo()
+    return #self.redo_stack > 0
+end
+
+-- Undoes the last step. Returns the list of effects {removed, added} in the
+-- order they happened, or nil when there is nothing to undo.
+function Note:undo()
+    self:end_group()
+    local entry = table.remove(self.undo_stack)
+    if not entry then
+        return nil
+    end
+    local effects = {}
+    for i = #entry, 1, -1 do
+        local change = entry[i]
+        run_backward(self, change)
+        effects[#effects + 1] = { removed = change.added, added = change.removed }
+    end
+    push_limited(self.redo_stack, entry)
+    return effects
+end
+
+function Note:redo()
+    self:end_group()
+    local entry = table.remove(self.redo_stack)
+    if not entry then
+        return nil
+    end
+    local effects = {}
+    for _, change in ipairs(entry) do
+        run_forward(self, change)
+        effects[#effects + 1] = { removed = change.removed, added = change.added }
+    end
+    push_limited(self.undo_stack, entry)
+    return effects
+end
+
+-- Changes that come from the hub. They are not part of undo and redo.
+
+local function updated_of(el)
+    return tonumber(el.updated) or 0
+end
+
+-- Stores an element the hub sent, in the place of the one with the same id
+-- or at the end. It is ignored when it is not valid, when the note deleted
+-- that id at or after the element's updated time, or when the note holds a
+-- newer copy. Returns true when it was stored, and the element it replaced.
+function Note:put_remote(el)
+    if not Ink.validate_element(el) or el.isDeleted == true then
+        return false
+    end
+    local at = self.deleted[el.id]
+    if at and at >= updated_of(el) then
+        return false
+    end
+    local old = self.by_id[el.id]
+    if old and updated_of(old) > updated_of(el) then
+        return false
+    end
+    Excalidraw.complete(el)
+    self.deleted[el.id] = nil
+    if old then
+        self.elements[self:index_of(el.id)] = el
+        self.by_id[el.id] = el
+        self.boxes[el.id] = nil
+        return true, old
+    end
+    insert_element(self, el)
+    return true
+end
+
+-- Removes the elements the hub says were deleted and remembers their ids.
+-- Returns the removed elements.
+function Note:delete_remote(ids)
+    local removed = {}
+    for _, id in ipairs(type(ids) == "table" and ids or {}) do
+        local el = self.by_id[id]
+        if el then
+            remove_element(self, id)
+            self:mark_deleted(el)
+            removed[#removed + 1] = el
+        end
+    end
+    return removed
+end
+
+-- Folds a decoded document of this note into it, element by element. Of
+-- two copies of an element the one with the later updated time stays, and
+-- this note's copy stays when both are equal. An element one side deleted
+-- at or after the other side's updated time stays deleted. Elements take
+-- the document's order, followed by the ones only this note holds. Returns
+-- true when the note changed.
+function Note:merge_document(t)
+    local meta = type(t) == "table" and t.kobodraw
+    if type(meta) ~= "table" or meta.id ~= self.id then
+        return false
+    end
+    for id, at in pairs(Ink.deleted_times(meta.deleted)) do
+        self.deleted[id] = math.max(self.deleted[id] or 0, at)
+    end
+    local function gone(el)
+        local at = self.deleted[el.id]
+        return at ~= nil and at >= updated_of(el)
+    end
+    local merged, seen, changed = {}, {}, false
+    for _, el in ipairs(type(t.elements) == "table" and t.elements or {}) do
+        if Ink.validate_element(el) and el.isDeleted ~= true and not seen[el.id] then
+            seen[el.id] = true
+            local own = self.by_id[el.id]
+            local pick = own
+            if not own or updated_of(el) > updated_of(own) then
+                pick = Excalidraw.complete(el)
+                changed = true
+            end
+            if gone(pick) then
+                changed = changed or own ~= nil
+            else
+                self.deleted[pick.id] = nil
+                merged[#merged + 1] = pick
+            end
+        end
+    end
+    for _, own in ipairs(self.elements) do
+        if not seen[own.id] then
+            if gone(own) then
+                changed = true
+            else
+                self.deleted[own.id] = nil
+                merged[#merged + 1] = own
+            end
+        end
+    end
+    for i, el in ipairs(merged) do
+        if self.elements[i] ~= el then
+            changed = true
+        end
+    end
+    local seq, seed = self.seq, self.seed_seq
+    self.elements = merged
+    self:reindex()
+    self.seq, self.seed_seq = math.max(seq, self.seq), math.max(seed, self.seed_seq)
+    self.updated = math.max(self.updated, tonumber(meta.updated) or 0)
+    return changed
+end
+
+-- Removes every element as one undo step. Returns the change, or nil when
+-- the note is already empty.
+function Note:clear()
+    if #self.elements == 0 then
+        return nil
+    end
+    self:end_group()
+    local removed = {}
+    for i, el in ipairs(self.elements) do
+        removed[i] = el
+    end
+    return self:apply(Ink.change(removed, {}))
+end
+
+-- Canvas box of everything an effect touched, or nil.
+function Note:effect_box(effect)
+    local box
+    for _, el in ipairs(effect.removed) do
+        box = Geometry.box_union(box, Ink.element_bbox(el, self.measure_text))
+    end
+    for _, el in ipairs(effect.added) do
+        box = Geometry.box_union(box, Ink.element_bbox(el, self.measure_text))
+    end
+    return box
+end
+
+-- The box around every element a list of effects removed or added.
+function Note:effects_box(effects)
+    local box
+    for _, effect in ipairs(effects) do
+        box = Geometry.box_union(box, self:effect_box(effect))
+    end
+    return box
+end
+
+-- Protocol messages describing an effect: one delete for ids that went
+-- away, then an add per new element and an update per replaced one.
+function Ink.change_messages(note_id, effect)
+    local msgs = {}
+    local added_ids = {}
+    for _, el in ipairs(effect.added) do
+        added_ids[el.id] = true
+    end
+    local removed_ids = {}
+    local deleted = {}
+    for _, el in ipairs(effect.removed) do
+        removed_ids[el.id] = true
+        if not added_ids[el.id] then
+            deleted[#deleted + 1] = el.id
+        end
+    end
+    if #deleted > 0 then
+        msgs[#msgs + 1] = { t = "delete", note = note_id, ids = deleted }
+    end
+    for _, el in ipairs(effect.added) do
+        msgs[#msgs + 1] = { t = removed_ids[el.id] and "update" or "add", note = note_id, el = el }
+    end
+    return msgs
+end
+
+-- Erasers.
+
+local dist_sq_point_segment = Geometry.dist_sq_point_segment
+
+-- True when a point lies inside a rectangle, diamond or ellipse that has
+-- a fill.
+local function in_fill(el, cx, cy)
+    local fill = el.backgroundColor
+    if not fill or fill == "transparent" then
+        return false
+    end
+    local t = el.type
+    if t ~= "rectangle" and t ~= "ellipse" and t ~= "diamond" then
+        return false
+    end
+    return Geometry.inside_shape(t, el.x, el.y, el.width, el.height, cx, cy)
+end
+
+-- True when the eraser circle (cx, cy, r) touches the element's geometry:
+-- its outline, or its inside when it has a fill.
+function Ink.element_hit(el, cx, cy, r, measure_text)
+    local t = el.type
+    if in_fill(el, cx, cy) then
+        return true
+    end
+    local reach = r + (el.strokeWidth or 0) / 2
+    local reach_sq = reach * reach
+    if t == "freedraw" or t == "line" or t == "arrow" then
+        local pts, ox, oy = el.points, el.x, el.y
+        if #pts == 1 then
+            local dx, dy = ox + pts[1][1] - cx, oy + pts[1][2] - cy
+            return dx * dx + dy * dy <= reach_sq
+        end
+        for i = 1, #pts - 1 do
+            local a, b = pts[i], pts[i + 1]
+            if dist_sq_point_segment(cx, cy, ox + a[1], oy + a[2], ox + b[1], oy + b[2]) <= reach_sq then
+                return true
+            end
+        end
+        return false
+    end
+    if t == "rectangle" then
+        return Geometry.dist_sq_point_rect_outline(cx, cy, el.x, el.y, el.width, el.height) <= reach_sq
+    end
+    if t == "ellipse" then
+        local flat = Geometry.ellipse_points(el.x, el.y, el.width, el.height)
+        return Geometry.dist_sq_point_polyline(cx, cy, flat) <= reach_sq
+    end
+    if t == "diamond" then
+        local flat = Geometry.diamond_points(el.x, el.y, el.width, el.height)
+        return Geometry.dist_sq_point_polyline(cx, cy, flat) <= reach_sq
+    end
+    local box = Ink.element_bbox(el, measure_text)
+    return Geometry.box_contains_point(Geometry.box_expand(box, r), cx, cy)
+end
+
+-- Elements touched by the eraser circle, in drawing order.
+function Note:hit_test(cx, cy, r)
+    local probe = { cx - r, cy - r, cx + r, cy + r }
+    local out = {}
+    for _, el in ipairs(self.elements) do
+        if Geometry.box_intersects(self:bbox(el), probe)
+            and Ink.element_hit(el, cx, cy, r, self.measure_text) then
+            out[#out + 1] = el
+        end
+    end
+    return out
+end
+
+-- Splits a freedraw's points around the eraser circle. Returns nil when the
+-- circle misses every point and segment, otherwise the remaining runs as
+-- {xs, ys, ps} of absolute samples (empty when all of it is erased). A
+-- segment crossing the circle with both ends outside is cut as well.
+function Ink.split_stroke(el, cx, cy, r)
+    local r_sq = r * r
+    local pieces, cur = {}, nil
+    local touched = false
+    local px, py, prev_inside = nil, nil, false
+    local pressures = el.pressures or {}
+    for i, p in ipairs(el.points) do
+        local x, y = el.x + p[1], el.y + p[2]
+        local dx, dy = x - cx, y - cy
+        local inside = dx * dx + dy * dy <= r_sq
+        if inside then
+            touched = true
+            if cur then
+                pieces[#pieces + 1] = cur
+                cur = nil
+            end
+        else
+            if cur and px and not prev_inside and dist_sq_point_segment(cx, cy, px, py, x, y) <= r_sq then
+                touched = true
+                pieces[#pieces + 1] = cur
+                cur = nil
+            end
+            cur = cur or { xs = {}, ys = {}, ps = {} }
+            local n = #cur.xs + 1
+            cur.xs[n], cur.ys[n], cur.ps[n] = x, y, pressures[i] or 0.5
+        end
+        px, py, prev_inside = x, y, inside
+    end
+    if cur then
+        pieces[#pieces + 1] = cur
+    end
+    if not touched then
+        return nil
+    end
+    return pieces
+end
+
+-- Stroke eraser: removes every element the circle touches. A shape and its
+-- text go together. Returns the applied change, or nil when nothing was hit.
+function Note:erase_whole(cx, cy, r)
+    local hits = BoundText.with_partners(self, self:hit_test(cx, cy, r))
+    if #hits == 0 then
+        return nil
+    end
+    return self:apply(Ink.change(hits, {}))
+end
+
+-- Pixel eraser: freedraws lose the points under the circle and split into
+-- pieces with new ids that stay in the stroke's groups; other elements are
+-- removed whole, a shape together with its text. Returns the list of
+-- applied changes (one per touched element), or nil.
+function Note:erase_pixels(cx, cy, r)
+    local hits = BoundText.with_partners(self, self:hit_test(cx, cy, r))
+    if #hits == 0 then
+        return nil
+    end
+    local changes = {}
+    local now_ms = self:now_ms()
+    for _, el in ipairs(hits) do
+        if el.type ~= "freedraw" then
+            changes[#changes + 1] = self:apply(Ink.change({ el }, {}))
+        else
+            local pieces = Ink.split_stroke(el, cx, cy, r)
+            if pieces then
+                local added = {}
+                for _, piece in ipairs(pieces) do
+                    local copy = Excalidraw.freedraw(self:next_id("freedraw"), el.strokeColor,
+                        el.strokeWidth, piece.xs, piece.ys, piece.ps, self:next_seed(), now_ms)
+                    copy.groupIds = Groups.copy(Groups.ids(el))
+                    added[#added + 1] = copy
+                end
+                changes[#changes + 1] = self:apply(Ink.change({ el }, added, true))
+            end
+        end
+    end
+    if #changes == 0 then
+        return nil
+    end
+    return changes
+end
+
+return Ink

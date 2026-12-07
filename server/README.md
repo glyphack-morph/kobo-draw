@@ -1,0 +1,267 @@
+# kobo-draw hub
+
+The hub is the Mac side of kobo-draw. It is one small program that:
+
+- receives notes and live pen strokes from the tablet
+- keeps every note on disk
+- writes each note as an Excalidraw file into a folder you choose
+- serves a web page that shows the tablet's note in Excalidraw while you draw
+
+A note is a normal Excalidraw file. The same bytes open on excalidraw.com and in the Obsidian Excalidraw plugin.
+
+## What you need
+
+- macOS
+- Go 1.26 or newer
+- The tablet and the Mac on the same Wi-Fi network
+
+## Build
+
+From the project folder:
+
+```sh
+mise run server:build
+```
+
+This puts two programs in server/bin/:
+
+- server/bin/kobodraw-hub is the server
+- server/bin/fakedevice pretends to be the tablet, for testing without one
+
+Run the tests with:
+
+```sh
+mise run server:test
+```
+
+## Install
+
+```sh
+mise run server:install
+```
+
+This runs go install on this folder and puts kobodraw-hub into ~/.local/bin, or into KOBODRAW_BIN_DIR when you set it. The Hammerspoon module starts the hub from there. A hub that is already running keeps the old version until you restart it.
+
+## Run it
+
+```sh
+mise run server:run
+```
+
+This starts the hub from server/bin, writes exported notes into server/export, and opens the live page in your browser.
+
+To run it by hand:
+
+```sh
+kobodraw-hub -export "$HOME/Documents/Kobo notes" -open
+```
+
+Flags:
+
+- -http: address for the web page, API and WebSocket. Default localhost:8787, which listens on 127.0.0.1 and ::1. Only this Mac can reach it; the hub refuses to start with any other address, and when another program holds [::1] on that port
+- -tcp: address the tablet connects to over TLS. Default :8788, every network interface
+- -data: where the hub keeps its own copy of every note, its certificate, the local token and the paired tablets. Default ~/Library/Application Support/kobo-draw
+- -export: folder for exported files. Leave it out to turn export off
+- -obsidian: write name.excalidraw.md for the Obsidian Excalidraw plugin instead of name.excalidraw
+- -open: open the live page in your default browser
+
+On start the hub prints the Mac's network addresses, like this:
+
+```
+kobo-draw hub running
+  live page: http://localhost:8787/ (kobodraw-hub token prints its key)
+  type one of these into the tablet as the hub address, port 8788:
+    192.168.1.20 (en0)
+  certificate fingerprint: ab12...ef90
+  pair a tablet: run kobodraw-hub pair (or pick Pair a tablet in the Hammerspoon chooser), tap Pair with Mac on it, then type its code
+```
+
+The first time the tablet connects, macOS may ask whether hub may accept incoming connections. Click Allow.
+
+## Point the tablet at it and pair
+
+- On the tablet, set the hub address to one of the addresses the hub printed. Use the one on your Wi-Fi, usually en0. Leave the port at 8788.
+- On the Mac, open pairing: pick Pair a tablet in the Hammerspoon chooser, or run kobodraw-hub pair in a terminal. Pairing stays open for 3 minutes.
+- Tap Pair with Mac in the Draw menu. The tablet shows a code like 7KQ2 M9XD 4RTA W8PN.
+- On the Mac, type that code into the Hammerspoon prompt that pops up, or into the waiting kobodraw-hub pair. Spaces, dashes and case do not matter.
+- The tablet says "Paired with" and the Mac's name. From then on it connects by itself.
+
+If the Mac's address changes often, give it a fixed address in your router settings. The address can change freely; the pairing is tied to the hub's certificate, not its address.
+
+## Pairing, tablets and the local key
+
+The tablet connection is TLS. On first start the hub makes a certificate and keeps it in the data folder. Pairing makes the tablet pin that certificate and gives it its own token. The hub keeps only a hash of each token.
+
+```bash
+kobodraw-hub pair
+```
+
+Opens pairing for 3 minutes, the same as Pair a tablet in the Hammerspoon chooser, then waits that long for a tablet to ask and asks for the code it shows. Enter on an empty line declines.
+
+```bash
+kobodraw-hub tablets
+```
+
+Lists the paired tablets with their ids and whether they are connected.
+
+```bash
+kobodraw-hub forget "Kobo Libra Colour"
+```
+
+Forgets a tablet by name or id. A running hub closes its connection at once and the tablet says the Mac forgot it. When the command cannot reach the hub it edits the list file instead, and a hub running with that data folder picks the change up within 2 seconds.
+
+```bash
+kobodraw-hub token
+```
+
+Prints the local key that Hammerspoon, the live page and these commands use on port 8787. It lives in <data-dir>/local-token, readable only by you.
+
+```bash
+kobodraw-hub token -new
+```
+
+Makes a new local key. A running hub switches within 2 seconds and closes every open live page and overlay connection; they must read the key again. Hammerspoon does that by itself when it reconnects.
+
+Every command takes -data and -http when the hub runs with other values.
+
+Rules that keep pairing from being abused:
+
+- Pairing must be opened on the Mac first, with kobodraw-hub pair or Pair a tablet in the Hammerspoon chooser. It then stays open for 3 minutes. A pairing, a decline or a request that times out closes it again. A request while it is not open is refused at once with the reason not_armed: no prompt on the Mac, no failed try, nothing else about the hub's state.
+- One request at a time, at most one prompt a minute.
+- After 3 requests in a row that are declined, time out, have the wrong code or whose tablet went away after the Mac was asked, pairing closes for 10 minutes. Opening pairing then fails and says how long it stays closed. Restarting the hub opens it again.
+- After 5 failed connections from one address within a minute, the hub ignores that address for a minute. Every failure is logged.
+- Deleting hub-cert.pem and hub-key.pem from the data folder makes a new certificate on the next start. Every tablet then has to pair again.
+
+## The live page
+
+Open it from the Hammerspoon chooser with Open live page, or start the hub with -open. Both open http://localhost:8787/ with the local key in the part after #, which the page saves and removes from the address bar. -open does it through a small file in the data folder, so the key never appears in a process argument. Opening http://localhost:8787/ without a saved key shows a box that asks for it; kobodraw-hub token prints it.
+
+- It shows the note the tablet has open, and strokes appear while you draw.
+- Notes opens a list of all notes. Click one to show it instead of the tablet's note.
+- Follow tablet goes back to showing whatever the tablet shows.
+- Follow view makes the page scroll and zoom along with the tablet.
+- Edit copy opens the note in a normal, editable Excalidraw. Changes there never go back to the tablet. Use the Excalidraw menu to save them as a file.
+- .excalidraw and .svg download the current note.
+
+The page loads Excalidraw from esm.sh, so the Mac needs internet access the first time the page opens. Code from esm.sh runs inside the page and could read its saved key, so this trusts esm.sh.
+
+The page only works on this Mac. Port 8787 is not on the network.
+
+## Pick the export folder
+
+The hub waits until a note has not changed for 1 second, then writes it. The file name is the note name. If two notes have the same name, the second one gets its id added, like "Meeting (20261109-143012-k7x2).excalidraw". When you rename a note, the old file is removed.
+
+Pick a folder that your sync tool already syncs:
+
+- iCloud Drive: ~/Library/Mobile Documents/com~apple~CloudDocs/Kobo notes. iCloud Drive must be turned on in System Settings.
+- Google Drive for Desktop: ~/Library/CloudStorage/GoogleDrive-you@example.com/My Drive/Kobo notes. The exact folder name has your account in it. Look in ~/Library/CloudStorage to find it.
+- OneDrive: ~/Library/CloudStorage/OneDrive-YourOrg/Kobo notes
+- An Obsidian vault: any folder inside the vault, for example ~/Notes/Vault/Kobo. Use -obsidian there, see below.
+
+Put quotes around paths with spaces:
+
+```sh
+kobodraw-hub -export "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Kobo notes"
+```
+
+Things to know about synced folders:
+
+- The hub only writes to the export folder. It never reads from it, so files that the sync tool has moved to the cloud do not matter.
+- Files are written to a temporary name first and then renamed, so the sync tool never sees half a file.
+- If you edit an exported file on another computer, the hub overwrites it the next time the note changes on the tablet. Keep your edits in a copy.
+- macOS may block a background program from writing into Documents, Desktop or iCloud Drive. Run the hub once by hand with the same folder and accept the prompt.
+
+## Obsidian
+
+Install the Excalidraw plugin in Obsidian. Then start the hub with -obsidian and an export folder inside your vault:
+
+```sh
+kobodraw-hub -export "$HOME/Notes/Vault/Kobo" -obsidian
+```
+
+The hub writes name.excalidraw.md files in the plugin's own layout. Obsidian shows them as drawings.
+
+Without -obsidian, the plugin can still open plain .excalidraw files. It shows a note that the file is in compatibility mode.
+
+The API can also give you the Obsidian file for any note: GET /api/notes/NOTE-ID.excalidraw.md with the local key.
+
+## Start the hub at login
+
+Let Hammerspoon start it: spoon.KoboDraw:run({ hub = { export = ... } }) in init.lua starts ~/.local/bin/kobodraw-hub detached and skips the start when one is already running. Logs go to ~/Library/Logs/kobo-draw/hub.log. See hammerspoon/README.md.
+
+## Test without the tablet
+
+Start the hub. Open pairing in another terminal with server/bin/kobodraw-hub pair (or pick Pair a tablet in the Hammerspoon chooser). The fake tablet then pairs like the real one, once:
+
+```sh
+mise run server:fake -pair
+```
+
+It prints a code. Type it into the waiting kobodraw-hub pair (or the Hammerspoon prompt). The pairing is saved in ~/Library/Application Support/kobo-draw-fake/pairing.json, or the file you pass with -state.
+
+Then:
+
+```sh
+mise run server:fake
+```
+
+The fake device connects, makes a new note, and draws handwriting, shapes and text in real time. Watch it on the live page.
+
+Other options, passed after the task name like mise run server:fake -loop, or to server/bin/fakedevice directly:
+
+- -loop keeps drawing new pages until you press Ctrl-C
+- -note some.excalidraw replays an existing note file stroke by stroke
+- -pair -addr 192.168.1.20:8788 pairs with a hub on another machine; later runs use the address saved at pairing
+- -state some.json keeps the pairing in another file, for example to pair two fake tablets
+- -name "Desk tablet" is the name shown on the Mac when pairing
+- -rate 200 streams 200 pen samples per second instead of 100. A real pen sends about 100 to 200.
+- -load 45s writes pages without stopping for 45 seconds, with hover positions at 30 per second along the way between two strokes, like a real pen. Use it to measure CPU while writing, for example together with -rate 200.
+- -hover draws the page, then sends pen hover positions moving around a circle, 30 per second for about 8 seconds, and then one hover off. It prints the hover state from the welcome and any hover_on the hub sends.
+- -screenshot draws the page, then asks for a screenshot. It waits up to 15 seconds for the background answer and prints it. When an image is ready it downloads it on its own connection with get_background and prints its type, size and byte count. Without a viewer connected the answer is the error form, {"t":"background","note":"...","error":"no overlay connected"}.
+
+-hover and -screenshot can be used together. They cannot be combined with -loop.
+
+## HTTP API
+
+Only on this Mac. Every /api route needs the header Authorization: Bearer KEY, with the key from kobodraw-hub token. Requests whose Host is not localhost, 127.0.0.1 or [::1] with the hub's port get 403, and so do requests with an Origin from any other site.
+
+- GET /api/status: protocol version, active note, whether a tablet is connected, number of viewers, whether hover streaming is on
+- GET /api/notes: all notes, newest first
+- GET /api/notes/NOTE-ID: the note as a .excalidraw document
+- GET /api/notes/NOTE-ID.excalidraw: the same, as a download
+- GET /api/notes/NOTE-ID.excalidraw.md: the Obsidian file
+- GET /api/notes/NOTE-ID.svg: a simple SVG preview
+- POST /api/notes/NOTE-ID/background: store a PNG or JPEG (at most 16 MB) as the note's background. The type is read from the image itself. Answers 204, or 415 for anything else. The hub then sends a background message to every viewer and every tablet.
+- GET /api/notes/NOTE-ID/background.png: the stored background with its real content type (a JPEG is served as image/jpeg under the same path). 404 when there is none.
+- DELETE /api/notes/NOTE-ID/background: remove the background and send a background message with cleared true. Answers 204, also when there was none.
+- GET /api/tablets: the paired tablets with id, name, date added and whether each is connected
+- DELETE /api/tablets/ID: forget a tablet and close its connections
+- POST /api/pair/arm: open pairing for 3 minutes. Answers {"seconds": 180}, or 409 with {"error": "...", "seconds": N} while pairing is closed after failed tries
+- GET /api/pair: the open pairing request, or 204 when there is none
+- POST /api/pair/ID: answer it with {"code": "..."} or {"decline": true}. Answers once the request ends, with {"result": "paired"} or how it failed
+- /ws: WebSocket feed for live viewers. The first frame must be {"t":"auth","token":"KEY"}; nothing is sent before it
+
+## Protocol decisions
+
+These are the choices the hub makes where the protocol leaves room.
+
+- Only a full note snapshot changes kobodraw.updated. Live events (begin, pts, end, add, update, delete, view, rename) do not. So after a reconnect the tablet sees its local note as newer and resends it.
+- An event for a note the hub does not have creates an empty note. Its name is the note id and its updated is 0, so any snapshot from the tablet replaces it.
+- When no note is active, the first begin or add makes its note the active one.
+- hello with a known token must be the first line on a tablet connection. A later hello is answered with welcome again.
+- Element fields the device sends beyond the ones it owns are kept, not replaced by defaults. Fields Excalidraw does not define for that element type are dropped. Element types other than freedraw, rectangle, ellipse, line, arrow and text are rejected.
+- Version bump: add and update store version as the larger of the sent and stored version, plus one. pts and end add one. versionNonce gets a new random value each time. Snapshots are stored as sent.
+- A freedraw element with one point is stored with that point twice, because Excalidraw drops freedraw elements with fewer than two points. When more points arrive the copy is dropped, so the stored stroke matches the tablet's own. Only that copy is dropped: two equal points the tablet sent itself are both kept. Pressures are padded or cut to one per point.
+- A note snapshot is always stored, but it is sent on to viewers only when it draws differently from the copy the hub already held. While writing, the tablet's safety snapshot usually matches what viewers already built from the live events, so they are spared decoding and redrawing the whole note. Element version, versionNonce, updated and seed are left out of that comparison, since the hub sets its own and the tablet does not send seed. Spaces inside raw JSON fields such as customData do not count as a difference.
+- In the Obsidian file, text elements whose id is not 8 characters get a stable 8 character id, because the plugin needs that length to link the Text Elements section. Only the .excalidraw.md copy changes; the stored note keeps the tablet's ids.
+- Excalidraw ignores appState.name when it opens a file. The note name lives in the hub, the live page and the export file name. It is lost if the file is saved again from Excalidraw.
+- Stored and exported .excalidraw files are compact JSON, not pretty printed.
+- Export names: when two notes share a name (ignoring upper and lower case), the later one is written as "Name (note id).excalidraw". Renaming a note deletes its old export file.
+- A changed note is saved and exported after 1 second without changes, or at the latest 10 seconds after the first unsaved change, even while you keep writing. On shutdown all pending changes are saved and exported.
+- hover from the tablet is passed on only to the viewers that watch that note. It is never stored and does not change the note.
+- hover_on from a viewer is stored in memory and sent to every tablet and every viewer. A tablet gets it in welcome.hover when it connects, a viewer gets it right after the note on connect. It starts on when the hub starts. The Hammerspoon overlay sends its saved choice every time it connects.
+- screenshot from the tablet goes to every viewer. When no viewer is connected the hub answers the tablet with {"t":"background","note":"...","error":"no overlay connected"}.
+- A background message from the tablet without a url or an error removes that note's background, the same as DELETE /api/notes/NOTE-ID/background. The tablet sends {"t":"background","note":"...","cleared":true} when Hide screen is tapped.
+- A background message with an error from a viewer goes to every tablet. The overlay sends one when screen pictures are off on the Mac (Allow screen pictures in the chooser, off until turned on) or the capture failed.
+- Backgrounds live in <data-dir>/backgrounds as NOTE-ID.png or NOTE-ID.jpg, one per note. They are not part of the note document and are never exported. rev starts at 1 for images found at start and goes up by one on every new image or delete.
+- Viewers get the background url as a path, /api/notes/NOTE-ID/background.png. A tablet gets no url: it fetches the image on a second TLS connection with get_background. The hub sends the background message when the tablet makes a note active that has a background, and whenever a background changes.

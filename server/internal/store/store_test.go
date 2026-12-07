@@ -1,0 +1,126 @@
+package store
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"kobodraw/internal/note"
+)
+
+func put(t *testing.T, s *Store, id string, updated int64) {
+	t.Helper()
+	n := note.New(id, "note "+id, 1)
+	n.Kobodraw.Updated = updated
+	if err := s.Modify(id, func() *note.Note { return n }, func(*note.Note) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Save(id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSaveLoadAndList(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, s, "a", 10)
+	put(t, s, "b", 30)
+	put(t, s, "c", 20)
+	os.WriteFile(filepath.Join(dir, "notes", "broken.excalidraw"), []byte("{"), 0o644)
+
+	again, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, sum := range again.List() {
+		ids = append(ids, sum.ID)
+	}
+	if strings.Join(ids, ",") != "b,c,a" {
+		t.Errorf("list order %v, want b,c,a", ids)
+	}
+	n, ok := again.Get("b")
+	if !ok || n.Name() != "note b" {
+		t.Errorf("get b: %v %+v", ok, n)
+	}
+}
+
+func TestGetReturnsCopy(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	put(t, s, "a", 1)
+	n, _ := s.Get("a")
+	n.Rename("changed")
+	m, _ := s.Get("a")
+	if m.Name() != "note a" {
+		t.Error("Get returned the stored note, not a copy")
+	}
+}
+
+func TestWriteFileAtomic(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "f.excalidraw")
+	if err := WriteFileAtomic(path, []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileAtomic(path, []byte("two")); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	if string(b) != "two" {
+		t.Errorf("content %q", b)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Errorf("temp files left behind: %v", entries)
+	}
+	info, _ := os.Stat(path)
+	if info.Mode().Perm() != 0o644 {
+		t.Errorf("mode %v", info.Mode())
+	}
+}
+
+func TestWriteFileAtomicKeepsOldFileOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "f.excalidraw")
+	WriteFileAtomic(path, []byte("old"))
+	if err := WriteFileAtomic(filepath.Join(dir, "missing", "f"), []byte("x")); err == nil {
+		t.Error("write into a missing folder succeeded")
+	}
+	b, _ := os.ReadFile(path)
+	if string(b) != "old" {
+		t.Errorf("old file changed: %q", b)
+	}
+}
+
+func TestSaveWritesOnlyAfterAModify(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, s, "a", 10)
+	path := filepath.Join(dir, "notes", "a.excalidraw")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	data, err := s.Save("a")
+	if err != nil || len(data) == 0 {
+		t.Fatalf("save of an unmodified note: %d bytes, %v", len(data), err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Error("an unmodified note was written again")
+	}
+	if err := s.Modify("a", nil, func(n *note.Note) error { n.Rename("b"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Save("a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("a modified note was not written: %v", err)
+	}
+}

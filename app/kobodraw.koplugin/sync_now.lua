@@ -1,0 +1,210 @@
+--[[
+Sync notes now: sends notes to a paired Mac without opening a note, on a
+short connection of its own (SyncClient.push_notes) with the same pinned
+certificate and token as the stroke connection.
+
+With more than one paired Mac it first asks which one to send to, and the
+Mac picked becomes the hub address in use, as picking it under Hub address
+does. Wi-Fi is only turned on by the tap that started it, as the sync cell
+on the canvas does. The screen waits while the notes go, with a message
+that says to which Mac and how many.
+]]
+
+local ButtonDialog = require("ui/widget/buttondialog")
+local InfoMessage = require("ui/widget/infomessage")
+local NetworkMgr = require("ui/network/manager")
+local UIManager = require("ui/uimanager")
+local logger = require("logger")
+local time = require("ui/time")
+local T = require("ffi/util").template
+local _ = require("gettext")
+
+local Messages = require("kobodraw.messages")
+local Protocol = require("kobodraw.protocol")
+local SyncClient = require("kobodraw.sync")
+
+local SyncNow = {}
+SyncNow.__index = SyncNow
+
+-- Seconds each step of opening the connection may take.
+SyncNow.OPEN_TIMEOUT = 5
+
+local function tell(text)
+    UIManager:show(InfoMessage:new{ text = text })
+end
+
+local function now_s()
+    return time.to_s(time.now())
+end
+
+-- opts: shared (the plugin's shared state: settings, store, sync, net,
+-- macs, pair_run), use_hub(host) switches the hub address in use.
+function SyncNow.new(opts)
+    return setmetatable({ shared = opts.shared, use_hub = opts.use_hub }, SyncNow)
+end
+
+-- With more than one paired Mac, shows them by name and address, the one
+-- in use first (or the address in use when no paired Mac is known there),
+-- and returns true. Picking one makes its address the hub address in use
+-- and then calls after(). Returns false and shows nothing with one paired
+-- Mac or none.
+function SyncNow:pick_mac(title, after)
+    local s = self.shared
+    if s.macs:count() < 2 then
+        return false
+    end
+    local choices = s.macs:choices(s.settings:get("hub_host"))
+    if #choices < 2 then
+        return false
+    end
+    local dialog
+    local buttons = {}
+    for __, c in ipairs(choices) do
+        local label
+        if not c.mac then
+            label = T(_("%1, the address in use"), c.host)
+        else
+            label = T("%1 (%2)", c.mac.hub or _("Mac"), c.host)
+            if c.current then
+                label = T(_("%1, in use"), label)
+            end
+        end
+        buttons[#buttons + 1] = {
+            {
+                text = label,
+                callback = function()
+                    UIManager:close(dialog)
+                    if c.host ~= s.settings:get("hub_host") then
+                        self.use_hub(c.host)
+                    end
+                    after()
+                end,
+            },
+        }
+    end
+    buttons[#buttons + 1] = {
+        { text = _("Cancel"), callback = function() UIManager:close(dialog) end },
+    }
+    dialog = ButtonDialog:new{ title = title, title_align = "center", buttons = buttons }
+    UIManager:show(dialog)
+    return true
+end
+
+-- Where to send, as { host, port, hub }: the hub address in use and the
+-- name of the paired Mac known there. With no address set and a single
+-- paired Mac, that Mac's address becomes the one in use. nil after telling
+-- the user to set an address first.
+function SyncNow:target()
+    local s = self.shared
+    local settings = s.settings
+    local host = settings:get("hub_host")
+    if not host or host == "" then
+        local only = s.macs:count() == 1 and s.macs:choices(nil)[1]
+        if only then
+            host = only.host
+            self.use_hub(host)
+        end
+    end
+    if not host or host == "" then
+        tell(_("Set the hub address first."))
+        return nil
+    end
+    local mac = s.macs:at_host(host)
+    return {
+        host = host,
+        port = tonumber(settings:get("hub_port")) or Protocol.DEFAULT_PORT,
+        hub = mac and mac.hub,
+    }
+end
+
+-- Runs fn once Wi-Fi is connected. When it is off, the tap that got here
+-- turns it on and KOReader shows a message while it connects.
+function SyncNow:when_connected(fn)
+    if NetworkMgr:isConnected() then
+        fn()
+        return
+    end
+    if NetworkMgr:turnOnWifiAndWaitForConnection(fn) == false then
+        tell(Messages.sync_no_wifi())
+    end
+end
+
+-- Sends notes and says how it went. opts: ids (the notes to send, nil for
+-- every note the hub lacks or holds an older copy of), note_name (names
+-- the one note sent from the notes list), on_done(result) optional.
+-- Not being paired and missing TLS support are told before Wi-Fi is
+-- turned on.
+function SyncNow:run(opts)
+    opts = opts or {}
+    local s = self.shared
+    if s.pair_run then
+        tell(_("Pairing is in progress. Try again when it has finished."))
+        return
+    end
+    local missing = SyncClient.missing(s.macs, s.net)
+    if missing then
+        tell(Messages.block(missing))
+        return
+    end
+    local function go()
+        local where = self:target()
+        if where then
+            self:when_connected(function() self:send(where, opts) end)
+        end
+    end
+    local title = opts.note_name and _("Send this note to which Mac?") or _("Send notes to which Mac?")
+    if not self:pick_mac(title, go) then
+        go()
+    end
+end
+
+-- Shows a message in place of `info` (closing it when given) and paints
+-- it at once, since the screen waits right after.
+local function show_now(info, text)
+    if info then
+        UIManager:close(info)
+    end
+    info = InfoMessage:new{ text = text }
+    UIManager:show(info)
+    UIManager:forceRePaint()
+    return info
+end
+
+-- Opens the connection, sends the notes and tells the result. The stroke
+-- connection is held closed meanwhile.
+function SyncNow:send(where, opts)
+    local s = self.shared
+    local info = show_now(nil, Messages.sync_connecting(where))
+    s.sync:hold()
+    local ok, result = pcall(SyncClient.push_notes, {
+        net = s.net,
+        host = where.host,
+        port = where.port,
+        macs = s.macs,
+        timeout = SyncNow.OPEN_TIMEOUT,
+        store = s.store,
+        now = now_s,
+        ids = opts.ids,
+        on_count = function(total, mac)
+            if total > 0 then
+                info = show_now(info, Messages.sync_sending(total, mac.hub))
+            end
+        end,
+    })
+    s.sync:release()
+    UIManager:close(info)
+    if not ok then
+        logger.err("kobodraw: sync now failed:", result)
+        result = { ok = false, kind = "lost", error = tostring(result), sent = 0 }
+    end
+    logger.info("kobodraw: sync now:", result.ok and "sent" or result.kind, result.sent, result.total, result.error)
+    if result.kind == "denied" then
+        s.sync:pairings_changed()
+    end
+    tell(Messages.sync_result(result, where, opts.note_name))
+    if opts.on_done then
+        opts.on_done(result)
+    end
+end
+
+return SyncNow

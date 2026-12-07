@@ -1,0 +1,266 @@
+# Draw plugin for KOReader (device side)
+
+This is the tablet part of kobo-draw. It is a KOReader plugin for the Kobo Libra Colour with the Kobo Stylus 2. It gives you an infinite white canvas for handwritten notes. Every note is saved on the device as an Excalidraw file and streams live to the hub on your Mac while Wi-Fi is on.
+
+## What you need
+
+- A Kobo Libra Colour running KOReader 2026.07 or newer. Older versions lack the stylus callback the plugin depends on.
+- A Kobo Stylus 2.
+- For syncing: the hub running on your Mac, the tablet on the same Wi-Fi network, and a KOReader build with LuaSec (TLS). Official KOReader builds have it.
+
+## Install
+
+1. Connect the Kobo to your computer with USB.
+2. From the project folder run mise run app:install. It copies the whole kobodraw.koplugin folder to /Volumes/KOBOeReader/.adds/koreader/plugins. The result must be .adds/koreader/plugins/kobodraw.koplugin/main.lua. The tests folder inside it is not needed on the device, but it does no harm.
+3. Restart KOReader (top menu, then the exit entry, then restart).
+4. Open the main menu (tap the top of the screen), go to the tools tab, then Draw, at the top of the list. Draw puts itself first on the first page of the tools tab. The Draw menu has New note, Open last note, Notes, Sync notes now, all settings below them, and Help at the end. Help explains every setting on the tablet itself.
+5. If KOReader is older than 2026.07, opening a note shows a message that this KOReader has no stylus support. Update KOReader first.
+
+## Use
+
+- Open last note opens the last note you used. When there is none, it opens the notes list.
+- The pen writes. Fingers move around: one finger drags the canvas, two fingers pinch to zoom, a two finger tap undoes.
+- Hold the side button of the pen and move the pen to drag the canvas.
+- Flip the pen and use the eraser end to erase with the current eraser mode.
+- A note opens with only two small arrows in the top left corner. Tap the one pointing right, with a finger or the pen, to open the top bar; tap the one pointing down to open the side bar. Each arrow turns around while its bar is open and closes it again.
+- The top bar holds every drawing tool: pen, eraser (a mode button appears next to it), rectangle, diamond, ellipse, line, arrow, text, colour, width, Style, undo, redo. The buttons show icons, which are SVG files in the plugin's icons folder; a button whose file is missing shows its name instead.
+- Rest the pen on something for half a second to select it (a shape without a fill by its outline; the pen finds anything within about 2 mm). A dashed frame with a square on each corner appears. Keep the pen down and drag to move it right away, drag inside the frame later to move it again, drag a corner square to resize it, and touch anywhere outside the frame to drop the selection. Resting the pen outside the frame selects what lies there instead. On a small selection the middle always moves it; the corner squares can be grabbed from just outside the frame. Colour, width and Style change the selected item too.
+- Groups work as in Excalidraw. Every element keeps Excalidraw's groupIds list (deepest group first). Selecting any member of a group selects every element of its outermost group, and move, resize, colour, width and Style apply to all of them. The stroke and pixel erasers still act on single elements; the pieces the pixel eraser leaves stay in the stroke's groups. Groups made on the computer arrive with the elements and are kept on every path (save, sync, snapshots, the hub).
+- Write in a box: select a rectangle, diamond or ellipse (rest the pen on its outline), then tap twice quickly with the pen inside the frame (two taps under 0.4 s each, the second within 0.4 s of the first lift and within about 3.4 mm of the first; a single tap or a drag does what it always did). The frame goes away and the view zooms so the box fills the area under the open bars, keeping its shape with a 24 pixel margin, with a white on black Done button in the top right corner. Now the pen always writes with the pen's colour and width, whatever tool is picked, and holding it still never selects. Each stroke is stored with the width divided by the zoom, so it shows as wide as normal ink while zoomed and comes out small in the box (stored widths stay between 0.1 and 4; Excalidraw stores any positive width). Every stroke gets the box's groupIds; a box without a group gets a new random group id, which it and its text take on in the same undo step as the first stroke. The eraser end still erases, fingers still pan, pinch and undo, and Turn fits the box to the turned screen. Done (pen or finger) or the back key leaves the mode: the view goes back to exactly what it was, and when ink written in the mode reaches past the outline the box (and the text in it) grows to hold it with 8 units to spare, as one undo step of its own; ink is never shrunk. Close and Notes leave the mode the same way and close the note. Doing it again on a box that already has grouped ink adds to the same group. The hub and the live page see normal stroke, add and update messages and the zoomed view; a Mac screen picture stays fixed to the screen as always.
+- Style opens a panel with the other Excalidraw settings: Fill, Fill style, Stroke, Sloppiness, Edges, Opacity, Arrow start and Arrow end. A value applies to what you draw next and to the selected item. The tablet shows flat fills, dashes, dots, opacity and the arrowheads; fill style, sloppiness and round edges show on the computer only.
+- Arrow start and Arrow end offer Excalidraw's arrowheads: none, arrow, triangle, triangle_outline, bar, circle (a dot), circle_outline, diamond and diamond_outline. They apply to arrows only, as in Excalidraw, and the tablet draws them at Excalidraw's size. Excalidraw has no arrowhead size setting: the size comes from the kind (arrow 25, diamond 12, the others 15 scene units, against a stroke width of 1, 2 or 4), shrinks to half of a short last segment (a quarter for diamonds), and the stroke width only adds to a dot's diameter. The cardinality (crow's foot) heads Excalidraw also has are not offered; an arrow that has one from the computer shows a plain arrowhead on the tablet.
+- The side bar runs down the left edge and holds the controls: the sync cell (it shows the sync state; tap it to connect now to the Mac in use; hold it for half a second, with the pen or a finger, to pick another paired Mac from a list first; with one paired Mac holding it does the same as a tap), Lock, Mouse, zoom in, zoom out, Fit (shows the whole note), Home (back to the start position at normal zoom), Turn, Refresh (flashes the screen clean), Light, Wi-Fi, Menu, Mac screen, Hide screen (only while a Mac screen picture is shown), Notes, Clear (empties the note; undo brings it back) and Close. Turn switches the screen between upright and sideways; sideways maps onto the whole Mac screen. With the screen sideways the side bar cells get a little shorter so every button fits.
+- Close leaves the note and shows a small Draw dialog with New note, Open last note, Notes and Help, so the next note is one tap away. The back key does the same, except in write in box mode, where it only leaves that mode.
+- A drag or zoom that stops without the screen reporting its end is finished by the app after 0.6 seconds, so the page never stays in the rough fast update.
+- If a message pops up over the canvas, touching it with the pen closes it; that touch does not draw.
+- Fingers that touch the screen while the pen is near (touching, hovering, or seen in the last 0.3 seconds) are ignored until they lift, so a resting palm never pans.
+- The Notes button closes the canvas and shows the notes list. Long press a note there to rename, delete, export it or send it to the Mac (Send to Mac). The second line of the list, Sync notes now, sends every note the Mac lacks; see "Send notes to the Mac without opening them" below.
+- Home brings the view back to where a new note starts: canvas origin at the top left, zoom 1. Fit zooms out to show everything.
+- More on some side bar buttons:
+  - Mac screen: asks the Mac for a picture of the screen area under the overlay and shows it under your ink. See "Mac screen as background" below.
+  - Hide screen: removes that picture. It only shows while a picture is on screen.
+  - Clear: removes everything in the note after a confirmation. Undo brings it back.
+  - Refresh: redraws the whole screen to wipe ghosting.
+  - Light: opens KOReader's frontlight dialog (brightness and warmth) over the note. Only on devices with a frontlight.
+  - Wi-Fi: turns Wi-Fi off when it is connected and on when it is off, like KOReader's own Wi-Fi menu entry, and shows black while Wi-Fi is on.
+  - Menu: opens KOReader's top menu over the note, the same menu as tapping the top of the screen in the file browser or a book. Everything in it works with the pen and fingers. Closing it shows the note again. Opening a book or the file browser from it saves and closes the note; opening another note from the Draw entry closes this one first. A rotation picked in the menu stays when the note closes.
+- To open Draw with a gesture, go to Settings, Taps and gestures, Gesture manager, pick a gesture, then General and choose "Draw: open last note".
+
+## Mac screen as background
+
+Open the side bar and tap Mac screen. The Mac takes a picture of the screen area the overlay covers and the tablet shows it under your ink, so you can draw on top of what the Mac shows. The picture stays fixed to the tablet screen: panning or zooming the note moves the ink but not the picture. It needs the hub connected, the Hammerspoon overlay running on the Mac and Allow screen pictures turned on in the KoboDraw chooser there (it is off until you turn it on); otherwise a message says what is missing. Tap Hide screen on the same page to remove it. The picture lives only while the note is open. It is never saved on the tablet and never exported with the note.
+
+The picture comes over a second short encrypted connection to the hub, not over the stroke connection. The screen waits while it downloads, at most about 10 seconds per step.
+
+## Set the hub address and pair
+
+1. Start the hub on the Mac. It prints the addresses the tablet can use, for example 192.168.1.20.
+2. On the Kobo, open the Draw menu, then Hub address, then Type an address, and type that IP address. Every address you used is kept in the list under it (the last 8); tap one to switch to it. A name like mymac.local also works, but it is looked up once each time a note opens, and the screen waits for that lookup. When Wi-Fi comes back or the lookup failed, it is looked up again only once the pen has been away for a second, retrying after 5, 15 and then every 60 seconds. An IP address avoids all of this. A changed address applies at once.
+3. Leave Hub port at 8788 unless you started the hub with another TCP port.
+4. On the Mac, open pairing first: pick Pair a tablet in the KoboDraw chooser (Hammerspoon), or run kobodraw-hub pair in a terminal. Pairing stays open for 3 minutes. The hub refuses every pairing request while it is not open, so a tablet that taps Pair with Mac before that says the Mac is not ready to pair.
+5. Tap Pair with Mac. The tablet shows a code like 7KQ2 M9XD 4RTA W8PN. The Mac asks for it (the Hammerspoon prompt, or kobodraw-hub pair in the terminal). Type it there. The tablet then says "Paired with" and the Mac's name. Cancel stops the request. Pair once with each Mac you use.
+6. Tap Test connection. It says how many notes the hub holds, or why it could not connect.
+
+How the connection is protected:
+
+- The connection to the hub is TLS. The tablet pins each Mac's certificate when it pairs with it. On every connection it checks, before it sends anything, that the certificate belongs to one of the paired Macs.
+- When pairing works, the hub gives the tablet its own token. The tablet sends the token of the Mac that answered as the first line of every connection.
+- The tablet keeps one pairing per Mac. Switching between paired Macs through the hub address list needs no new pairing. Pairing again with the same Mac replaces its old pairing.
+- If a certificate that belongs to no paired Mac answers, the tablet stops connecting. It says the Mac's certificate changed when a paired Mac was paired or last seen at that address (for example its hub's data folder was reset), and otherwise that the tablet is not paired with the Mac at that address. Pair with it, or tap the sync cell or pick the address again to try once more.
+- If a Mac forgets the tablet, the tablet removes that pairing, says "This Mac forgot this tablet. Pair again." and stops connecting.
+- Forget this Mac in the Draw menu forgets the Mac at the address in use: the one last seen there, or else the one paired there. The confirmation names it. The other pairings stay.
+- While the tablet cannot connect for one of these reasons, the sync cell on the side bar shows Pair. Tap it to see why.
+
+The plugin never turns Wi-Fi on by itself. If Wi-Fi is off, notes save on the device only. Tap the sync cell on the side bar to turn Wi-Fi on and connect. A message shows while it connects. When the connection comes back, every note that changed since the hub last saw it is sent again.
+
+## Send notes to the Mac without opening them
+
+The live connection only runs while a note is open. To send notes you finished earlier, tap Sync notes now in the Draw menu (under Notes) or on the second line of the notes list. To send one note, long press it in the notes list and tap Send to Mac.
+
+1. When the tablet is paired with more than one Mac, a list asks which one: each paired Mac by name with its last known address, the one in use first and marked "in use". The Mac you pick becomes the hub address in use, exactly as picking its address under Hub address does. With one paired Mac nothing is asked. Not being paired, or a KOReader without TLS, is said before anything else happens.
+2. If Wi-Fi is off, the tap turns it on and KOReader shows "Connecting to Wi-Fi". If it cannot connect, a message says no notes were sent.
+3. A message says "Connecting to" the Mac and its address, then "Sending N notes to" the Mac. The screen waits meanwhile: at most about 5 seconds for each step of opening the connection, and about 10 seconds for each note the hub must confirm.
+4. At the end a message says which Mac got how many notes, that it already had every note, or why it failed: not paired with the Mac at that address, the certificate changed, the Mac forgot this tablet, the Mac could not be reached (asleep, hub not running, other Wi-Fi), or the connection broke after some notes (tap again to send the rest).
+
+It uses its own short connection with the same protection as the live one: the certificate must belong to a paired Mac before anything is sent, then the token of that Mac goes first. Sync notes now sends every note the Mac does not have or has an older copy of (by the note's last change time). Send to Mac sends its note even when the Mac already has it. The hub confirms every note; when it holds changes made on the Mac that the tablet's copy lacks, it answers with the merged note, which replaces the tablet's copy, and the final message says so.
+
+## Settings
+
+All of these are in the Draw menu, below New note, Open last note and Notes. Help at the end of the menu explains each one on the tablet. Changes to the ink and refresh settings apply the next time you open a note.
+
+- Hub address: IP address of the computer running the hub, with the list of addresses used before.
+- Hub port: TCP port of the hub for the tablet, 8788 by default.
+- Pair with Mac: shows a one-time code to type on the Mac, then stores the token and the Mac's certificate. Open pairing on the Mac first (Pair a tablet in the chooser, or kobodraw-hub pair).
+- Forget this Mac: deletes the pairing of the Mac at the address in use from the tablet.
+- Test connection: connects once over TLS, checks the certificate, says hello with the token and waits for the hub's answer.
+- Live ink refresh: how fresh ink is pushed to the screen while you write.
+  - DU: KOReader's fast refresh. This is the default and the mode confirmed to draw live and smoothly on the Libra Colour.
+  - A2: KOReader's own A2 refresh, without the handwriting flag.
+  - A2 pen mode: a direct driver update with the A2 waveform and the handwriting flag. On the Libra Colour the driver accepted it but showed nothing; it stays selectable for experiments, and the plugin falls back to DU if the driver refuses it.
+  - UI: slower, waits for the driver, shows some colour.
+- Refresh every N samples: send a refresh after this many pen samples, 100 by default, so the interval below paces the refreshes. 1 means one refresh per pen sample.
+- Refresh interval (ms, 0 = off): also refresh when this much time passed since the last one, 16 by default.
+- Clean refresh delay (ms): how long the pen must be away (not touching and not hovering) before the touched area gets a clean refresh. 600 by default. Coloured ink only shows in colour after this refresh. On the Libra Colour it goes straight to the display driver and does not make the plugin wait.
+- Clean refresh of black ink: how that clean refresh is sent when only black ink is in the area.
+  - Full: the default. REAGL (GLR16) as a full update: the sharpest result, but fresh ink briefly disappears and comes back.
+  - Gentle: an AUTO partial update, the one KOReader uses for its own menus. Only changed pixels are driven, so the ink does not blink; faint traces of the fast refresh may stay.
+  - Off: no clean refresh for black ink.
+  Coloured ink, fills and a Mac screen picture always get the full colour refresh (GLRC16), because colour only appears with it.
+- Ink width multiplier: device pixels per unit of stroke width at zoom 1. Excalidraw widths are 1, 2 and 4; with the default of 2 they draw as 2, 4 and 8 pixels.
+- Eraser radius: size of the eraser in canvas units, 12 by default.
+- Default color, Default width, Text size: starting values for the pen and text tools. The toolbar changes them too and remembers your choice.
+- Pen key that pans: which pen key drags the canvas while held. Key 332 is the default. The other key, key 331, and an eraser end reported as its own tool type erase. See step 2 of the device checks.
+- Pen reports no pressure: tells touch from hover with KOReader's contact id instead of pressure. Leave it off on the Libra Colour. It is always on in the KOReader emulator.
+- Display power down delay (ms, 0 = off): while a note is open, the display chip stays powered this long after each update (5000 by default) so the first stroke after a pause appears sooner. The driver's previous value (normally 500) comes back when the note closes, the device sleeps, or KOReader exits, restarts or enters USB mode.
+- Show pen diagnostics: off by default. Draws a small grey status line under the toolbar and writes the same line to the KOReader log every 2 seconds while the pen is used. See "Reading the pen diagnostics" below.
+- Live ink in pure black: on by default. Shows ink black while you write, because the fast refresh cannot show dark grey or colour; the real colour appears with the clean refresh.
+- Dither live refresh: asks the driver to dither the fast refresh. Off by default.
+- Refresh after pan or zoom: Full flashes once and leaves a clean page (default). Partial does not flash but can leave faint traces.
+- Debug logging: writes refresh and pen details to the KOReader log. Off by default.
+- Boost CPU while drawing: turns on the second CPU core and the performance governor while the canvas is open. Uses more battery.
+- Open notes with the toolbar shown: off by default, so a note opens with only the two arrows in the corner.
+- Send pen hover to the Mac: on by default. While the pen floats above the screen, its position goes to the Mac about 30 times a second, so the Mac can show where the pen points. It only sends when the Mac asks for it. Turn it off to never send it.
+- Export folder: where the Export action copies .excalidraw files. Empty means a kobodraw folder in your KOReader home folder, or /mnt/onboard/kobodraw, which you can see over USB.
+
+## Where things are stored
+
+- Notes: koreader/kobodraw/notes/<id>.excalidraw inside KOReader's data folder (on a Kobo that is .adds/koreader/kobodraw/notes). Each file is a complete Excalidraw document. You can open it on excalidraw.com as it is. Saves are written to a temporary file, synced to storage and then renamed, so a power loss never leaves a broken note. The note also saves when KOReader enters USB mode or the device sleeps, when a dialog opens over the canvas, and at least every 30 seconds while you keep writing without a pause.
+- A small .index.json in the same folder caches note names and dates so the notes list opens quickly. Deleting it is harmless.
+- Settings: koreader/settings/kobodraw.lua.
+
+## Run the tests on a Mac
+
+The pure modules (geometry, note model, Excalidraw elements, groups, selection, toolbar layout, write in box, JSON codec, protocol, store, sync client, TLS connector and pairing) have tests that run under plain LuaJIT. They do not need KOReader. TLS and sockets are faked. The pairing proofs are also checked against HMAC values computed with openssl, using KOReader's own sha2.lua. That check needs a KOReader clone in vendor/koreader (not included: git clone https://github.com/koreader/koreader vendor/koreader from the project folder); without it, that one test fails with a clear message.
+
+1. Install LuaJIT: brew install luajit
+2. From the project folder run: mise run app:test. Or from the plugin folder: luajit tests/run.lua
+3. It prints one line per test and exits with a non zero status when any test fails. Pass a word to run only matching files, for example luajit tests/run.lua sync
+
+The tests use the pure Lua JSON file that ships with the plugin. If lua-rapidjson is installed for LuaJIT, the JSON tests also run against it, and the plugin uses it, as it does inside KOReader.
+
+## Things only the device can confirm
+
+These are guesses from kernel sources and from other plugins until someone tries them on the tablet:
+
+- Which tool type values arrive for the pen tip, the eraser end and the side button.
+- Which of the two pen keys (key 331 or key 332) is the side button and which is the eraser end. The kernel driver says 331 is the side button and 332 the eraser; another plugin found the opposite on some pens.
+- The pressure range. The kernel says 0 to 4095.
+- The pen report rate.
+- Which refresh mode feels best, and whether the screen keeps up with one refresh per sample.
+- Whether the A2 pen mode works at all from a plugin.
+- How the clean refresh after a coloured stroke looks.
+- Whether the Gentle clean refresh leaves black ink clean enough, and whether Full or Gentle should be the default.
+- Whether Light, Wi-Fi and Menu over a note behave in every case, in particular dialogs that the menu opens and a rotation picked from it.
+
+## Reading the pen diagnostics
+
+The line looks like: samples 512  contacts 3  pressure 0 max 2900  tool 1  key331 up key332 up  contact pressure  refresh a2_pen  sync ready
+
+- samples: pen samples the plugin received. If it stays 0 while you move the pen, KOReader never hands the pen to the plugin: KOReader is too old, or the pen is not reported as a pen.
+- contacts: pen touches the plugin saw. If samples grow but contacts stay 0, the pen is never seen as touching. Look at max: if it stays 0, the driver never reported pressure. After 40 such samples the plugin switches to the contact id by itself and the line shows "contact id, no pressure seen".
+- pressure and max: the last raw pressure and the highest seen.
+- tool: the tool type the touch driver last reported for the pen's slot (0 finger, 1 pen, 2 eraser). -1 means none was seen yet.
+- key331 and key332: whether each pen key is held right now.
+- contact: how touch is told from hover: pressure, or the contact id.
+- refresh: the live ink refresh in use. "(a2_pen rejected)" means the driver refused the direct pen update and the plugin switched to DU.
+- sync: off, offline, connecting, waiting or ready.
+- If contacts grow but no ink shows, the drawing works and the screen refresh does not. Report the refresh part of the line and try the other refresh modes.
+
+## How to test on the device and report back
+
+Do these in order. Send back the answers and the log file.
+
+### 1. Turn on the log
+
+1. In KOReader open the top menu, then the tools tab, then More tools, then Developer options.
+2. Turn on Enable debug logging. With it on, KOReader logs every raw input event, which is what tells us the tool types and buttons.
+3. Restart KOReader.
+4. Debug logging slows input handling down. Turn it off again before you judge speed in step 4, and turn it back on for the rest.
+
+### 2. Check which pen button does what
+
+This decides whether the side button pans and the eraser end erases, so do it before anything else.
+
+With evtest (best). evtest is not part of the Kobo system; it comes with some community packages such as NiLuJe's kobo-stuff. If you have it:
+
+1. Connect to the Kobo over SSH (KOReader's SSH server plugin, under the tools tab, More tools) or open KOReader's Terminal emulator.
+2. Run evtest with no arguments and pick the device named Elan Touchscreen from the list.
+3. Hold the pen near the screen without touching. Note the ABS_MT_TOOL_TYPE value and whether ABS_MT_PRESSURE is 0 and ABS_MT_DISTANCE is above 0.
+4. Touch with the tip. Note the ABS_MT_PRESSURE values (the range) and ABS_MT_TOOL_TYPE.
+5. Press and hold the side button. Note the key line: BTN_STYLUS is code 331, BTN_STYLUS2 is code 332. Release it.
+6. Flip the pen and touch with the eraser end. Note whether a key line appears (331 or 332) or ABS_MT_TOOL_TYPE changes to 2.
+7. Press Ctrl and C to stop evtest. Copy everything into your report.
+
+Without evtest, use the debug log from step 1: do the same four actions (hover, tip, side button held, eraser end) a few seconds apart, then read the log as described in step 10. Key lines show "key event => code: 331" or 332, and ABS lines show ABS_MT_TOOL_TYPE values.
+
+Then on the canvas:
+
+1. Draw a few lines.
+2. Hold the side button and move the pen over the screen. It should drag the canvas and never erase.
+3. Release the button and write again. It must write, not erase.
+4. Flip the pen and rub over a line with the eraser end. It should erase.
+5. If the side button erases and the eraser end pans, open Draw settings, Pen key that pans, pick Key 332, reopen the note and try again. Report which setting works.
+
+### 3. First stroke
+
+1. Open Draw. A new note opens and the whole screen refreshes.
+2. Write a word slowly, then fast.
+3. Report: does ink appear? Does it trail behind the pen, and by roughly how much? Do the first few millimetres of each stroke show up, also after a pause of a few seconds?
+4. Hover the pen just above the screen without touching. No ink may appear.
+
+### 4. Refresh modes
+
+1. Turn debug logging off for this step. Open Draw settings, Live ink refresh. Try each of A2 pen mode, A2, DU and UI. Close and reopen the note after each change.
+2. For each, write the same word and report which feels fastest and which leaves the least ghosting.
+3. If the log contains "A2 pen update rejected", the direct pen update does not work on this firmware; report that line.
+4. If ink lags behind more and more during long fast strokes, set Refresh every N samples to 2 or 3 and report whether that helps.
+5. A slow motion phone video of the pen tip (240 frames per second if your phone can) for each mode is the best evidence.
+
+### 5. Colour
+
+1. Pick red from the colour button and write a word.
+2. Ink shows black at first. About half a second after you move the pen away from the screen it should turn red. Report how that looks and whether it flashes.
+3. Write the next word right away. Report whether the start of that word ever appears late.
+
+### 6. Fingers and palm
+
+1. Rest your palm on the screen while writing. Nothing should move.
+2. Keep the palm down and move the pen away from the screen. Then slide the palm. The canvas must not pan.
+3. Lift everything, wait a moment, then drag with one finger, pinch, and tap with two fingers. Report anything that does not behave.
+
+### 7. Report rate and pressure
+
+1. Write a long stroke for a few seconds.
+2. Read the touch controller counters. Either use the Terminal emulator in KOReader (tools tab, More tools, Terminal emulator), or SSH into the Kobo with KOReader's SSH server plugin, and run:
+   cat /sys/bus/i2c/devices/*/elan_ktf/tp_report_info
+3. Copy the whole output into your report. The lines tp_down_report_rate and Act_tp_down_report_rate are the ones we need.
+4. Do not touch any other file in that folder. Some of them recalibrate or update the touch controller.
+
+### 8. Sync
+
+1. Set the hub address. Tap Pair with Mac before opening pairing on the Mac: it should say the Mac is not ready to pair, and the Mac should show no prompt. Then pick Pair a tablet in the chooser on the Mac, tap Pair with Mac and type the code on the Mac. Report the message. If it says the tablet has no TLS support, stop here and report that.
+2. Run Test connection. Report the message.
+3. Open a note and write while the hub's web page is open on the Mac. Strokes should appear there as you write, as fast as before.
+4. Turn Wi-Fi off, write something, turn Wi-Fi on. The plugin reconnects by itself; tapping the sync button also works. The Mac should catch up.
+5. Put the Kobo to sleep with a note open, wake it, and write. The Mac should catch up within a few seconds.
+6. Tap Mac screen. The picture should show under the ink. Tap Hide screen.
+7. Forget the tablet on the Mac while a note is open. The tablet should say "This Mac forgot this tablet. Pair again." and the sync cell should show Pair.
+8. With a second Mac running the hub, pair with it too, then switch between the two addresses under Hub address. Each should connect without pairing again.
+9. With a note open and two Macs paired, tap the sync cell. It should connect to the Mac in use without asking. Then hold the sync cell for half a second, once with the pen and once with a finger. It should list both Macs. Pick the other one: the cell should reconnect to it without closing the note, and its live page should show the note. With only one Mac paired, holding the cell should do the same as a tap.
+10. Close the note. In the Draw menu tap Sync notes now. With two Macs paired, pick one; the message should name it and say how many notes went. Tap it again: it should say the Mac already has every note. Long press a note in the notes list and tap Send to Mac. Turn Wi-Fi off and tap Sync notes now: Wi-Fi should come on, then the notes go. Stop the hub on the Mac and try again: it should say the Mac could not be reached.
+
+### 9. Groups and writing in a box
+
+1. Draw a rectangle. Rest the pen on its outline until the frame shows, lift, then tap twice quickly inside the frame. The box should fill the screen after one clean refresh, with Done in the top right corner and no frame left over. A single tap or a drag inside the frame must still do nothing new.
+2. Write a word at normal size, including a dot (an i). The ink should look as wide as normal ink, a resting pen must not select anything, and with a shape or text tool picked the pen must still write. Flip the pen and erase a letter; tap with two fingers to undo it.
+3. Write one stroke across the right edge of the box, then tap Done. The view should come back exactly as before and the box should have grown to hold the ink. Undo once: the box shrinks back. Redo.
+4. Rest the pen on the box: the box, its writing and any text in it should be selected together; drag to move them, drag a corner to resize them, change the colour.
+5. Enter the mode on the same box again, turn the screen with Turn, write, and press the back key. Then try Done with a finger, and Close from the side bar while in the mode (the note should close with the view from before the mode).
+6. On the Mac, the live page should show the strokes as they are written, the zoom while in the mode and the view after leaving it. Select one stroke there: Excalidraw should select the box and its writing as one group. With a Mac screen picture shown, enter and leave the mode: the picture stays and the page refreshes in colour.
+
+### 10. Capture the log
+
+1. Close Draw, then exit KOReader from its menu so the log is written out.
+2. Connect the Kobo with USB and copy .adds/koreader/crash.log, or run mise run app:log from the project folder. Despite the name it is the normal KOReader log.
+3. Lines from this plugin start with kobodraw. The line "kobodraw: canvas open" names the KOReader version and whether the stylus callback exists, and "kobodraw diag:" lines repeat the diagnostics line. Lines starting with Input show the raw pen events: look for ABS_MT_TOOL_TYPE values while you use the tip, the eraser end and the side button, and for key codes 331 and 332.
+4. Send the file along with your answers.

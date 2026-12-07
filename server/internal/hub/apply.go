@@ -1,0 +1,338 @@
+package hub
+
+import (
+	"fmt"
+	"log"
+	"time"
+
+	"kobodraw/internal/excalidraw"
+	"kobodraw/internal/note"
+	"kobodraw/internal/protocol"
+)
+
+// handleDevice applies one message from a tablet's stroke connection and
+// returns the reply to send back, if any.
+func (h *Hub) handleDevice(m protocol.Message) (protocol.Message, error) {
+	switch m := m.(type) {
+	case protocol.Hello:
+		return h.welcome(), nil
+	case protocol.Snapshot:
+		return h.applySnapshot(m)
+	case protocol.Active:
+		if err := h.setActive(m.Note); err != nil {
+			return nil, err
+		}
+		return h.backgroundFor(m.Note), nil
+	case protocol.Hover:
+		h.relay(m.Note, m)
+		return nil, nil
+	case protocol.Mouse:
+		h.relay(m.Note, m)
+		return nil, nil
+	case protocol.Screen:
+		h.setScreen(m)
+		return nil, nil
+	case protocol.Screenshot:
+		return h.requestScreenshot(m), nil
+	case protocol.Background:
+		if !m.Cleared {
+			return nil, nil
+		}
+		return nil, h.clearBackground(m.Note)
+	case protocol.NoteEvent:
+		return nil, h.applyEvent(m)
+	}
+	return nil, nil
+}
+
+func (h *Hub) welcome() protocol.Welcome {
+	h.mu.Lock()
+	hover := h.hover
+	h.mu.Unlock()
+	w := protocol.Welcome{Proto: protocol.Proto, Known: []protocol.Known{}, Hover: hover}
+	for _, s := range h.store.List() {
+		w.Known = append(w.Known, protocol.Known{ID: s.ID, Updated: s.Updated})
+	}
+	return w
+}
+
+// relay sends a pen position, click or scroll to the viewers watching its
+// note. It is never stored.
+func (h *Hub) relay(id string, m protocol.Message) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.broadcastNote(id, m)
+}
+
+// setScreen stores the tablet's screen size and tells every viewer. A size
+// that is not positive is ignored.
+func (h *Hub) setScreen(m protocol.Screen) {
+	if m.W <= 0 || m.H <= 0 {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.screen = m
+	h.broadcastAll(m)
+}
+
+// requestScreenshot forwards a screenshot request to every viewer. With no
+// viewer connected it returns the background error to send to the device.
+func (h *Hub) requestScreenshot(m protocol.Screenshot) protocol.Message {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.viewers) == 0 {
+		return protocol.Background{Note: m.Note, Error: "no overlay connected"}
+	}
+	h.broadcastAll(m)
+	return nil
+}
+
+// setHoverLocked stores whether the device should stream hover positions and tells
+// every device and every viewer. The caller holds mu.
+func (h *Hub) setHoverLocked(on bool) {
+	h.hover = on
+	m := protocol.HoverOn{On: on}
+	h.sendDevices(m)
+	h.broadcastAll(m)
+}
+
+// applySnapshot merges a full note from the tablet into the stored one. A
+// note the merge changed is written to disk at once; one it left as it was
+// is not written at all. It returns the merged note when that holds
+// anything the tablet's copy did not, and an ack otherwise. Viewers get the
+// merged note unless the tablet's copy draws the same as the one the hub
+// held, since they already saw every live event that built that copy.
+func (h *Hub) applySnapshot(m protocol.Snapshot) (protocol.Message, error) {
+	if m.Note == nil {
+		return nil, fmt.Errorf("note message without a note")
+	}
+	if err := m.Note.Validate(); err != nil {
+		return nil, err
+	}
+	snap := m.Note
+	id := snap.ID()
+	h.mu.Lock()
+	same, created := false, false
+	var res note.Merged
+	var merged *note.Note
+	create := func() *note.Note {
+		created = true
+		return placeholder(id, snap.Name(), snap.Kobodraw.Created)
+	}
+	err := h.store.Modify(id, create, func(n *note.Note) error {
+		same = !created && n.SameDrawing(snap)
+		var err error
+		if res, err = n.Merge(snap); err != nil {
+			return err
+		}
+		if res.Diverged || !same {
+			merged = n.Clone()
+		}
+		return nil
+	})
+	if err != nil {
+		h.mu.Unlock()
+		return nil, err
+	}
+	changed := created || !same || res.Changed
+	if merged != nil && !same {
+		h.broadcastNote(id, protocol.Snapshot{Note: merged})
+	}
+	if changed {
+		h.broadcastAll(protocol.Notes{Notes: h.store.List()})
+	}
+	h.mu.Unlock()
+	if changed {
+		if _, err := h.store.Save(id); err != nil {
+			return nil, err
+		}
+		h.saver.Touch(id)
+	}
+	if res.Diverged {
+		return protocol.Snapshot{Note: merged}, nil
+	}
+	return protocol.Ack{Note: id, Updated: snap.Kobodraw.Updated}, nil
+}
+
+// applyViewerEvent applies an element change made on the Mac to a note the
+// hub holds, then sends the stored result to the other viewers of that note
+// and to every tablet. A changed element gets an updated time later than
+// the stored copy's, so it wins over that copy wherever the two meet.
+func (h *Hub) applyViewerEvent(from *viewer, ev protocol.NoteEvent) error {
+	id := ev.NoteID()
+	if ev = stamped(ev); ev == nil {
+		return nil
+	}
+	out := ev
+	err := h.store.Modify(id, nil, func(n *note.Note) error {
+		ev = after(ev, n)
+		if err := n.Apply(ev); err != nil {
+			return err
+		}
+		out = withStored(ev, n)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	frame := mustEncode(out)
+	for v := range h.viewers {
+		if v != from && v.watching(h.active) == id {
+			v.send(frame)
+		}
+	}
+	h.sendDevices(out)
+	h.saver.Touch(id)
+	return nil
+}
+
+// stamped returns the events a viewer may send: add and update, turned into
+// an update whose element has an updated time, and delete. Others give nil.
+func stamped(ev protocol.NoteEvent) protocol.NoteEvent {
+	switch m := ev.(type) {
+	case protocol.Add:
+		return stamped(protocol.Update{Note: m.Note, El: m.El})
+	case protocol.Update:
+		if m.El.Updated == 0 {
+			m.El.Updated = time.Now().UnixMilli()
+		}
+		return m
+	case protocol.Delete:
+		return m
+	}
+	return nil
+}
+
+// after returns an update whose element is newer than the copy n holds.
+// Other events come back unchanged.
+func after(ev protocol.NoteEvent, n *note.Note) protocol.NoteEvent {
+	m, ok := ev.(protocol.Update)
+	if !ok {
+		return ev
+	}
+	if cur, ok := n.Element(m.El.ID); ok {
+		m.El.Updated = max(m.El.Updated, cur.Updated+1)
+	}
+	return m
+}
+
+// applyEvent applies an incremental change. An event for a note the hub does
+// not hold creates an empty note named after its id with updated 0, so any
+// later snapshot from the tablet replaces it.
+func (h *Hub) applyEvent(ev protocol.NoteEvent) error {
+	id := ev.NoteID()
+	if !excalidraw.ValidID(id) {
+		return fmt.Errorf("%s: note id %q is not valid", ev.Kind(), id)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	created := false
+	stub := func() *note.Note {
+		created = true
+		return placeholder(id, id, time.Now().Unix())
+	}
+	out := ev
+	err := h.store.Modify(id, stub, func(n *note.Note) error {
+		if err := n.Apply(ev); err != nil {
+			return err
+		}
+		out = withStored(ev, n)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	h.broadcastNote(id, out)
+	h.saver.Touch(id)
+	if _, renamed := ev.(protocol.Rename); created || renamed {
+		h.broadcastAll(protocol.Notes{Notes: h.store.List()})
+	}
+	if h.active == "" && startsDrawing(ev) {
+		h.setActiveLocked(id)
+	}
+	return nil
+}
+
+// placeholder returns a new empty note whose updated time is 0.
+func placeholder(id, name string, created int64) *note.Note {
+	n := note.New(id, name, created)
+	n.Kobodraw.Updated = 0
+	return n
+}
+
+// withStored returns the event to send to viewers: element events carry the
+// element as stored, completed and with its bumped version.
+func withStored(ev protocol.NoteEvent, n *note.Note) protocol.NoteEvent {
+	switch m := ev.(type) {
+	case protocol.Begin:
+		m.El = stored(n, m.El)
+		return m
+	case protocol.Add:
+		m.El = stored(n, m.El)
+		return m
+	case protocol.Update:
+		m.El = stored(n, m.El)
+		return m
+	}
+	return ev
+}
+
+func stored(n *note.Note, el excalidraw.Element) excalidraw.Element {
+	if s, ok := n.Element(el.ID); ok {
+		return s.Clone()
+	}
+	return el
+}
+
+func startsDrawing(ev protocol.NoteEvent) bool {
+	switch ev.(type) {
+	case protocol.Begin, protocol.Add:
+		return true
+	}
+	return false
+}
+
+func (h *Hub) setActive(id string) error {
+	if id != "" && !excalidraw.ValidID(id) {
+		return fmt.Errorf("active: note id %q is not valid", id)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.setActiveLocked(id)
+	return nil
+}
+
+// setActiveLocked records the tablet's note, tells every viewer, and sends the
+// full note to viewers that follow the tablet. The caller holds mu.
+func (h *Hub) setActiveLocked(id string) {
+	changed := h.active != id
+	h.active = id
+	h.broadcastAll(protocol.Active{Note: id})
+	if !changed {
+		return
+	}
+	snap, ok := h.snapshot(id)
+	if !ok {
+		return
+	}
+	for v := range h.viewers {
+		if v.pinned == "" {
+			v.send(snap)
+		}
+	}
+}
+
+// snapshot returns the encoded full note message for id.
+func (h *Hub) snapshot(id string) ([]byte, bool) {
+	n, ok := h.store.Get(id)
+	if !ok {
+		return nil, false
+	}
+	b, err := protocol.Encode(protocol.Snapshot{Note: n})
+	if err != nil {
+		log.Printf("encode note %s: %v", id, err)
+		return nil, false
+	}
+	return b, true
+}

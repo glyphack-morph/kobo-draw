@@ -1,0 +1,748 @@
+--[[
+Draw plugin: an infinite canvas for stylus notes, saved as Excalidraw files
+and streamed to a hub on the local network.
+
+This file wires the plugin into KOReader: the main menu entries, the
+settings menu, pairing with the Mac, a Dispatcher action for gestures, and
+the shared store and sync client that every canvas uses.
+]]
+
+local plugin_dir = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or "."
+dofile(plugin_dir .. "/loader.lua").register(plugin_dir)
+
+local DataStorage = require("datastorage")
+local Dispatcher = require("dispatcher")
+local ButtonDialog = require("ui/widget/buttondialog")
+local ConfirmBox = require("ui/widget/confirmbox")
+local InfoMessage = require("ui/widget/infomessage")
+local InputDialog = require("ui/widget/inputdialog")
+local NetworkMgr = require("ui/network/manager")
+local PluginShare = require("pluginshare")
+local TextViewer = require("ui/widget/textviewer")
+local UIManager = require("ui/uimanager")
+local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local lfs = require("libs/libkoreader-lfs")
+local logger = require("logger")
+local time = require("ui/time")
+local util = require("util")
+local T = require("ffi/util").template
+local _ = require("gettext")
+
+local Canvas = require("kobodraw.canvas_widget")
+local Help = require("kobodraw.help")
+local Ink = require("kobodraw.ink")
+local Messages = require("kobodraw.messages")
+local NotesBrowser = require("kobodraw.notes_browser")
+local Pairing = require("kobodraw.pairing")
+local Protocol = require("kobodraw.protocol")
+local Settings = require("kobodraw.settings")
+local Store = require("kobodraw.store")
+local SyncClient = require("kobodraw.sync")
+local SyncNow = require("kobodraw.sync_now")
+local Tls = require("kobodraw.tls")
+
+-- Shows text in a message box.
+local function tell(text)
+    UIManager:show(InfoMessage:new{ text = text })
+end
+
+local function list_dir(dir)
+    local out = {}
+    local ok, iter, dir_obj = pcall(lfs.dir, dir)
+    if not ok then
+        return out
+    end
+    for name in iter, dir_obj do
+        out[#out + 1] = name
+    end
+    return out
+end
+
+local function now_ms()
+    return math.floor(time.to_ms(time.realtime()))
+end
+
+local function now_s()
+    return time.to_s(time.now())
+end
+
+-- Store, sync client and settings live for the whole KOReader session, so
+-- they survive the plugin being recreated when switching between the file
+-- manager and the reader.
+local function shared()
+    local s = PluginShare.kobodraw
+    if s then
+        return s
+    end
+    local settings = Settings.open()
+    local store = Store.new{
+        dir = DataStorage:getDataDir() .. "/kobodraw/notes",
+        list_dir = list_dir,
+        make_dir = function(dir) util.makePath(dir) end,
+        clock = now_ms,
+    }
+    local ssl, ssl_err = Tls.load_ssl()
+    if not ssl then
+        logger.warn("kobodraw: LuaSec cannot be loaded, the hub cannot be reached:", ssl_err)
+    end
+    local macs = settings:paired_macs()
+    local sync = SyncClient.new{
+        socket = require("socket"),
+        ssl = ssl,
+        macs = macs,
+        now = now_s,
+        is_online = function() return NetworkMgr:isConnected() end,
+        store = store,
+        log = function(...) logger.info("kobodraw", ...) end,
+    }
+    -- net is { socket, ssl } for every connection to the hub. macs are the
+    -- paired Macs, shared with the sync client. pair_run is the pairing in
+    -- progress: { session, dialog, dialog_open, host }.
+    s = { settings = settings, store = store, sync = sync, net = sync.net, macs = macs, pair_run = nil }
+    PluginShare.kobodraw = s
+    return s
+end
+
+-- Puts the Draw entry first in the Tools tab of the file manager menu and
+-- the reader menu.
+local function pin_to_tools()
+    for __, name in ipairs({ "ui/elements/filemanager_menu_order", "ui/elements/reader_menu_order" }) do
+        local ok, order = pcall(require, name)
+        local tools = ok and type(order) == "table" and order.tools
+        if type(tools) == "table" and not util.arrayContains(tools, "kobodraw") then
+            table.insert(tools, 1, "kobodraw")
+        end
+    end
+end
+
+local KoboDraw = WidgetContainer:extend{
+    name = "kobodraw",
+    is_doc_only = false,
+}
+
+function KoboDraw:init()
+    self.shared = shared()
+    pin_to_tools()
+    self:onDispatcherRegisterActions()
+    if self.ui and self.ui.menu then
+        self.ui.menu:registerToMainMenu(self)
+    end
+end
+
+function KoboDraw:onDispatcherRegisterActions()
+    Dispatcher:registerAction("kobodraw_open", {
+        category = "none",
+        event = "KoboDrawOpen",
+        title = _("Draw: open last note"),
+        general = true,
+    })
+end
+
+function KoboDraw:onKoboDrawOpen()
+    self:open_last()
+    return true
+end
+
+-- Notes and canvas.
+
+function KoboDraw:open_note(id)
+    local s = self.shared
+    -- A note picked from KOReader's menu over an open note: that one closes
+    -- (and saves) first, so two canvases never share the pen and the sync.
+    local open = Canvas.current()
+    if open then
+        UIManager:close(open)
+    end
+    local note, err = s.store:load(id)
+    if not note then
+        logger.warn("kobodraw: cannot open note", id, err)
+        self:show_browser()
+        return
+    end
+    s.sync:set_address(s.settings:get("hub_host"), s.settings:get("hub_port"))
+    s.settings:set("last_note", note.id)
+    UIManager:show(Canvas:new{
+        note = note,
+        store = s.store,
+        sync = s.sync,
+        settings = s.settings,
+        on_notes = function() self:show_browser() end,
+        on_exit = function() self:show_home() end,
+        on_menu = self:menu_opener(),
+        pick_mac = function(after) return self:sync_now_runner():pick_mac(_("Sync with which Mac?"), after) end,
+    }, "full")
+end
+
+-- A function that opens the top menu of the file manager or reader this
+-- plugin belongs to, while that one is still shown; nil when it has none.
+function KoboDraw:menu_opener()
+    local ui = self.ui
+    local menu = ui and ui.menu
+    if not (menu and menu.onShowMenu) then
+        return nil
+    end
+    return function()
+        for __, entry in ipairs(UIManager._window_stack) do
+            if entry.widget == ui then
+                menu:onShowMenu()
+                return
+            end
+        end
+    end
+end
+
+function KoboDraw:new_note()
+    local note = self.shared.store:create(os.time())
+    self:open_note(note.id)
+end
+
+function KoboDraw:open_last()
+    local s = self.shared
+    local id = s.settings:get("last_note")
+    if id and s.store:exists(id) then
+        self:open_note(id)
+        return
+    end
+    self:show_browser()
+end
+
+function KoboDraw:show_browser()
+    NotesBrowser.new{
+        store = self.shared.store,
+        settings = self.shared.settings,
+        on_open = function(id) self:open_note(id) end,
+        on_new = function() self:new_note() end,
+        on_sync = function(opts) self:sync_notes(opts) end,
+    }:show()
+end
+
+-- Dialog shown after a note is closed: the same first choices as the Draw
+-- menu, so the next note is one tap away.
+function KoboDraw:show_home()
+    local dialog
+    local function button(text, fn)
+        return {
+            text = text,
+            callback = function()
+                UIManager:close(dialog)
+                fn()
+            end,
+        }
+    end
+    dialog = ButtonDialog:new{
+        title = _("Draw"),
+        title_align = "center",
+        buttons = {
+            {
+                button(_("New note"), function() self:new_note() end),
+                button(_("Open last note"), function() self:open_last() end),
+            },
+            {
+                button(_("Notes"), function() self:show_browser() end),
+                button(_("Help"), function() self:show_help() end),
+            },
+            {
+                button(_("Close"), function() end),
+            },
+        },
+    }
+    UIManager:show(dialog)
+end
+
+function KoboDraw:show_help()
+    UIManager:show(TextViewer:new{
+        title = _("Draw help"),
+        text = Help.text(),
+    })
+end
+
+-- Menus.
+
+function KoboDraw:addToMainMenu(menu_items)
+    menu_items.kobodraw = {
+        text = _("Draw"),
+        sorting_hint = "tools",
+        sub_item_table_func = function() return self:draw_menu() end,
+    }
+end
+
+-- The Draw submenu, built each time it opens. A failure while building the
+-- settings part is logged and shown, and never removes the entry itself.
+function KoboDraw:draw_menu()
+    local items = {
+        {
+            text = _("New note"),
+            callback = function() self:new_note() end,
+        },
+        {
+            text = _("Open last note"),
+            callback = function() self:open_last() end,
+        },
+        {
+            text = _("Notes"),
+            callback = function() self:show_browser() end,
+        },
+        {
+            text = _("Sync notes now"),
+            keep_menu_open = true,
+            callback = function() self:sync_notes() end,
+            separator = true,
+        },
+    }
+    local ok, settings_items = pcall(self.settings_menu, self)
+    if ok then
+        for __, item in ipairs(settings_items) do
+            items[#items + 1] = item
+        end
+        items[#items].separator = true
+        items[#items + 1] = {
+            text = _("Help"),
+            keep_menu_open = true,
+            callback = function() self:show_help() end,
+        }
+        return items
+    end
+    local message = tostring(settings_items)
+    logger.err("kobodraw: building the settings menu failed:", message)
+    UIManager:nextTick(function()
+        tell(T(_("Draw settings could not be built:\n%1"), message))
+    end)
+    items[#items + 1] = {
+        text = _("Settings failed to load (tap for details)"),
+        keep_menu_open = true,
+        callback = function()
+            tell(message)
+        end,
+    }
+    return items
+end
+
+-- Menu item that edits a setting through an InputDialog. opts: numeric
+-- (only numbers are accepted), help (text under the title), apply (called
+-- with the new value instead of storing it under `key`).
+function KoboDraw:input_item(label, key, opts)
+    opts = opts or {}
+    local settings = self.shared.settings
+    local function save(dialog, touchmenu)
+        local value = dialog:getInputText()
+        if opts.numeric then
+            value = tonumber(value)
+            if not value then
+                return
+            end
+        end
+        if opts.apply then
+            opts.apply(value)
+        else
+            settings:set(key, value)
+        end
+        UIManager:close(dialog)
+        if touchmenu then
+            touchmenu:updateItems()
+        end
+    end
+    return {
+        text_func = function()
+            local v = settings:get(key)
+            if v == nil or v == "" then v = _("not set") end
+            return T("%1: %2", label, tostring(v))
+        end,
+        keep_menu_open = true,
+        callback = function(touchmenu)
+            local dialog
+            dialog = InputDialog:new{
+                title = label,
+                input = tostring(settings:get(key) or ""),
+                input_type = opts.numeric and "number" or nil,
+                description = opts.help,
+                buttons = {
+                    {
+                        { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
+                        {
+                            text = _("Save"),
+                            is_enter_default = true,
+                            callback = function() save(dialog, touchmenu) end,
+                        },
+                    },
+                },
+            }
+            UIManager:show(dialog)
+            dialog:onShowKeyboard()
+        end,
+    }
+end
+
+-- Sub menu of radio items for a setting with fixed values.
+function KoboDraw:choice_item(label, key, choices)
+    local settings = self.shared.settings
+    local sub = {}
+    for __, c in ipairs(choices) do
+        sub[#sub + 1] = {
+            text = c[2],
+            radio = true,
+            checked_func = function() return settings:get(key) == c[1] end,
+            callback = function() settings:set(key, c[1]) end,
+        }
+    end
+    return {
+        text_func = function()
+            local current = settings:get(key)
+            for __, c in ipairs(choices) do
+                if c[1] == current then
+                    return T("%1: %2", label, c[2])
+                end
+            end
+            return label
+        end,
+        sub_item_table = sub,
+    }
+end
+
+function KoboDraw:toggle_item(label, key)
+    local settings = self.shared.settings
+    return {
+        text = label,
+        checked_func = function() return settings:get(key) == true end,
+        callback = function() settings:set(key, not settings:get(key)) end,
+    }
+end
+
+-- Switches to a hub address and remembers it in the history. Picking the
+-- address in use again tries once more after an unknown certificate.
+function KoboDraw:use_hub(host)
+    local settings = self.shared.settings
+    settings:use_hub(host)
+    self.shared.sync:set_address(host, settings:get("hub_port"))
+    self.shared.sync:retry()
+end
+
+-- Fills `items` with the hub address sub menu: a line to type an address
+-- and one line per address used before.
+function KoboDraw:fill_hub_items(items)
+    local settings = self.shared.settings
+    for i = #items, 1, -1 do
+        items[i] = nil
+    end
+    local typed = self:input_item(_("Type an address"), "hub_host", {
+        help = _("IP address of the computer running the hub, for example 192.168.1.20. A name also works, but it is looked up once each time a note opens and the screen waits for that lookup; an IP address avoids it."),
+        apply = function(value)
+            self:use_hub(util.trim(value))
+            self:fill_hub_items(items)
+        end,
+    })
+    typed.separator = true
+    items[1] = typed
+    for __, host in ipairs(settings:hub_history()) do
+        items[#items + 1] = {
+            text = host,
+            radio = true,
+            checked_func = function() return settings:get("hub_host") == host end,
+            callback = function() self:use_hub(host) end,
+        }
+    end
+    return items
+end
+
+-- The hub address entry, with the address in use on its line.
+function KoboDraw:hub_address_item()
+    local settings = self.shared.settings
+    return {
+        text_func = function()
+            local host = settings:get("hub_host")
+            if host == "" then host = _("not set") end
+            return T("%1: %2", _("Hub address"), host)
+        end,
+        sub_item_table_func = function() return self:fill_hub_items({}) end,
+    }
+end
+
+-- The hub port entry. A new port applies to the sync client at once.
+function KoboDraw:hub_port_item()
+    local settings = self.shared.settings
+    return self:input_item(_("Hub port"), "hub_port", {
+        numeric = true,
+        apply = function(port)
+            settings:set("hub_port", port)
+            self.shared.sync:set_address(settings:get("hub_host"), port)
+        end,
+    })
+end
+
+-- The hub address and port from the settings as { host, port }, or nil
+-- after telling the user to set an address first.
+function KoboDraw:hub_target()
+    local settings = self.shared.settings
+    local host = settings:get("hub_host")
+    if not host or host == "" then
+        tell(_("Set the hub address first."))
+        return nil
+    end
+    return { host = host, port = tonumber(settings:get("hub_port")) or Protocol.DEFAULT_PORT }
+end
+
+-- Connects once over TLS, checks that the certificate belongs to a paired
+-- Mac, says hello with that Mac's token and waits for the hub's answer.
+-- Not being paired at all and missing TLS support are reported before
+-- Wi-Fi is turned on.
+function KoboDraw:test_connection()
+    local s = self.shared
+    local target = self:hub_target()
+    if not target then
+        return
+    end
+    local missing = SyncClient.missing(s.macs, s.net)
+    if missing then
+        tell(Messages.block(missing))
+        return
+    end
+    NetworkMgr:runWhenConnected(function()
+        local result = SyncClient.test_connection{
+            net = s.net,
+            host = target.host,
+            port = target.port,
+            macs = s.macs,
+            timeout = 3,
+        }
+        if result.kind == "denied" then
+            s.sync:pairings_changed()
+        end
+        tell(Messages.test_result(result, target))
+    end)
+end
+
+-- Sync notes now, from the Draw menu and the notes list.
+function KoboDraw:sync_now_runner()
+    return SyncNow.new{
+        shared = self.shared,
+        use_hub = function(host) self:use_hub(host) end,
+    }
+end
+
+-- Sends notes to a paired Mac without opening a note. opts as for
+-- SyncNow:run; nil sends every note the hub lacks or holds an older copy
+-- of.
+function KoboDraw:sync_notes(opts)
+    self:sync_now_runner():run(opts)
+end
+
+-- Pairing.
+
+-- Starts pairing with the hub at the address already set: the tablet shows
+-- a code that the user types on the Mac.
+function KoboDraw:pair_with_mac()
+    local s = self.shared
+    if s.pair_run then
+        return
+    end
+    local target = self:hub_target()
+    if not target then
+        return
+    end
+    if not s.net.ssl then
+        tell(Messages.block("no_tls"))
+        return
+    end
+    NetworkMgr:runWhenConnected(function() self:start_pairing(target) end)
+end
+
+-- Opens the pairing connection and shows the code with a Cancel button.
+-- The exchange runs from UIManager's main loop through the session's
+-- waitEvent, so the screen stays usable. The stroke connection is held
+-- closed until pairing ends.
+function KoboDraw:start_pairing(target)
+    local s = self.shared
+    if s.pair_run then
+        return
+    end
+    local ip, err = Tls.resolve(s.net.socket, target.host)
+    if not ip then
+        tell(T(_("Could not find the hub at %1.\n%2"), target.host, tostring(err)))
+        return
+    end
+    local secret, rerr = Pairing.new_secret()
+    if not secret then
+        logger.warn("kobodraw: no random bytes for pairing:", rerr)
+        tell(_("The tablet could not make a pairing code."))
+        return
+    end
+    local run = { dialog_open = true, host = target.host }
+    run.session = Pairing.Session.new{
+        net = s.net,
+        ip = ip,
+        port = target.port,
+        name = Protocol.DEVICE_NAME,
+        now = now_s,
+        hmac = Pairing.koreader_hmac(),
+        secret = secret,
+        on_done = function(result)
+            UIManager:nextTick(function() self:finish_pairing(run, result) end)
+        end,
+    }
+    run.dialog = ConfirmBox:new{
+        text = T(_("Type this code on the Mac:\n\n%1\n\nThe Mac asks for it as soon as the request arrives. The code works only for this pairing."),
+            Pairing.group(secret.code)),
+        icon = "notice-info",
+        no_ok_button = true,
+        dismissable = false,
+        cancel_text = _("Cancel"),
+        cancel_callback = function()
+            run.dialog_open = false
+            run.session:cancel()
+        end,
+    }
+    s.pair_run = run
+    s.sync:hold()
+    UIManager:show(run.dialog)
+    UIManager:insertZMQ(run.session)
+end
+
+-- Ends a pairing: adds the Mac with its token, certificate and address to
+-- the paired Macs on success, starts the stroke connection again and says
+-- how it went.
+function KoboDraw:finish_pairing(run, result)
+    local s = self.shared
+    UIManager:removeZMQ(run.session)
+    if s.pair_run == run then
+        s.pair_run = nil
+    end
+    if run.dialog_open then
+        run.dialog_open = false
+        UIManager:close(run.dialog)
+    end
+    if result.ok then
+        local p = result.pairing
+        s.macs:add({ fingerprint = p.fingerprint, token = p.token, hub = p.hub, host = run.host })
+        s.sync:pairings_changed()
+    end
+    s.sync:release()
+    if result.reason == "cancelled" then
+        return
+    end
+    logger.info("kobodraw: pairing ended:", result.ok and "paired" or result.reason, result.error)
+    tell(Messages.pair_result(result))
+end
+
+-- The paired Mac at the hub address in use: the one whose certificate
+-- last answered there, or else the one paired there. nil when none.
+function KoboDraw:mac_here()
+    return self.shared.macs:at_host(self.shared.settings:get("hub_host"))
+end
+
+-- Forgets the Mac at the hub address in use, after a confirmation that
+-- names it: deletes its token, certificate and name from the tablet. The
+-- other paired Macs stay.
+function KoboDraw:forget_mac(touchmenu)
+    local s = self.shared
+    local mac = self:mac_here()
+    if not mac then
+        tell(_("No paired Mac is known at this hub address."))
+        return
+    end
+    UIManager:show(ConfirmBox:new{
+        text = T(_("Forget %1, the Mac at %2?\nThe tablet stops syncing with it until you pair again. To remove the tablet on the Mac as well, forget it there too."),
+            mac.hub or _("the Mac"), s.settings:get("hub_host")),
+        ok_text = _("Forget"),
+        ok_callback = function()
+            s.macs:remove(mac.fingerprint)
+            s.sync:pairings_changed()
+            if touchmenu then
+                touchmenu:updateItems()
+            end
+        end,
+    })
+end
+
+-- Choices for the default colour, width and text size menus, as lists of
+-- { value, label }.
+local COLOR_NAMES = {
+    ["#1e1e1e"] = _("Black"), ["#868e96"] = _("Gray"), ["#e03131"] = _("Red"),
+    ["#1971c2"] = _("Blue"), ["#2f9e44"] = _("Green"),
+}
+local WIDTH_NAMES = { _("Thin"), _("Medium"), _("Thick") }
+
+local function ink_choices()
+    local colors, widths, sizes = {}, {}, {}
+    for i, hex in ipairs(Ink.PALETTE) do
+        colors[i] = { hex, COLOR_NAMES[hex] or hex }
+    end
+    for i, w in ipairs(Ink.WIDTHS) do
+        widths[i] = { w, WIDTH_NAMES[i] or tostring(w) }
+    end
+    for i, size in ipairs(Ink.TEXT_SIZES) do
+        sizes[i] = { size, tostring(size) }
+    end
+    return colors, widths, sizes
+end
+
+function KoboDraw:settings_menu()
+    local colors, widths, sizes = ink_choices()
+    local number = { numeric = true }
+    return {
+        self:hub_address_item(),
+        self:hub_port_item(),
+        {
+            text = _("Pair with Mac"),
+            keep_menu_open = true,
+            callback = function() self:pair_with_mac() end,
+        },
+        {
+            text = _("Forget this Mac"),
+            keep_menu_open = true,
+            enabled_func = function() return self:mac_here() ~= nil end,
+            callback = function(touchmenu) self:forget_mac(touchmenu) end,
+        },
+        {
+            text = _("Test connection"),
+            keep_menu_open = true,
+            callback = function() self:test_connection() end,
+            separator = true,
+        },
+        self:choice_item(_("Live ink refresh"), "refresh_mode", {
+            { "a2_pen", _("A2 pen mode (fastest)") },
+            { "a2", _("A2") },
+            { "du", _("DU") },
+            { "ui", _("UI (slower, some colour)") },
+        }),
+        self:input_item(_("Refresh every N samples"), "refresh_every", number),
+        self:input_item(_("Refresh interval (ms, 0 = off)"), "refresh_interval_ms", number),
+        self:input_item(_("Clean refresh delay (ms)"), "cleanup_delay_ms", number),
+        self:choice_item(_("Clean refresh of black ink"), "cleanup_mode", {
+            { "full", _("Full (sharpest, ink blinks)") },
+            { "gentle", _("Gentle (no blink)") },
+            { "off", _("Off") },
+        }),
+        self:input_item(_("Ink width multiplier"), "width_multiplier", {
+            numeric = true,
+            help = _("Device pixels per unit of stroke width at zoom 1."),
+        }),
+        self:input_item(_("Eraser radius"), "eraser_radius", number),
+        self:choice_item(_("Default color"), "color", colors),
+        self:choice_item(_("Default width"), "width", widths),
+        self:choice_item(_("Text size"), "text_size", sizes),
+        self:choice_item(_("Pen key that pans"), "pan_button", {
+            { "btn331", _("Key 331 (BTN_STYLUS)") },
+            { "btn332", _("Key 332 (BTN_STYLUS2)") },
+        }),
+        self:toggle_item(_("Pen reports no pressure"), "pen_no_pressure"),
+        self:toggle_item(_("Live ink in pure black"), "live_black"),
+        self:toggle_item(_("Dither live refresh"), "live_dither"),
+        self:choice_item(_("Refresh after pan or zoom"), "gesture_end_refresh", {
+            { "full", _("Full (flash, no ghosts)") },
+            { "partial", _("Partial (no flash)") },
+        }),
+        self:toggle_item(_("Show pen diagnostics"), "pen_diagnostics"),
+        self:toggle_item(_("Debug logging"), "debug_log"),
+        self:input_item(_("Display power down delay (ms, 0 = off)"), "display_pwrdown_delay", {
+            numeric = true,
+            help = _("How long the display chip stays powered after an update while a note is open. Higher values make the first stroke after a pause appear sooner."),
+        }),
+        self:toggle_item(_("Boost CPU while drawing"), "cpu_boost"),
+        self:toggle_item(_("Open notes with the toolbar shown"), "show_toolbar"),
+        self:toggle_item(_("Send pen hover to the Mac"), "hover_cursor"),
+        self:input_item(_("Export folder"), "export_dir", {
+            help = _("Leave empty to use the home folder."),
+        }),
+    }
+end
+
+return KoboDraw

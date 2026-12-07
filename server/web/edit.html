@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>kobo-draw edit copy</title>
+  <link rel="stylesheet" href="https://esm.sh/@excalidraw/excalidraw@0.18.1/dist/prod/index.css" />
+  <link rel="stylesheet" href="style.css" />
+  <script>
+    window.EXCALIDRAW_ASSET_PATH = "https://esm.sh/@excalidraw/excalidraw@0.18.1/dist/prod/";
+  </script>
+  <script type="importmap">
+  {
+    "imports": {
+      "react": "https://esm.sh/react@19.2.0",
+      "react/jsx-runtime": "https://esm.sh/react@19.2.0/jsx-runtime",
+      "react-dom": "https://esm.sh/react-dom@19.2.0",
+      "react-dom/client": "https://esm.sh/react-dom@19.2.0/client",
+      "@excalidraw/excalidraw": "https://esm.sh/@excalidraw/excalidraw@0.18.1?external=react,react-dom"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="bar">
+    <a class="button" href="/">Back to live view</a>
+    <span class="title" id="title">Edit copy</span>
+    <span id="status">Changes here stay in this browser tab. Use the Excalidraw menu to save a file.</span>
+  </div>
+  <div id="canvas"><div id="excalidraw"></div></div>
+  <script type="module" src="edit.js"></script>
+</body>
+</html>

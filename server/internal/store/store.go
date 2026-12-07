@@ -1,0 +1,192 @@
+// Package store keeps notes in memory and on disk as <dir>/notes/<id>.excalidraw.
+// Files are written atomically: a temporary file in the same folder is
+// written, synced and then renamed over the old file.
+package store
+
+import (
+	"cmp"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"kobodraw/internal/note"
+)
+
+// Store holds every note. It is safe for concurrent use.
+type Store struct {
+	dir   string
+	mu    sync.Mutex
+	notes map[string]*note.Note
+	// unsaved holds the ids of notes modified since they were last written.
+	unsaved map[string]bool
+}
+
+// Open creates <dataDir>/notes if needed and loads every note file in it.
+// Files that fail to parse are logged and skipped.
+func Open(dataDir string) (*Store, error) {
+	dir := filepath.Join(dataDir, "notes")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("create notes dir: %w", err)
+	}
+	s := &Store{dir: dir, notes: map[string]*note.Note{}, unsaved: map[string]bool{}}
+	return s, s.load()
+}
+
+func (s *Store) load() error {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return fmt.Errorf("read notes dir: %w", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".excalidraw") {
+			continue
+		}
+		n, err := s.readFile(filepath.Join(s.dir, e.Name()))
+		if err != nil {
+			log.Printf("store: skipping %s: %v", e.Name(), err)
+			continue
+		}
+		s.notes[n.ID()] = n
+	}
+	return nil
+}
+
+func (s *Store) readFile(path string) (*note.Note, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return note.Decode(b)
+}
+
+// Dir returns the folder holding the note files.
+func (s *Store) Dir() string {
+	return s.dir
+}
+
+// Get returns a deep copy of the note with the given id.
+func (s *Store) Get(id string) (*note.Note, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.notes[id]
+	if !ok {
+		return nil, false
+	}
+	return n.Clone(), true
+}
+
+// Has reports whether the store holds the note.
+func (s *Store) Has(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.notes[id]
+	return ok
+}
+
+// Modify runs fn on the stored note under the store lock. When the note does not
+// exist and create is not nil, create makes it first. Changes stay in memory
+// until Save is called.
+func (s *Store) Modify(id string, create func() *note.Note, fn func(n *note.Note) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.notes[id]
+	if !ok && create == nil {
+		return fmt.Errorf("note %q not found", id)
+	}
+	if !ok {
+		n = create()
+		s.notes[id] = n
+	}
+	s.unsaved[id] = true
+	return fn(n)
+}
+
+// List returns summaries of all notes, newest updated first, then by id.
+func (s *Store) List() []note.Summary {
+	s.mu.Lock()
+	out := make([]note.Summary, 0, len(s.notes))
+	for _, n := range s.notes {
+		out = append(out, n.Summary())
+	}
+	s.mu.Unlock()
+	slices.SortFunc(out, func(a, b note.Summary) int {
+		if c := cmp.Compare(b.Updated, a.Updated); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return out
+}
+
+// Save returns the note's current state as the bytes of its file. It writes
+// them to disk atomically when the note was modified since the last write.
+func (s *Store) Save(id string) ([]byte, error) {
+	s.mu.Lock()
+	n, ok := s.notes[id]
+	if !ok {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("note %q not found", id)
+	}
+	b, err := n.Encode()
+	unsaved := s.unsaved[id]
+	delete(s.unsaved, id)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if !unsaved {
+		return b, nil
+	}
+	if err := WriteFileAtomic(filepath.Join(s.dir, id+".excalidraw"), b); err != nil {
+		s.mu.Lock()
+		s.unsaved[id] = true
+		s.mu.Unlock()
+		return nil, err
+	}
+	return b, nil
+}
+
+// PrivateFile and PrivateDir are the permissions of files and folders that
+// only the user may read: secrets, tokens and screen pictures.
+const (
+	PrivateFile os.FileMode = 0o600
+	PrivateDir  os.FileMode = 0o700
+)
+
+// WriteFileAtomic writes data to path so readers see either the old or the new
+// content, never a partial file. The file is readable by everyone.
+func WriteFileAtomic(path string, data []byte) error {
+	return WriteFileMode(path, data, 0o644)
+}
+
+// WriteFileMode is WriteFileAtomic with the given permission bits. The file
+// never exists under its final name with other bits.
+func WriteFileMode(path string, data []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("create temp file: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return fmt.Errorf("write temp file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("sync temp file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp file: %w", err)
+	}
+	if err := os.Chmod(tmp.Name(), mode); err != nil {
+		return fmt.Errorf("chmod temp file: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return fmt.Errorf("rename temp file: %w", err)
+	}
+	return nil
+}

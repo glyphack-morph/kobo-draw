@@ -1,0 +1,635 @@
+--[[
+The toolbar: two bars that open from the top left corner of the canvas. The
+top bar runs along the top edge and holds the drawing tools. The side bar
+runs down the left edge and holds the controls and the sync cell. Each bar
+has a toggle cell with an arrow: the top bar's toggle sits in the corner and
+the side bar's toggle right under it. A closed bar leaves only its toggle
+on the canvas.
+
+Which bars are open is kept by the caller in `state.top_open` and
+`state.side_open`. Everything is drawn straight into the canvas BlitBuffer.
+Buttons with an `icon` show the SVG file of that name from the plugin's
+icons folder; when the file cannot be rendered they fall back to their
+glyph or label. Color and width open a popup row right under the top bar.
+Style opens a panel there with one row per style attribute. While write in
+box mode is on (`state.writing`), a Done button lies on the canvas in the
+top right corner, under the top bar.
+]]
+
+local Blitbuffer = require("ffi/blitbuffer")
+local Font = require("ui/font")
+local RenderImage = require("ui/renderimage")
+local RenderText = require("ui/rendertext")
+
+local Ink = require("kobodraw.ink")
+local Style = require("kobodraw.style")
+
+local floor, max, min = math.floor, math.max, math.min
+
+local Toolbar = {}
+Toolbar.__index = Toolbar
+
+Toolbar.HEIGHT = 76
+-- Side of a toggle cell and of each side bar cell; also the side bar's width.
+Toolbar.CELL = 76
+-- Side of the white square drawn behind a toggle that lies on the canvas.
+Toolbar.TOGGLE_BACKING = 56
+
+-- Height of one row of the style panel and width of its label column.
+Toolbar.STYLE_ROW = 64
+Toolbar.STYLE_LABEL = 170
+
+-- The Done button shown in write in box mode (state.writing): its size, and
+-- the gap between it and the top right corner of the area under the top
+-- bar. DONE_STRIP is the height of the strip along the top it takes, which
+-- the box is not zoomed into.
+Toolbar.DONE_WIDTH = 168
+Toolbar.DONE_HEIGHT = 68
+Toolbar.DONE_GAP = 8
+Toolbar.DONE_STRIP = Toolbar.DONE_HEIGHT + 2 * Toolbar.DONE_GAP
+
+-- Buttons that do something else when held for half a second: the sync
+-- cell asks which paired Mac to use.
+Toolbar.LONG_PRESS = { sync = true }
+
+-- Side of the square an icon is rendered into.
+Toolbar.ICON_SIZE = 40
+-- How much a disabled icon is lightened, from 0 to 1.
+Toolbar.DISABLED_LIGHTEN = 0.6
+
+-- Buttons of the top bar right of its toggle, in display order. `tool` buttons select a drawing tool and `only_with` buttons show
+-- only while that tool is selected.
+Toolbar.TOP_BUTTONS = {
+    { id = "pen", label = "Pen", icon = "pen", tool = true },
+    { id = "eraser", label = "Erase", icon = "eraser", tool = true },
+    { id = "eraser_mode", label = "", only_with = "eraser" },
+    { id = "rectangle", glyph = "rectangle", icon = "rectangle", tool = true },
+    { id = "diamond", glyph = "diamond", icon = "diamond", tool = true },
+    { id = "ellipse", glyph = "ellipse", icon = "ellipse", tool = true },
+    { id = "line", glyph = "line", icon = "line", tool = true },
+    { id = "arrow", glyph = "arrow", icon = "arrow", tool = true },
+    { id = "text", label = "Text", icon = "text", tool = true },
+    { id = "color", glyph = "color" },
+    { id = "width", glyph = "width" },
+    { id = "style", label = "Style", icon = "style" },
+    { id = "undo", label = "Undo", icon = "undo" },
+    { id = "redo", label = "Redo", icon = "redo" },
+}
+
+-- Buttons of the side bar under its toggle, top to bottom. `toggle` buttons
+-- show as pressed while that state field is true and `only_if` buttons
+-- show only while that state field is true: has_background while a
+-- background image is on screen, has_frontlight, has_wifi and has_menu
+-- when the device and KOReader offer them. Light, Wi-Fi and Menu open
+-- KOReader's own frontlight dialog, Wi-Fi toggle and top menu.
+Toolbar.SIDE_BUTTONS = {
+    { id = "sync", label = "" },
+    { id = "lock", label = "Lock", icon = "lock", toggle = "pan_lock" },
+    { id = "mouse", label = "Mouse", icon = "mouse", toggle = "mouse" },
+    { id = "zoom_in", label = "+", icon = "zoom-in" },
+    { id = "zoom_out", label = "-", icon = "zoom-out" },
+    { id = "fit", label = "Fit", icon = "fit" },
+    { id = "home", label = "Home", icon = "home" },
+    { id = "rotate", label = "Turn", icon = "turn" },
+    { id = "clean", label = "Clean", icon = "refresh" },
+    { id = "light", label = "Light", icon = "light", only_if = "has_frontlight" },
+    { id = "wifi", label = "Wi-Fi", icon = "wifi", toggle = "wifi_on", only_if = "has_wifi" },
+    { id = "menu", label = "Menu", icon = "menu", only_if = "has_menu" },
+    { id = "screenshot", label = "Mac", icon = "screen" },
+    { id = "background_off", label = "Hide", icon = "screen-off", only_if = "has_background" },
+    { id = "notes", label = "Notes", icon = "notes" },
+    { id = "clear", label = "Clear", icon = "clear" },
+    { id = "close", label = "Close", icon = "close" },
+}
+
+local BLACK = Blitbuffer.COLOR_BLACK
+local WHITE = Blitbuffer.COLOR_WHITE
+local GRAY = Blitbuffer.COLOR_GRAY
+
+-- Rendered icons by file path and size. An icon that could not be rendered
+-- is stored as false, so it is tried only once.
+local icon_cache = {}
+
+-- opts: width and screen_height (screen size), renderer (for colours and
+-- line glyphs), icon_dir (folder holding the icon files).
+function Toolbar.new(opts)
+    return setmetatable({
+        width = opts.width,
+        screen_height = opts.screen_height,
+        side_cells = {},
+        icon_dir = opts.icon_dir,
+        height = Toolbar.HEIGHT,
+        renderer = opts.renderer,
+        buttons = {},
+        popup = nil,
+        popup_cells = {},
+        -- Height of an extra strip under the toolbar and popup (diagnostics).
+        extra_height = 0,
+        face = Font:getFace("smallinfofont", 17),
+        done_face = Font:getFace("smallinfofont", 26),
+    }, Toolbar)
+end
+
+-- The entries of `list` that show for a state.
+local function shown(list, state)
+    local out = {}
+    for __, b in ipairs(list) do
+        if (not b.only_with or b.only_with == state.tool)
+            and (not b.only_if or state[b.only_if]) then
+            out[#out + 1] = b
+        end
+    end
+    return out
+end
+
+-- Height of each side bar cell for `count` buttons: CELL, or less when
+-- that many cells would not fit under the toggles, as on a screen lying on
+-- its side.
+function Toolbar:side_cell_height(count)
+    local room = self.screen_height - 2 * Toolbar.CELL
+    return max(1, min(Toolbar.CELL, floor(room / max(1, count))))
+end
+
+-- Recomputes the cells of the open bars: the top bar's buttons share the
+-- space right of its toggle evenly, the side bar's buttons stack under its
+-- toggle.
+function Toolbar:layout(state)
+    self.buttons = {}
+    if state.top_open then
+        local list = shown(Toolbar.TOP_BUTTONS, state)
+        local left = Toolbar.CELL
+        local right = self.width
+        local cell = floor((right - left) / #list)
+        for i, b in ipairs(list) do
+            local x = left + (i - 1) * cell
+            local w = (i == #list) and (right - x) or cell
+            self.buttons[#self.buttons + 1] = { def = b, x = x, w = w }
+        end
+    end
+    self.side_cells = {}
+    if state.side_open then
+        local list = shown(Toolbar.SIDE_BUTTONS, state)
+        local h = self:side_cell_height(#list)
+        for i, b in ipairs(list) do
+            self.side_cells[i] = { def = b, y = 2 * Toolbar.CELL + (i - 1) * h, h = h }
+        end
+    end
+end
+
+-- Height of the open popup: one row, or every row of the style panel; 0
+-- while no popup is open.
+function Toolbar:popup_height()
+    if not self.popup then
+        return 0
+    end
+    if self.popup == "style" then
+        return #Style.ROWS * Toolbar.STYLE_ROW
+    end
+    return self.height
+end
+
+-- Height of the strip along the top that the open top bar covers, with its
+-- popup and the extra strip; 0 while the top bar is closed.
+function Toolbar:top_inset(state)
+    if not state.top_open then
+        return 0
+    end
+    return self.height + self.extra_height + self:popup_height()
+end
+
+-- Width of the strip along the left edge that the open side bar covers; 0
+-- while it is closed.
+function Toolbar:left_inset(state)
+    return state.side_open and Toolbar.CELL or 0
+end
+
+-- The screen rect { x, y, w, h } of the Done button: in the top right
+-- corner under the top bar while write in box mode is on, otherwise nil.
+function Toolbar:done_rect(state)
+    if not state.writing then
+        return nil
+    end
+    local gap = Toolbar.DONE_GAP
+    return { self.width - Toolbar.DONE_WIDTH - gap, self:top_inset(state) + gap,
+        Toolbar.DONE_WIDTH, Toolbar.DONE_HEIGHT }
+end
+
+-- The screen rects the toolbar occupies, as a list of { x, y, w, h }: the
+-- strips of the open bars, the toggles that lie on the canvas and the Done
+-- button.
+function Toolbar:rects(state)
+    local c = Toolbar.CELL
+    local out = {}
+    local top = self:top_inset(state)
+    if top > 0 then
+        out[#out + 1] = { 0, 0, self.width, top }
+    end
+    local done = self:done_rect(state)
+    if done then
+        out[#out + 1] = done
+    end
+    if state.side_open then
+        out[#out + 1] = { 0, 0, c, self.screen_height }
+        return out
+    end
+    if top == 0 then
+        out[#out + 1] = { 0, 0, c, 2 * c }
+    else
+        out[#out + 1] = { 0, c, c, c }
+    end
+    return out
+end
+
+-- The screen rect { x, y, w, h } of the side bar cell with an id, or nil
+-- when the side bar is closed or does not show that cell.
+function Toolbar:side_cell_rect(id)
+    for __, cell in ipairs(self.side_cells) do
+        if cell.def.id == id then
+            return { 0, cell.y, Toolbar.CELL - 2, cell.h }
+        end
+    end
+    return nil
+end
+
+-- Id of the button at (x, y), or nil: "top" and "side" for the toggles,
+-- "done" for the Done button.
+function Toolbar:hit(x, y, state)
+    local c = Toolbar.CELL
+    if x < 0 or y < 0 then
+        return nil
+    end
+    local done = self:done_rect(state)
+    if done and x >= done[1] and x < done[1] + done[3] and y >= done[2] and y < done[2] + done[4] then
+        return "done"
+    end
+    if x < c and y < 2 * c then
+        return y < c and "top" or "side"
+    end
+    if state.top_open and y < self.height then
+        for __, b in ipairs(self.buttons) do
+            if x >= b.x and x < b.x + b.w then
+                return b.def.id
+            end
+        end
+        return nil
+    end
+    if state.side_open and x < c then
+        for __, cell in ipairs(self.side_cells) do
+            if y >= cell.y and y < cell.y + cell.h then
+                return cell.def.id
+            end
+        end
+    end
+    return nil
+end
+
+-- Id of the button at (x, y) when holding it does something of its own,
+-- otherwise nil.
+function Toolbar:long_press(x, y, state)
+    local id = self:hit(x, y, state)
+    if id and Toolbar.LONG_PRESS[id] then
+        return id
+    end
+    return nil
+end
+
+function Toolbar:open_popup(kind)
+    if self.popup == kind then
+        self.popup = nil
+        return
+    end
+    self.popup = kind
+end
+
+function Toolbar:close_popup()
+    self.popup = nil
+end
+
+-- Value picked in the popup at (x, y), or nil when outside its cells. The
+-- style panel gives { key = attribute, value = its new value }.
+function Toolbar:popup_hit(x, y)
+    if not self.popup then
+        return nil
+    end
+    for __, c in ipairs(self.popup_cells) do
+        if x >= c.x and x < c.x + c.w and y >= c.y and y < c.y + c.h then
+            return c.value
+        end
+    end
+    return nil
+end
+
+-- Text of the sync cell: Off, On, the number of messages still waiting,
+-- "..." while connecting, Pair when the tablet must pair with the Mac
+-- first, or Sync while there is no connection.
+local function sync_label(status)
+    if not status or status.state == "off" then
+        return "Off"
+    end
+    if status.state == "ready" then
+        return status.queued > 0 and tostring(status.queued) or "On"
+    end
+    if status.state == "blocked" then
+        return "Pair"
+    end
+    if status.state == "connecting" or status.state == "waiting" then
+        return "..."
+    end
+    return "Sync"
+end
+
+local function label_for(def, state)
+    if def.id == "eraser_mode" then
+        return state.eraser_mode == "pixel" and "Pixel" or "Stroke"
+    end
+    if def.id == "sync" then
+        return sync_label(state.sync)
+    end
+    return def.label
+end
+
+-- The rendered icon of a name as { bb, straight_alpha }, or nil when there
+-- is no icon folder or the file cannot be rendered.
+function Toolbar:icon(name)
+    if not self.icon_dir then
+        return nil
+    end
+    local size = Toolbar.ICON_SIZE
+    local key = self.icon_dir .. "/" .. name .. ".svg@" .. size
+    local cached = icon_cache[key]
+    if cached ~= nil then
+        return cached or nil
+    end
+    local ok, icon_bb, straight = pcall(RenderImage.renderSVGImageFile, RenderImage,
+        self.icon_dir .. "/" .. name .. ".svg", size, size)
+    cached = ok and icon_bb and { bb = icon_bb, straight_alpha = straight == true } or false
+    icon_cache[key] = cached
+    return cached or nil
+end
+
+-- Draws an icon centred in a cell, lightened when disabled.
+function Toolbar:draw_icon(bb, icon, x, y, w, h, disabled)
+    local src = icon.bb
+    local iw, ih = src:getWidth(), src:getHeight()
+    local ix, iy = x + floor((w - iw) / 2), y + floor((h - ih) / 2)
+    if icon.straight_alpha then
+        bb:alphablitFrom(src, ix, iy, 0, 0, iw, ih)
+    else
+        bb:pmulalphablitFrom(src, ix, iy, 0, 0, iw, ih)
+    end
+    if disabled then
+        bb:lightenRect(ix, iy, iw, ih, Toolbar.DISABLED_LIGHTEN)
+    end
+end
+
+-- Draws a label centred in a cell, in `face` or the toolbar's own face.
+function Toolbar:draw_label(bb, text, x, w, y, h, fg, face)
+    if not text or text == "" then
+        return
+    end
+    face = face or self.face
+    local size = RenderText:sizeUtf8Text(0, nil, face, text, true, false)
+    local tx = x + max(0, floor((w - size.x) / 2))
+    local baseline = y + floor((h + size.y_top - size.y_bottom) / 2)
+    RenderText:renderUtf8Text(bb, tx, baseline, face, text, true, false, fg, w)
+end
+
+-- Draws a glyph for shape tools, colour and width inside a cell.
+function Toolbar:draw_glyph(bb, glyph, x, y, w, h, active, state)
+    local r = self.renderer
+    r:set_clip(x, y, w, h)
+    local ink = active and r:color("#ffffff") or r:color("#000000")
+    local m = floor(min(w, h) * 0.28)
+    local x1, y1, x2, y2 = x + m, y + m, x + w - m, y + h - m
+    if w > h then
+        local side = h - 2 * m
+        x1 = x + floor((w - side) / 2)
+        x2 = x1 + side
+    end
+    if glyph == "rectangle" then
+        r:fill(bb, x1, y1, x2 - x1, 2, ink)
+        r:fill(bb, x1, y2 - 2, x2 - x1, 2, ink)
+        r:fill(bb, x1, y1, 2, y2 - y1, ink)
+        r:fill(bb, x2 - 2, y1, 2, y2 - y1, ink)
+    elseif glyph == "diamond" then
+        local cx, cy = floor((x1 + x2) / 2), floor((y1 + y2) / 2)
+        r:segment(bb, cx, y1, x2, cy, 2, ink)
+        r:segment(bb, x2, cy, cx, y2, 2, ink)
+        r:segment(bb, cx, y2, x1, cy, 2, ink)
+        r:segment(bb, x1, cy, cx, y1, 2, ink)
+    elseif glyph == "ellipse" then
+        local cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+        local rx, ry = (x2 - x1) / 2, (y2 - y1) / 2
+        local steps = 24
+        for i = 0, steps - 1 do
+            local a1, a2 = 2 * math.pi * i / steps, 2 * math.pi * (i + 1) / steps
+            r:segment(bb, cx + rx * math.cos(a1), cy + ry * math.sin(a1),
+                cx + rx * math.cos(a2), cy + ry * math.sin(a2), 2, ink)
+        end
+    elseif glyph == "line" then
+        r:segment(bb, x1, y2, x2, y1, 2, ink)
+    elseif glyph == "arrow" then
+        r:segment(bb, x1, y2, x2, y1, 2, ink)
+        r:segment(bb, x2, y1, x2 - 8, y1, 2, ink)
+        r:segment(bb, x2, y1, x2, y1 + 8, 2, ink)
+    elseif glyph == "color" then
+        r:fill(bb, x1 - 1, y1 - 1, x2 - x1 + 2, y2 - y1 + 2, ink)
+        r:fill(bb, x1 + 1, y1 + 1, x2 - x1 - 2, y2 - y1 - 2, r:color(state.color))
+    elseif glyph == "width" then
+        local label = state.tool == "text" and tostring(state.text_size) or nil
+        if label then
+            self:draw_label(bb, label, x, w, y, h, active and WHITE or BLACK)
+            return
+        end
+        local t = max(1, r:pixel_width(state.width, 1))
+        r:fill(bb, x1, floor((y1 + y2 - t) / 2), x2 - x1, t, ink)
+    end
+end
+
+-- Draws one button into the cell (x, y, w, h).
+function Toolbar:draw_button(bb, def, x, y, w, h, state)
+    local active = (def.tool and state.tool == def.id) or (self.popup == def.id)
+        or (def.toggle and state[def.toggle]) or false
+    local disabled = (def.id == "undo" and not state.can_undo) or (def.id == "redo" and not state.can_redo)
+    local icon = def.icon and self:icon(def.icon)
+    if active and not icon then
+        bb:paintRect(x + 2, y + 2, w - 4, h - 4, BLACK)
+    end
+    if icon then
+        -- The icon is black on white; an active cell is inverted as a
+        -- whole, which gives a white icon on black.
+        self:draw_icon(bb, icon, x, y, w, h, disabled)
+        if active then
+            bb:invertRect(x + 2, y + 2, w - 4, h - 4)
+        end
+    elseif def.glyph then
+        self:draw_glyph(bb, def.glyph, x, y, w, h, active, state)
+    else
+        local fg = active and WHITE or (disabled and GRAY or BLACK)
+        self:draw_label(bb, label_for(def, state), x, w, y, h, fg)
+    end
+end
+
+-- Draws a toggle arrow into the cell at (0, y). `on_canvas` puts a white
+-- square behind it, for a toggle that no bar lies under. `marked` inverts
+-- it.
+function Toolbar:draw_toggle(bb, y, icon_name, fallback, on_canvas, marked)
+    local c = Toolbar.CELL
+    local pad = floor((c - Toolbar.TOGGLE_BACKING) / 2)
+    if on_canvas then
+        bb:paintRect(pad, y + pad, c - 2 * pad, c - 2 * pad, WHITE)
+    end
+    local icon = self:icon(icon_name)
+    if icon then
+        self:draw_icon(bb, icon, 0, y, c, c, false)
+    else
+        self:draw_label(bb, fallback, 0, c, y, c, BLACK)
+    end
+    if marked then
+        bb:invertRect(pad, y + pad, c - 2 * pad, c - 2 * pad)
+    end
+end
+
+-- Paints the two toggles: the top bar's in the corner, the side bar's
+-- under it. The closed side bar's toggle is inverted while one of its
+-- switches (finger lock, mouse) is on.
+function Toolbar:paint_toggles(bb, state)
+    local c = Toolbar.CELL
+    local top_open, side_open = state.top_open, state.side_open
+    self:draw_toggle(bb, 0, top_open and "close-top" or "open-top", top_open and "<" or ">",
+        not top_open and not side_open, false)
+    self:draw_toggle(bb, c, side_open and "close-side" or "open-side", side_open and "^" or "v",
+        not side_open, not side_open and (state.pan_lock or state.mouse) and true or false)
+end
+
+-- Paints the Done button, white on black, while write in box mode is on.
+function Toolbar:paint_done(bb, state)
+    local r = self:done_rect(state)
+    if not r then
+        return
+    end
+    bb:paintRect(r[1], r[2], r[3], r[4], WHITE)
+    bb:paintRect(r[1] + 2, r[2] + 2, r[3] - 4, r[4] - 4, BLACK)
+    self:draw_label(bb, "Done", r[1], r[3], r[2], r[4], WHITE, self.done_face)
+end
+
+-- Paints the open bars, the popup when open, both toggles and the Done
+-- button into bb.
+function Toolbar:paint(bb, state)
+    self:layout(state)
+    local c = Toolbar.CELL
+    local top = self:top_inset(state)
+    if top > 0 then
+        bb:paintRect(0, 0, self.width, top, WHITE)
+        for __, b in ipairs(self.buttons) do
+            self:draw_button(bb, b.def, b.x, 0, b.w, self.height - 2, state)
+        end
+        -- A thin line sets the buttons apart from the toggle.
+        bb:paintRect(c, 10, 1, self.height - 22, GRAY)
+        bb:paintRect(0, self.height - 2, self.width, 2, BLACK)
+        if self.popup then
+            self:paint_popup(bb, state)
+        end
+    end
+    if state.side_open then
+        local y0 = state.top_open and self.height or 0
+        bb:paintRect(0, y0, c, self.screen_height - y0, WHITE)
+        for __, cell in ipairs(self.side_cells) do
+            self:draw_button(bb, cell.def, 0, cell.y, c - 2, cell.h, state)
+        end
+        bb:paintRect(8, 2 * c - 1, c - 18, 1, GRAY)
+        bb:paintRect(c - 2, y0, 2, self.screen_height - y0, BLACK)
+    end
+    self:paint_toggles(bb, state)
+    self:paint_done(bb, state)
+end
+
+-- Draws the frame that marks the picked cell of a popup.
+local function draw_picked(bb, x, y, w, h)
+    bb:paintRect(x + 4, y + 4, w - 8, h - 10, BLACK)
+    bb:paintRect(x + 7, y + 7, w - 14, h - 16, WHITE)
+end
+
+-- Paints the style panel: one row per attribute with its name on the left
+-- and its values in cells. The picked value of each row is framed; the
+-- values come from `state.style_shown` when set, otherwise `state.style`.
+function Toolbar:paint_style(bb, state)
+    local rows = Style.ROWS
+    local row_h = Toolbar.STYLE_ROW
+    local y0 = self.height
+    local left = Toolbar.CELL
+    local label_w = Toolbar.STYLE_LABEL
+    local picked = state.style_shown or state.style or {}
+    local r = self.renderer
+    bb:paintRect(0, y0, self.width, #rows * row_h, WHITE)
+    self.popup_cells = {}
+    for i, row in ipairs(rows) do
+        local y = y0 + (i - 1) * row_h
+        self:draw_label(bb, row.label, left, label_w, y, row_h - 2, BLACK)
+        local x0 = left + label_w
+        local cell = floor((self.width - x0) / #row.values)
+        for j, v in ipairs(row.values) do
+            local x = x0 + (j - 1) * cell
+            self.popup_cells[#self.popup_cells + 1] = {
+                x = x, y = y, w = cell, h = row_h, value = { key = row.key, value = v },
+            }
+            r:set_clip(x, y, cell, row_h)
+            if picked[row.key] == v then
+                draw_picked(bb, x, y, cell, row_h)
+            end
+            if row.arrowhead then
+                r:draw_arrow_sample(bb, v, row.arrowhead, x, y, cell, row_h - 2, r:color("#000000"))
+            elseif not row.swatch then
+                self:draw_label(bb, row.names and row.names[j] or tostring(v), x, cell, y, row_h - 2, BLACK)
+            elseif v == "transparent" then
+                self:draw_label(bb, "None", x, cell, y, row_h - 2, BLACK)
+            else
+                r:fill(bb, x + 14, y + 14, cell - 28, row_h - 30, r:color(v))
+            end
+        end
+        bb:paintRect(left, y + row_h - 1, self.width - left, 1, GRAY)
+    end
+    bb:paintRect(0, y0 + #rows * row_h - 2, self.width, 2, BLACK)
+end
+
+function Toolbar:paint_popup(bb, state)
+    if self.popup == "style" then
+        self:paint_style(bb, state)
+        return
+    end
+    local y, h = self.height, self.height
+    bb:paintRect(0, y, self.width, h, WHITE)
+    local values
+    if self.popup == "color" then
+        values = Ink.PALETTE
+    elseif state.tool == "text" then
+        values = Ink.TEXT_SIZES
+    else
+        values = Ink.WIDTHS
+    end
+    local left = Toolbar.CELL
+    local cell = floor((self.width - left) / #values)
+    self.popup_cells = {}
+    local r = self.renderer
+    for i, v in ipairs(values) do
+        local x = left + (i - 1) * cell
+        self.popup_cells[i] = { x = x, y = y, w = cell, h = h, value = v }
+        local selected = v == state.color or (self.popup == "width" and
+            (v == (state.tool == "text" and state.text_size or state.width)))
+        r:set_clip(x, y, cell, h)
+        if selected then
+            draw_picked(bb, x, y, cell, h)
+        end
+        if self.popup == "color" then
+            r:fill(bb, x + 12, y + 12, cell - 24, h - 26, r:color(v))
+        elseif state.tool == "text" then
+            self:draw_label(bb, tostring(v), x, cell, y, h - 2, BLACK)
+        else
+            local t = r:pixel_width(v, 1)
+            r:fill(bb, x + 16, y + floor((h - t) / 2), cell - 32, t, r:color("#000000"))
+        end
+    end
+    bb:paintRect(0, y + h - 2, self.width, 2, BLACK)
+end
+
+return Toolbar

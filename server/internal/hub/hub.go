@@ -1,0 +1,371 @@
+// Package hub runs the Mac side server: a TLS listener for the tablet, an
+// HTTP API and live page on this Mac only, a WebSocket feed for viewers, and
+// a debounced exporter.
+package hub
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"kobodraw/internal/auth"
+	"kobodraw/internal/note"
+	"kobodraw/internal/protocol"
+	"kobodraw/internal/store"
+)
+
+// tokenCheckEvery is how often the hub looks for a new local token file.
+const tokenCheckEvery = 2 * time.Second
+
+// Config holds the hub settings.
+type Config struct {
+	// HTTPAddr is the address of the page, API and WebSocket. Its host
+	// must be localhost, 127.0.0.1 or ::1; localhost listens on both
+	// 127.0.0.1 and ::1.
+	HTTPAddr string
+	// TCPAddr is the address tablets connect to over TLS.
+	TCPAddr   string
+	DataDir   string
+	ExportDir string
+	Obsidian  bool
+	// Quiet is how long a note must stay unchanged before it is saved and
+	// exported. Zero means one second.
+	Quiet time.Duration
+	// MaxWait is the longest a changed note waits to be saved and exported
+	// while it keeps changing. Zero means ten seconds.
+	MaxWait time.Duration
+}
+
+// Hub is the running server. All note changes and viewer broadcasts happen
+// under mu so viewers see events in the order they were applied.
+type Hub struct {
+	cfg      Config
+	store    *store.Store
+	exporter *exporter
+	saver    *debouncer
+	bg       *backgrounds
+
+	identity   auth.Identity
+	tlsConfig  *tls.Config
+	localToken *auth.LocalToken
+	tablets    *auth.Tablets
+	limiter    *auth.Limiter
+	pairing    *pairing
+	// pending holds one slot per tablet connection that has not sent its
+	// first line yet.
+	pending chan struct{}
+	// macName is the name the hub gives itself when a tablet pairs.
+	macName string
+
+	mu     sync.Mutex
+	active string
+	// hover says whether the device should stream hover positions. It
+	// starts on.
+	hover bool
+	// screen is the last screen size a device reported; zero until then.
+	screen  protocol.Screen
+	devices map[*deviceConn]bool
+	viewers map[*viewer]bool
+
+	tcpLn   net.Listener
+	httpLns []net.Listener
+	httpSrv *http.Server
+	wg      sync.WaitGroup
+	ctx     context.Context
+	cancel  context.CancelFunc
+}
+
+// New opens the store and prepares the hub. Call Start to listen.
+func New(cfg Config) (*Hub, error) {
+	if cfg.Quiet == 0 {
+		cfg.Quiet = time.Second
+	}
+	if cfg.MaxWait == 0 {
+		cfg.MaxWait = 10 * time.Second
+	}
+	if err := privateDir(cfg.DataDir); err != nil {
+		return nil, err
+	}
+	st, err := store.Open(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	bg, err := openBackgrounds(filepath.Join(cfg.DataDir, "backgrounds"))
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	h := &Hub{cfg: cfg, store: st, bg: bg, hover: true, devices: map[*deviceConn]bool{}, viewers: map[*viewer]bool{},
+		limiter: auth.NewLimiter(), pending: make(chan struct{}, maxPending), macName: macName(), ctx: ctx, cancel: cancel}
+	if err := h.openSecrets(); err != nil {
+		cancel()
+		return nil, err
+	}
+	h.pairing = newPairing(h)
+	h.saver = newDebouncer(cfg.Quiet, cfg.MaxWait, h.persist)
+	if cfg.ExportDir == "" {
+		return h, nil
+	}
+	if h.exporter, err = newExporter(cfg.ExportDir, cfg.Obsidian); err != nil {
+		cancel()
+		return nil, err
+	}
+	h.exporter.Reserve(h.allNotes())
+	return h, nil
+}
+
+// privateDir creates the data folder and makes it readable only by the
+// user, also when it already existed with wider permissions. It holds the
+// certificate key, the tokens, the notes and the screen pictures.
+func privateDir(dir string) error {
+	if err := os.MkdirAll(dir, store.PrivateDir); err != nil {
+		return fmt.Errorf("create data dir: %w", err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("data dir: %w", err)
+	}
+	if info.Mode().Perm() == store.PrivateDir {
+		return nil
+	}
+	log.Printf("data dir %s was mode %o, making it readable by you only", dir, info.Mode().Perm())
+	if err := os.Chmod(dir, store.PrivateDir); err != nil {
+		return fmt.Errorf("data dir: %w", err)
+	}
+	return nil
+}
+
+// openSecrets loads the certificate, the local token and the paired
+// tablets list from the data folder, making the first two on first use.
+func (h *Hub) openSecrets() error {
+	var err error
+	if h.identity, err = auth.LoadIdentity(h.cfg.DataDir); err != nil {
+		return err
+	}
+	h.tlsConfig = &tls.Config{Certificates: []tls.Certificate{h.identity.Cert}, MinVersion: tls.VersionTLS12}
+	if h.localToken, err = auth.OpenLocalToken(h.cfg.DataDir); err != nil {
+		return err
+	}
+	h.tablets, err = auth.OpenTablets(h.cfg.DataDir)
+	return err
+}
+
+// macName is the computer name shown in System Settings, or the host name
+// when that is not available.
+func macName() string {
+	if out, err := exec.Command("scutil", "--get", "ComputerName").Output(); err == nil {
+		if name := strings.TrimSpace(string(out)); name != "" {
+			return name
+		}
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		return "Mac"
+	}
+	return strings.TrimSuffix(host, ".local")
+}
+
+// Fingerprint is the SHA-256 of the hub's certificate that tablets pin.
+func (h *Hub) Fingerprint() string { return h.identity.Fingerprint }
+
+// LocalToken is the token local clients send to the HTTP port.
+func (h *Hub) LocalToken() string { return h.localToken.Value() }
+
+// LivePageOpener writes a small page into the data folder, readable only by
+// the user, that sends the browser on to the live page with the local token.
+// Opening that file keeps the token out of process arguments, which other
+// accounts can see.
+func (h *Hub) LivePageOpener() (string, error) {
+	port := h.HTTPAddr().(*net.TCPAddr).Port
+	url := fmt.Sprintf("http://localhost:%d/#t=%s", port, h.LocalToken())
+	page := fmt.Sprintf("<!doctype html><meta charset=\"utf-8\"><title>kobo-draw</title><script>location.replace(%q)</script>\n", url)
+	path := filepath.Join(h.cfg.DataDir, "open-live-page.html")
+	if err := store.WriteFileMode(path, []byte(page), store.PrivateFile); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func (h *Hub) allNotes() []*note.Note {
+	var out []*note.Note
+	for _, s := range h.store.List() {
+		if n, ok := h.store.Get(s.ID); ok {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// Start opens the tablet and HTTP listeners and serves in the background.
+func (h *Hub) Start() error {
+	var err error
+	if h.httpLns, err = listenLocal(h.cfg.HTTPAddr); err != nil {
+		return err
+	}
+	if h.tcpLn, err = net.Listen("tcp", h.cfg.TCPAddr); err != nil {
+		closeAll(h.httpLns)
+		return fmt.Errorf("listen tcp: %w", err)
+	}
+	h.httpSrv = &http.Server{Handler: h.guard(h.routes()), ReadHeaderTimeout: 10 * time.Second}
+	h.wg.Add(2 + len(h.httpLns))
+	go h.acceptTablets()
+	go h.watchFiles()
+	for _, ln := range h.httpLns {
+		go func() {
+			defer h.wg.Done()
+			if err := h.httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("http: %v", err)
+			}
+		}()
+	}
+	return nil
+}
+
+// listenLocal listens on a loopback address. localhost listens on
+// 127.0.0.1 and, when the Mac has IPv6, on ::1 with the same port. Any
+// other host is refused, so the port is never reachable from the network.
+func listenLocal(addr string) ([]net.Listener, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("http address %q: %w", addr, err)
+	}
+	if host != "localhost" {
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return nil, fmt.Errorf("http address %q: the page and API listen on this Mac only; use localhost:%s", addr, port)
+		}
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			return nil, fmt.Errorf("listen http: %w", err)
+		}
+		return []net.Listener{ln}, nil
+	}
+	v4, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", port))
+	if err != nil {
+		return nil, fmt.Errorf("listen http: %w", err)
+	}
+	actual := fmt.Sprint(v4.Addr().(*net.TCPAddr).Port)
+	v6, err := net.Listen("tcp", net.JoinHostPort("::1", actual))
+	if errors.Is(err, syscall.EADDRINUSE) {
+		v4.Close()
+		return nil, fmt.Errorf("listen http: [::1]:%s is taken by another program, which would get the live page and its key; stop it or use -http 127.0.0.1:%s", actual, actual)
+	}
+	if err != nil {
+		log.Printf("http: not listening on [::1]:%s, this Mac has no IPv6 loopback: %v", actual, err)
+		return []net.Listener{v4}, nil
+	}
+	return []net.Listener{v4, v6}, nil
+}
+
+func closeAll(lns []net.Listener) {
+	for _, ln := range lns {
+		ln.Close()
+	}
+}
+
+// watchFiles reads the local token and the paired tablets list again every
+// few seconds. A new token disconnects every viewer, so each one has to log
+// in again with it. A tablet removed from the list, for example by
+// kobodraw-hub forget while the API was not reachable, loses its
+// connections.
+func (h *Hub) watchFiles() {
+	defer h.wg.Done()
+	tick := time.NewTicker(tokenCheckEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-h.ctx.Done():
+			return
+		case <-tick.C:
+		}
+		h.reloadLocalToken()
+		h.dropUnpaired()
+	}
+}
+
+func (h *Hub) reloadLocalToken() {
+	changed, err := h.localToken.Reload()
+	if err != nil {
+		log.Printf("local token: %v", err)
+		return
+	}
+	if changed {
+		log.Printf("local token changed, closing every viewer")
+		h.closeViewers()
+	}
+}
+
+// TCPAddr returns the address the tablet listener is bound to.
+func (h *Hub) TCPAddr() net.Addr { return h.tcpLn.Addr() }
+
+// HTTPAddr returns the address the HTTP server is bound to, 127.0.0.1 when
+// it listens on more than one.
+func (h *Hub) HTTPAddr() net.Addr { return h.httpLns[0].Addr() }
+
+// Close stops the listeners, disconnects everyone and writes pending changes.
+func (h *Hub) Close() error {
+	h.cancel()
+	h.tcpLn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := h.httpSrv.Shutdown(ctx)
+	h.closeViewers()
+	h.wg.Wait()
+	h.saver.Flush()
+	return err
+}
+
+// persist saves a note to disk when it is not there yet and writes its
+// export file from the same bytes.
+func (h *Hub) persist(id string) {
+	data, err := h.store.Save(id)
+	if err != nil {
+		log.Printf("save %s: %v", id, err)
+		return
+	}
+	if h.exporter == nil {
+		return
+	}
+	n, ok := h.store.Get(id)
+	if !ok {
+		return
+	}
+	path, err := h.exporter.Export(n, data)
+	if err != nil {
+		log.Printf("export %s: %v", id, err)
+		return
+	}
+	log.Printf("exported %s", path)
+}
+
+// status is the body of GET /api/status.
+type status struct {
+	Proto           int     `json:"proto"`
+	Active          *string `json:"active"`
+	DeviceConnected bool    `json:"device_connected"`
+	Viewers         int     `json:"viewers"`
+	Hover           bool    `json:"hover"`
+}
+
+func (h *Hub) status() status {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := status{Proto: protocol.Proto, DeviceConnected: len(h.devices) > 0,
+		Viewers: len(h.viewers), Hover: h.hover}
+	if h.active != "" {
+		a := h.active
+		s.Active = &a
+	}
+	return s
+}

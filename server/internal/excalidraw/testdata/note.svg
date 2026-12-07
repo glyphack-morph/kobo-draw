@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="20.48 30.48 751.52 390.02" width="751.52" height="390.02">
+<rect x="20.48" y="30.48" width="751.52" height="390.02" fill="#ffffff"/>
+<polyline points="100.00,200.00 110.00,205.00 120.00,196.00 135.00,212.00" fill="none" stroke="#1e1e1e" stroke-width="9.52" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="50.00,60.00 50.00,60.00" fill="none" stroke="#e03131" stroke-width="19.04" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="300.00" y="100.00" width="200.00" height="120.00" fill="none" stroke="#1e1e1e" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
+<ellipse cx="630.00" cy="160.00" rx="80.00" ry="60.00" fill="none" stroke="#1971c2" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="100.00,400.00 700.00,400.00" fill="none" stroke="#868e96" stroke-width="1.00" stroke-linecap="round" stroke-linejoin="round"/>
+<g fill="none" stroke="#e03131" stroke-width="2.00" stroke-linecap="round" stroke-linejoin="round"><polyline points="700.00,350.00 520.00,230.00"/><polyline points="544.29,235.92 520.00,230.00 534.80,250.15"/></g>
+<text x="320.00" y="140.00" font-size="28.00" font-family="Excalifont, Virgil, sans-serif" fill="#1e1e1e" text-anchor="start" dominant-baseline="text-before-edge"><tspan x="320.00" dy="0">hello kobo</tspan></text>
+<text x="560.00" y="260.00" font-size="20.00" font-family="Excalifont, Virgil, sans-serif" fill="#2f9e44" text-anchor="start" dominant-baseline="text-before-edge"><tspan x="560.00" dy="0">two lines</tspan><tspan x="560.00" dy="25.00">of &lt;text&gt; &amp; more</tspan></text>
+</svg>

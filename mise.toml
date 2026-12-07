@@ -1,0 +1,114 @@
+[tools]
+go = "1.26.7"
+
+# Everything at once
+
+[tasks.install]
+description = "Install the hub binary, the Hammerspoon Spoon and the Kobo plugin"
+run = [
+  { task = "server:install" },
+  { task = "hammerspoon:install" },
+  { task = "app:install" },
+]
+
+[tasks.test]
+description = "Run the hub tests, the plugin tests and the Spoon's pure tests"
+run = [{ task = "server:test" }, { task = "app:test" }, { task = "hammerspoon:unit" }]
+
+# server: the Go hub
+
+[tasks."server:build"]
+description = "Build kobodraw-hub and fakedevice into server/bin"
+dir = "{{config_root}}/server"
+run = "go build -o bin/ ./cmd/kobodraw-hub ./cmd/fakedevice"
+
+[tasks."server:test"]
+description = "Run the hub tests"
+dir = "{{config_root}}/server"
+run = "go test ./..."
+
+[tasks."server:run"]
+description = "Run the hub from server/bin, export into server/export and open the live page. Extra args go to the hub"
+depends = ["server:build"]
+dir = "{{config_root}}/server"
+run = 'bin/kobodraw-hub -open -export "$PWD/export"'
+
+[tasks."server:fake"]
+description = "Run the fake tablet against the local hub. Extra args go to fakedevice, for example -loop"
+depends = ["server:build"]
+dir = "{{config_root}}/server"
+run = "bin/fakedevice -addr 127.0.0.1:8788"
+
+[tasks."server:install"]
+description = "Install kobodraw-hub from this folder with go install into ~/.local/bin, or into KOBODRAW_BIN_DIR when set"
+dir = "{{config_root}}/server"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+bin_dir="${KOBODRAW_BIN_DIR:-$HOME/.local/bin}"
+GOBIN="$bin_dir" go install ./cmd/kobodraw-hub
+echo "Installed $bin_dir/kobodraw-hub"
+echo "A hub that is already running keeps the old version until you pick Restart hub in the kobodraw chooser."
+'''
+
+# hammerspoon: the screen overlay Spoon
+
+[tasks."hammerspoon:install"]
+description = "Copy the Spoon into ~/.hammerspoon/Spoons when ~/.hammerspoon exists"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+if [ ! -d "$HOME/.hammerspoon" ]; then
+  echo "No ~/.hammerspoon folder, skipping the Spoon"
+  exit 0
+fi
+mkdir -p "$HOME/.hammerspoon/Spoons"
+cp -R hammerspoon/KoboDraw.spoon "$HOME/.hammerspoon/Spoons/"
+echo "Copied the Spoon to ~/.hammerspoon/Spoons/KoboDraw.spoon. Reload the Hammerspoon config to use it."
+'''
+
+[tasks."hammerspoon:unit"]
+description = "Run the Spoon's tests that need no Hammerspoon, with luajit"
+run = "luajit {{config_root}}/hammerspoon/tests/test_frame.lua"
+
+[tasks."hammerspoon:test"]
+description = "Load the overlay from this folder into the running Hammerspoon and print its status five times"
+run = '''hs -t 20 -c 'dofile("{{config_root}}/hammerspoon/test_overlay.lua")' '''
+
+# app: the KOReader plugin
+
+[tasks."app:test"]
+description = "Run the plugin tests with luajit"
+dir = "{{config_root}}/app/kobodraw.koplugin"
+run = "luajit tests/run.lua"
+
+[tasks."app:install"]
+description = "Copy the KOReader plugin to the Kobo when it is connected over USB"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+if [ ! -d /Volumes/KOBOeReader ]; then
+  echo "No Kobo connected, skipping the plugin"
+  exit 0
+fi
+cp -R app/kobodraw.koplugin /Volumes/KOBOeReader/.adds/koreader/plugins/
+echo "Copied the plugin to the Kobo"
+'''
+
+[tasks."app:package"]
+description = "Zip the plugin without its tests into app/dist"
+dir = "{{config_root}}/app"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+rm -rf dist
+mkdir -p dist
+rsync -a --exclude tests --exclude .DS_Store kobodraw.koplugin dist/
+(cd dist && COPYFILE_DISABLE=1 zip -qr kobodraw.koplugin.zip kobodraw.koplugin)
+echo "Wrote app/dist/kobodraw.koplugin.zip"
+'''
+
+[tasks."app:log"]
+description = "Copy KOReader's crash.log from the Kobo connected over USB, to /tmp/kobo-crash.log or the path you pass"
+usage = 'arg "[out]" default="/tmp/kobo-crash.log" help="where to copy the log"'
+run = 'cp /Volumes/KOBOeReader/.adds/koreader/crash.log "$usage_out"'

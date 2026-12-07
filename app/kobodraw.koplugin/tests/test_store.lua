@@ -1,0 +1,158 @@
+local T = require("helper")
+local Store = require("kobodraw.store")
+local Ink = require("kobodraw.ink")
+local X = require("kobodraw.excalidraw")
+local codec = require("kobodraw.jsoncodec")
+
+local function list_dir(dir)
+    local out = {}
+    local p = io.popen('ls "' .. dir .. '" 2>/dev/null')
+    for name in p:lines() do out[#out + 1] = name end
+    p:close()
+    return out
+end
+
+local function make_dir(dir)
+    os.execute('mkdir -p "' .. dir .. '"')
+end
+
+local dir = os.tmpname()
+os.remove(dir)
+dir = dir .. "-kobodraw-notes"
+
+local store = Store.new{ dir = dir, list_dir = list_dir, make_dir = make_dir,
+    clock = function() return 1 end }
+
+T.case("create, save and load a note", function()
+    local note = store:create(1762700000, function() return 2 end)
+    T.eq(note.id, os.date("%Y%m%d-%H%M%S", 1762700000) .. "-bbbb")
+    note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 1) }))
+    note.updated = 1762700100
+    T.truthy(store:save(note))
+    local back = assert(store:load(note.id))
+    T.eq(#back.elements, 1)
+    T.eq(back.updated, 1762700100)
+    local names = list_dir(dir)
+    T.eq(#names, 1)
+    T.truthy(names[1]:match("%.excalidraw$"))
+    local raw = store:read_raw(note.id)
+    T.eq(codec.decode(raw).type, "excalidraw")
+end)
+
+T.case("listing is newest first", function()
+    local older = store:create(1762600000, function() return 3 end)
+    older.updated = 1762600000
+    store:save(older)
+    local list = store:list()
+    T.eq(#list, 2)
+    T.truthy(list[1].updated >= list[2].updated)
+    T.eq(list[2].id, older.id)
+end)
+
+T.case("delete removes the file", function()
+    local list = store:list()
+    store:delete(list[2].id)
+    T.eq(#store:list(), 1)
+end)
+
+T.case("autosaver waits for the pen and saves once", function()
+    local tasks = {}
+    local busy = true
+    local saved = 0
+    local note = store:create(1762700200, function() return 4 end)
+    local fake_store = { save = function() saved = saved + 1; return true end }
+    local a = Store.Autosaver.new{
+        store = fake_store, note = note, delay = 2,
+        schedule = function(s, fn) tasks[#tasks + 1] = { s = s, fn = fn } end,
+        unschedule = function(fn)
+            for i = #tasks, 1, -1 do if tasks[i].fn == fn then table.remove(tasks, i) end end
+        end,
+        busy = function() return busy end,
+    }
+    a:mark_dirty(); a:mark_dirty()
+    T.eq(#tasks, 1); T.eq(tasks[1].s, 2)
+    table.remove(tasks, 1).fn()
+    T.eq(saved, 0); T.eq(#tasks, 1); T.eq(tasks[1].s, 0.5)
+    busy = false
+    table.remove(tasks, 1).fn()
+    T.eq(saved, 1)
+    T.truthy(a:flush()); T.eq(saved, 1)
+end)
+
+T.case("a busy pen cannot hold off a save for more than the limit", function()
+    local t = 1000
+    local saved = 0
+    local note = store:create(1762700250, function() return 7 end)
+    local a = Store.Autosaver.new{
+        store = { save = function() saved = saved + 1; return true end },
+        note = note, delay = 2, now = function() return t end,
+        schedule = function() end, unschedule = function() end,
+        busy = function() return true end,
+    }
+    a:mark_dirty()
+    a:run()
+    T.eq(saved, 0)
+    t = t + 20
+    T.falsy(a:flush_if_older(30)); T.eq(saved, 0)
+    t = t + 11
+    T.truthy(a:flush_if_older(30)); T.eq(saved, 1)
+    T.falsy(a:flush_if_older(30))
+    a:mark_dirty()
+    t = t + 5
+    T.falsy(a:flush_if_older(30)); T.eq(saved, 1)
+end)
+
+T.case("writes leave no temporary file behind", function()
+    for _, name in ipairs(list_dir(dir)) do
+        T.falsy(name:match("%.tmp$"), name)
+    end
+end)
+
+T.case("listing uses the index and only decodes changed files", function()
+    local note = store:create(1762700300, function() return 5 end)
+    store:list()
+    local fresh = Store.new{ dir = dir, list_dir = list_dir, make_dir = make_dir, clock = function() return 1 end }
+    local loads = 0
+    local load = fresh.load
+    fresh.load = function(self, id) loads = loads + 1; return load(self, id) end
+    local first = fresh:list()
+    T.eq(loads, 0)
+    T.truthy(#first >= 1)
+    note.name = "Renamed elsewhere"
+    note:apply(Ink.change({}, { X.box("r5", "rectangle", "#1e1e1e", 2, 0, 0, 9, 9, 1, 1) }))
+    Store.write_atomic(store:path(note.id), store:encode(note))
+    local second = fresh:list()
+    T.eq(loads, 1)
+    local found
+    for _, s in ipairs(second) do
+        if s.id == note.id then found = s end
+    end
+    T.eq(found.name, "Renamed elsewhere")
+end)
+
+T.case("saving recreates a deleted notes folder", function()
+    local note = store:create(1762700400, function() return 6 end)
+    os.execute('rm -rf "' .. dir .. '"')
+    T.truthy(store:save(note))
+    T.truthy(store:load(note.id))
+end)
+
+os.execute('rm -rf "' .. dir .. '"')
+
+T.case("the hub's copy of a stored note is folded into its file", function()
+    local note = store:create(1762700300, function() return 4 end)
+    note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 10) }))
+    store:save(note)
+    local doc = {
+        type = "excalidraw",
+        elements = { { id = "m1", type = "rectangle", x = 1, y = 2, width = 3, height = 4,
+            strokeColor = "#e03131", strokeWidth = 2, updated = 20 } },
+        kobodraw = { id = note.id, updated = 1762700300 },
+    }
+    T.truthy(store:merge_document(doc))
+    local loaded = store:load(note.id)
+    T.eq(#loaded.elements, 2)
+    T.eq(loaded.by_id.m1.x, 1)
+    T.eq(store:merge_document(doc), false)
+    T.eq(store:merge_document({ kobodraw = { id = "20200101-000000-none" }, elements = {} }), false)
+end)

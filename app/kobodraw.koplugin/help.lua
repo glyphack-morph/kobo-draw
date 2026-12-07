@@ -1,0 +1,158 @@
+--[[
+The help text shown from the Draw menu: how the canvas works and what every
+setting does, when to change it and what to expect.
+]]
+
+local Help = {}
+
+Help.SECTIONS = {
+    {
+        "Getting around",
+        [[
+The pen draws, a finger moves the page. Drag with one finger to pan, pinch with two to zoom, tap with two fingers to undo. Holding the pen key that pans while the pen touches the screen also pans. The other pen key and the eraser end of the pen erase. A finger that touches while the pen is near is ignored, so you can rest your palm.
+
+Two small arrows sit in the top left corner. The arrow that points right opens the top bar with the drawing tools; it then points left and closes the bar again. The arrow under it points down and opens the side bar with the controls along the left edge; it then points up and closes it. Both bars can be open at once, and nothing can be drawn under an open bar. The first cell of the side bar shows the sync state: On, Off, "..." while connecting, Sync while there is no connection, Pair while the tablet must pair with the Mac first, or the number of changes still waiting to be sent. Tap it to connect now; it turns Wi-Fi on first when it is off and shows a message while it connects. While it shows Pair, a tap says why. To use another Mac, hold the sync cell for half a second, with the pen or a finger: when the tablet is paired with more than one Mac it lists them, and picking another one switches to it without closing the note, and the note is sent there. With one paired Mac, holding it does the same as a tap.
+
+The top bar, left to right: pen, eraser (a second button next to it switches between stroke and pixel mode), rectangle, diamond, ellipse, line, arrow, text, colour, width, Style, undo, redo. For a shape, drag with the pen from one corner to the other. For text, tap a spot with the pen and type.
+
+To move or resize something, rest the pen on it for half a second without moving. For a shape without a fill, rest the pen on its outline. A dashed frame with a square on each corner appears around it. Drag inside the frame to move it, or drag a corner square to resize it; you can keep the pen down after the frame appears and drag right away, and that first drag always moves. Touch anywhere outside the frame, with the pen or a finger, to drop the selection; that touch draws nothing, and resting the pen there selects what lies under it instead. Nothing can be drawn inside the frame while it shows. A move or resize is one undo step. While something is selected, colour, width and Style change it as well.
+
+Items grouped on the computer, or by writing in a box (below), act as one, as in Excalidraw: resting the pen on any of them selects the whole group, and a move, a resize, colour, width and Style apply to all of it. The erasers still erase one stroke or one item at a time.
+
+To write into a rectangle, diamond or ellipse, select it by resting the pen on its outline, then tap twice quickly with the pen inside the frame. The box zooms to fill the screen and a black Done button appears in the top right corner. Write at your normal size: whatever tool is picked, the pen writes, with the colour and width of the pen, and the ink comes out small inside the box. The ink is stored thinner by the zoom, so it looks as wide as normal ink while you write and stays fine when you zoom out. Every stroke joins the box's group, so the box and its writing move, resize and restyle together. The eraser end of the pen still erases, fingers still pan and zoom, and two fingers still undo. Tap Done, with the pen or a finger, or press the back key to finish: the view goes back to where it was, and if ink went past the outline the box grows to hold it with a small margin; one undo after that shrinks it back, the next ones take back the strokes. Close leaves the box mode and the note at once. Doing it again on the same box adds to the same group.
+
+Style opens a panel under the top bar with the other Excalidraw settings: Fill (none or a colour), Fill style, Stroke (solid, dashed, dotted), Sloppiness, Edges (sharp or round), Opacity, and the arrowhead at the start and at the end of an arrow: none, arrow, triangle, outlined triangle, bar, dot, outlined dot, diamond or outlined diamond. Tap a value to pick it; the panel stays open until you tap Style again or tap below it. A value applies to what you draw next and to the selected item. Each setting only touches the items it means something for: fills go on rectangles, diamonds and ellipses; stroke, sloppiness and edges also on lines and arrows; arrowheads only on arrows, as in Excalidraw; opacity on everything. Excalidraw has no size setting for arrowheads: each kind has its own size, a short last segment makes it smaller, and a thicker width only makes a dot a little bigger. For a bigger arrowhead pick a bigger kind (arrow is the largest) and keep the last stretch of the arrow at least twice as long as the head. The tablet shows fills as a flat colour, dashes, dots and opacity. Fill style, sloppiness and round edges are stored and show on the computer, but look plain on the tablet.
+
+Lock stops fingers from moving the page: drags, pinches and two finger taps do nothing until you tap Lock again, so a resting hand cannot shift the note. The button shows black while the lock is on, and the corner dot becomes a ring. The toolbar still answers taps, and the pen key that pans still pans. The lock stays on for the next note.
+
+Turn switches the screen between upright and sideways. Tilting the tablet does not turn a note; only this button does. The page itself is not rotated: your writing stays the right way up and the screen shows a wider part of the same page. The next note opens the same way, and the rest of KOReader goes back to its own rotation when you leave the note. While the screen is sideways the Mac maps it onto its whole screen instead of the frame, so you can draw anywhere on the Mac. The Mac screen is usually wider than the tablet, so a strip at the bottom of the tablet falls below the Mac screen; tap Mac screen on the side bar to see where it ends. Turning removes a Mac screen picture, so ask for a new one.
+The side bar, top to bottom: the sync state, Lock, Mouse, zoom in, zoom out, Fit (shows the whole note), Home (back to the start position at normal zoom), Turn, Refresh (flashes the screen clean), Light (KOReader's frontlight and warmth dialog), Wi-Fi (turns Wi-Fi on or off; black while it is on), Menu (KOReader's top menu, the same as tapping the top of the screen outside a note), Mac screen, Hide screen (only while a Mac screen picture is shown), Notes, Clear (empties the note; undo brings it back) and Close. Mac screen asks the computer for a picture of its screen and shows it under the ink, so you can see where your ink lands. Close leaves the note. Light, Wi-Fi and Menu open over the note; when they close, the note is back as it was. If you open a book or the file browser from the menu, the note is saved and closed. When the screen is sideways the side bar cells get a little shorter so all of them fit. While the side bar is closed, its arrow shows white on black when Lock or Mouse is on.
+
+Mouse makes the pen work as the computer's mouse. While it is on (the button shows black), a quick tap with the pen clicks on the computer at that spot instead of leaving a dot, and two quick taps make a double click. Holding the pen key that pans and dragging scrolls the computer under the pen instead of moving the note. Dragging the pen still draws. It needs the overlay on the computer to be shown, and it is off again when you open the next note.
+
+You can also change a note on the computer: the page the hub shows is a drawing program, and what you type, draw, move or delete there appears here once the pen is away from the screen. If both sides change the same thing, the later change wins. Undo here only steps through what was done on the tablet. Rotation set on the computer is kept in the file, but the tablet draws the item upright.
+
+Hub address and Hub port apply at once. The other settings apply the next time you open a note.]],
+    },
+    {
+        "Hub address, Hub port, Pair with Mac, Forget this Mac, Test connection",
+        [[
+The address of the computer that runs the hub. Tap Hub address to type a new one or pick one you used before; the last 8 are kept. Use the IP address, not a name: a name is looked up every time a note opens and the screen waits for it. The port is 8788 unless you started the hub with another one.
+
+Before the first sync with a Mac, set its address. Then open pairing on the Mac first: choose Pair a tablet in the KoboDraw chooser, or run kobodraw-hub pair in a terminal. It stays open for 3 minutes. Now tap Pair with Mac. The tablet shows a code of 16 letters and digits. The Mac asks for it; type it there. If the tablet says the Mac is not ready to pair, open pairing on the Mac and tap Pair with Mac again. When the code matches on both sides the tablet says which Mac it paired with, and from then on it connects by itself. The connection is encrypted, and the tablet only talks to Macs it paired with. Pair once with each Mac; after that, switching between them is just picking the address under Hub address.
+
+If the tablet says it is not paired with the Mac at an address, or that the Mac's certificate changed, it stops connecting. Pair with that Mac, or tap the sync cell or pick the address again to try once more. If it says the Mac forgot this tablet, it stops connecting until you pair again. The sync cell shows Pair while the tablet waits for one of these. Forget this Mac removes the pairing of the Mac at the address in use from the tablet and keeps the others; to remove the tablet on the Mac as well, forget it there too.
+
+Test connection tells you right away whether the tablet can reach the hub. Notes are always saved on the tablet first, so drawing works without a hub; changes are sent when the connection comes back.]],
+    },
+    {
+        "Sync notes now",
+        [[
+Sends your notes to the Mac without opening one. It is in the Draw menu under Notes and on the second line of the notes list. It sends every note the Mac does not have yet or has an older copy of, then says to which Mac and how many notes went, or why it could not: not paired, Mac not reachable, or Wi-Fi did not connect. When Wi-Fi is off, the tap turns it on first. To send just one note, long press it in the notes list and tap Send to Mac; that note goes even when the Mac already has it.
+
+When the tablet is paired with more than one Mac, it first asks which one, listing each Mac by name with its last known address and the one in use first. The Mac you pick becomes the hub address in use, as if you had picked its address under Hub address. With one paired Mac it does not ask. On an open note the same list comes up when you hold the sync cell.
+
+The screen waits while the notes go, with a message that names the Mac. Notes only go from the tablet to the Mac. If the Mac holds changes made there, it sends the merged note back and the tablet keeps both sides' changes. Deleting a note on the tablet never deletes it on the Mac.]],
+    },
+    {
+        "Live ink refresh",
+        [[
+The screen update used while the pen moves. DU is the default and the one known to work. A2 is KOReader's other fast update. A2 pen mode sends the update straight to the display driver with its handwriting flag. It is meant to be the fastest, but it is an experiment that may show no ink at all; if the driver refuses it the app falls back to DU by itself. UI is slower but can show some colour while you write. If live ink looks broken or does not show, go back to DU.]],
+    },
+    {
+        "Refresh every N samples, Refresh interval",
+        [[
+How often live ink is pushed to the screen. An update goes out after N pen samples or after the interval in milliseconds, whichever comes first. The defaults, 100 samples and 16 milliseconds, mean updates are paced by time, about one per screen frame. Lower the interval for ink that follows the pen more closely; raise it if the screen cannot keep up and ink arrives in bursts. An interval of 0 turns the timer off so only the sample count decides.]],
+    },
+    {
+        "Clean refresh delay",
+        [[
+Live ink is drawn with a fast, rough update. After the pen has been away from the screen for this many milliseconds (hovering counts as near) the touched area is redrawn sharp and in its real colour. A short delay such as 30 makes ink turn sharp almost at once but can flicker between quick strokes. The default of 600 waits until you pause writing.]],
+    },
+    {
+        "Clean refresh of black ink",
+        [[
+How that clean refresh is done when the touched area holds only black ink. Full is the default: the sharpest result, but fresh ink briefly disappears and comes back. Gentle only updates the pixels that changed and does not blink; it can leave faint traces of the fast update. Off skips it: black ink stays as the fast update drew it. Coloured ink, fills and a Mac screen picture always get the full refresh, because colour only shows with it.]],
+    },
+    {
+        "Ink width multiplier",
+        [[
+How many screen pixels one unit of stroke width takes at normal zoom. The default is 2, so the thin, medium and thick pens draw 2, 4 and 8 pixels wide. Raise it if lines look too thin on the tablet. It only changes how ink looks on the tablet, not what is saved.]],
+    },
+    {
+        "Eraser radius",
+        [[
+Size of the eraser, in screen pixels at normal zoom. A bigger radius erases more with each pass. The default is 12.]],
+    },
+    {
+        "Default color, Default width, Text size",
+        [[
+The colour, the stroke width and the text size the toolbar starts with. Picking another one in the toolbar changes these too.]],
+    },
+    {
+        "Pen key that pans",
+        [[
+The stylus has two keys. One pans while held, the other erases. If your pen erases when you expect it to pan, pick the other key here.]],
+    },
+    {
+        "Pen reports no pressure",
+        [[
+Turn this on only for a pen that never reports pressure, when touching the screen draws nothing. The app then tells touch from hover in another way. It also switches by itself after 40 samples without pressure, so you rarely need it.]],
+    },
+    {
+        "Live ink in pure black",
+        [[
+The fast update can only show black and white, and dark grey ink would stay invisible until the clean refresh. With this on, ink is shown black while you write and gets its real colour at the clean refresh. Leave it on unless you use the UI refresh mode.]],
+    },
+    {
+        "Dither live refresh",
+        [[
+Asks the display driver to dither the fast update. It can make grey and coloured ink visible while writing, at the cost of a grainier line. Off is the normal choice.]],
+    },
+    {
+        "Refresh after pan or zoom",
+        [[
+What happens when a drag or zoom ends. Full flashes once and leaves a clean page. Partial does not flash but can leave faint traces of the old position. Pick Partial only if the flash bothers you. While a Mac screen picture is shown the refresh never flashes.]],
+    },
+    {
+        "Show pen diagnostics, Debug logging",
+        [[
+Diagnostics draws a line of pen and refresh numbers under the top bar while the top bar is open, and adds that line to the log when Debug logging is on too. Debug logging writes refresh, pen and screen details to the KOReader log. Both are for finding problems; leave them off for normal use, since they cost a little speed.]],
+    },
+    {
+        "Display power down delay",
+        [[
+How long the display chip stays powered after an update while a note is open. With a higher value the first stroke after a pause appears sooner, and the battery drains a little faster. 5000 is a good balance. 0 leaves the device default alone.]],
+    },
+    {
+        "Boost CPU while drawing",
+        [[
+Turns on the second processor core and runs the processor at full speed while a note is open. Try it if ink lags behind the pen. It uses more battery.]],
+    },
+    {
+        "Open notes with the toolbar shown",
+        [[
+Off: a note opens with only the two arrows in the corner, leaving the whole page free. On: the top bar is open from the start.]],
+    },
+    {
+        "Send pen hover to the Mac",
+        [[
+While the pen floats just above the screen its position is sent to the computer, which shows a crosshair there. This lets you aim before you touch down. It only sends anything when the computer has asked for it. Turn it off to save a little battery and network traffic.]],
+    },
+    {
+        "Export folder",
+        [[
+Where Export in the notes list puts .excalidraw files. Empty means a kobodraw folder in the KOReader home folder, or /mnt/onboard/kobodraw when no home folder is set.]],
+    },
+}
+
+-- The whole help as one text, a heading line followed by its paragraph.
+function Help.text()
+    local parts = {}
+    for __, section in ipairs(Help.SECTIONS) do
+        parts[#parts + 1] = section[1]:upper() .. "\n" .. section[2]
+    end
+    return table.concat(parts, "\n\n")
+end
+
+return Help

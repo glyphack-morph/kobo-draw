@@ -1,0 +1,208 @@
+// Command fakedevice pretends to be the tablet. It pairs with the hub like
+// the tablet does, then connects over TLS, sends hello and a note document,
+// and draws synthetic handwriting in real time: strokes at 100 samples per
+// second sent every 50 ms, shapes, text and view changes. It can also replay
+// a note file and try the aiming aids: hover positions and a screenshot
+// request.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	"kobodraw/internal/excalidraw"
+	"kobodraw/internal/note"
+)
+
+type options struct {
+	addr       string
+	statePath  string
+	pair       bool
+	name       string
+	notePath   string
+	loop       bool
+	hover      bool
+	screenshot bool
+	rate       int
+	load       time.Duration
+}
+
+func parseFlags() options {
+	var o options
+	flag.StringVar(&o.addr, "addr", "127.0.0.1:8788", "hub address for -pair")
+	flag.StringVar(&o.statePath, "state", defaultStatePath(), "file keeping the pairing: hub address, pinned certificate and token")
+	flag.BoolVar(&o.pair, "pair", false, "pair with the hub at -addr, save the pairing in -state and exit")
+	flag.StringVar(&o.name, "name", "Fake tablet", "name shown on the Mac when pairing")
+	flag.StringVar(&o.notePath, "note", "", "replay this note file (.excalidraw with a kobodraw block) instead of synthetic strokes")
+	flag.BoolVar(&o.loop, "loop", false, "keep drawing new strokes until stopped")
+	flag.BoolVar(&o.hover, "hover", false, "after drawing, send hover positions around a circle for about 8 seconds")
+	flag.BoolVar(&o.screenshot, "screenshot", false, "after drawing, ask for a screenshot and fetch the background the hub sends back")
+	flag.IntVar(&o.rate, "rate", defaultRate, "pen samples per second while a stroke is drawn")
+	flag.DurationVar(&o.load, "load", 0, "write without pauses for this long, with hover positions at 30 per second between strokes")
+	flag.Parse()
+	if o.loop && (o.hover || o.screenshot) {
+		log.Fatal("-hover and -screenshot run after drawing, so they cannot be combined with -loop")
+	}
+	if o.rate < 1 {
+		log.Fatal("-rate must be at least 1")
+	}
+	if o.load > 0 && (o.loop || o.notePath != "") {
+		log.Fatal("-load cannot be combined with -loop or -note")
+	}
+	return o
+}
+
+// pairNow pairs with the hub and saves the pairing.
+func pairNow(o options) {
+	p, err := pairWithHub(o.addr, o.name)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := p.save(o.statePath); err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("paired with %s at %s; saved in %s", p.Hub, p.Addr, o.statePath)
+}
+
+func main() {
+	o := parseFlags()
+	if o.pair {
+		pairNow(o)
+		return
+	}
+	p, err := loadPairing(o.statePath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	t, err := connect(p)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer t.Close()
+	d := &device{t: t, rate: o.rate}
+	if err := d.connect(); err != nil {
+		log.Fatal(err)
+	}
+	switch {
+	case o.load > 0:
+		err = load(d, o.load)
+	case o.notePath != "":
+		err = replay(d, o.notePath)
+	default:
+		err = draw(d, o.loop)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := d.snapshot(); err != nil {
+		log.Fatal(err)
+	}
+	if err := aids(d, o); err != nil {
+		log.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	log.Printf("done: note %s, %d strokes, %d elements", d.note.ID(), d.strokes, len(d.note.Elements))
+}
+
+// aids runs the hover and screenshot tests the options ask for.
+func aids(d *device, o options) error {
+	if o.hover {
+		if err := hover(d); err != nil {
+			return err
+		}
+	}
+	if o.screenshot {
+		return screenshot(d)
+	}
+	return nil
+}
+
+// draw writes the synthetic page, plus shapes, text and view changes. With
+// loop it keeps writing new pages below the last one.
+func draw(d *device, loop bool) error {
+	d.note = note.New(newNoteID(), "Fake device "+time.Now().Format("15:04:05"), time.Now().Unix())
+	d.note.Kobodraw.Device = deviceName
+	if err := d.open(); err != nil {
+		return err
+	}
+	log.Printf("drawing into note %s", d.note.ID())
+	for round := 0; ; round++ {
+		if err := drawPage(d, round); err != nil {
+			return err
+		}
+		if !loop {
+			return nil
+		}
+	}
+}
+
+func drawPage(d *device, round int) error {
+	top := 60 + float64(round)*420
+	for _, s := range page(top) {
+		if err := d.stroke("", s.color, s.width, s.samples); err != nil {
+			return err
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	shapes := []excalidraw.Element{
+		d.box(excalidraw.Rectangle, "#1e1e1e", 720, top, 220, 130),
+		d.box(excalidraw.Ellipse, "#1971c2", 980, top, 180, 130),
+		d.segment(excalidraw.Arrow, "#e03131", 940, top+220, 760, top+150),
+		d.segment(excalidraw.Line, "#868e96", 60, top+300, 1160, top+300),
+		d.text("#1e1e1e", 735, top+45, 28, fmt.Sprintf("page %d", round+1)),
+		d.text("#2f9e44", 980, top+200, 20, "two lines\nof text"),
+	}
+	for _, el := range shapes {
+		if err := d.add(el); err != nil {
+			return err
+		}
+	}
+	if err := d.view(0, -(top - 40), 1); err != nil {
+		return err
+	}
+	time.Sleep(300 * time.Millisecond)
+	return d.view(20, -(top - 60), 0.8)
+}
+
+// replay sends an empty copy of the note from the file, then streams its
+// freedraw elements as live pen input and its other elements as add messages.
+func replay(d *device, path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	src, err := note.Decode(b)
+	if err != nil {
+		return err
+	}
+	d.note = note.New(src.ID(), src.Name(), src.Kobodraw.Created)
+	d.note.AppState = src.AppState
+	d.note.Kobodraw.Device = deviceName
+	if err := d.open(); err != nil {
+		return err
+	}
+	log.Printf("replaying %d elements into note %s", len(src.Elements), src.ID())
+	for _, el := range src.Elements {
+		if err := replayElement(d, el); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func replayElement(d *device, el excalidraw.Element) error {
+	if el.Type != excalidraw.Freedraw {
+		return d.add(el)
+	}
+	samples := make([]sample, len(el.Points))
+	for i, p := range el.Points {
+		samples[i] = sample{el.X + p[0], el.Y + p[1], excalidraw.DefaultPressure}
+		if i < len(el.Pressures) {
+			samples[i].P = el.Pressures[i]
+		}
+	}
+	return d.stroke(el.ID, el.StrokeColor, el.StrokeWidth, samples)
+}

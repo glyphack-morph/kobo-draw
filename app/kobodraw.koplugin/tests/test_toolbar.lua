@@ -1,0 +1,161 @@
+local T = require("helper")
+
+-- Stand-ins for the KOReader modules the toolbar draws with.
+package.preload["ffi/blitbuffer"] = function()
+    return { COLOR_BLACK = 0, COLOR_WHITE = 1, COLOR_GRAY = 2 }
+end
+package.preload["ui/font"] = function() return { getFace = function() return {} end } end
+package.preload["ui/rendertext"] = function() return {} end
+package.preload["ui/renderimage"] = function() return {} end
+
+local Toolbar = require("kobodraw.toolbar")
+
+local function new_toolbar()
+    return Toolbar.new{ width = 1264, screen_height = 1680 }
+end
+
+local function state(fields)
+    local s = { tool = "pen", top_open = false, side_open = false }
+    for k, v in pairs(fields or {}) do s[k] = v end
+    return s
+end
+
+T.case("closed bars leave two toggles in the corner", function()
+    local tb, s = new_toolbar(), state()
+    tb:layout(s)
+    T.eq(tb:top_inset(s), 0)
+    T.eq(tb:left_inset(s), 0)
+    T.same(tb:rects(s), { { 0, 0, 76, 152 } })
+    T.eq(tb:hit(10, 10, s), "top")
+    T.eq(tb:hit(10, 100, s), "side")
+    T.eq(tb:hit(100, 10, s), nil)
+    T.eq(tb:hit(10, 200, s), nil)
+end)
+
+T.case("write in box mode shows a Done button under the top bar", function()
+    local tb, s = new_toolbar(), state()
+    tb:layout(s)
+    T.eq(tb:done_rect(s), nil)
+    s.writing = true
+    T.same(tb:done_rect(s), { 1264 - 168 - 8, 8, 168, 68 })
+    T.eq(tb:hit(1200, 40, s), "done")
+    T.eq(tb:hit(1200, 100, s), nil)
+    T.same(tb:rects(s), { { 1088, 8, 168, 68 }, { 0, 0, 76, 152 } })
+    s.top_open = true
+    tb:layout(s)
+    T.same(tb:done_rect(s), { 1088, 84, 168, 68 })
+    T.eq(tb:hit(1200, 40, s), "redo")
+    T.eq(tb:hit(1200, 100, s), "done")
+    T.eq(Toolbar.DONE_STRIP, 84)
+end)
+
+T.case("only the sync cell has a long press", function()
+    local tb, s = new_toolbar(), state{ side_open = true, top_open = true }
+    tb:layout(s)
+    T.eq(tb:long_press(10, 160, s), "sync")
+    T.eq(tb:long_press(10, 240, s), nil)
+    T.eq(tb:long_press(10, 10, s), nil)
+    T.eq(tb:long_press(80, 10, s), nil)
+    T.eq(tb:long_press(600, 600, s), nil)
+    s.side_open = false
+    tb:layout(s)
+    T.eq(tb:long_press(10, 160, s), nil)
+end)
+
+T.case("the open top bar holds the drawing tools", function()
+    local tb, s = new_toolbar(), state{ top_open = true }
+    tb:layout(s)
+    T.eq(tb:top_inset(s), 76)
+    T.same(tb:rects(s), { { 0, 0, 1264, 76 }, { 0, 76, 76, 76 } })
+    T.eq(tb:hit(10, 10, s), "top")
+    T.eq(tb:hit(80, 10, s), "pen")
+    T.eq(tb:hit(1260, 10, s), "redo")
+    T.eq(tb:hit(10, 100, s), "side")
+    T.eq(tb:hit(80, 100, s), nil)
+    T.eq(#tb.buttons, 13)
+    s.tool = "eraser"
+    tb:layout(s)
+    T.eq(#tb.buttons, 14)
+    local last = tb.buttons[#tb.buttons]
+    T.eq(last.x + last.w, 1264)
+end)
+
+T.case("the open side bar stacks the controls under its toggle", function()
+    local tb, s = new_toolbar(), state{ side_open = true }
+    tb:layout(s)
+    T.eq(tb:left_inset(s), 76)
+    T.same(tb:rects(s), { { 0, 0, 76, 1680 } })
+    T.eq(tb:hit(10, 10, s), "top")
+    T.eq(tb:hit(10, 100, s), "side")
+    T.eq(tb:hit(10, 160, s), "sync")
+    T.eq(tb:hit(10, 160 + 76, s), "lock")
+    T.eq(tb:hit(100, 160, s), nil)
+    T.same(tb:side_cell_rect("sync"), { 0, 152, 74, 76 })
+    T.eq(tb:side_cell_rect("background_off"), nil)
+    T.eq(#tb.side_cells, 13)
+    T.eq(tb.side_cells[#tb.side_cells].def.id, "close")
+    s.has_background = true
+    tb:layout(s)
+    T.eq(#tb.side_cells, 14)
+end)
+
+T.case("Light, Wi-Fi and Menu show when offered and the side bar still fits sideways", function()
+    local tb, s = new_toolbar(), state{ side_open = true, has_frontlight = true, has_wifi = true,
+        has_menu = true, has_background = true }
+    tb:layout(s)
+    T.eq(#tb.side_cells, 17)
+    T.eq(tb.side_cells[1].h, 76)
+    local ids = {}
+    for i, cell in ipairs(tb.side_cells) do ids[i] = cell.def.id end
+    local list = "," .. table.concat(ids, ",") .. ","
+    T.truthy(list:find(",clean,light,wifi,menu,screenshot,", 1, true), list)
+    local y = tb:side_cell_rect("light")[2]
+    T.eq(tb:hit(10, y + 5, s), "light")
+    s.wifi_on = true
+    T.eq(tb:hit(10, tb:side_cell_rect("wifi")[2] + 5, s), "wifi")
+    local wide = Toolbar.new{ width = 1680, screen_height = 1264 }
+    wide:layout(s)
+    local last = wide.side_cells[#wide.side_cells]
+    T.truthy(last.h < 76 and last.h >= 60, "cell height " .. last.h)
+    T.truthy(last.y + last.h <= 1264, "the side bar must fit a screen lying on its side, ends at " .. last.y + last.h)
+    T.eq(wide:hit(10, last.y + last.h - 1, s), "close")
+    T.eq(wide:hit(10, wide.side_cells[2].y, s), wide.side_cells[2].def.id)
+end)
+
+T.case("a popup and both bars share the corner", function()
+    local tb, s = new_toolbar(), state{ top_open = true, side_open = true }
+    tb:open_popup("color")
+    tb:layout(s)
+    T.eq(tb:top_inset(s), 152)
+    T.same(tb:rects(s), { { 0, 0, 1264, 152 }, { 0, 0, 76, 1680 } })
+    T.eq(tb:hit(10, 100, s), "side")
+    T.eq(tb:hit(10, 160, s), "sync")
+    tb.extra_height = 20
+    T.eq(tb:top_inset(s), 172)
+end)
+
+T.case("the style panel has a row per attribute and gives the picked value", function()
+    local Style = require("kobodraw.style")
+    local tb, s = new_toolbar(), state{ top_open = true }
+    tb:open_popup("style")
+    T.eq(tb:popup_height(), #Style.ROWS * Toolbar.STYLE_ROW)
+    T.eq(tb:top_inset(s), 76 + #Style.ROWS * Toolbar.STYLE_ROW)
+    tb:open_popup("style")
+    T.eq(tb.popup, nil)
+    T.eq(tb:top_inset(s), 76)
+    tb:open_popup("width")
+    T.eq(tb:top_inset(s), 152)
+end)
+
+T.case("a popup cell is hit only inside its own row", function()
+    local tb = new_toolbar()
+    tb.popup = "style"
+    tb.popup_cells = {
+        { x = 300, y = 76, w = 100, h = 64, value = { key = "backgroundColor", value = "#ffc9c9" } },
+        { x = 300, y = 140, w = 100, h = 64, value = { key = "fillStyle", value = "solid" } },
+    }
+    T.eq(tb:popup_hit(350, 100).key, "backgroundColor")
+    T.eq(tb:popup_hit(350, 150).value, "solid")
+    T.eq(tb:popup_hit(350, 300), nil)
+    T.eq(tb:popup_hit(100, 100), nil)
+end)

@@ -1,0 +1,154 @@
+--[[
+Plugin settings: defaults plus a thin wrapper around a LuaSettings file in
+KOReader's settings folder (kobodraw.lua).
+]]
+
+local PairedMacs = require("kobodraw.paired_macs")
+local Protocol = require("kobodraw.protocol")
+
+local Settings = {}
+Settings.__index = Settings
+
+Settings.DEFAULTS = {
+    hub_host = "",
+    hub_port = Protocol.DEFAULT_PORT,
+    -- How live ink is refreshed: a2_pen, a2, du or ui. DU is KOReader's own
+    -- fast path and the safe default; a2_pen talks to the driver directly.
+    refresh_mode = "du",
+    -- Send one refresh per this many pen samples. A high value together with
+    -- the interval below means refreshes are paced by time.
+    refresh_every = 100,
+    -- Also send a refresh once this many ms passed since the last one; 0 means
+    -- only the sample count decides. 16 ms is about one panel frame.
+    refresh_interval_ms = 16,
+    cleanup_delay_ms = 600,
+    -- How the clean refresh after writing is sent for black ink: "full"
+    -- (REAGL as a full update, the sharpest, but black ink blinks),
+    -- "gentle" (a partial update that leaves unchanged pixels alone) or
+    -- "off". Coloured ink always gets the full one, since colour only
+    -- shows with it.
+    cleanup_mode = "full",
+    eraser_radius = 12,
+    eraser_mode = "stroke",
+    color = "#1e1e1e",
+    width = 2,
+    text_size = 28,
+    -- Device pixels drawn per unit of strokeWidth at zoom 1.
+    width_multiplier = 2,
+    cpu_boost = false,
+    -- Open a note with the toolbar shown instead of collapsed to its dot.
+    show_toolbar = false,
+    -- Which stylus key pans: "btn331" (BTN_STYLUS, the barrel side button
+    -- in the kernel driver; KOReader names it "Eraser") or "btn332"
+    -- (BTN_STYLUS2, the eraser in the kernel driver; KOReader names it
+    -- "Highlighter"). The other key, and a real tool type 2, erase.
+    pan_button = "btn332",
+    -- Use KOReader's tracking id instead of pressure to tell touch from
+    -- hover, for pens or emulators that report no pressure.
+    pen_no_pressure = false,
+    -- Write refresh, pen and cleanup details to KOReader's log.
+    debug_log = false,
+    -- Paint live strokes in pure black whatever the chosen colour. The two
+    -- level waveforms (DU, A2) leave dark grey pixels alone, so Excalidraw's
+    -- near black #1e1e1e would not show until the clean refresh. The true
+    -- colour appears with that refresh and is what the file stores.
+    live_black = true,
+    -- Ask the driver to dither live refreshes (Y8 to Y1 for DU and A2).
+    live_dither = false,
+    -- Refresh after a pan or zoom ends: "full" flashes once and wipes the
+    -- ghosts the fast waveform leaves while dragging; "partial" is gentler
+    -- but can leave faint traces.
+    gesture_end_refresh = "full",
+    -- Draw a status line of pen samples, contacts, pressure, tool type, pen
+    -- keys, refresh mode and sync under the toolbar, and log it.
+    pen_diagnostics = false,
+    -- How long the display chip stays powered after an update while a note
+    -- is open, in ms; 0 leaves the driver default (500) alone.
+    display_pwrdown_delay = 5000,
+    -- Folder that receives exported .excalidraw files; empty means the
+    -- KOReader home folder or /mnt/onboard.
+    export_dir = "",
+    -- Send the pen position while it floats above the screen, when the hub
+    -- asks for it, so the Mac can show where the pen points.
+    hover_cursor = true,
+    -- Ignore finger drags, pinches and two finger taps on the canvas.
+    pan_lock = false,
+    -- Show notes with the screen turned on its side.
+    landscape = false,
+    -- Hub addresses used before, newest first.
+    hub_history = nil,
+    -- The Macs this tablet is paired with, a list of { fingerprint, token,
+    -- hub, host, seen } (see paired_macs.lua).
+    pairings = nil,
+    -- One pairing { token, fingerprint, hub } stored on its own.
+    -- paired_macs moves it into pairings and deletes it.
+    pairing = nil,
+    last_note = nil,
+}
+
+-- How many hub addresses the history keeps.
+Settings.HUB_HISTORY_SIZE = 8
+
+-- `store` is any object with readSetting, saveSetting and flush (LuaSettings).
+function Settings.new(store)
+    return setmetatable({ store = store }, Settings)
+end
+
+-- Opens the plugin's settings file inside KOReader.
+function Settings.open()
+    local DataStorage = require("datastorage")
+    local LuaSettings = require("luasettings")
+    return Settings.new(LuaSettings:open(DataStorage:getSettingsDir() .. "/kobodraw.lua"))
+end
+
+function Settings:get(key)
+    local v = self.store:readSetting(key)
+    if v == nil then
+        return Settings.DEFAULTS[key]
+    end
+    return v
+end
+
+function Settings:set(key, value)
+    self.store:saveSetting(key, value)
+    self.store:flush()
+end
+
+-- Hub addresses used before, newest first.
+function Settings:hub_history()
+    return self:get("hub_history") or {}
+end
+
+-- The paired Macs as a PairedMacs list that writes every change back to
+-- this file. A pairing stored on its own under `pairing` is moved into it,
+-- with the hub address in use as the address it was paired at.
+function Settings:paired_macs()
+    local macs = PairedMacs.new(self:get("pairings"), function(list) self:set("pairings", list) end)
+    local old = self:get("pairing")
+    if old == nil then
+        return macs
+    end
+    if type(old) == "table" then
+        macs:add({ fingerprint = old.fingerprint, token = old.token, hub = old.hub, host = self:get("hub_host") })
+    end
+    self:set("pairing", nil)
+    return macs
+end
+
+-- Makes `host` the hub address and moves it to the front of the history.
+function Settings:use_hub(host)
+    if host == "" then
+        self:set("hub_host", host)
+        return
+    end
+    local history = { host }
+    for __, old in ipairs(self:hub_history()) do
+        if old ~= host and #history < Settings.HUB_HISTORY_SIZE then
+            history[#history + 1] = old
+        end
+    end
+    self.store:saveSetting("hub_history", history)
+    self:set("hub_host", host)
+end
+
+return Settings

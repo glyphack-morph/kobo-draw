@@ -1,0 +1,1030 @@
+--[[
+TLS client that streams note changes to the hub as newline delimited JSON.
+
+It is driven by waitEvent, which UIManager calls on every pass of its main
+loop (it is registered as a message queue). waitEvent never blocks: the
+socket uses timeout 0, the TCP connect and the TLS handshake are polled, and
+partial writes keep their offset. Other code only appends messages to a Lua
+queue, so the stylus callback never touches the socket.
+
+The hub's certificate must belong to one of the paired Macs, and the first
+line carries the token that Mac gave at pairing. When that fails (an
+unknown certificate, or the hub denied the token) the client stops
+connecting and reports the state blocked with a reason, until the hub
+address or the paired Macs change, or the user asks for one more try.
+
+Dependencies are passed in (LuaSocket, LuaSec, clock, Wi-Fi check, store),
+so the client also runs under plain luajit for protocol tests.
+]]
+
+local PairedMacs = require("kobodraw.paired_macs")
+local Protocol = require("kobodraw.protocol")
+local Tls = require("kobodraw.tls")
+local codec = require("kobodraw.jsoncodec")
+
+local SyncClient = {}
+SyncClient.__index = SyncClient
+
+-- The view line of a note: where it is scrolled to and its zoom.
+local function view_message(note)
+    local sx, sy, zoom = note.view:scroll()
+    return { t = "view", note = note.id, scrollX = sx, scrollY = sy, zoom = zoom }
+end
+
+SyncClient.MAX_OUT = 16 * 1024 * 1024
+SyncClient.ONLINE_CHECK_INTERVAL = 1
+-- Seconds each blocking step of a background fetch may take, and the whole
+-- image download.
+SyncClient.FETCH_TIMEOUT = 10
+SyncClient.FETCH_TOTAL = 30
+-- Bytes asked for per read while downloading an image.
+SyncClient.IMAGE_PIECE = 64 * 1024
+-- The largest background image accepted, in bytes.
+SyncClient.MAX_IMAGE = 32 * 1024 * 1024
+-- Stops the user may lift for one more try: the certificate at the hub
+-- address belongs to no paired Mac.
+SyncClient.RETRYABLE = { cert_changed = true, unknown_mac = true }
+
+-- opts: socket (LuaSocket module), ssl (LuaSec module, nil when missing),
+-- macs (PairedMacs, shared with the menu), now() seconds, is_online()
+-- boolean, store (for welcome resends), live_note(id) returning the open
+-- note or nil, busy() true while the pen is down, on_status(status)
+-- optional, log optional.
+-- on_background(msg) is set by the open canvas and receives background lines.
+-- on_remote(msg) is set by the open canvas and receives changes to its note
+-- that were made on the computer: add, update and delete lines, and a note
+-- line holding the hub's merged copy.
+function SyncClient.new(opts)
+    return setmetatable({
+        net = { socket = opts.socket, ssl = opts.ssl },
+        macs = opts.macs or PairedMacs.new({}),
+        -- The paired Mac of the open connection.
+        mac = nil,
+        now = opts.now,
+        is_online = opts.is_online or function() return true end,
+        store = opts.store,
+        live_note = opts.live_note or function() return nil end,
+        busy = opts.busy or function() return false end,
+        on_status = opts.on_status,
+        on_background = nil,
+        on_remote = nil,
+        -- Lines with changes from the hub that arrived while the pen was
+        -- near, kept until it is away.
+        inbox = {},
+        log = opts.log or function() end,
+        host = nil,
+        port = Protocol.DEFAULT_PORT,
+        enabled = false,
+        -- True while something else uses the hub (pairing): no connection.
+        held = false,
+        -- off, offline, connecting, waiting, ready or blocked.
+        state = "off",
+        -- Why the client stopped connecting while blocked: not_paired (no
+        -- paired Mac at all), no_tls, cert_changed (a paired Mac is known
+        -- at this address but answered with another certificate),
+        -- unknown_mac (no paired Mac is known at this address) or denied.
+        block = nil,
+        -- The connection being opened, then the open Link.
+        connector = nil,
+        link = nil,
+        attempt = 0,
+        next_try = 0,
+        online_checked = -math.huge,
+        online = false,
+        reader = Protocol.LineReader.new(),
+        ip = nil,
+        queue = {},
+        -- Encoded lines waiting for the socket.
+        out = Tls.Outbox.new(),
+        batcher = Protocol.StrokeBatcher.new(),
+        stroke_source = nil,
+        view_throttle = Protocol.Throttle.new(Protocol.VIEW_INTERVAL),
+        resend = {},
+        active_id = nil,
+        snapshot_due = false,
+        last_snapshot = -math.huge,
+        -- State and queued count last handed to on_status.
+        reported_state = nil,
+        reported_queued = nil,
+        -- True while the hub wants pen hover positions.
+        hover_wanted = false,
+    }, SyncClient)
+end
+
+function SyncClient:set_address(host, port)
+    port = tonumber(port) or Protocol.DEFAULT_PORT
+    if host == self.host and port == self.port then
+        return
+    end
+    self.host = host
+    self.ip = nil
+    self.port = port
+    self:_close_if_open("address changed")
+    self:_unblock()
+    self:_reset_backoff()
+end
+
+-- The list of paired Macs changed: drops the connection and any stop, so
+-- the next connection uses the new list.
+function SyncClient:pairings_changed()
+    self:_close_if_open("paired Macs changed")
+    self:_unblock()
+    self:_reset_backoff()
+end
+
+-- Tries again right away. A stop caused by a certificate that belongs to
+-- no paired Mac is lifted for one more try; other stops stay.
+function SyncClient:retry()
+    if SyncClient.RETRYABLE[self.block] then
+        self:_unblock()
+    end
+    self:connect_now()
+end
+
+-- Turns the host name into an IP address once. Name lookups block, so this
+-- only runs when the canvas opens or the network comes up, never on a
+-- reconnect. Returns true when an address is known.
+function SyncClient:resolve_host()
+    if self.ip then
+        return true
+    end
+    if not self.host or self.host == "" then
+        return false
+    end
+    local ip, err = Tls.resolve(self.net.socket, self.host)
+    if not ip then
+        self.log("sync: cannot resolve", self.host, err)
+        return false
+    end
+    self.ip = ip
+    return true
+end
+
+-- Drops the connection and connects again right away, for example after
+-- the device wakes up and the old socket may be dead.
+function SyncClient:reconnect()
+    self:_close_if_open("reconnect")
+    self:connect_now()
+end
+
+-- The network went away: close the socket and wait for connect_now.
+function SyncClient:mark_offline()
+    self:_close_if_open("network down")
+    self.online = false
+    self.online_checked = self.now()
+end
+
+-- Starts connecting from the next waitEvent pass.
+function SyncClient:start()
+    self.enabled = true
+    self.next_try = 0
+    if self.state == "off" then
+        self:_set_state(self.block and "blocked" or "offline")
+    end
+end
+
+function SyncClient:stop()
+    self.enabled = false
+    self.batcher:cancel()
+    self:_close_if_open("stopped")
+    self:_set_state("off")
+end
+
+-- Closes the connection and opens none until release, while something else
+-- talks to the hub.
+function SyncClient:hold()
+    self.held = true
+    self:_close_if_open("held")
+end
+
+-- Lets the client connect again, right away.
+function SyncClient:release()
+    self.held = false
+    self:_reset_backoff()
+end
+
+-- True while a connection is open or being opened.
+function SyncClient:_has_socket()
+    return self.link ~= nil or self.connector ~= nil
+end
+
+-- Drops the connection, when one is open or being opened.
+function SyncClient:_close_if_open(reason)
+    if self:_has_socket() then
+        self:_disconnect(reason)
+    end
+end
+
+-- Lets the next waitEvent pass connect at once.
+function SyncClient:_reset_backoff()
+    self.attempt = 0
+    self.next_try = 0
+end
+
+-- Retries right away, forgetting the backoff.
+function SyncClient:connect_now()
+    self:_reset_backoff()
+    self.online_checked = -math.huge
+    if self.state == "ready" and self.active_id then
+        self:_queue_resync()
+    end
+end
+
+function SyncClient:is_ready()
+    return self.state == "ready"
+end
+
+-- Why the client cannot connect, or nil: the reason it stopped
+-- (cert_changed, unknown_mac, denied), or what it lacks to start
+-- (not_paired, no_tls).
+function SyncClient:blocked_reason()
+    return self.block or SyncClient.missing(self.macs, self.net)
+end
+
+-- True when the hub is ready and asked for pen hover positions.
+function SyncClient:wants_hover()
+    return self.state == "ready" and self.hover_wanted
+end
+
+-- Status for the toolbar: state is off, offline, connecting, waiting,
+-- ready or blocked; queued counts messages not yet written to the socket;
+-- reason says why while blocked.
+function SyncClient:status()
+    return { state = self.state, queued = #self.queue + self.out:count(), reason = self.block }
+end
+
+function SyncClient:_set_state(state)
+    self.state = state
+    self:_notify()
+end
+
+-- Reports the status to on_status when the state or the queued count
+-- differs from the last report.
+function SyncClient:_notify()
+    local on_status = self.on_status
+    if not on_status then
+        return
+    end
+    local state, queued = self.state, #self.queue + self.out:count()
+    if state == self.reported_state and queued == self.reported_queued then
+        return
+    end
+    self.reported_state, self.reported_queued = state, queued
+    on_status(self:status())
+end
+
+-- Queueing. Messages only queue while the hub is ready; otherwise the
+-- welcome comparison after reconnecting sends whole notes instead.
+
+function SyncClient:send(msg)
+    if self.state ~= "ready" then
+        return false
+    end
+    self.queue[#self.queue + 1] = msg
+    return true
+end
+
+function SyncClient:send_all(msgs)
+    for _, m in ipairs(msgs) do
+        self:send(m)
+    end
+end
+
+-- Starts streaming a stroke whose samples are written into `source`, a
+-- PointBuffer. Only stores references; nothing is sent here.
+function SyncClient:stroke_begin(note_id, header, source)
+    self.stroke_source = source
+    self.batcher:start(note_id, header, self.now())
+end
+
+-- Closes the stroke and queues its remaining points and end.
+function SyncClient:stroke_end()
+    local source = self.stroke_source
+    self.stroke_source = nil
+    if not source then
+        return
+    end
+    self:send_all(self.batcher:finish(source))
+end
+
+-- Drops the stroke being streamed. When the hub already heard of it, the
+-- hub is told to delete it.
+function SyncClient:stroke_cancel()
+    local batcher = self.batcher
+    local begun = self.stroke_source ~= nil and batcher.open and batcher.begun
+    self.stroke_source = nil
+    batcher:cancel()
+    if begun then
+        self:send({ t = "delete", note = batcher.note_id, ids = { batcher.header.id } })
+    end
+end
+
+-- The tablet now shows this note: send it in full and say it is active.
+function SyncClient:note_opened(note)
+    self.active_id = note.id
+    if self.state ~= "ready" then
+        return
+    end
+    self:_queue_snapshot(note)
+    self:send({ t = "active", note = note.id })
+end
+
+-- Asks for a safety net snapshot of the live note at most every SNAPSHOT_INTERVAL seconds.
+function SyncClient:note_changed()
+    self.snapshot_due = true
+end
+
+function SyncClient:send_view(note, final)
+    if self.state ~= "ready" then
+        return
+    end
+    local now = self.now()
+    if not final and not self.view_throttle:allow(now) then
+        return
+    end
+    if final then
+        self.view_throttle:reset()
+    end
+    self:send(view_message(note))
+end
+
+-- Stores the tablet's screen size in pixels and tells the hub, now and
+-- after every reconnect.
+function SyncClient:set_screen(w, h)
+    self.screen = { t = "screen", w = w, h = h }
+    self:send(self.screen)
+end
+
+-- A snapshot line for a note in memory.
+function SyncClient:_queue_snapshot(note)
+    self.queue[#self.queue + 1] = { t = "note", note = note:to_table() }
+    self.last_snapshot = self.now()
+    self.snapshot_due = false
+end
+
+-- A snapshot line for the note `id`, built from its file in `store`
+-- without decoding it. nil when there is no such file.
+local function raw_snapshot_line(store, id)
+    if not store then
+        return nil
+    end
+    local raw = store:read_raw(id)
+    if not raw or raw == "" then
+        return nil
+    end
+    return '{"t":"note","note":' .. raw:gsub("[\r\n]", " ") .. "}\n"
+end
+
+-- A snapshot line built from the file on disk without decoding it.
+function SyncClient:_raw_snapshot_line(id)
+    return raw_snapshot_line(self.store, id)
+end
+
+function SyncClient:_queue_resync()
+    if not self.store then
+        return
+    end
+    self.resend = Protocol.notes_to_resend(self.store:list(), {}, self.active_id)
+end
+
+-- Main loop hook.
+
+-- Called by UIManager on every loop pass. Never blocks and returns nil,
+-- which tells UIManager there is no input event.
+function SyncClient:waitEvent()
+    if not self.enabled or self.held or not self.host or self.host == "" then
+        return nil
+    end
+    local now = self.now()
+    if self.state == "offline" then
+        self:_maybe_connect(now)
+    elseif self.state == "connecting" then
+        self:_poll_connect(now)
+    end
+    if self.link and (self.state == "waiting" or self.state == "ready") then
+        self:_read()
+    end
+    if #self.inbox > 0 and not self.busy() then
+        self:_drain_inbox()
+    end
+    if self.state == "ready" then
+        self:_produce(now)
+    end
+    if self.link and (self.state == "waiting" or self.state == "ready") then
+        self:_encode_queue()
+        self:_flush()
+    end
+    self:_notify()
+    return nil
+end
+
+-- Why no connection can be made at all, or nil: not_paired without any
+-- paired Mac in macs, no_tls when net has no LuaSec.
+function SyncClient.missing(macs, net)
+    if macs:is_empty() then
+        return "not_paired"
+    end
+    if not net.ssl then
+        return "no_tls"
+    end
+    return nil
+end
+
+-- Why a certificate that belongs to no paired Mac stops connecting:
+-- cert_changed when a paired Mac is known at host, unknown_mac otherwise.
+function SyncClient.unknown_certificate(macs, host)
+    if macs:at_host(host) then
+        return "cert_changed"
+    end
+    return "unknown_mac"
+end
+
+function SyncClient:_maybe_connect(now)
+    if now < self.next_try then
+        return
+    end
+    if now - self.online_checked >= SyncClient.ONLINE_CHECK_INTERVAL then
+        self.online_checked = now
+        self.online = self.is_online()
+    end
+    if not self.online or not self.ip then
+        return
+    end
+    local missing = SyncClient.missing(self.macs, self.net)
+    if missing then
+        self:_block(missing)
+        return
+    end
+    self.connector = Tls.Connector.new{
+        net = self.net,
+        ip = self.ip,
+        port = self.port,
+        pins = self.macs,
+    }
+    self:_set_state("connecting")
+    self:_poll_connect(now)
+end
+
+-- Advances the TCP connect and the TLS handshake. A certificate that
+-- belongs to no paired Mac stops all connecting; any other failure backs
+-- off and tries again.
+function SyncClient:_poll_connect(now)
+    local connector = self.connector
+    local stage = connector:step(now)
+    if stage == "open" then
+        self.connector = nil
+        self.link = connector:take()
+        self:_on_connected()
+        return
+    end
+    if stage ~= "failed" then
+        return
+    end
+    self.connector = nil
+    if connector.failure.kind == "pin" then
+        self:_block(SyncClient.unknown_certificate(self.macs, self.host))
+        return
+    end
+    self:_fail(now, connector.failure.kind .. ": " .. connector.failure.error)
+end
+
+function SyncClient:_on_connected()
+    self.attempt = 0
+    self.mac = self.link.match
+    self.macs:mark_seen(self.mac.fingerprint, self.host)
+    self.reader:reset()
+    self.out = Tls.Outbox.new()
+    self.queue = {}
+    self.queue[1] = Protocol.hello(self.mac.token)
+    self.log("sync: connected to", self.host, self.port, self.mac.hub)
+    self:_set_state("waiting")
+end
+
+function SyncClient:_fail(now, err)
+    self.log("sync: connect failed:", err)
+    self:_close_socket()
+    self.attempt = self.attempt + 1
+    self.next_try = now + Protocol.backoff(self.attempt)
+    self:_set_state("offline")
+end
+
+function SyncClient:_close_socket()
+    if self.connector then
+        self.connector:close()
+        self.connector = nil
+    end
+    if self.link then
+        self.link:close()
+        self.link = nil
+    end
+end
+
+-- Closes the connection and forgets everything that belonged to it.
+function SyncClient:_drop()
+    self:_close_socket()
+    self.mac = nil
+    self.queue = {}
+    self.out = Tls.Outbox.new()
+    self.resend = {}
+    self.inbox = {}
+    self.hover_wanted = false
+end
+
+function SyncClient:_disconnect(reason)
+    self.log("sync: disconnected:", reason)
+    self:_drop()
+    self.attempt = self.attempt + 1
+    self.next_try = self.now() + Protocol.backoff(self.attempt)
+    self:_set_state(self.enabled and "offline" or "off")
+end
+
+-- Closes the connection and stops connecting until the address or the
+-- paired Macs change, or retry is asked for. Retrying on its own would
+-- only fail again, and the hub refuses an address for a minute after 5
+-- failures.
+function SyncClient:_block(reason)
+    self.log("sync: stopped connecting:", reason)
+    self:_drop()
+    self.block = reason
+    self:_set_state(self.enabled and "blocked" or "off")
+end
+
+function SyncClient:_unblock()
+    if not self.block then
+        return
+    end
+    self.block = nil
+    if self.state == "blocked" then
+        self:_set_state("offline")
+    end
+end
+
+-- Reads and handles the lines the hub sent, until the connection changes.
+function SyncClient:_read()
+    local link = self.link
+    local kind, err = Tls.read_lines(link, self.reader, 16, 65536, function(line)
+        self:_handle_line(line)
+        return self.link ~= link
+    end)
+    if kind == "bad_line" then
+        self:_disconnect(err)
+        return
+    end
+    if kind then
+        self:_disconnect("receive: " .. tostring(err))
+    end
+end
+
+-- Kinds of lines that change a note.
+local NOTE_CHANGES = { note = true, add = true, update = true, delete = true }
+
+-- Kinds of lines that wait while the pen is near: note changes, since
+-- decoding and applying them can take a while, and background pictures,
+-- since their download holds the screen.
+local HELD_WHILE_BUSY = { note = true, add = true, update = true, delete = true, background = true }
+
+-- The kind of a line the hub wrote, read from its start without decoding.
+local function line_kind(line)
+    return line:match('^{"t":"([%a_]+)"')
+end
+
+function SyncClient:_drain_inbox()
+    local lines = self.inbox
+    self.inbox = {}
+    for _, line in ipairs(lines) do
+        self:_apply_line(line)
+    end
+end
+
+function SyncClient:_handle_line(line)
+    if HELD_WHILE_BUSY[line_kind(line)] and (#self.inbox > 0 or self.busy()) then
+        self.inbox[#self.inbox + 1] = line
+        return
+    end
+    self:_apply_line(line)
+end
+
+-- Hands a change made on the computer to the open note, or folds a merged
+-- copy of another note into its file.
+function SyncClient:_on_note_change(msg)
+    local id = msg.note
+    if msg.t == "note" then
+        id = type(msg.note) == "table" and type(msg.note.kobodraw) == "table" and msg.note.kobodraw.id
+    end
+    if type(id) ~= "string" then
+        return
+    end
+    if self.live_note(id) then
+        if self.on_remote then
+            self.on_remote(msg)
+        end
+        return
+    end
+    if msg.t == "note" and self.store then
+        self.store:merge_document(msg.note)
+    end
+end
+
+function SyncClient:_apply_line(line)
+    local msg = codec.decode(line)
+    if type(msg) ~= "table" then
+        return
+    end
+    if msg.t == "welcome" then
+        self:_on_welcome(msg)
+    elseif msg.t == "denied" then
+        self:_on_denied(self.mac, msg.reason)
+    elseif msg.t == "hover_on" then
+        self.hover_wanted = msg.on == true
+    elseif msg.t == "background" then
+        if self.on_background then
+            self.on_background(msg)
+        end
+    elseif NOTE_CHANGES[msg.t] then
+        self:_on_note_change(msg)
+    end
+end
+
+-- The hub no longer knows the token of `mac`: forgets that pairing and
+-- stops connecting.
+function SyncClient:_on_denied(mac, reason)
+    self.log("sync: the hub denied the token:", tostring(reason))
+    if mac then
+        self.macs:remove(mac.fingerprint)
+    end
+    self:_block("denied")
+end
+
+function SyncClient:_on_welcome(msg)
+    local locals = self.store and self.store:list() or {}
+    local live = self.active_id and self.live_note(self.active_id)
+    if live then
+        local found = false
+        for _, s in ipairs(locals) do
+            if s.id == live.id then
+                s.updated = math.max(s.updated or 0, live.updated)
+                found = true
+            end
+        end
+        if not found then
+            locals[#locals + 1] = live:summary()
+        end
+    end
+    self.resend = Protocol.notes_to_resend(locals, msg.known, self.active_id)
+    -- The open note always goes to the hub, which answers with its merged
+    -- copy when it holds changes made on the computer.
+    if live and self.resend[1] ~= live.id then
+        table.insert(self.resend, 1, live.id)
+    end
+    self.hover_wanted = msg.hover == true
+    self:_set_state("ready")
+    if self.screen then
+        self.queue[#self.queue + 1] = self.screen
+    end
+    if self.active_id then
+        self.queue[#self.queue + 1] = { t = "active", note = self.active_id }
+    end
+    if live then
+        self.queue[#self.queue + 1] = view_message(live)
+    end
+end
+
+-- Encodes queued messages into one outgoing chunk. A message that cannot be
+-- encoded (for example one holding NaN) is dropped and logged.
+function SyncClient:_encode_queue()
+    if #self.queue == 0 then
+        return
+    end
+    local parts = {}
+    for _, msg in ipairs(self.queue) do
+        local ok, line = pcall(Protocol.encode_line, msg)
+        if ok then
+            parts[#parts + 1] = line
+        else
+            self.log("sync: dropped a message that cannot be encoded:", tostring(msg.t), line)
+        end
+    end
+    self.queue = {}
+    self.out:push(table.concat(parts))
+    if self.out.bytes > SyncClient.MAX_OUT then
+        self:_disconnect("send buffer full")
+    end
+end
+
+-- Adds due stroke batches and, while the pen is away, note snapshots.
+function SyncClient:_produce(now)
+    local source = self.stroke_source
+    if source then
+        local msg = self.batcher:poll(now, source)
+        if msg then
+            self.queue[#self.queue + 1] = msg
+        end
+    end
+    if not self.busy() then
+        self:_produce_snapshots(now)
+    end
+end
+
+function SyncClient:_produce_snapshots(now)
+    local id = table.remove(self.resend, 1)
+    if id then
+        local live = self.live_note(id)
+        if live then
+            self:_queue_snapshot(live)
+        else
+            self:_encode_queue()
+            local line = self:_raw_snapshot_line(id)
+            if line then
+                self.out:push(line)
+            end
+        end
+        return
+    end
+    if self.snapshot_due and now - self.last_snapshot >= Protocol.SNAPSHOT_INTERVAL then
+        local live = self.active_id and self.live_note(self.active_id)
+        if live then
+            self:_queue_snapshot(live)
+        end
+    end
+end
+
+-- Writes as much of the pending chunks as the socket takes without waiting.
+function SyncClient:_flush()
+    if not self.link then
+        return
+    end
+    local err = self.out:flush(self.link)
+    if err then
+        self:_disconnect("send: " .. tostring(err))
+    end
+end
+
+-- Short blocking connections.
+
+-- Reads one line with the blocking socket. Returns the decoded message, or
+-- nil and a failure { kind, error }: lost when nothing came, bad_reply when
+-- the line is not a JSON object.
+local function read_message(link)
+    local line, err = link:receive("*l")
+    if not line then
+        return nil, { kind = "lost", error = tostring(err) }
+    end
+    local msg = codec.decode(line)
+    if type(msg) ~= "table" then
+        return nil, { kind = "bad_reply", error = line:sub(1, 200) }
+    end
+    return msg
+end
+
+-- Reads exactly size bytes in pieces, so the socket timeout bounds each
+-- piece and the clock { now, deadline } bounds the whole read. Bytes that
+-- came with the header line are still in the socket's buffer and come
+-- first.
+local function read_exact(link, size, clock)
+    local parts, got = {}, 0
+    while got < size do
+        if clock.now() > clock.deadline then
+            return nil, string.format("got %d of %d bytes in time", got, size)
+        end
+        local data, err, partial = link:receive(math.min(size - got, SyncClient.IMAGE_PIECE))
+        local piece = data or partial
+        if piece and piece ~= "" then
+            parts[#parts + 1] = piece
+            got = got + #piece
+        end
+        if not data then
+            return nil, string.format("got %d of %d bytes: %s", got, size, tostring(err))
+        end
+    end
+    return table.concat(parts)
+end
+
+-- Sends the request line on a pinned connection and reads the image the
+-- hub answers with: one header line, then exactly size raw bytes. clock is
+-- { now, deadline } for the whole download. Returns { data, type, rev, w,
+-- h }, or nil and a failure { kind, error } where kind is missing (the hub
+-- holds no image), denied, lost (the connection broke or timed out) or
+-- bad_reply.
+function SyncClient.read_image(link, request_line, clock)
+    local ok, serr = link:send(request_line)
+    if not ok then
+        return nil, { kind = "lost", error = tostring(serr) }
+    end
+    local head, hfailure = read_message(link)
+    if not head then
+        return nil, hfailure
+    end
+    if head.t == "denied" then
+        return nil, { kind = "denied", error = tostring(head.reason) }
+    end
+    if head.t ~= "image" then
+        return nil, { kind = "bad_reply", error = "unexpected " .. tostring(head.t) }
+    end
+    if head.error ~= nil then
+        return nil, { kind = "missing", error = tostring(head.error) }
+    end
+    local size = tonumber(head.size)
+    if not size or size <= 0 or size > SyncClient.MAX_IMAGE or size % 1 ~= 0 then
+        return nil, { kind = "bad_reply", error = "bad size " .. tostring(head.size) }
+    end
+    local data, rerr = read_exact(link, size, clock)
+    if not data then
+        return nil, { kind = "lost", error = rerr }
+    end
+    return { data = data, type = head.type, rev = tonumber(head.rev), w = tonumber(head.w), h = tonumber(head.h) }
+end
+
+-- Fetches the background image of a note on a short connection of its own,
+-- which blocks while it runs. rev may be a large whole number such as Unix
+-- milliseconds. Returns { data, type, rev, w, h }, or nil and a failure
+-- { kind, error }. kind is not_paired, no_tls, connect, tls, cert_changed,
+-- unknown_mac, denied, missing, lost or bad_reply. An unknown certificate
+-- or a denied token also stops the stroke connection.
+function SyncClient:fetch_background(note_id, rev, timeout)
+    local missing = SyncClient.missing(self.macs, self.net)
+    if missing then
+        return nil, { kind = missing }
+    end
+    if not self.ip then
+        return nil, { kind = "connect", error = "no address" }
+    end
+    local link, failure = Tls.open(self.net, self.ip, self.port, self.macs,
+        timeout or SyncClient.FETCH_TIMEOUT)
+    if not link then
+        if failure.kind ~= "pin" then
+            return nil, failure
+        end
+        local reason = SyncClient.unknown_certificate(self.macs, self.host)
+        self:_block(reason)
+        return nil, { kind = reason, error = failure.error }
+    end
+    local mac = link.match
+    self.macs:mark_seen(mac.fingerprint, self.host)
+    local request = Protocol.get_background_line(note_id, rev, mac.token)
+    if not request then
+        link:close()
+        return nil, { kind = "bad_reply", error = "background rev is not a whole number: " .. tostring(rev) }
+    end
+    local clock = { now = self.now, deadline = self.now() + SyncClient.FETCH_TOTAL }
+    local image, ifailure = SyncClient.read_image(link, request, clock)
+    link:close()
+    if not image and ifailure.kind == "denied" then
+        self:_on_denied(mac, ifailure.error)
+    end
+    return image, ifailure
+end
+
+-- Opens a blocking connection to a paired Mac, says hello with its token
+-- and reads the welcome. opts: net { socket, ssl }, host, port, macs
+-- (PairedMacs), timeout. Returns the open Link, the paired Mac that
+-- answered and the welcome, or nil and a failed result { ok = false, kind,
+-- error, mac } as test_connection describes. A denied token is removed
+-- from macs. Nothing is sent before the certificate is checked.
+local function open_session(opts)
+    local macs = opts.macs
+    local missing = SyncClient.missing(macs, opts.net)
+    if missing then
+        return nil, { ok = false, kind = missing }
+    end
+    local port = tonumber(opts.port) or Protocol.DEFAULT_PORT
+    local link, failure = Tls.open(opts.net, opts.host, port, macs, opts.timeout or 3)
+    if not link then
+        local kind = failure.kind
+        if kind == "pin" then
+            kind = SyncClient.unknown_certificate(macs, opts.host)
+        end
+        return nil, { ok = false, kind = kind, error = failure.error }
+    end
+    local mac = link.match
+    macs:mark_seen(mac.fingerprint, opts.host)
+    local ok, serr = link:send(Protocol.encode_line(Protocol.hello(mac.token)))
+    if not ok then
+        link:close()
+        return nil, { ok = false, kind = "lost", error = tostring(serr), mac = mac }
+    end
+    local msg, mfailure = read_message(link)
+    if not msg then
+        link:close()
+        return nil, { ok = false, kind = mfailure.kind, error = mfailure.error, mac = mac }
+    end
+    if msg.t == "denied" then
+        link:close()
+        macs:remove(mac.fingerprint)
+        return nil, { ok = false, kind = "denied", error = tostring(msg.reason), mac = mac }
+    end
+    if msg.t ~= "welcome" then
+        link:close()
+        return nil, { ok = false, kind = "bad_reply", error = "unexpected " .. tostring(msg.t), mac = mac }
+    end
+    return link, mac, msg
+end
+
+-- Blocking check used by the settings menu: opens a connection to a paired
+-- Mac, sends hello with its token and waits for welcome. opts: net {
+-- socket, ssl }, host, port, macs (PairedMacs), timeout. Returns { ok =
+-- true, notes, proto, mac } or { ok = false, kind, error, mac } where kind
+-- is not_paired, no_tls, connect, tls, cert_changed, unknown_mac, denied,
+-- lost or bad_reply. mac is the paired Mac that answered. A denied token
+-- is removed from macs.
+function SyncClient.test_connection(opts)
+    local link, mac, welcome = open_session(opts)
+    if not link then
+        return mac
+    end
+    link:close()
+    return { ok = true, notes = type(welcome.known) == "table" and #welcome.known or 0, proto = welcome.proto, mac = mac }
+end
+
+-- The id of the note in a note line from the hub, or nil.
+local function snapshot_id(msg)
+    local doc = msg.note
+    local id = type(doc) == "table" and type(doc.kobodraw) == "table" and doc.kobodraw.id
+    return type(id) == "string" and id or nil
+end
+
+-- Reads lines until the hub confirms the note `id`: an ack, or a note line
+-- with its merged copy when the hub holds changes the tablet's copy lacks.
+-- Merged copies of any note are folded into store. Other lines are
+-- skipped. clock is { now, deadline }. Returns "ack" or "merged", or nil
+-- and a failure { kind, error } where kind is lost, bad_reply or denied.
+local function await_confirmation(link, id, store, clock)
+    while true do
+        if clock.now() > clock.deadline then
+            return nil, { kind = "lost", error = "no answer in time" }
+        end
+        local msg, failure = read_message(link)
+        if not msg then
+            return nil, failure
+        end
+        if msg.t == "denied" then
+            return nil, { kind = "denied", error = tostring(msg.reason) }
+        end
+        if msg.t == "ack" and msg.note == id then
+            return "ack"
+        end
+        if msg.t == "note" then
+            local nid = snapshot_id(msg)
+            if nid and store then
+                store:merge_document(msg.note)
+            end
+            if nid == id then
+                return "merged"
+            end
+        end
+    end
+end
+
+-- Sends notes to a paired Mac on a short blocking connection of its own,
+-- one at a time, each confirmed by the hub before the next goes. opts:
+-- net, host, port, macs, timeout (for opening) as for test_connection;
+-- store; now() seconds; ids, the notes to send, or nil for every note the
+-- hub lacks or holds an older copy of; on_count(total, mac) optional,
+-- called once the welcome says how many notes go. Returns { ok = true,
+-- mac, total, sent, merged } or { ok = false, kind, error, mac, total,
+-- sent } with the kinds of test_connection. merged counts notes the hub
+-- answered with its merged copy, which is folded into the tablet's note.
+-- A denied token is removed from macs.
+function SyncClient.push_notes(opts)
+    local link, mac, welcome = open_session(opts)
+    if not link then
+        return mac
+    end
+    local store = opts.store
+    local ids = opts.ids or Protocol.notes_to_resend(store:list(), welcome.known, nil)
+    local result = { ok = true, mac = mac, total = #ids, sent = 0, merged = 0 }
+    if opts.on_count then
+        opts.on_count(#ids, mac)
+    end
+    link:settimeout(SyncClient.FETCH_TIMEOUT)
+    for _, id in ipairs(ids) do
+        local line = raw_snapshot_line(store, id)
+        if not line then
+            result.total = result.total - 1
+        else
+            local clock = { now = opts.now, deadline = opts.now() + SyncClient.FETCH_TOTAL }
+            local ok, serr = link:send(line)
+            local answer, failure
+            if ok then
+                answer, failure = await_confirmation(link, id, store, clock)
+            else
+                failure = { kind = "lost", error = tostring(serr) }
+            end
+            if not answer then
+                link:close()
+                if failure.kind == "denied" then
+                    opts.macs:remove(mac.fingerprint)
+                end
+                return { ok = false, kind = failure.kind, error = failure.error, mac = mac,
+                    total = result.total, sent = result.sent }
+            end
+            result.sent = result.sent + 1
+            if answer == "merged" then
+                result.merged = result.merged + 1
+            end
+        end
+    end
+    link:close()
+    return result
+end
+
+return SyncClient

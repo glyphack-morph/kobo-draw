@@ -1,0 +1,131 @@
+local T = require("helper")
+local P = require("kobodraw.protocol")
+local codec = require("kobodraw.jsoncodec")
+
+T.case("hello says proto 3 and carries the token", function()
+    local token = string.rep("a1", 32)
+    T.same(P.hello(token), { t = "hello", proto = 3, device = "kobo-libra-colour", app = "kobo-draw/0.2", token = token })
+end)
+
+T.case("get_background names the note, the rev and the token on one line", function()
+    local token = string.rep("b2", 32)
+    local line = P.get_background_line("n1", 3, token)
+    T.eq(line:sub(-1), "\n")
+    T.falsy(line:sub(1, -2):find("\n", 1, true))
+    T.same(codec.decode(line), { t = "get_background", note = "n1", rev = 3, token = token })
+end)
+
+T.case("a rev of Unix milliseconds is written with all its digits", function()
+    local line = P.get_background_line("n1", 1794390000123, "t")
+    T.truthy(line:find('"rev":1794390000123}', 1, true), line)
+    T.eq(codec.decode(line).rev, 1794390000123)
+    T.eq(P.whole_number(2 ^ 53 - 1), "9007199254740991")
+    T.eq(P.whole_number(0), "0")
+end)
+
+T.case("a rev that is not a whole number gives no line", function()
+    T.eq(P.get_background_line("n1", 1.5, "t"), nil)
+    T.eq(P.get_background_line("n1", 0 / 0, "t"), nil)
+    T.eq(P.get_background_line("n1", 2 ^ 53, "t"), nil)
+    T.eq(P.get_background_line("n1", "3", "t"), nil)
+end)
+
+T.case("encode_line writes one line", function()
+    local line = P.encode_line({ t = "rename", note = "n", name = "a\nb" })
+    T.eq(line:sub(-1), "\n")
+    T.falsy(line:sub(1, -2):find("\n", 1, true))
+end)
+
+T.case("line reader joins chunks and splits lines", function()
+    local r = P.LineReader.new()
+    T.same(r:feed('{"t":"wel'), {})
+    T.same(r:feed('come"}\n{"t":"ack"}\r\n\n{"t'), { '{"t":"welcome"}', '{"t":"ack"}' })
+    T.same(r:feed('":"x"}\n'), { '{"t":"x"}' })
+    T.eq(r.buf, "")
+end)
+
+T.case("line reader rejects a runaway line", function()
+    local r = P.LineReader.new(10)
+    local lines, err = r:feed(string.rep("x", 11))
+    T.eq(lines, nil); T.eq(err, "line too long")
+end)
+
+T.case("point buffer reuses its arrays", function()
+    local b = P.PointBuffer.new(8)
+    b:push(1, 2, 0.5)
+    b:push(3, 4, 0.6)
+    local xs = b.xs
+    b:clear()
+    b:push(9, 9, 0.1)
+    T.eq(b.xs, xs); T.eq(b.count, 1); T.eq(b.xs[1], 9)
+end)
+
+local function header()
+    return { id = "s1", color = "#1e1e1e", width = 2, seed = 3, updated = 1762700500123 }
+end
+
+T.case("batcher sends begin at once, then waits for 50 ms or 16 points", function()
+    local src = P.PointBuffer.new()
+    local b = P.StrokeBatcher.new()
+    b:start("n1", header(), 0)
+    T.eq(b:poll(0, src), nil)
+    src:push(100, 200, 0.5)
+    local m = b:poll(0.001, src)
+    T.eq(m.t, "begin"); T.eq(m.note, "n1")
+    T.eq(m.el.type, "freedraw"); T.eq(m.el.x, 100); T.eq(m.el.y, 200)
+    T.same(m.el.points[1], { 0, 0 }); T.same(m.el.pressures, { 0.5 })
+    T.eq(m.el.simulatePressure, false); T.eq(m.el.updated, 1762700500123)
+    for i = 1, 5 do src:push(100 + i, 200 + i, 0.6) end
+    T.eq(b:poll(0.02, src), nil)
+    m = b:poll(0.052, src)
+    T.eq(m.t, "pts"); T.eq(m.id, "s1"); T.eq(#m.points, 5)
+    T.same(m.points[1], { 1, 1 }); T.eq(m.pressures[5], 0.6)
+    for i = 1, 16 do src:push(i, i, 0.5) end
+    m = b:poll(0.053, src)
+    T.eq(#m.points, 16)
+    T.same(m.points[1], { -99, -199 })
+end)
+
+T.case("batcher finish flushes the rest and ends", function()
+    local src = P.PointBuffer.new()
+    local b = P.StrokeBatcher.new()
+    b:start("n1", header(), 0)
+    src:push(1, 1, 0.5)
+    b:poll(0, src)
+    src:push(2, 2, 0.5)
+    local msgs = b:finish(src)
+    T.eq(#msgs, 2); T.eq(msgs[1].t, "pts"); T.eq(msgs[2].t, "end"); T.eq(msgs[2].id, "s1")
+    T.same(b:finish(src), {})
+end)
+
+T.case("batcher finish on a stroke never polled sends begin and end", function()
+    local src = P.PointBuffer.new()
+    local b = P.StrokeBatcher.new()
+    b:start("n1", header(), 0)
+    src:push(1, 1, 0.5)
+    src:push(5, 1, 0.5)
+    local msgs = b:finish(src)
+    T.eq(msgs[1].t, "begin"); T.eq(#msgs[1].el.points, 2); T.eq(msgs[1].el.width, 4)
+    T.eq(msgs[2].t, "end")
+end)
+
+T.case("welcome decides which notes to resend, active first", function()
+    local locals = {
+        { id = "a", updated = 10 }, { id = "b", updated = 20 }, { id = "c", updated = 30 },
+        { id = "d", updated = 5 },
+    }
+    local known = { { id = "a", updated = 10 }, { id = "b", updated = 15 }, { id = "d", updated = 9 } }
+    T.same(P.notes_to_resend(locals, known, "b"), { "b", "c" })
+    T.same(P.notes_to_resend(locals, {}, "d"), { "d", "c", "b", "a" })
+    T.same(P.notes_to_resend(locals, known, nil), { "c", "b" })
+end)
+
+T.case("throttle allows five a second", function()
+    local th = P.Throttle.new(P.VIEW_INTERVAL)
+    T.truthy(th:allow(0)); T.falsy(th:allow(0.1)); T.truthy(th:allow(0.2))
+end)
+
+T.case("backoff is 1, 2, 5, 10 then stays at 10", function()
+    T.eq(P.backoff(1), 1); T.eq(P.backoff(2), 2); T.eq(P.backoff(3), 5)
+    T.eq(P.backoff(4), 10); T.eq(P.backoff(9), 10)
+end)

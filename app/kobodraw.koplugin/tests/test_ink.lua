@@ -1,0 +1,333 @@
+local T = require("helper")
+local Ink = require("kobodraw.ink")
+local X = require("kobodraw.excalidraw")
+local G = require("kobodraw.geometry")
+local codec = require("kobodraw.jsoncodec")
+
+local function clock() return 1762700500123 end
+
+local function new_note()
+    return Ink.new_note{ id = "20261109-143012-k7x2", name = "Test", created = 1762700000,
+        updated = 1762700000, clock = clock }
+end
+
+local function stroke(note, xs, ys)
+    local ps = {}
+    for i = 1, #xs do ps[i] = 0.5 end
+    return X.freedraw(note:next_id("freedraw"), "#1e1e1e", 2, xs, ys, ps, note:next_seed(), clock())
+end
+
+local function ids(list)
+    local out = {}
+    for i, el in ipairs(list) do out[i] = el.id end
+    return table.concat(out, ",")
+end
+
+T.case("note ids look like date-time-rand", function()
+    local id = Ink.new_note_id(os.time{ year = 2026, month = 11, day = 9, hour = 14, min = 30, sec = 12 },
+        function() return 1 end)
+    T.eq(id, "20261109-143012-aaaa")
+end)
+
+T.case("freedraw bounding box uses absolute points and half width", function()
+    local note = new_note()
+    local el = stroke(note, { 10, 20, 15 }, { 10, 5, 30 })
+    local box = Ink.element_bbox(el)
+    T.same(box, { 9, 4, 21, 31 })
+end)
+
+T.case("shape and text bounding boxes", function()
+    local r = X.box("r1", "rectangle", "#1e1e1e", 4, 0, 0, 100, 50, 1, 1)
+    T.same(Ink.element_bbox(r), { -2, -2, 102, 52 })
+    local a = X.linear("a1", "arrow", "#1e1e1e", 2, 0, 0, 10, 0, 1, 1)
+    T.same(Ink.element_bbox(a), { -17, -17, 27, 17 })
+    local t = X.text("t1", "#1e1e1e", 5, 5, "ab", 10, 1, 1)
+    T.same(Ink.element_bbox(t), { 5, 5, 5 + 12, 5 + 12.5 })
+    T.same(Ink.element_bbox(t, function() return 30, 14 end), { 5, 5, 35, 19 })
+end)
+
+T.case("undo and redo restore order and ids", function()
+    local note = new_note()
+    local a = stroke(note, { 0, 10 }, { 0, 0 })
+    local b = stroke(note, { 0, 10 }, { 20, 20 })
+    note:apply(Ink.change({}, { a }))
+    note:apply(Ink.change({}, { b }))
+    T.eq(ids(note.elements), "s1,s2")
+    local eff = note:undo()
+    T.eq(ids(note.elements), "s1")
+    T.eq(eff[1].removed[1].id, "s2")
+    note:undo()
+    T.eq(#note.elements, 0)
+    T.eq(note:undo(), nil)
+    note:redo()
+    note:redo()
+    T.eq(ids(note.elements), "s1,s2")
+    T.falsy(note:can_redo())
+end)
+
+T.case("a new change clears redo and history is capped", function()
+    local note = new_note()
+    for i = 1, 105 do
+        note:apply(Ink.change({}, { stroke(note, { i, i + 1 }, { 0, 0 }) }))
+    end
+    T.eq(#note.undo_stack, Ink.HISTORY_LIMIT)
+    note:undo()
+    T.truthy(note:can_redo())
+    note:apply(Ink.change({}, { stroke(note, { 0, 1 }, { 0, 0 }) }))
+    T.falsy(note:can_redo())
+end)
+
+T.case("stroke eraser removes whole elements touched", function()
+    local note = new_note()
+    note:apply(Ink.change({}, { stroke(note, { 0, 100 }, { 0, 0 }) }))
+    note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 2, 200, 0, 300, 100, 1, 1) }))
+    T.eq(note:erase_whole(50, 30, 12), nil)
+    local ch = note:erase_whole(50, 8, 12)
+    T.eq(ch.removed[1].id, "s1")
+    -- Inside the rectangle but far from its outline: no hit.
+    T.eq(note:erase_whole(250, 50, 12), nil)
+    T.truthy(note:erase_whole(205, 50, 12))
+    T.eq(#note.elements, 0)
+end)
+
+T.case("pixel eraser splits a stroke into new pieces in place", function()
+    local note = new_note()
+    local xs, ys = {}, {}
+    for i = 0, 10 do xs[#xs + 1] = i * 10; ys[#ys + 1] = 0 end
+    local s = stroke(note, xs, ys)
+    local r = X.box("r9", "rectangle", "#1e1e1e", 2, 0, 50, 10, 60, 1, 1)
+    note:apply(Ink.change({}, { s, r }))
+    local changes = note:erase_pixels(50, 0, 12)
+    T.eq(#changes, 1)
+    local added = changes[1].added
+    T.eq(#added, 2)
+    -- Samples at 40 and 60 lie within 12 of x = 50 and are removed.
+    T.eq(added[1].x, 0); T.eq(#added[1].points, 4)
+    T.eq(added[2].x, 70); T.eq(#added[2].points, 4)
+    T.same(added[2].points[1], { 0, 0 })
+    T.eq(added[1].type, "freedraw")
+    T.truthy(added[1].id ~= s.id and added[2].id ~= s.id)
+    -- Pieces sit where the old stroke was, before the rectangle.
+    T.eq(ids(note.elements), added[1].id .. "," .. added[2].id .. ",r9")
+    local msgs = Ink.change_messages(note.id, changes[1])
+    T.eq(msgs[1].t, "delete"); T.same(msgs[1].ids, { s.id })
+    T.eq(msgs[2].t, "add"); T.eq(msgs[3].t, "add")
+end)
+
+T.case("pixel eraser cuts a segment that crosses the circle", function()
+    local note = new_note()
+    local s = stroke(note, { 0, 100 }, { 0, 0 })
+    local pieces = Ink.split_stroke(s, 50, 0, 5)
+    T.eq(#pieces, 2)
+    T.eq(pieces[1].xs[1], 0); T.eq(pieces[2].xs[1], 100)
+    T.eq(Ink.split_stroke(s, 50, 40, 5), nil)
+end)
+
+T.case("pixel eraser removes shapes whole and a fully erased stroke", function()
+    local note = new_note()
+    local dot = stroke(note, { 5 }, { 5 })
+    local t = X.text("t1", "#1e1e1e", 0, 20, "hey", 20, 1, 1)
+    note:apply(Ink.change({}, { dot, t }))
+    note:begin_group()
+    note:erase_pixels(5, 5, 12)
+    note:erase_pixels(10, 30, 12)
+    note:end_group()
+    T.eq(#note.elements, 0)
+    -- One undo step brings back both, in order.
+    note:undo()
+    T.eq(ids(note.elements), dot.id .. ",t1")
+end)
+
+T.case("grouped pixel erasing undoes exactly", function()
+    local note = new_note()
+    local xs, ys = {}, {}
+    for i = 0, 20 do xs[#xs + 1] = i * 5; ys[#ys + 1] = 0 end
+    note:apply(Ink.change({}, { stroke(note, xs, ys) }))
+    local function drawing()
+        local out = {}
+        for i, el in ipairs(note.elements) do
+            out[i] = { el.id, el.x, el.y, el.points }
+        end
+        return codec.encode(out)
+    end
+    local before = drawing()
+    note:begin_group()
+    for x = 10, 90, 7 do note:erase_pixels(x, 0, 4) end
+    note:end_group()
+    T.truthy(#note.elements ~= 1)
+    note:undo()
+    T.eq(drawing(), before)
+    note:redo()
+    note:undo()
+    T.eq(drawing(), before)
+end)
+
+T.case("a removed element is remembered as deleted until it comes back", function()
+    local note = new_note()
+    local r = X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 10, 10, 1, clock() + 500)
+    note:apply(Ink.change({}, { r }))
+    note:apply(Ink.change({ r }, {}))
+    T.eq(note.deleted.r1, clock() + 501)
+    T.eq(note:to_table().kobodraw.deleted.r1, clock() + 501)
+    note:undo()
+    T.eq(note.deleted.r1, nil)
+    T.eq(r.updated, clock() + 502)
+    T.eq(note:to_table().kobodraw.deleted, nil)
+end)
+
+T.case("a new element never takes the id of a deleted one", function()
+    local note = new_note()
+    local a = stroke(note, { 0, 1 }, { 0, 1 })
+    note:apply(Ink.change({}, { a }))
+    note:apply(Ink.change({ a }, {}))
+    note:reindex()
+    T.eq(note:next_id("freedraw"), "s2")
+end)
+
+T.case("the deleted list survives saving and loading and drops old ids", function()
+    local note = new_note()
+    note.deleted = { gone = clock() - 5, ancient = clock() - Ink.DELETED_LIFE_MS - 1 }
+    local t = codec.decode(codec.encode(note:to_table()))
+    local loaded = Ink.note_from_table(t, clock)
+    T.eq(loaded.deleted.gone, clock() - 5)
+    T.eq(loaded.deleted.ancient, nil)
+end)
+
+local function remote_box(id, x, updated)
+    return { id = id, type = "rectangle", x = x, y = 0, width = 10, height = 10,
+        strokeColor = "#e03131", strokeWidth = 2, updated = updated }
+end
+
+T.case("an element from the hub replaces an older copy in place", function()
+    local note = new_note()
+    note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 10, 10, 1, 100),
+        X.box("r2", "rectangle", "#1e1e1e", 2, 0, 0, 10, 10, 1, 100) }))
+    local stored, old = note:put_remote(remote_box("r1", 7, 200))
+    T.truthy(stored)
+    T.eq(old.x, 0)
+    T.eq(ids(note.elements), "r1,r2")
+    T.eq(note.by_id.r1.x, 7)
+    T.eq(note.by_id.r1.roughness, 1)
+    T.truthy(note:put_remote(remote_box("m1", 1, 5)))
+    T.eq(ids(note.elements), "r1,r2,m1")
+    T.eq(#note.undo_stack, 1)
+end)
+
+T.case("an element from the hub loses against a newer copy or a later deletion", function()
+    local note = new_note()
+    note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 10, 10, 1, 300) }))
+    T.eq(note:put_remote(remote_box("r1", 7, 200)), false)
+    T.eq(note.by_id.r1.x, 0)
+    note.deleted.x1 = 500
+    T.eq(note:put_remote(remote_box("x1", 7, 500)), false)
+    T.truthy(note:put_remote(remote_box("x1", 7, 501)))
+    T.eq(note.deleted.x1, nil)
+    T.eq(note:put_remote({ id = "bad", type = "rectangle", x = 0, y = 0 }), false)
+end)
+
+T.case("ids the hub deleted are removed and remembered", function()
+    local note = new_note()
+    note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 10, 10, 1, 100),
+        X.box("r2", "rectangle", "#1e1e1e", 2, 0, 0, 10, 10, 1, 100) }))
+    local removed = note:delete_remote({ "r1", "nope" })
+    T.eq(ids(removed), "r1")
+    T.eq(ids(note.elements), "r2")
+    T.eq(note.deleted.r1, clock())
+    T.eq(note.by_id.r1, nil)
+end)
+
+T.case("merging the hub's copy keeps the newer of each element", function()
+    local note = new_note()
+    local mine = X.box("mine", "rectangle", "#1e1e1e", 2, 0, 0, 10, 10, 1, 100)
+    local both = X.box("both", "rectangle", "#1e1e1e", 2, 0, 0, 10, 10, 1, 100)
+    local newer = X.box("newer", "rectangle", "#1e1e1e", 2, 0, 0, 10, 10, 1, 900)
+    local erased = X.box("erased", "rectangle", "#1e1e1e", 2, 0, 0, 10, 10, 1, 100)
+    note:apply(Ink.change({}, { mine, both, newer, erased }))
+    note.deleted.dead = 700
+    local doc = {
+        type = "excalidraw",
+        elements = { remote_box("mac", 1, 50), remote_box("newer", 5, 800), remote_box("both", 9, 400),
+            remote_box("dead", 1, 600) },
+        kobodraw = { id = note.id, updated = 1762700999, deleted = { erased = 150 } },
+    }
+    T.truthy(note:merge_document(doc))
+    T.eq(ids(note.elements), "mac,newer,both,mine")
+    T.eq(note.by_id.newer.x, 0)
+    T.eq(note.by_id.both.x, 9)
+    T.eq(note.deleted.erased, 150)
+    T.eq(note.deleted.dead, 700)
+    T.eq(note.updated, 1762700999)
+    T.eq(note:next_id("rectangle"), "r1")
+    T.eq(note:merge_document(codec.decode(codec.encode(note:to_table()))), false)
+    T.eq(note:merge_document({ kobodraw = { id = "other" }, elements = {} }), false)
+end)
+
+T.case("clear removes everything as one undo step", function()
+    local note = new_note()
+    local a = note:apply(Ink.change({}, { stroke(note, { 0, 10 }, { 0, 10 }) })).added[1]
+    local b = note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 4, 0, 0, 10, 10, 1, 1) })).added[1]
+    local change = note:clear()
+    T.eq(#note.elements, 0)
+    T.eq(ids(change.removed), a.id .. "," .. b.id)
+    local msgs = Ink.change_messages(note.id, change)
+    T.eq(#msgs, 1)
+    T.eq(msgs[1].t, "delete")
+    T.eq(table.concat(msgs[1].ids, ","), a.id .. "," .. b.id)
+    T.eq(note:clear(), nil)
+    note:undo()
+    T.eq(ids(note.elements), a.id .. "," .. b.id)
+    note:redo()
+    T.eq(#note.elements, 0)
+end)
+
+T.case("change messages use update when an id is replaced", function()
+    local el = X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 1, 1, 1, 1)
+    local el2 = X.box("r1", "rectangle", "#1e1e1e", 2, 5, 5, 6, 6, 1, 1)
+    local msgs = Ink.change_messages("n", { removed = { el }, added = { el2 } })
+    T.eq(#msgs, 1); T.eq(msgs[1].t, "update"); T.eq(msgs[1].el.x, 5)
+end)
+
+T.case("note document round trip matches the spec", function()
+    local note = new_note()
+    note.view = G.Viewport.new(100, -50, 2)
+    note:apply(Ink.change({}, { stroke(note, { 1, 2 }, { 3, 4 }) }))
+    note:apply(Ink.change({}, { X.text(note:next_id("text"), "#e03131", 5, 5, "hi", 28, note:next_seed(), clock()) }))
+    note:touch(1762700500)
+    local s = codec.encode(note:to_table())
+    T.falsy(s:find("\n", 1, true))
+    T.truthy(s:find('"files":{}', 1, true))
+    T.truthy(s:find('"gridSize":null', 1, true))
+    local doc = codec.decode(s)
+    T.same(T.keys(doc), { "appState", "elements", "files", "kobodraw", "source", "type", "version" })
+    T.eq(doc.type, "excalidraw"); T.eq(doc.version, 2); T.eq(doc.source, "kobo-draw")
+    T.same(doc.kobodraw, { format = 2, id = note.id, created = 1762700000, updated = 1762700500,
+        device = "kobo-libra-colour" })
+    T.eq(doc.appState.name, "Test")
+    T.eq(doc.appState.viewBackgroundColor, "#ffffff")
+    T.eq(doc.appState.scrollX, -100); T.eq(doc.appState.scrollY, 50)
+    T.same(doc.appState.zoom, { value = 2 })
+    T.eq(#doc.elements, 2)
+    local back = Ink.note_from_table(doc, clock)
+    T.eq(back.id, note.id); T.eq(back.name, "Test"); T.eq(back.updated, 1762700500)
+    T.near(back.view.x, 100); T.near(back.view.y, -50); T.near(back.view.scale, 2)
+    T.same(codec.decode(codec.encode(back:to_table())), codec.decode(s))
+    T.eq(back:next_id("freedraw"), "s3")
+end)
+
+T.case("loading drops deleted and broken elements and completes the rest", function()
+    local doc = {
+        type = "excalidraw", version = 2, elements = {
+            { id = "a", type = "rectangle", x = 0, y = 0, width = 5, height = 5, strokeColor = "#1e1e1e", strokeWidth = 2 },
+            { id = "b", type = "rectangle", x = 0, y = 0, width = 5, height = 5, isDeleted = true },
+            { id = "c", type = "freedraw", x = 0, y = 0 },
+            { id = "d", type = "diamond", x = 1, y = 2, width = 3, height = 4 },
+        },
+        appState = {}, files = {}, kobodraw = { format = 2, id = "n1", created = 1, updated = 2 },
+    }
+    local note, dropped = Ink.note_from_table(doc)
+    T.eq(dropped, 2)
+    T.eq(ids(note.elements), "a,d")
+    T.eq(note.elements[1].opacity, 100)
+    T.eq(note.elements[1].roughness, 1)
+    T.eq(Ink.note_from_table({ type = "excalidraw", elements = {} }), nil)
+end)

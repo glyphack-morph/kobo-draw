@@ -1,0 +1,335 @@
+--[[
+Notes on disk: one Excalidraw document per note at <dir>/<id>.excalidraw.
+Writes go to a temporary file first and are then renamed over the old file,
+so a crash never leaves half a note. Directory listing and folder creation
+are passed in, so this module runs both inside KOReader and under plain
+luajit.
+]]
+
+local Ink = require("kobodraw.ink")
+local codec = require("kobodraw.jsoncodec")
+
+-- KOReader's fsync helpers; absent under plain luajit, where writes simply
+-- skip the sync.
+local has_ffi_util, ffi_util = pcall(require, "ffi/util")
+if not has_ffi_util or type(ffi_util) ~= "table" then
+    ffi_util = {}
+end
+
+local Store = {}
+Store.__index = Store
+
+Store.EXT = ".excalidraw"
+Store.INDEX = ".index.json"
+
+-- opts: dir (notes folder), list_dir (function(dir) returning a list of file
+-- names), make_dir (function(dir)), clock (unix ms, for new elements).
+function Store.new(opts)
+    local self = setmetatable({
+        dir = opts.dir,
+        list_dir = opts.list_dir,
+        make_dir = opts.make_dir,
+        clock = opts.clock,
+        summaries = nil,
+    }, Store)
+    if self.make_dir then
+        self.make_dir(self.dir)
+    end
+    return self
+end
+
+function Store:path(id)
+    return self.dir .. "/" .. id .. Store.EXT
+end
+
+local function read_file(path)
+    local f = io.open(path, "rb")
+    if not f then
+        return nil
+    end
+    local data = f:read("*a")
+    f:close()
+    return data
+end
+
+local function file_size(path)
+    local f = io.open(path, "rb")
+    if not f then
+        return nil
+    end
+    local size = f:seek("end")
+    f:close()
+    return size
+end
+
+-- Writes `data` to `path` through a temporary file and a rename. The file
+-- is synced to storage before the rename and the folder after it, so a
+-- power loss leaves either the old or the new note, never a broken one.
+function Store.write_atomic(path, data)
+    local tmp = path .. ".tmp"
+    local f, err = io.open(tmp, "wb")
+    if not f then
+        return false, err
+    end
+    local ok, werr = f:write(data)
+    if not ok then
+        f:close()
+        os.remove(tmp)
+        return false, werr
+    end
+    f:flush()
+    if ffi_util.fsyncOpenedFile then
+        pcall(ffi_util.fsyncOpenedFile, f)
+    end
+    f:close()
+    local renamed, rerr = os.rename(tmp, path)
+    if not renamed then
+        os.remove(tmp)
+        return false, rerr
+    end
+    if ffi_util.fsyncDirectory then
+        pcall(ffi_util.fsyncDirectory, path)
+    end
+    return true
+end
+
+-- Loads a note by id. Returns the note or nil and an error.
+function Store:load(id)
+    local data = read_file(self:path(id))
+    if not data then
+        return nil, "not found"
+    end
+    local t, err = codec.decode(data)
+    if not t then
+        return nil, err
+    end
+    local note, derr = Ink.note_from_table(t, self.clock)
+    if not note then
+        return nil, derr
+    end
+    note.id = id
+    return note
+end
+
+-- Raw file content of a note, used for snapshots and exports.
+function Store:read_raw(id)
+    return read_file(self:path(id))
+end
+
+function Store:encode(note)
+    return codec.encode(note:to_table())
+end
+
+function Store:save(note)
+    if self.make_dir then
+        self.make_dir(self.dir)
+    end
+    local data = self:encode(note)
+    local ok, err = Store.write_atomic(self:path(note.id), data)
+    if ok and self.summaries then
+        local s = note:summary()
+        s.size = #data
+        self.summaries[note.id] = s
+        self.index_dirty = true
+    end
+    return ok, err
+end
+
+-- Folds a decoded document from the hub into the stored note with the same
+-- id and saves it when that changed anything. Returns true when it saved.
+function Store:merge_document(doc)
+    local meta = type(doc) == "table" and doc.kobodraw
+    if type(meta) ~= "table" or type(meta.id) ~= "string" then
+        return false
+    end
+    local note = self:load(meta.id)
+    if not note or not note:merge_document(doc) then
+        return false
+    end
+    return self:save(note) == true
+end
+
+function Store:delete(id)
+    if self.summaries then
+        self.summaries[id] = nil
+        self.index_dirty = true
+    end
+    return os.remove(self:path(id))
+end
+
+function Store:exists(id)
+    local f = io.open(self:path(id), "rb")
+    if not f then
+        return false
+    end
+    f:close()
+    return true
+end
+
+-- Loads the summary index kept next to the notes, once.
+function Store:_load_index()
+    if self.summaries then
+        return
+    end
+    self.summaries = {}
+    local data = read_file(self.dir .. "/" .. Store.INDEX)
+    local t = data and codec.decode(data)
+    if type(t) ~= "table" then
+        return
+    end
+    for id, s in pairs(t) do
+        if type(s) == "table" and type(id) == "string" then
+            s.id = id
+            self.summaries[id] = s
+        end
+    end
+end
+
+function Store:_save_index()
+    local t = {}
+    for id, s in pairs(self.summaries) do
+        t[id] = { name = s.name, created = s.created, updated = s.updated, size = s.size }
+    end
+    if Store.write_atomic(self.dir .. "/" .. Store.INDEX, codec.encode(codec.object(t))) then
+        self.index_dirty = false
+    end
+end
+
+-- The summary of one note file: the indexed one while the file keeps its
+-- size, else one decoded from the file and indexed. nil when the file does
+-- not load.
+function Store:_summary(id)
+    local size = file_size(self:path(id))
+    local s = self.summaries[id]
+    if s and s.size == size then
+        return s
+    end
+    local note = self:load(id)
+    if not note then
+        return nil
+    end
+    s = note:summary()
+    s.size = size
+    self.summaries[id] = s
+    self.index_dirty = true
+    return s
+end
+
+-- Summaries {id, name, created, updated} of every note, newest first. A
+-- note file is only decoded when the index has no entry for it or its size
+-- changed, so listing many notes stays quick.
+function Store:list()
+    self:_load_index()
+    local out, present = {}, {}
+    for _, name in ipairs(self.list_dir(self.dir)) do
+        local id = name:match("^(.+)%.excalidraw$")
+        if id then
+            present[id] = true
+            local s = self:_summary(id)
+            if s then
+                out[#out + 1] = { id = id, name = s.name, created = s.created, updated = s.updated }
+            end
+        end
+    end
+    for id in pairs(self.summaries) do
+        if not present[id] then
+            self.summaries[id] = nil
+            self.index_dirty = true
+        end
+    end
+    if self.index_dirty then
+        self:_save_index()
+    end
+    table.sort(out, function(a, b)
+        if a.updated ~= b.updated then
+            return a.updated > b.updated
+        end
+        return a.id > b.id
+    end)
+    return out
+end
+
+-- Creates, saves and returns an empty note named after `now`.
+function Store:create(now, random)
+    local id
+    repeat
+        id = Ink.new_note_id(now, random)
+    until not self:exists(id)
+    local note = Ink.new_note{
+        id = id,
+        name = Ink.default_name(now),
+        created = now,
+        updated = now,
+        clock = self.clock,
+    }
+    self:save(note)
+    return note
+end
+
+--[[
+Autosaver writes a note a fixed delay after the last change, never while the
+pen is down, and on demand when the canvas closes.
+]]
+local Autosaver = {}
+Autosaver.__index = Autosaver
+Store.Autosaver = Autosaver
+
+-- opts: store, note, delay (seconds), schedule(seconds, fn), unschedule(fn),
+-- busy() true while the pen is near, now() seconds (os.time by default).
+function Autosaver.new(opts)
+    local self = setmetatable({
+        store = opts.store,
+        note = opts.note,
+        delay = opts.delay or 2,
+        schedule = opts.schedule,
+        unschedule = opts.unschedule,
+        busy = opts.busy or function() return false end,
+        now = opts.now or os.time,
+        dirty = false,
+    }, Autosaver)
+    self.last_save = self.now()
+    self.task = function() self:run() end
+    return self
+end
+
+function Autosaver:mark_dirty()
+    self.dirty = true
+    self.unschedule(self.task)
+    self.schedule(self.delay, self.task)
+end
+
+function Autosaver:run()
+    if not self.dirty then
+        return
+    end
+    if self.busy() then
+        self.schedule(0.5, self.task)
+        return
+    end
+    self:flush()
+end
+
+-- Saves now if anything changed. Returns true when the note is on disk.
+function Autosaver:flush()
+    self.unschedule(self.task)
+    if not self.dirty then
+        return true
+    end
+    local ok = self.store:save(self.note)
+    if ok then
+        self.dirty = false
+        self.last_save = self.now()
+    end
+    return ok
+end
+
+-- Saves at once, busy or not, when unsaved changes are older than
+-- `max_age` seconds since the last save.
+function Autosaver:flush_if_older(max_age)
+    if not self.dirty or self.now() - self.last_save <= max_age then
+        return false
+    end
+    return self:flush()
+end
+
+return Store

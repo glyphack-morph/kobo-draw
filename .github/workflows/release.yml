@@ -1,0 +1,76 @@
+name: release
+
+# Pushing a tag like v0.1.0 runs the tests, builds the three install
+# pieces and attaches them to a GitHub release for that tag.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+      - name: Hub tests
+        working-directory: server
+        run: go test ./...
+      - name: Install LuaJIT
+        run: sudo apt-get update && sudo apt-get install -y luajit
+      - name: Fetch KOReader's sha2.lua for the pairing test
+        run: git clone --depth 1 https://github.com/koreader/koreader-base vendor/koreader/base
+      - name: Plugin tests
+        working-directory: app/kobodraw.koplugin
+        run: luajit tests/run.lua
+      - name: Spoon tests
+        run: luajit hammerspoon/tests/test_frame.lua
+
+  build:
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+      - name: Build the hub for Apple Silicon and Intel as one binary
+        working-directory: server
+        run: |
+          version="${GITHUB_REF_NAME}"
+          for arch in arm64 amd64; do
+            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags "-s -w" \
+              -o "../dist/kobodraw-hub-$arch" ./cmd/kobodraw-hub
+          done
+          cd ../dist
+          lipo -create -output kobodraw-hub kobodraw-hub-arm64 kobodraw-hub-amd64
+          codesign --force --sign - kobodraw-hub
+          rm kobodraw-hub-arm64 kobodraw-hub-amd64
+          zip -q kobodraw-hub-macos.zip kobodraw-hub
+          rm kobodraw-hub
+          echo "built $version"
+      - name: Zip the KOReader plugin without its tests
+        run: |
+          mkdir -p stage
+          rsync -a --exclude tests --exclude .DS_Store app/kobodraw.koplugin stage/
+          (cd stage && zip -qr ../dist/kobodraw.koplugin.zip kobodraw.koplugin)
+      - name: Zip the Hammerspoon Spoon
+        run: (cd hammerspoon && zip -qr ../dist/KoboDraw.spoon.zip KoboDraw.spoon -x '*.DS_Store')
+      - name: Add the installer
+        run: cp install.sh dist/install.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kobo-draw
+          path: dist/
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes \
+            || gh release upload "$GITHUB_REF_NAME" dist/* --clobber

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>kobo-draw live</title>
+  <link rel="stylesheet" href="https://esm.sh/@excalidraw/excalidraw@0.18.1/dist/prod/index.css" />
+  <link rel="stylesheet" href="style.css" />
+  <script>
+    window.EXCALIDRAW_ASSET_PATH = "https://esm.sh/@excalidraw/excalidraw@0.18.1/dist/prod/";
+  </script>
+  <script type="importmap">
+  {
+    "imports": {
+      "react": "https://esm.sh/react@19.2.0",
+      "react/jsx-runtime": "https://esm.sh/react@19.2.0/jsx-runtime",
+      "react-dom": "https://esm.sh/react-dom@19.2.0",
+      "react-dom/client": "https://esm.sh/react-dom@19.2.0/client",
+      "@excalidraw/excalidraw": "https://esm.sh/@excalidraw/excalidraw@0.18.1?external=react,react-dom"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="bar">
+    <button id="notes-button" title="Pick a note">Notes</button>
+    <span class="title" id="title">No note</span>
+    <button id="follow" class="on" title="Show whatever note the tablet shows">Follow tablet</button>
+    <label title="Scroll and zoom like the tablet"><input type="checkbox" id="follow-view" /> Follow view</label>
+    <label title="Changes you make here go to the tablet"><input type="checkbox" id="edit-on" checked /> Edit</label>
+    <a class="button" id="edit" target="_blank" title="Open an editable copy; changes stay in the browser">Edit copy</a>
+    <a class="button" id="dl-excalidraw" href="#" title="Download .excalidraw">.excalidraw</a>
+    <a class="button" id="dl-svg" href="#" title="Download .svg">.svg</a>
+    <span class="spacer"></span>
+    <span id="status"><span class="dot" id="ws-dot"></span><span id="ws-text">connecting</span></span>
+    <div id="picker"></div>
+  </div>
+  <div id="canvas"><div id="empty">Waiting for the tablet. Pick a note from Notes.</div></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+local T = require("helper")
+local Settings = require("kobodraw.settings")
+
+-- In memory stand-in for the settings file.
+local function fake_file()
+    local file = { values = {}, flushes = 0 }
+    function file:readSetting(key) return self.values[key] end
+    function file:saveSetting(key, value) self.values[key] = value end
+    function file:flush() self.flushes = self.flushes + 1 end
+    return file
+end
+
+T.case("a missing setting reads its default, a stored one wins", function()
+    local s = Settings.new(fake_file())
+    T.eq(s:get("hub_port"), 8788)
+    T.eq(s:get("show_toolbar"), false)
+    T.eq(s:get("pan_lock"), false)
+    T.eq(s:get("landscape"), false)
+    T.eq(s:get("cleanup_mode"), "full")
+    s:set("hub_port", 9000)
+    T.eq(s:get("hub_port"), 9000)
+    s:set("live_black", false)
+    T.eq(s:get("live_black"), false)
+end)
+
+T.case("the hub history starts empty", function()
+    local s = Settings.new(fake_file())
+    T.same(s:hub_history(), {})
+    T.eq(s:get("hub_host"), "")
+end)
+
+T.case("using a hub puts it first in the history without repeats", function()
+    local file = fake_file()
+    local s = Settings.new(file)
+    s:use_hub("10.0.0.1")
+    s:use_hub("10.0.0.2")
+    s:use_hub("10.0.0.1")
+    T.eq(s:get("hub_host"), "10.0.0.1")
+    T.same(s:hub_history(), { "10.0.0.1", "10.0.0.2" })
+    T.eq(file.flushes, 3)
+end)
+
+T.case("the hub history keeps the newest eight", function()
+    local s = Settings.new(fake_file())
+    for i = 1, 11 do
+        s:use_hub("10.0.0." .. i)
+    end
+    local history = s:hub_history()
+    T.eq(#history, Settings.HUB_HISTORY_SIZE)
+    T.eq(history[1], "10.0.0.11")
+    T.eq(history[8], "10.0.0.4")
+end)
+
+T.case("an empty hub address clears the address and keeps the history", function()
+    local s = Settings.new(fake_file())
+    s:use_hub("10.0.0.1")
+    s:use_hub("")
+    T.eq(s:get("hub_host"), "")
+    T.same(s:hub_history(), { "10.0.0.1" })
+end)
+
+T.case("paired Macs are saved to the settings file on every change", function()
+    local file = fake_file()
+    local s = Settings.new(file)
+    local macs = s:paired_macs()
+    T.truthy(macs:is_empty())
+    macs:add({ token = string.rep("a", 64), fingerprint = string.rep("b", 64), hub = "Studio Mac", host = "10.0.0.2" })
+    local again = Settings.new(file):paired_macs()
+    T.eq(again:count(), 1)
+    T.same(again:find(string.rep("b", 64)), {
+        token = string.rep("a", 64), fingerprint = string.rep("b", 64), hub = "Studio Mac", host = "10.0.0.2", seen = "10.0.0.2",
+    })
+    macs:remove(string.rep("b", 64))
+    T.truthy(Settings.new(file):paired_macs():is_empty())
+end)
+
+T.case("a single pairing from before is moved into the list", function()
+    local file = fake_file()
+    file.values.hub_host = "10.0.0.7"
+    file.values.pairing = { token = string.rep("a", 64), fingerprint = string.rep("B", 64), hub = "Old Mac" }
+    local macs = Settings.new(file):paired_macs()
+    T.eq(file.values.pairing, nil)
+    T.eq(macs:count(), 1)
+    local mac = macs:at_host("10.0.0.7")
+    T.eq(mac.hub, "Old Mac")
+    T.eq(mac.fingerprint, string.rep("b", 64))
+    T.eq(#file.values.pairings, 1)
+end)
+
+T.case("a broken single pairing from before is dropped", function()
+    local file = fake_file()
+    file.values.pairing = { token = string.rep("a", 64) }
+    local macs = Settings.new(file):paired_macs()
+    T.truthy(macs:is_empty())
+    T.eq(file.values.pairing, nil)
+end)

@@ -1,0 +1,15 @@
+.DS_Store
+server/bin/
+server/export/
+app/dist/
+vendor/
+/dist/
+/stage/
+kobo-draw-data/
+fakedevice-pairing.json
+*.log
+.idea/
+.vscode/
+*.swp
+*~
+.env
