@@ -436,7 +436,8 @@ function Canvas:init()
     local settings = self.settings
     self.debug_log = settings:get("debug_log") and true or false
     self.view = self.note.view
-    self.renderer = Renderer.new{ width_multiplier = settings:get("width_multiplier") }
+    self.renderer = Renderer.new{ width_multiplier = settings:get("width_multiplier"),
+        pen_multiplier = settings:get("pen_multiplier") }
     self.note.measure_text = function(el) return self.renderer:measure_text(el) end
     self.pan_button = settings:get("pan_button")
     self.eraser_radius = settings:get("eraser_radius")
@@ -1191,7 +1192,7 @@ end
 -- Screen rect of a canvas box, padded by the widest visual stroke.
 function Canvas:box_rect(box)
     local x, y, w, h = self.view:box_to_screen_rect(box)
-    local pad = self.renderer:pixel_width(4, self.view.scale) + 2
+    local pad = self.renderer:widest(self.view.scale) + 2
     return x - pad, y - pad, w + 2 * pad, h + 2 * pad
 end
 
@@ -1782,7 +1783,7 @@ function Canvas:start_stroke(sx, sy, p, now)
     if pen.groups then
         pen.stroke_width = WriteBox.stroke_width(self.state.width, self.view.scale)
     end
-    pen.pixel_w = self.renderer:pixel_width(pen.stroke_width, self.view.scale)
+    pen.pixel_w = self.renderer:pen_width(pen.stroke_width, self.view.scale)
     pen.top = self:drawable_top()
     pen.left = self:drawable_left()
     local cx, cy = self.view:to_canvas(sx, sy)
@@ -2173,7 +2174,7 @@ function Canvas:selection_area()
     if not x then
         return nil
     end
-    local pad = self.renderer:pixel_width(4, self.view.scale) + 2
+    local pad = self.renderer:widest(self.view.scale) + 2
     return x - pad, y - pad, w + 2 * pad, h + 2 * pad
 end
 

@@ -711,9 +711,13 @@ function KoboDraw:settings_menu()
             { "gentle", _("Gentle (no blink)") },
             { "off", _("Off") },
         }),
-        self:input_item(_("Ink width multiplier"), "width_multiplier", {
+        self:input_item(_("Pen width multiplier"), "pen_multiplier", {
             numeric = true,
-            help = _("Device pixels per unit of stroke width at zoom 1."),
+            help = _("Device pixels per unit of stroke width at zoom 1 for pen strokes. 4.25 matches Excalidraw on the computer."),
+        }),
+        self:input_item(_("Shape width multiplier"), "width_multiplier", {
+            numeric = true,
+            help = _("Device pixels per unit of stroke width at zoom 1 for shapes, lines and arrows."),
         }),
         self:input_item(_("Eraser radius"), "eraser_radius", number),
         self:choice_item(_("Default color"), "color", colors),

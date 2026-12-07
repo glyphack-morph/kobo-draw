@@ -23,12 +23,16 @@ local Renderer = {}
 Renderer.__index = Renderer
 
 Renderer.FONT = "cfont"
+-- Excalidraw draws a freedraw stroke this many times its strokeWidth wide.
+Renderer.PEN_MULTIPLIER = 4.25
 Renderer.WHITE = Blitbuffer.ColorRGB32(0xFF, 0xFF, 0xFF, 0xFF)
 
--- opts: width_multiplier (device pixels per strokeWidth unit at zoom 1).
+-- opts: width_multiplier (device pixels per strokeWidth unit at zoom 1 for
+-- shapes, lines and arrows) and pen_multiplier (the same for pen strokes).
 function Renderer.new(opts)
     return setmetatable({
         width_multiplier = opts.width_multiplier or 2,
+        pen_multiplier = opts.pen_multiplier or Renderer.PEN_MULTIPLIER,
         colors = {},
         stamps = {},
         text_sizes = {},
@@ -69,6 +73,18 @@ end
 -- Square side in screen pixels for a strokeWidth at a zoom.
 function Renderer:pixel_width(stroke_width, scale)
     return max(1, floor((stroke_width or 1) * self.width_multiplier * scale + 0.5))
+end
+
+-- The same for a pen stroke. Excalidraw draws a freedraw stroke 4.25 times
+-- its strokeWidth wide at medium pressure, far wider than a shape outline
+-- of the same strokeWidth, so pen strokes get their own multiplier.
+function Renderer:pen_width(stroke_width, scale)
+    return max(1, floor((stroke_width or 1) * self.pen_multiplier * scale + 0.5))
+end
+
+-- The widest anything is drawn at a zoom, in screen pixels.
+function Renderer:widest(scale)
+    return max(self:pixel_width(4, scale), self:pen_width(4, scale))
 end
 
 function Renderer:set_clip(x, y, w, h)
@@ -469,7 +485,8 @@ function Renderer:draw_element(bb, el, view)
         self:draw_text(bb, el, view, color)
         return
     end
-    local w = self:pixel_width(el.strokeWidth, view.scale)
+    local w = t == "freedraw" and self:pen_width(el.strokeWidth, view.scale)
+        or self:pixel_width(el.strokeWidth, view.scale)
     local fill = el.backgroundColor
     if fill and fill ~= "transparent" and Style.applies(t, "backgroundColor") then
         self:draw_fill(bb, el, view, self:color(fill, el.opacity))
@@ -508,7 +525,7 @@ function Renderer:draw(bb, note, view, x, y, w, h, background)
         bb:paintRectRGB32(x, y, w, h, Renderer.WHITE)
     end
     -- Grow the visible box by the widest pen so thick ink at the edge shows.
-    local pad = 4 * self.width_multiplier / view.scale + Ink.ARROW_HEAD
+    local pad = self:widest(1) / view.scale + Ink.ARROW_HEAD
     local box = Geometry.box_expand(view:screen_rect_to_box(x, y, w, h), pad)
     local colored = false
     local hidden = self.hidden

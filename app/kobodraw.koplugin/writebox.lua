@@ -35,7 +35,7 @@ WriteBox.DOUBLE_TAP_SLOP = 40
 
 -- The stroke width to store for ink written with pen width `width` at zoom
 -- `scale`, so it shows as wide while zoomed as the pen does at zoom 1. On
--- screen a width takes width times scale times the ink width multiplier
+-- screen a width takes width times scale times the pen width multiplier
 -- pixels, so the stored width is the pen width divided by the zoom.
 function WriteBox.stroke_width(width, scale)
     local w = round(width / max(scale, 1e-6), 2)

@@ -132,6 +132,14 @@ function Toolbar.new(opts)
     }, Toolbar)
 end
 
+-- Pixels a width shows as at zoom 1 with the tool in use: pen strokes are
+-- drawn wider than shape outlines of the same width.
+function Toolbar:width_pixels(state, width)
+    local r = self.renderer
+    local shape = state.tool ~= "pen" and state.tool ~= "eraser" and state.tool ~= "text"
+    return shape and r:pixel_width(width, 1) or r:pen_width(width, 1)
+end
+
 -- The entries of `list` that show for a state.
 local function shown(list, state)
     local out = {}
@@ -443,7 +451,7 @@ function Toolbar:draw_glyph(bb, glyph, x, y, w, h, active, state)
             self:draw_label(bb, label, x, w, y, h, active and WHITE or BLACK)
             return
         end
-        local t = max(1, r:pixel_width(state.width, 1))
+        local t = max(1, self:width_pixels(state, state.width))
         r:fill(bb, x1, floor((y1 + y2 - t) / 2), x2 - x1, t, ink)
     end
 end
@@ -627,7 +635,7 @@ function Toolbar:paint_popup(bb, state)
         elseif state.tool == "text" then
             self:draw_label(bb, tostring(v), x, cell, y, h - 2, BLACK)
         else
-            local t = r:pixel_width(v, 1)
+            local t = self:width_pixels(state, v)
             r:fill(bb, x + 16, y + floor((h - t) / 2), cell - 32, t, r:color("#000000"))
         end
     end

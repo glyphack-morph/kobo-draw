@@ -31,10 +31,13 @@ Settings.DEFAULTS = {
     eraser_radius = 12,
     eraser_mode = "stroke",
     color = "#1e1e1e",
-    width = 2,
+    width = 1,
     text_size = 28,
     -- Device pixels drawn per unit of strokeWidth at zoom 1.
     width_multiplier = 2,
+    -- The same for pen strokes. 4.25 is what Excalidraw draws them with, so
+    -- ink looks as heavy on the tablet as on the computer.
+    pen_multiplier = 4.25,
     cpu_boost = false,
     -- Open a note with the toolbar shown instead of collapsed to its dot.
     show_toolbar = false,

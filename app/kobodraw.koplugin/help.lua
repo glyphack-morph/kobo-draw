@@ -75,9 +75,9 @@ Live ink is drawn with a fast, rough update. After the pen has been away from th
 How that clean refresh is done when the touched area holds only black ink. Full is the default: the sharpest result, but fresh ink briefly disappears and comes back. Gentle only updates the pixels that changed and does not blink; it can leave faint traces of the fast update. Off skips it: black ink stays as the fast update drew it. Coloured ink, fills and a Mac screen picture always get the full refresh, because colour only shows with it.]],
     },
     {
-        "Ink width multiplier",
+        "Pen width multiplier, Shape width multiplier",
         [[
-How many screen pixels one unit of stroke width takes at normal zoom. The default is 2, so the thin, medium and thick pens draw 2, 4 and 8 pixels wide. Raise it if lines look too thin on the tablet. It only changes how ink looks on the tablet, not what is saved.]],
+How many screen pixels one unit of stroke width takes at normal zoom. Pen strokes use 4.25, which is how wide Excalidraw draws them on the computer, so the thin, medium and thick pens draw 4, 9 and 17 pixels wide and look as heavy on the tablet as on the computer. Shapes, lines and arrows use 2: 2, 4 and 8 pixels. These only change how things look on the tablet, not what is saved.]],
     },
     {
         "Eraser radius",

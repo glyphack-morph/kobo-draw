@@ -106,7 +106,8 @@ All of these are in the Draw menu, below New note, Open last note and Notes. Hel
   - Gentle: an AUTO partial update, the one KOReader uses for its own menus. Only changed pixels are driven, so the ink does not blink; faint traces of the fast refresh may stay.
   - Off: no clean refresh for black ink.
   Coloured ink, fills and a Mac screen picture always get the full colour refresh (GLRC16), because colour only appears with it.
-- Ink width multiplier: device pixels per unit of stroke width at zoom 1. Excalidraw widths are 1, 2 and 4; with the default of 2 they draw as 2, 4 and 8 pixels.
+- Pen width multiplier: device pixels per unit of stroke width at zoom 1 for pen strokes, 4.25 by default. That is how wide Excalidraw draws a pen stroke on the computer, so ink looks as heavy on the tablet as there: the widths 1, 2 and 4 draw as 4, 9 and 17 pixels.
+- Shape width multiplier: the same for shapes, lines and arrows, 2 by default: 2, 4 and 8 pixels.
 - Eraser radius: size of the eraser in canvas units, 12 by default.
 - Default color, Default width, Text size: starting values for the pen and text tools. The toolbar changes them too and remembers your choice.
 - Pen key that pans: which pen key drags the canvas while held. Key 332 is the default. The other key, key 331, and an eraser end reported as its own tool type erase. See step 2 of the device checks.
