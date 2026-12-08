@@ -2090,10 +2090,13 @@ function Canvas:finish_stroke()
         note:apply(Ink.change({}, { el }))
         note:end_group()
     else
-        local stamped = self:place_stamp(note:bbox(el))
+        local stamp = self:place_stamp(note:bbox(el))
         note:apply(Ink.change({}, { el }))
-        if stamped then
+        if stamp then
             note:end_group()
+            -- The stamp was rendered before the stroke was in the note,
+            -- which wiped the live ink of the stroke there.
+            self:show_rect(self:box_rect(note:bbox(stamp)))
         end
     end
     if pen.color_hex ~= Ink.BLACK or self:box_has_color(note:bbox(el)) then

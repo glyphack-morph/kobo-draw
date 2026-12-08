@@ -50,11 +50,12 @@ function CanvasBook.install(Canvas)
     -- of an element about to be added, when the note was opened from a
     -- book and nothing got a stamp yet. The stamp is synced and shown. It
     -- opens an undo group, so the element joins its undo step: returns
-    -- true when the caller must end that group after adding the element.
+    -- the stamp when the caller must end that group after adding the
+    -- element, otherwise nil.
     function Canvas:place_stamp(box)
         local ref = self.stamp_ref
         if not ref or self.writing or self.card or self:in_card_area(box) then
-            return false
+            return nil
         end
         self.stamp_ref = nil
         local note = self.note
@@ -63,7 +64,7 @@ function CanvasBook.install(Canvas)
         self:sync_effects({ note:apply(Ink.change({}, { el })) })
         self.refresh.color = true
         self:show_rect(self:box_rect(note:bbox(el)))
-        return true
+        return el
     end
 
     -- The topmost element that carries a place in a book near a screen
