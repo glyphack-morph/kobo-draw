@@ -112,7 +112,7 @@ How often live ink is pushed to the screen. An update goes out after N pen sampl
     {
         "Clean refresh delay",
         [[
-Live ink is drawn with a fast, rough update. After the pen has been away from the screen for this many milliseconds (hovering counts as near) the touched area is redrawn sharp and in its real colour. A short delay such as 30 makes ink turn sharp almost at once but can flicker between quick strokes. The default of 600 waits until you pause writing.]],
+Live ink is drawn with a fast, rough update. After the pen has been away from the screen for this many milliseconds (hovering counts as near) the touched area is redrawn sharp and in its real colour. A short delay such as 30 makes ink turn sharp almost at once but can flicker between quick strokes. The default of 600 waits until you pause writing. The clean refresh also waits until the screen is done with the last fast update over that area, so with 30 it comes about a quarter of a second after the last ink.]],
     },
     {
         "Clean refresh of black ink",
@@ -167,7 +167,7 @@ Asks the display driver to dither the fast update. It can make grey and coloured
     {
         "Refresh while dragging the page",
         [[
-What you see while you drag the page with a finger or with the pen key held, and while you pinch. Fast, the default, shows the page moving in rough black and white frames with the same quick update live ink uses, sent straight to the screen, each one as soon as the screen is done with the one before; colours and fills come back when you let go and the page is redrawn cleanly a moment later. DU through KOReader sends the same frames the way older versions did; pick it if Fast leaves the page still or smeared while you drag. A2 pen mode is an experiment with a quicker update that may show nothing on some screens. Off leaves the page still while you drag and shows it at its new place when you let go, with one clean redraw and no rough frames at all. The Up and Down buttons on the side bar scroll without any drag.]],
+What you see while you drag the page with a finger or with the pen key held, and while you pinch. Fast, the default, shows the page moving in rough black and white frames with the same quick update live ink uses, sent straight to the screen, each one as soon as the screen is done with the one before; colours and fills come back when you let go and the page is redrawn cleanly a moment later. DU through KOReader sends the same frames the way older versions did, a little slower; pick it if Fast leaves the page still or smeared while you drag. A2, fastest sends a first frame like Fast and then quicker black and white frames; it has not been tried on a moving page yet, so go back to Fast if it looks wrong. Off leaves the page still while you drag and shows it at its new place when you let go, with one clean redraw and no rough frames at all. The Up and Down buttons on the side bar scroll without any drag.]],
     },
     {
         "Refresh after pan or zoom",

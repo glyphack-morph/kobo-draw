@@ -152,7 +152,7 @@ All of these are in the Draw menu, below New note, Open last note and Notes. Hel
   - UI: slower, waits for the driver, shows some colour.
 - Refresh every N samples: send a refresh after this many pen samples, 100 by default, so the interval below paces the refreshes. 1 means one refresh per pen sample.
 - Refresh interval (ms, 0 = off): also refresh when this much time passed since the last one, 16 by default.
-- Clean refresh delay (ms): how long the pen must be away (not touching and not hovering) before the touched area gets a clean refresh. 600 by default. Coloured ink only shows in colour after this refresh. On the Libra Colour it goes straight to the display driver and does not make the plugin wait.
+- Clean refresh delay (ms): how long the pen must be away (not touching and not hovering) before the touched area gets a clean refresh. 600 by default. Coloured ink only shows in colour after this refresh. On the Libra Colour it goes straight to the display driver and does not make the plugin wait. It also waits until no update the plugin sent still runs over the area, so it never lands on the last live ink update: with a short delay such as 30 ms the clean refresh follows the last ink by about 225 ms, the time a DU update takes.
 - Clean refresh of black ink: how that clean refresh is sent when only black ink is in the area.
   - Full: the default. REAGL (GLR16) as a full update: the sharpest result, but fresh ink briefly disappears and comes back.
   - Gentle: an AUTO partial update, the one KOReader uses for its own menus. Only changed pixels are driven, so the ink does not blink; faint traces of the fast refresh may stay.
@@ -170,8 +170,13 @@ All of these are in the Draw menu, below New note, Open last note and Notes. Hel
 - Show pen diagnostics: off by default. Draws a small grey status line under the toolbar and writes the same line to the KOReader log every 2 seconds while the pen is used. See "Reading the pen diagnostics" below.
 - Live ink in pure black: on by default. Shows ink black while you write, because the fast refresh cannot show dark grey or colour; the real colour appears with the clean refresh.
 - Dither live refresh: asks the driver to dither the fast refresh. Off by default.
-- Refresh while dragging the page: what shows while you drag or zoom. Fast (default) shows rough frames (all ink black, no fills) with DU sent straight to the driver on MTK Kobos, the update live ink is known to show with but without KOReader's waits on earlier updates (KOReader's DU elsewhere, or once the driver refuses it). DU through KOReader shows the same frames with KOReader's own fast refresh. A2 pen mode sends A2 with the handwriting flag straight to the driver, an experiment: for live ink the Libra Colour accepted that update but showed nothing. Off leaves the page still and shows it at its new place when you let go. Frames follow the panel: the next one goes out as soon as the panel should be done with the one before, using an estimate of the update time that the plugin corrects by asking the driver to wait for the previous update. While you only drag, each frame moves the picture already drawn and renders only the strips that came into view. After rough frames the clean redraw waits until the last fast update should have finished and goes through KOReader, like the Refresh button. The old value A2 counts as Fast.
-- Refresh after pan or zoom: Full flashes once and leaves a clean page (default). Partial does not flash but can leave faint traces.
+- Refresh while dragging the page: what shows while you drag or zoom.
+  - Fast (default): rough frames (all ink black, no fills) with DU sent straight to the driver on MTK Kobos, without the driver's colour processing (CFA_SKIP), which rough frames do not need: the send call returns in about 3 ms instead of 66 ms and a full screen frame takes about 232 ms. If the driver refuses the flag the frame goes out again without it, and so do later frames. Elsewhere, or once the driver refuses the direct update, it is KOReader's DU.
+  - DU through KOReader: the same frames with KOReader's own fast refresh, about 291 ms a frame on the Libra Colour.
+  - A2, fastest (untested while dragging): the first frame is DU like Fast, which turns the page's greys to black or white, then A2 frames without the colour processing, straight to the driver. A2 took about 125 ms as an update on its own, so frames could come about twice as often as with Fast; a moving page was never tried with it. If the driver refuses A2 the drag goes on with Fast. The A2 pen mode drag of 0.4.1 is gone; that stored value now means this mode.
+  - Off: the page stays still and shows at its new place when you let go.
+  Frames follow the panel: the next one goes out as soon as the panel should be done with the one before and with every other update over the page (the first frame often follows ink or a clean refresh), using estimates that the plugin corrects by asking the driver to wait for the previous update. While you only drag, each frame moves the picture already drawn and renders only the strips that came into view. When the drag ends the page is drawn again and the refresh below goes straight to the driver once the last frame is done. The old value A2 counts as Fast.
+- Refresh after pan or zoom: Full flashes once and leaves a clean page (default): GC16, or GCC16 when the page holds colour. Partial does not flash but can leave faint traces: GLR16, or GLRC16 with colour. Both go straight to the driver once the last drag frame is done and drive every pixel of the screen, since the driver sends these waveforms as full updates. The Refresh button sends the same Full refresh.
 - Debug logging: writes refresh and pen details to the KOReader log. Off by default.
 - Boost CPU while drawing: turns on the second CPU core and the performance governor while the canvas is open. Uses more battery.
 - Safe painting (slower): off by default. Paints strokes and fills only through KOReader's own paintRectRGB32, one call per brush square as before raster.lua existed, instead of writing into the buffer memory, and turns off moving the picture in place during drags. A way out if the fast painter crashes KOReader or paints wrong pixels on a device. Can be changed from the menu without a note open; takes effect at the next paint.
@@ -197,6 +202,14 @@ The pure modules (geometry, note model and its spatial index, Excalidraw element
 
 The tests use the pure Lua JSON file that ships with the plugin. If lua-rapidjson is installed for LuaJIT, the JSON tests also run against it, and the plugin uses it, as it does inside KOReader.
 
+## Measured on a Kobo Libra Colour
+
+From the speed test reports. The driver's own time per update, from its log, for one update with nothing else running, at any size from a pen box to the full screen: A2 120 to 127 ms; DU, and AUTO on black and white, 212 to 223 ms; AUTO when grey levels changed (it picks GL16) 307 to 322 ms; GLR16 314 to 322 ms; GC16 full 401 to 410 ms; GCC16 612 to 621 ms; GLRC16 632 to 642 ms. From the moment the send call returns until the driver reports the update complete it is about 10 ms more, and that time does not grow with the area. The send call itself does the colour processing on the CPU, up to 66 ms for the full screen, and returns in about 3 ms with CFA_SKIP.
+
+Full screen drag frames, from one send call to the next: DU straight to the driver with CFA_SKIP about 232 ms, KOReader's DU about 291 ms, A2 with the colour processing about 197 ms. A DU square and a still A2 square sent with CFA_SKIP showed correctly.
+
+An update sent over an area where another one is still running collides: the driver holds back those pixels and redraws them later with a waveform chosen again, which on the Libra Colour was GCC16, the slowest. The plugin therefore never sends an update over an area it is still driving, except live ink, which goes out at once for latency (it only adds black ink). The update times above are the plugin's first guesses for that and are corrected by asking the driver when an update completed. The tests check the rule with a model of the panel that runs writing, Delete, deselecting, undo, erasing, moving a selection, drags, zoom and the top bar, with clean delays of 30 and 600 ms and dithering on and off, and require the panel to match a full render at the end.
+
 ## Things only the device can confirm
 
 These are guesses from kernel sources and from other plugins until someone tries them on the tablet:
@@ -207,8 +220,10 @@ These are guesses from kernel sources and from other plugins until someone tries
 - The pen report rate.
 - Which refresh mode feels best, and whether the screen keeps up with one refresh per sample.
 - Whether the A2 pen mode works at all from a plugin.
-- Whether the Fast drag refresh (DU sent straight to the driver, full screen) shows the page moving cleanly on the Libra Colour, whether the wait for the previous update returns at once when it is done, and what frame time the pacer settles on. If Fast misbehaves, pick DU through KOReader.
-- How long a full screen A2 and DU frame takes, and whether waiting for the previous update keeps drags smooth.
+- Whether drag frames with CFA_SKIP look right on a moving page (only a still DU square was tried), whether the driver ever refuses the flag, and what frame time the pacer settles on. If Fast misbehaves, pick DU through KOReader.
+- Whether the A2, fastest drag mode shows a moving page at all, how it looks after the first DU frame, and how long its frames take without the colour processing (about 135 to 140 ms is expected, never measured).
+- Whether waiting for running updates, rather than sending over them, removes the collisions the driver log showed, and how much later the clean refresh, toolbar repaints and the first drag frame appear because of the wait. The waits come from the measured times and the driver's answers; the panel model in the tests only checks that no update is planned over a running one.
+- Whether a full screen refresh that waits for live ink can be put off too long while the pen keeps writing without a pause.
 - How the clean refresh after a coloured stroke looks.
 - Whether the Gentle clean refresh leaves black ink clean enough, and whether Full or Gentle should be the default.
 - Whether Menu over a note behaves in every case, in particular dialogs that the menu opens and a rotation picked from it.
