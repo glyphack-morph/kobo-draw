@@ -39,7 +39,7 @@ type AppState struct {
 // Meta is the kobodraw block. Created and Updated are unix seconds. Deleted
 // maps the id of each deleted element to the time it was deleted, in unix
 // milliseconds, so a copy of the note that still holds the element can tell
-// it was removed.
+// it was removed. Book is the book the note was written in, if any.
 type Meta struct {
 	Format  int              `json:"format"`
 	ID      string           `json:"id"`
@@ -47,11 +47,13 @@ type Meta struct {
 	Updated int64            `json:"updated"`
 	Device  string           `json:"device"`
 	Deleted map[string]int64 `json:"deleted,omitempty"`
+	Book    *Book            `json:"book,omitempty"`
 }
 
 // UnmarshalJSON also reads whole numbers written with a zero fraction, like
 // 1794390000123.0, which KOReader's JSON encoder writes for numbers above
-// 2^31 on 32-bit devices. A number with a real fraction is an error.
+// 2^31 on 32-bit devices. A number with a real fraction is an error. The
+// book is read leniently; see decodeBook.
 func (m *Meta) UnmarshalJSON(b []byte) error {
 	var raw struct {
 		Format  json.Number            `json:"format"`
@@ -60,11 +62,12 @@ func (m *Meta) UnmarshalJSON(b []byte) error {
 		Updated json.Number            `json:"updated"`
 		Device  string                 `json:"device"`
 		Deleted map[string]json.Number `json:"deleted"`
+		Book    json.RawMessage        `json:"book"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	out := Meta{ID: raw.ID, Device: raw.Device}
+	out := Meta{ID: raw.ID, Device: raw.Device, Book: decodeBook(raw.Book)}
 	format, err := wholeNumber("format", raw.Format)
 	if err != nil {
 		return err
@@ -106,7 +109,7 @@ func wholeNumber(field string, n json.Number) (int64, error) {
 // Equal reports whether two kobodraw blocks hold the same values.
 func (m Meta) Equal(o Meta) bool {
 	return m.Format == o.Format && m.ID == o.ID && m.Created == o.Created && m.Updated == o.Updated &&
-		m.Device == o.Device && maps.Equal(m.Deleted, o.Deleted)
+		m.Device == o.Device && maps.Equal(m.Deleted, o.Deleted) && equalBooks(m.Book, o.Book)
 }
 
 // Merged says what Merge did. Diverged: the note now holds something the
@@ -333,6 +336,7 @@ func (n *Note) Clone() *Note {
 		c.AppState.GridSize = &g
 	}
 	c.Kobodraw.Deleted = maps.Clone(n.Kobodraw.Deleted)
+	c.Kobodraw.Book = n.Kobodraw.Book.clone()
 	c.Files = maps.Clone(n.Files)
 	return &c
 }
