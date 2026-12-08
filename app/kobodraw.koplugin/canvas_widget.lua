@@ -2044,6 +2044,11 @@ function Canvas:pen_up(now)
             UIManager:nextTick(function() self:open_text_dialog(cx, cy) end)
         end
     elseif mode == "move" or mode == "resize" then
+        -- Previews are throttled, so the last moves may not be shown yet;
+        -- the elements land where the pen lifted.
+        if pen.moved and self.selection then
+            self:preview_drag(pen.last_sx, pen.last_sy)
+        end
         self:finish_drag()
         self:schedule_cleanup()
         self:count_frame_tap(now)
