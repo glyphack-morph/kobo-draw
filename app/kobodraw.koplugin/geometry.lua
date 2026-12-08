@@ -228,18 +228,24 @@ function Geometry.diamond_points(x, y, w, h)
 end
 
 -- Points of an ellipse inscribed in the box (x, y, w, h) as a flat list
--- x1, y1, x2, y2, ... closing on the first point.
-function Geometry.ellipse_points(x, y, w, h, segments)
+-- x1, y1, x2, y2, ... closing on the first point, and its length. With
+-- `out` the points go into that list (entries past them are cleared),
+-- else into a new one.
+function Geometry.ellipse_points(x, y, w, h, segments, out)
     local cx, cy = x + w / 2, y + h / 2
     local rx, ry = w / 2, h / 2
     segments = segments or max(24, min(180, ceil((rx + ry) / 4)))
-    local pts = {}
+    local pts = out or {}
     for i = 0, segments do
         local a = 2 * math.pi * i / segments
-        pts[#pts + 1] = cx + rx * math.cos(a)
-        pts[#pts + 1] = cy + ry * math.sin(a)
+        pts[2 * i + 1] = cx + rx * math.cos(a)
+        pts[2 * i + 2] = cy + ry * math.sin(a)
     end
-    return pts
+    local n = 2 * segments + 2
+    for i = n + 1, #pts do
+        pts[i] = nil
+    end
+    return pts, n
 end
 
 -- Cuts the polyline x1, y1, x2, y2, ... into dashes that are `on` long
