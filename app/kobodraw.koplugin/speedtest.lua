@@ -237,6 +237,33 @@ function SpeedTest.driver_times(log, markers)
     return out
 end
 
+-- How many updates the driver redrew with another waveform, among the
+-- markers in `markers` (all logged ones when nil), and a line of the kinds:
+-- 3, "DU->GCC16 3".
+function SpeedTest.change_summary(log, markers)
+    local set
+    if markers then
+        set = {}
+        for _, m in ipairs(markers) do
+            set[m] = true
+        end
+    end
+    local n, kinds = 0, {}
+    for _, c in ipairs(log.changes) do
+        if not set or set[c.marker] then
+            n = n + 1
+            local key = c.from .. "->" .. c.to
+            kinds[key] = (kinds[key] or 0) + 1
+        end
+    end
+    local parts = {}
+    for k, v in pairs(kinds) do
+        parts[#parts + 1] = k .. " " .. v
+    end
+    table.sort(parts)
+    return n, table.concat(parts, ", ")
+end
+
 -- Analysis of recorded samples (perf.lua records).
 
 -- Pen samples recorded while scribbling. Times are microseconds; the
@@ -751,24 +778,7 @@ function SpeedTest.display_parts(sys, report, ui, hw)
             end
         end
         local function changed(list)
-            local set = {}
-            for _, m in ipairs(list) do
-                set[m] = true
-            end
-            local n, kinds = 0, {}
-            for _, c in ipairs(log.changes) do
-                if set[c.marker] then
-                    n = n + 1
-                    local key = c.from .. "->" .. c.to
-                    kinds[key] = (kinds[key] or 0) + 1
-                end
-            end
-            local parts = {}
-            for k, v in pairs(kinds) do
-                parts[#parts + 1] = k .. " " .. v
-            end
-            table.sort(parts)
-            return n, table.concat(parts, ", ")
+            return SpeedTest.change_summary(log, list)
         end
         local n, kinds = changed(burst)
         report:fact("handwriting burst: updates the driver redrew with another waveform", n .. (kinds ~= "" and (" (" .. kinds .. ")") or ""))
@@ -797,28 +807,66 @@ local function report_pen(report, a, what)
     end
 end
 
+-- Runs an input phase with the display driver's log on, when it can be
+-- turned on. Returns the phase's result (or nil and why) and the parsed
+-- log, or nil.
+local function logged_phase(sys, opts)
+    local logging = sys.hw and sys.hwtcon_cmd and sys.hwtcon_cmd("log 2")
+    local ok, result, why = pcall(sys.phase, opts)
+    local log
+    if logging then
+        log = SpeedTest.parse_driver_log(sys.dmesg())
+        sys.hwtcon_cmd("log 0")
+    end
+    if not ok then
+        error(result, 0)
+    end
+    return result, why, log
+end
+
+-- What the driver's log says about every update sent during a phase.
+local function report_phase_log(report, what, log)
+    if not log then
+        return
+    end
+    if log.lines == 0 then
+        report:skip(what .. ": driver log", "dmesg showed no driver lines")
+        return
+    end
+    local times = {}
+    for _, ms in pairs(log.taken) do
+        times[#times + 1] = ms
+    end
+    report:stats(what .. ": driver time per update", times, "ms", "the driver's own time, every update of the phase")
+    local n, kinds = SpeedTest.change_summary(log)
+    report:fact(what .. ": updates the driver redrew with another waveform (collisions)",
+        n .. (kinds ~= "" and (" (" .. kinds .. ")") or ""))
+end
+
 local function part_input(sys, report, ui)
     report:heading("3. Input")
     if not ui.start("Scribble: a note opens. Write or scribble with the pen for 5 seconds, then lift it. The note closes by itself.") then
         report:skip("pen input", "skipped by the owner")
     else
-        local result, why = sys.phase{ kind = "pen", seconds = 5 }
+        local result, why, log = logged_phase(sys, { kind = "pen", seconds = 5 })
         if not result then
             report:skip("pen input", why)
         else
             report:fact("event clock", result.event_clock or "unknown")
             report_pen(report, SpeedTest.analyse_pen(result.rec), "scribble")
+            report_phase_log(report, "scribble", log)
         end
     end
     if not ui.start("Finger: a note opens. Drag it around with one finger for 5 seconds, then lift it.") then
         report:skip("finger input", "skipped by the owner")
         return
     end
-    local result, why = sys.phase{ kind = "finger", seconds = 5, drag_mode = "fast" }
+    local result, why, log = logged_phase(sys, { kind = "finger", seconds = 5, drag_mode = "fast" })
     if not result then
         report:skip("finger input", why)
         return
     end
+    report_phase_log(report, "finger drag (fast)", log)
     local r = SpeedTest.analyse_reports(result.reports or {})
     report:fact("finger: input reports", r.reports)
     report:value("finger: report rate while moving", r.rate, "per s", "kernel SYN_REPORT times")
@@ -837,10 +885,11 @@ local function part_drag(sys, report, ui)
         if not ui.start(string.format("Drag refresh %s: a note opens. Drag it with one finger for 5 seconds.", mode)) then
             report:skip("drag " .. mode, "skipped by the owner")
         else
-            local result, why = sys.phase{ kind = "finger", seconds = 5, drag_mode = mode }
+            local result, why, log = logged_phase(sys, { kind = "finger", seconds = 5, drag_mode = mode })
             if not result then
                 report:skip("drag " .. mode, why)
             else
+                report_phase_log(report, "drag " .. mode, log)
                 local f = SpeedTest.analyse_frames(result.rec.frames)
                 report:value(string.format("drag %s: frames per second", mode), f.fps, "fps",
                     string.format("%d frames", f.count))

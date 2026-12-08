@@ -293,6 +293,9 @@ T.case("the plan measures every part and puts the driver back", function()
         "finger: drag frames per second (fast): 5.00 fps",
         "drag du: frames per second: 5.00 fps",
         "drag a2_pen: pacer frame time at the end: 210 ms",
+        "scribble: driver time per update: median",
+        "scribble: updates the driver redrew with another waveform (collisions): 1 (DU->GCC16 1)",
+        "drag du: updates the driver redrew with another waveform (collisions): 1",
     }) do
         T.truthy(text:find(want, 1, true), "missing: " .. want .. "\n" .. text)
     end
@@ -300,6 +303,16 @@ T.case("the plan measures every part and puts the driver back", function()
     -- screen is held for the display part only and given back.
     T.eq(sys.cmds[1], "log 2")
     T.eq(sys.cmds[#sys.cmds], "log 0")
+    -- Every "log 2" is put back with a "log 0" before the next one.
+    local level = 0
+    for _, c in ipairs(sys.cmds) do
+        if c == "log 2" then
+            T.eq(level, 0, "log 2 sent twice without log 0")
+            level = 2
+        elseif c == "log 0" then
+            level = 0
+        end
+    end
     T.eq(sys.hw.delay, 500)
     T.same(ui.held, { true, false })
     T.eq(#ui.asked, 1)
