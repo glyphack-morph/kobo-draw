@@ -568,8 +568,9 @@ function Canvas:init()
     }
     self:setup_input()
     self:turn_to_saved()
-    self:build_buffers()
+    -- The picture painter first, so the first render shows the pictures.
     self:setup_pictures()
+    self:build_buffers()
     -- The card screen (canvas_book.lua): nil while the whole note shows.
     if self.card_id then
         self:enter_card(self.card_id, { quiet = true })
