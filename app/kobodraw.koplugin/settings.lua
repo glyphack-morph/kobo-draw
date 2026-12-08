@@ -73,12 +73,13 @@ Settings.DEFAULTS = {
     -- but can leave faint traces.
     gesture_end_refresh = "full",
     -- Refresh of the rough frames shown while the canvas is dragged or
-    -- zoomed: "fast" (DU straight to the driver on MTK Kobos, KOReader's
-    -- DU elsewhere), "du" (KOReader's DU), "a2_pen" (A2 with the
-    -- handwriting flag straight to the driver, an experiment), or "off" to
+    -- zoomed: "fast" (DU without the colour processing straight to the
+    -- driver on MTK Kobos, KOReader's DU elsewhere), "du" (KOReader's DU),
+    -- "a2_fast" (a first DU frame, then A2 without the colour processing,
+    -- straight to the driver; never tried on a moving page), or "off" to
     -- leave the page still until the drag ends. Frames follow the panel:
-    -- each goes out once the one before is shown. "a2", from older
-    -- versions, means "fast".
+    -- each goes out once the one before is shown. Older values are read
+    -- as their replacements (Settings.RENAMED).
     drag_refresh = "fast",
     -- Draw a status line of pen samples, contacts, pressure, tool type, pen
     -- keys, refresh mode and sync under the toolbar, and log it.
@@ -107,6 +108,13 @@ Settings.DEFAULTS = {
     last_note = nil,
 }
 
+-- Stored values of older versions and what they read as now: the drag
+-- refresh "a2" was the A2 of early versions, "a2_pen" the A2 pen mode drag
+-- that "a2_fast" replaced.
+Settings.RENAMED = {
+    drag_refresh = { a2 = "fast", a2_pen = "a2_fast" },
+}
+
 -- How many hub addresses the history keeps.
 Settings.HUB_HISTORY_SIZE = 8
 
@@ -126,6 +134,10 @@ function Settings:get(key)
     local v = self.store:readSetting(key)
     if v == nil then
         return Settings.DEFAULTS[key]
+    end
+    local renamed = Settings.RENAMED[key]
+    if renamed and renamed[v] ~= nil then
+        return renamed[v]
     end
     return v
 end

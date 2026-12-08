@@ -23,6 +23,18 @@ T.case("a missing setting reads its default, a stored one wins", function()
     T.eq(s:get("live_black"), false)
 end)
 
+T.case("older drag refresh values read as their replacements", function()
+    local file = fake_file()
+    local s = Settings.new(file)
+    T.eq(s:get("drag_refresh"), "fast")
+    file.values.drag_refresh = "a2"
+    T.eq(s:get("drag_refresh"), "fast")
+    file.values.drag_refresh = "a2_pen"
+    T.eq(s:get("drag_refresh"), "a2_fast")
+    s:set("drag_refresh", "du")
+    T.eq(s:get("drag_refresh"), "du")
+end)
+
 T.case("the hub history starts empty", function()
     local s = Settings.new(fake_file())
     T.same(s:hub_history(), {})

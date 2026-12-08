@@ -697,6 +697,70 @@ T.case("direct driver path: live ink, clean refresh and drag frames", function()
     Env.check_errors()
 end)
 
+-- Kinds of the drag frames a fake driver received, with "+skip" when the
+-- colour processing was skipped.
+local function frame_kinds(hw)
+    local out = {}
+    for _, s in ipairs(hw.sent) do
+        if s[1] == "du" or s[1] == "a2" then
+            out[#out + 1] = s[1] .. (s[6] and "+skip" or "")
+        end
+    end
+    return out
+end
+
+T.case("drag frames: without colour processing, retried with it, A2 after a first DU frame", function()
+    local c = canvas()
+    local hw = fake_hwtcon()
+    local refuse = {}
+    local function rec(kind)
+        return function(self, x, y, w, h, skip)
+            if refuse[kind] or (skip and refuse.skip) then
+                return false
+            end
+            Env.Screen:_get_next_marker()
+            self.sent[#self.sent + 1] = { kind, x, y, w, h, skip and true or false }
+            return true
+        end
+    end
+    hw.send_du = rec("du")
+    hw.send_a2 = function(self, x, y, w, h) return rec("a2")(self, x, y, w, h, true) end
+    c.hwtcon = hw
+    local function drag(mode, label)
+        shared.settings:set("drag_refresh", mode)
+        c.refresh = c:new_refresh_state()
+        c.pacer = c:new_pacer()
+        hw.sent = {}
+        pan_and_check(c, MOVES, label)
+        screen_equals_canvas(c, label .. ": screen after the drag")
+        return frame_kinds(hw)
+    end
+    local kinds = drag("fast", "fast")
+    T.truthy(#kinds > 2, "frames were sent")
+    for _, k in ipairs(kinds) do T.eq(k, "du+skip") end
+    refuse.skip = true
+    kinds = drag("fast", "fast, flag refused")
+    T.eq(kinds[1], "du", "the refused frame went out again without the flag")
+    T.eq(hw.no_skip, true)
+    for _, k in ipairs(kinds) do T.eq(k, "du") end
+    refuse.skip, hw.no_skip = nil, false
+    kinds = drag("a2_fast", "a2_fast")
+    T.eq(kinds[1], "du+skip", "the first frame is DU")
+    T.truthy(#kinds > 2)
+    for i = 2, #kinds do T.eq(kinds[i], "a2+skip") end
+    refuse.a2 = true
+    kinds = drag("a2_fast", "a2_fast, A2 refused")
+    for _, k in ipairs(kinds) do T.eq(k, "du+skip") end
+    T.eq(c.refresh.drag_mode, "fast")
+    shared.settings:set("drag_refresh", "a2_pen")
+    T.eq(c:new_refresh_state().drag_mode, "a2_fast", "the old A2 pen mode drag reads as a2_fast")
+    shared.settings:set("drag_refresh", "fast")
+    c.hwtcon = nil
+    c.refresh = c:new_refresh_state()
+    c.pacer = c:new_pacer()
+    Env.check_errors()
+end)
+
 T.case("pen key pans; mouse mode clicks", function()
     local c = canvas()
     local x0, y0 = c.view.x, c.view.y
