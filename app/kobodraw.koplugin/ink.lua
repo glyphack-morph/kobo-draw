@@ -1,7 +1,8 @@
 --[[
 Pure note model. A note is an Excalidraw document (see the protocol spec,
 version 2) with a kobodraw block holding its id and times. This module keeps
-the elements with an index from id to element, computes bounding boxes, runs
+the elements with an index from id to element, a drawing order key per
+element and a spatial index of their bounding boxes (spatial.lua), runs
 undo and redo, implements the stroke and pixel erasers, and turns changes
 into protocol messages.
 
@@ -13,6 +14,7 @@ local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
 local Groups = require("kobodraw.groups")
 local Protocol = require("kobodraw.protocol")
+local Spatial = require("kobodraw.spatial")
 local codec = require("kobodraw.jsoncodec")
 
 local Ink = {}
@@ -170,7 +172,20 @@ function Ink.new_note(fields)
         app_state = fields.app_state or {},
         clock = fields.clock or function() return os.time() * 1000 end,
         by_id = {},
-        boxes = {},
+        -- Bounding boxes by element (elements are never changed in place,
+        -- so a box never goes stale). Weak keys: boxes of elements that
+        -- are gone everywhere are dropped with them.
+        boxes = nil,
+        -- The measure_text the boxes were computed with.
+        boxes_measure = nil,
+        -- Drawing order: element to a number that grows along `elements`.
+        keys = {},
+        key_less = nil,
+        -- Spatial index of the boxes, built on first use and kept up to
+        -- date from then on; nil until then.
+        index = nil,
+        -- Reused list for hit tests.
+        scratch = {},
         seq = 0,
         seed_seq = 0,
         undo_stack = {},
@@ -295,9 +310,27 @@ function Note:summary()
     return { id = self.id, name = self.name, created = self.created, updated = self.updated }
 end
 
+local function weak_keys()
+    return setmetatable({}, { __mode = "k" })
+end
+
+-- Numbers the elements in drawing order.
+local function renumber(self)
+    local keys = self.keys
+    for i, el in ipairs(self.elements) do
+        keys[el] = i
+    end
+end
+
 function Note:reindex()
     self.by_id = {}
-    self.boxes = {}
+    self.boxes = weak_keys()
+    self.boxes_measure = self.measure_text
+    self.index = nil
+    local keys = {}
+    self.keys = keys
+    self.key_less = function(a, b) return keys[a] < keys[b] end
+    renumber(self)
     local seq, seed = 0, 0
     for _, el in ipairs(self.elements) do
         self.by_id[el.id] = el
@@ -335,43 +368,114 @@ function Note:next_seed()
     return self.seed_seq
 end
 
+-- Position of the element with an id in `elements`, or nil. A binary
+-- search by drawing order key.
 function Note:index_of(id)
+    local el = self.by_id[id]
     local list = self.elements
-    for i = 1, #list do
-        if list[i].id == id then
-            return i
+    local key = el and self.keys[el]
+    if not key then
+        return nil
+    end
+    local keys = self.keys
+    local lo, hi = 1, #list
+    while lo <= hi do
+        local mid = math.floor((lo + hi) / 2)
+        local k = keys[list[mid]]
+        if k == key then
+            return list[mid] == el and mid or nil
+        elseif k < key then
+            lo = mid + 1
+        else
+            hi = mid - 1
         end
     end
     return nil
 end
 
+-- Drops the cached boxes and the spatial index when the text measure
+-- changed, since text boxes depend on it.
+local function check_measure(self)
+    if self.measure_text ~= self.boxes_measure then
+        self.boxes = weak_keys()
+        self.boxes_measure = self.measure_text
+        self.index = nil
+    end
+end
+
 function Note:bbox(el)
-    local box = self.boxes[el.id]
+    check_measure(self)
+    local box = self.boxes[el]
     if box then
         return box
     end
     box = Ink.element_bbox(el, self.measure_text)
-    self.boxes[el.id] = box
+    self.boxes[el] = box
     return box
+end
+
+-- The spatial index of the element boxes, built on first use.
+function Note:spatial()
+    check_measure(self)
+    local index = self.index
+    if index then
+        return index
+    end
+    index = Spatial.new()
+    for _, el in ipairs(self.elements) do
+        index:insert(el, self:bbox(el))
+    end
+    self.index = index
+    return index
 end
 
 -- Box around every element, or nil for an empty note.
 function Note:content_box()
-    local box
-    for _, el in ipairs(self.elements) do
-        box = Geometry.box_union(box, self:bbox(el))
+    local list = self.elements
+    if #list == 0 then
+        return nil
     end
-    return box
+    local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
+    for i = 1, #list do
+        local b = self:bbox(list[i])
+        if b[1] < x1 then x1 = b[1] end
+        if b[2] < y1 then y1 = b[2] end
+        if b[3] > x2 then x2 = b[3] end
+        if b[4] > y2 then y2 = b[4] end
+    end
+    return { x1, y1, x2, y2 }
 end
 
--- Elements whose box meets `box`, in drawing order.
-function Note:elements_in_box(box)
-    local out = {}
-    for _, el in ipairs(self.elements) do
-        if Geometry.box_intersects(self:bbox(el), box) then
-            out[#out + 1] = el
-        end
+-- Elements whose box meets `box`, in drawing order. The list is written
+-- into `out` when given (and anything past the result cleared), so a
+-- caller can reuse one table; otherwise a new one.
+function Note:elements_in_box(box, out)
+    out = out or {}
+    local old = #out
+    local index = self:spatial()
+    local n = index:query(box[1], box[2], box[3], box[4], out)
+    for i = n + 1, old do
+        out[i] = nil
     end
+    if n < 2 then
+        return out
+    end
+    local list = self.elements
+    local total = #list
+    if n * 16 >= total then
+        -- A large share of the note: one pass in drawing order is cheaper
+        -- than sorting.
+        local k = 0
+        for i = 1, total do
+            local el = list[i]
+            if index:found(el) then
+                k = k + 1
+                out[k] = el
+            end
+        end
+        return out
+    end
+    table.sort(out, self.key_less)
     return out
 end
 
@@ -382,10 +486,36 @@ local function remove_element(self, id)
     if not pos then
         return nil
     end
-    table.remove(self.elements, pos)
+    local el = table.remove(self.elements, pos)
     self.by_id[id] = nil
-    self.boxes[id] = nil
+    self.keys[el] = nil
+    if self.index then
+        self.index:remove(el)
+    end
     return pos
+end
+
+-- Gives the element at `pos` a drawing order key between its neighbours'.
+-- When the keys around it are too close to split, all are numbered again.
+local function place_key(self, pos)
+    local list, keys = self.elements, self.keys
+    local prev, next_el = list[pos - 1], list[pos + 1]
+    local before, after = prev and keys[prev], next_el and keys[next_el]
+    local key
+    if before and after then
+        key = (before + after) / 2
+        if not (before < key and key < after) then
+            renumber(self)
+            return
+        end
+    elseif before then
+        key = before + 1
+    elseif after then
+        key = after - 1
+    else
+        key = 1
+    end
+    keys[list[pos]] = key
 end
 
 local function insert_element(self, el, pos)
@@ -394,7 +524,10 @@ local function insert_element(self, el, pos)
     if pos < 1 then pos = 1 end
     table.insert(self.elements, pos, el)
     self.by_id[el.id] = el
-    self.boxes[el.id] = nil
+    place_key(self, pos)
+    if self.index then
+        self.index:insert(el, self:bbox(el))
+    end
     return pos
 end
 
@@ -576,7 +709,11 @@ function Note:put_remote(el)
     if old then
         self.elements[self:index_of(el.id)] = el
         self.by_id[el.id] = el
-        self.boxes[el.id] = nil
+        self.keys[el], self.keys[old] = self.keys[old], nil
+        if self.index then
+            self.index:remove(old)
+            self.index:insert(el, self:bbox(el))
+        end
         return true, old
     end
     insert_element(self, el)
@@ -675,10 +812,10 @@ end
 function Note:effect_box(effect)
     local box
     for _, el in ipairs(effect.removed) do
-        box = Geometry.box_union(box, Ink.element_bbox(el, self.measure_text))
+        box = Geometry.box_union(box, self:bbox(el))
     end
     for _, el in ipairs(effect.added) do
-        box = Geometry.box_union(box, Ink.element_bbox(el, self.measure_text))
+        box = Geometry.box_union(box, self:bbox(el))
     end
     return box
 end
@@ -775,11 +912,11 @@ end
 
 -- Elements touched by the eraser circle, in drawing order.
 function Note:hit_test(cx, cy, r)
-    local probe = { cx - r, cy - r, cx + r, cy + r }
+    local near = self:elements_in_box({ cx - r, cy - r, cx + r, cy + r }, self.scratch)
     local out = {}
-    for _, el in ipairs(self.elements) do
-        if Geometry.box_intersects(self:bbox(el), probe)
-            and Ink.element_hit(el, cx, cy, r, self.measure_text) then
+    for i = 1, #near do
+        local el = near[i]
+        if Ink.element_hit(el, cx, cy, r, self.measure_text) then
             out[#out + 1] = el
         end
     end

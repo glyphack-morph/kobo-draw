@@ -23,6 +23,7 @@ local MODULES = {
     "render",
     "selection",
     "settings",
+    "spatial",
     "store",
     "style",
     "sync",
