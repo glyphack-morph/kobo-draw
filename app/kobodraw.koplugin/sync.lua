@@ -704,7 +704,7 @@ function SyncClient:_on_welcome(msg)
     end
     self.hover_wanted = msg.hover == true
     self:_set_state("ready")
-    self.files:on_welcome(msg.need, locals)
+    self.files:on_welcome(msg.need, locals, msg.files)
     if live then
         self.files:want(live.id, live:file_ids())
     end

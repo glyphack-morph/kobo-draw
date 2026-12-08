@@ -57,6 +57,9 @@ type Welcome struct {
 	Known []Known   `json:"known"`
 	Hover bool      `json:"hover"`
 	Need  []FileRef `json:"need,omitempty"`
+	// Files says the hub keeps pictures and answers get_file and
+	// put_file, so a tablet never sends those to an older hub.
+	Files bool `json:"files,omitempty"`
 }
 
 // Ack confirms that a note snapshot was stored.

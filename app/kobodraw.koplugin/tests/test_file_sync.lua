@@ -50,6 +50,7 @@ local function fake_sync(store, opts)
     function sync:_block(reason) self.blocked = reason; self.state = "blocked" end
     function sync:_on_denied() self.denied = self.denied + 1 end
     local files = FileSync.new(sync)
+    files.supported = true
     return files, conn, function(dt) t = t + dt end, sync
 end
 
@@ -66,7 +67,7 @@ T.case("pictures the hub lacks are uploaded with the token, header then bytes", 
     local png = Fakes.png(3, 2, "rest")
     local store = mem_store({ n1 = { [A] = png } }, { n1 = true })
     local files, conn = fake_sync(store)
-    files:on_welcome({ { note = "n1", file = A }, { note = "n1", file = B } }, {})
+    files:on_welcome({ { note = "n1", file = A }, { note = "n1", file = B } }, {}, true)
     T.eq(files:pending(), 1)
     conn.inbox = '{"t":"file_stored","note":"n1","file":"' .. A .. '"}\n'
     T.truthy(files:step(0))
@@ -88,7 +89,7 @@ T.case("missing pictures are downloaded, stored and announced", function()
     local files, conn = fake_sync(store)
     local got = {}
     files.on_file = function(n, f) got[#got + 1] = n .. "/" .. f end
-    files:on_welcome(nil, { { id = "n1", files = { A } } })
+    files:on_welcome(nil, { { id = "n1", files = { A } } }, true)
     conn.inbox = codec.encode({ t = "image", note = "n1", file = A, type = "image/png", size = #png, w = 5, h = 5 })
         .. "\n" .. png
     files:step(0)
@@ -111,7 +112,7 @@ T.case("bytes that are not a picture are refused and not asked for again", funct
     files:download("n1", A)
     T.eq(files:pending(), 0)
     -- A new connection tries again.
-    files:on_welcome(nil, { { id = "n1", files = { A } } })
+    files:on_welcome(nil, { { id = "n1", files = { A } } }, true)
     T.eq(files:pending(), 1)
 end)
 
@@ -131,6 +132,15 @@ T.case("a lost connection retries later, transfers wait for the pen", function()
     sync.busy = function() return false end
     files.hold = function() return true end
     T.falsy(files:step(10))
+end)
+
+T.case("a hub from before pictures never gets a files request", function()
+    local store = mem_store({ n1 = { [A] = Fakes.png(1, 1) } }, { n1 = true })
+    local files, conn = fake_sync(store)
+    files:on_welcome({ { note = "n1", file = A } }, { { id = "n1", files = { B } } }, nil)
+    T.falsy(files:step(0))
+    T.eq(conn.sent, "")
+    T.eq(files:pending(), 0)
 end)
 
 T.case("bad file ids and unknown notes are never queued", function()
@@ -154,7 +164,7 @@ T.case("the sync client queues uploads from the welcome and need_file lines", fu
     c:resolve_host()
     c:start()
     for _ = 1, 3 do t = t + 0.01; c:waitEvent() end
-    conn.inbox = '{"t":"welcome","proto":3,"known":[],"need":[{"note":"n1","file":"' .. A .. '"}]}\n'
+    conn.inbox = '{"t":"welcome","proto":3,"known":[],"files":true,"need":[{"note":"n1","file":"' .. A .. '"}]}\n'
     t = t + 0.01; c:waitEvent()
     T.eq(c.state, "ready")
     T.eq(c.files:pending(), 1)

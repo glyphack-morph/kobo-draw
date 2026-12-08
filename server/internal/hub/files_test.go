@@ -135,6 +135,9 @@ func TestHubAsksForMissingPictures(t *testing.T) {
 	if want := []protocol.FileRef{{Note: testNote, File: id}}; len(d2.welcome.Need) != 1 || d2.welcome.Need[0] != want[0] {
 		t.Fatalf("welcome need %+v", d2.welcome.Need)
 	}
+	if !d2.welcome.Files {
+		t.Fatal("welcome does not say the hub keeps pictures")
+	}
 
 	v := dialViewer(t, h)
 	v.expect("note")

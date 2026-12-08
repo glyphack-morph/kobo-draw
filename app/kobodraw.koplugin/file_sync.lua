@@ -63,6 +63,9 @@ function FileSync.new(sync)
         on_file = nil,
         -- Optional: returns true while transfers must wait (a gesture runs).
         hold = nil,
+        -- True when the hub said in its welcome that it keeps pictures. An
+        -- older hub never gets a files request.
+        supported = false,
     }, FileSync)
 end
 
@@ -127,8 +130,10 @@ end
 
 -- A new connection is ready: forget refusals, queue what the hub said it
 -- lacks and fetch what the tablet lacks. `summaries` are the store's note
--- summaries, which list the file ids each note shows.
-function FileSync:on_welcome(need, summaries)
+-- summaries, which list the file ids each note shows. `supported` is the
+-- welcome's files flag.
+function FileSync:on_welcome(need, summaries, supported)
+    self.supported = supported == true
     self.refused = {}
     self.failures = 0
     self.next_try = -math.huge
@@ -304,6 +309,10 @@ function FileSync:step(now)
     local sync = self.sync
     if #self.queue == 0 then
         self:_close()
+        return false
+    end
+    if not self.supported then
+        self.queue, self.queued = {}, {}
         return false
     end
     if sync.state ~= "ready" or sync.busy() or (self.hold and self.hold()) or now < self.next_try then
