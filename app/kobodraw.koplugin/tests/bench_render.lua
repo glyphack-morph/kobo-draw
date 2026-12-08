@@ -120,7 +120,7 @@ local function time(label, n, fn)
         fn(i)
     end
     local ms = (os.clock() - t0) * 1000 / n
-    io.write(string.format("%-48s %9.3f ms\n", label, ms))
+    io.write(string.format("%-54s %9.3f ms\n", label, ms))
     return ms
 end
 
@@ -143,6 +143,15 @@ time("pan strip 1264x28 + 28x1680 (one drag frame)", strips, function(i)
     local v = Geometry.Viewport.new(i * 7, SH + i * 9, 1)
     renderer:draw(bb, note, v, 0, 0, SW, 28)
     renderer:draw(bb, note, v, 0, 0, 28, SH)
+end)
+time("full screen render, zoom 1, rough (first drag frame)", 10, function()
+    renderer.rough = true
+    renderer:draw(bb, note, view1, 0, 0, SW, SH)
+    renderer.rough = false
+end)
+local Scroll = require("kobodraw.scroll")
+time("scroll the screen buffer in place by 9,-7", 60, function(i)
+    Scroll.shift(bb, i % 2 == 0 and 9 or -9, i % 2 == 0 and -7 or 7)
 end)
 time("elements_in_box, one screen", 200, function(i)
     note:elements_in_box({ 0, (i % 20) * 100, SW, (i % 20) * 100 + SH })

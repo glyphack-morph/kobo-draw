@@ -116,7 +116,7 @@ All of these are in the Draw menu, below New note, Open last note and Notes. Hel
 - Show pen diagnostics: off by default. Draws a small grey status line under the toolbar and writes the same line to the KOReader log every 2 seconds while the pen is used. See "Reading the pen diagnostics" below.
 - Live ink in pure black: on by default. Shows ink black while you write, because the fast refresh cannot show dark grey or colour; the real colour appears with the clean refresh.
 - Dither live refresh: asks the driver to dither the fast refresh. Off by default.
-- Refresh while dragging the page: what shows while you drag or zoom. DU (default) shows rough black and white frames about four times a second. Off leaves the page still and shows it at its new place when you let go. A2 is what older versions used; on the Libra Colour it could leave the page still until the drag ended. After rough frames the clean redraw waits until the last fast update has finished and goes through KOReader, like the Refresh button.
+- Refresh while dragging the page: what shows while you drag or zoom. Fast (default) shows rough frames (all ink black, no fills) with A2 and the handwriting flag sent straight to the driver on MTK Kobos (DU elsewhere, or once the driver refuses it). DU shows the same frames with KOReader's DU. Off leaves the page still and shows it at its new place when you let go. Frames follow the panel: the next one goes out as soon as the panel should be done with the one before, using an estimate of the update time that the plugin corrects by asking the driver to wait for the previous update. While you only drag, each frame moves the picture already drawn and renders only the strips that came into view. After rough frames the clean redraw waits until the last fast update should have finished and goes through KOReader, like the Refresh button. The old value A2 counts as Fast.
 - Refresh after pan or zoom: Full flashes once and leaves a clean page (default). Partial does not flash but can leave faint traces.
 - Debug logging: writes refresh and pen details to the KOReader log. Off by default.
 - Boost CPU while drawing: turns on the second CPU core and the performance governor while the canvas is open. Uses more battery.
@@ -150,6 +150,8 @@ These are guesses from kernel sources and from other plugins until someone tries
 - The pen report rate.
 - Which refresh mode feels best, and whether the screen keeps up with one refresh per sample.
 - Whether the A2 pen mode works at all from a plugin.
+- Whether the Fast drag refresh (A2 with the handwriting flag, full screen) shows the page moving on the Libra Colour; the A2 pen mode for live ink once showed nothing there. If it does not, pick DU.
+- How long a full screen A2 and DU frame takes, and whether waiting for the previous update keeps drags smooth.
 - How the clean refresh after a coloured stroke looks.
 - Whether the Gentle clean refresh leaves black ink clean enough, and whether Full or Gentle should be the default.
 - Whether Light, Wi-Fi and Menu over a note behave in every case, in particular dialogs that the menu opens and a rotation picked from it.

@@ -112,7 +112,7 @@ Asks the display driver to dither the fast update. It can make grey and coloured
     {
         "Refresh while dragging the page",
         [[
-What you see while you drag the page with a finger or with the pen key held, and while you pinch. DU, the default, shows the page moving in rough black and white frames, about four a second; when you let go, the page is redrawn cleanly a moment later. Off leaves the page still while you drag and shows it at its new place when you let go, with one clean redraw and no rough frames at all. A2 is what older versions used; on some screens it shows nothing until the drag ends. The Up and Down buttons on the side bar scroll without any drag.]],
+What you see while you drag the page with a finger or with the pen key held, and while you pinch. Fast, the default, shows the page moving in rough black and white frames with the quickest update the screen has, each one as soon as the screen is done with the one before; colours and fills come back when you let go and the page is redrawn cleanly a moment later. DU does the same with the slower DU update; pick it if Fast leaves the page still or smeared while you drag. Off leaves the page still while you drag and shows it at its new place when you let go, with one clean redraw and no rough frames at all. The Up and Down buttons on the side bar scroll without any drag.]],
     },
     {
         "Refresh after pan or zoom",

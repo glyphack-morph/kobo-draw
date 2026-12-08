@@ -51,6 +51,7 @@ end
 function FakeBB:getType() return self.bb_type end
 function FakeBB:getRotation() return self.rotation end
 function FakeBB:getInverse() return self.inverse end
+function FakeBB:getBpp() return 32 end
 
 function FakeBB:getWidth()
     return self.rotation % 2 == 1 and self.h or self.w

@@ -62,10 +62,12 @@ Settings.DEFAULTS = {
     -- ghosts the fast waveform leaves while dragging; "partial" is gentler
     -- but can leave faint traces.
     gesture_end_refresh = "full",
-    -- Waveform of the rough frames shown while the canvas is dragged or
-    -- zoomed: "du" or "a2", or "off" to leave the page still until the
-    -- drag ends.
-    drag_refresh = "du",
+    -- Refresh of the rough frames shown while the canvas is dragged or
+    -- zoomed: "fast" (A2 straight to the driver on MTK Kobos, DU
+    -- elsewhere), "du", or "off" to leave the page still until the drag
+    -- ends. Frames follow the panel: each goes out once the one before is
+    -- shown. "a2", from older versions, means "fast".
+    drag_refresh = "fast",
     -- Draw a status line of pen samples, contacts, pressure, tool type, pen
     -- keys, refresh mode and sync under the toolbar, and log it.
     pen_diagnostics = false,
