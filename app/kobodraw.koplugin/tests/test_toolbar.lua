@@ -93,17 +93,34 @@ T.case("the open side bar stacks the controls under its toggle", function()
     T.eq(tb:hit(100, 160, s), nil)
     T.same(tb:side_cell_rect("sync"), { 0, 152, 74, 76 })
     T.eq(tb:side_cell_rect("background_off"), nil)
-    T.eq(#tb.side_cells, 15)
+    T.eq(#tb.side_cells, 16)
     T.eq(tb.side_cells[#tb.side_cells].def.id, "close")
     s.has_background = true
     tb:layout(s)
-    T.eq(#tb.side_cells, 16)
+    T.eq(#tb.side_cells, 17)
+end)
+
+T.case("the side bar has a Page button between Turn and Clean, pressed while the note has a pattern", function()
+    local tb, s = new_toolbar(), state{ side_open = true }
+    tb:layout(s)
+    local r = tb:side_cell_rect("paper")
+    T.truthy(r, "the Page button is on the side bar")
+    T.eq(tb:hit(10, r[2] + 5, s), "paper")
+    local ids = {}
+    for i, cell in ipairs(tb.side_cells) do ids[i] = cell.def.id end
+    T.truthy(("," .. table.concat(ids, ",") .. ","):find(",rotate,paper,clean,", 1, true), table.concat(ids, ","))
+    local def
+    for __, cell in ipairs(tb.side_cells) do
+        if cell.def.id == "paper" then def = cell.def end
+    end
+    T.eq(def.toggle, "paper_on")
+    T.eq(def.icon, "paper")
 end)
 
 T.case("Menu shows when offered, there is no Light or Wi-Fi button, and the side bar still fits sideways", function()
     local tb, s = new_toolbar(), state{ side_open = true, has_menu = true, has_background = true }
     tb:layout(s)
-    T.eq(#tb.side_cells, 17)
+    T.eq(#tb.side_cells, 18)
     T.eq(tb.side_cells[1].h, 76)
     local ids = {}
     for i, cell in ipairs(tb.side_cells) do ids[i] = cell.def.id end

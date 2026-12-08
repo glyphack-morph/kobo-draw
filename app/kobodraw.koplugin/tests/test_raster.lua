@@ -253,6 +253,46 @@ T.case("buffers without direct access go through paintRectRGB32", function()
     T.truthy(b.rects > 0)
 end)
 
+T.case("dots paint every period-th pixel of a line, counted from the phase and cut by the clip", function()
+    -- { x, y, len, down, period, phase } inside the clip rect 3,2 26x20.
+    local lines = { { 0, 5, 40, false, 4, 0 }, { -7, 6, 30, false, 4, 3 }, { 0, 7, 40, false, 2, -5 },
+        { 0, 8, 40, false, 1, 9 }, { 10, 0, 30, true, 4, 0 }, { 11, -4, 20, true, 4, 2 }, { 12, 0, 30, true, 2, 1 },
+        { 13, 0, 30, true, 1, 0 }, { 0, 0, 40, false, 4, 0 }, { 0, 25, 40, false, 4, 0 }, { 1, 0, 30, true, 2, 0 },
+        { 30, 0, 30, true, 2, 0 }, { 5, 9, 2, false, 4, 0 }, { 5.9, 10.9, 12, false, 4, 1 } }
+    for rotation = 0, 3 do
+        for inverse = 0, 1 do
+            local a, b = new_pair(40, 30, rotation, inverse)
+            local t = Raster.bind(Raster.target(), b, 3, 2, 26, 20)
+            T.eq(t.fast, inverse == 0)
+            for __, l in ipairs(lines) do
+                local x, y, len, down, period, phase = floor(l[1]), floor(l[2]), l[3], l[4], l[5], l[6]
+                for i = 0, len - 1 do
+                    local px, py = down and x or x + i, down and y + i or y
+                    local at = down and py or px
+                    if (at + phase) % period == 0 and px >= 3 and px < 29 and py >= 2 and py < 22 then
+                        a:paintRectRGB32(px, py, 1, 1, INK)
+                    end
+                end
+                Raster.dots(t, l[1], l[2], len, down, period, phase, Raster.pack(INK), INK)
+            end
+            check_same(a, b, "rotation " .. rotation .. " inverse " .. inverse)
+        end
+    end
+end)
+
+T.case("the dots of a line do not depend on where the clip rect cuts it", function()
+    local whole, parts = new_pair(60, 6)
+    Raster.dots(Raster.bind(Raster.target(), whole), 0, 3, 60, false, 4, 7, Raster.pack(INK), INK)
+    local t = Raster.target()
+    for __, cut in ipairs({ { 0, 13 }, { 13, 1 }, { 14, 30 }, { 44, 16 } }) do
+        Raster.bind(t, parts, cut[1], 0, cut[2], 6)
+        Raster.dots(t, 0, 3, 60, false, 4, 7, Raster.pack(INK), INK)
+    end
+    check_same(whole, parts, "cut line")
+    T.eq(whole:pixel(1, 3), Raster.pack(INK))
+    T.truthy(whole:pixel(0, 3) ~= Raster.pack(INK))
+end)
+
 T.case("fills clip to the clip rect and snap like paintRect", function()
     local t = Raster.target()
     local white = FakeBB.color(0xFF, 0xFF, 0xFF)

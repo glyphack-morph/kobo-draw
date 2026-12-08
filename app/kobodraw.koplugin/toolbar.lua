@@ -95,7 +95,9 @@ Toolbar.TOP_BUTTONS = {
 -- show only while that state field is true: has_background while the
 -- note holds a Mac screen picture, has_menu when KOReader's top menu can
 -- be opened. Menu opens that menu, which also holds the frontlight and
--- Wi-Fi controls, so the bar has no buttons of its own for those.
+-- Wi-Fi controls, so the bar has no buttons of its own for those. Page
+-- gives the note its next page pattern (Paper.NEXT) and shows as pressed
+-- while the note has one (state.paper_on).
 Toolbar.SIDE_BUTTONS = {
     { id = "sync", label = "" },
     { id = "lock", label = "Lock", icon = "lock", toggle = "pan_lock" },
@@ -107,6 +109,7 @@ Toolbar.SIDE_BUTTONS = {
     { id = "page_up", label = "Up", icon = "up" },
     { id = "page_down", label = "Down", icon = "down" },
     { id = "rotate", label = "Turn", icon = "turn" },
+    { id = "paper", label = "Page", icon = "paper", toggle = "paper_on" },
     { id = "clean", label = "Clean", icon = "refresh" },
     { id = "menu", label = "Menu", icon = "menu", only_if = "has_menu" },
     { id = "screenshot", label = "Mac", icon = "screen" },

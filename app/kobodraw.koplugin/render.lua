@@ -26,6 +26,7 @@ local ceil, floor, max, min, sqrt = math.ceil, math.floor, math.max, math.min, m
 local byte, find = string.byte, string.find
 local pack = Raster.pack
 local raster_fill, raster_polyline, raster_segment = Raster.fill, Raster.polyline, Raster.segment
+local raster_dots = Raster.dots
 
 local Renderer = {}
 Renderer.__index = Renderer
@@ -150,6 +151,13 @@ end
 -- Paints an axis aligned filled rect clipped to the clip rect.
 function Renderer:fill(bb, x, y, w, h, color)
     raster_fill(self:target_for(bb), x, y, w, h, pack(color), color)
+end
+
+-- Paints every `period`th pixel of a line one pixel thick that starts at
+-- (x, y) and runs `len` pixels right, or down when `down` is true, clipped
+-- to the clip rect (Raster.dots).
+function Renderer:dots(bb, x, y, len, down, period, phase, color)
+    raster_dots(self:target_for(bb), x, y, len, down, period, phase, pack(color), color)
 end
 
 -- Paints the polyline of a freedraw, line or arrow. Returns the screen
@@ -625,7 +633,9 @@ function Renderer:draw(bb, note, view, x, y, w, h, background)
     else
         raster_fill(self:target_for(bb), x, y, w, h, WHITE_PIXEL, Renderer.WHITE)
     end
-    if self.paper and not self.rough then
+    -- A grey pattern is left out of rough frames, whose fast update only
+    -- knows black and white; a pattern made of black pixels is in them.
+    if self.paper and (not self.rough or self.paper:plain()) then
         self.paper:draw(bb, view, x, y, w, h)
     end
     -- Grow the visible box by the widest pen so thick ink at the edge shows.

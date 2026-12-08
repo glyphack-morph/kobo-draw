@@ -1157,6 +1157,7 @@ function Canvas:toolbar_state()
     s.has_menu = self.on_menu ~= nil
     s.has_selection = self.selection ~= nil
     s.paper = Paper.of(self.note)
+    s.paper_on = s.paper ~= "none"
     local first = self.selection and self.selection:elements()[1]
     s.style_shown = first and Style.of(first) or nil
     return s
@@ -3497,6 +3498,7 @@ local ACTION_BUTTONS = {
     screenshot = function(self) self:request_screenshot() end,
     background_off = function(self) self:hide_background() end,
     rotate = function(self) self:rotate() end,
+    paper = function(self) self:set_paper(Paper.next(Paper.of(self.note))) end,
     close = function(self) self:close_note() end,
     done = function(self) self:leave_write_mode(true) end,
     delete = function(self) self:delete_selection() end,

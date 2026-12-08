@@ -1209,6 +1209,7 @@ function KoboDraw:settings_menu()
             { "lined", _("Lined") },
             { "grid", _("Grid") },
             { "dotted", _("Dots") },
+            { "mm", _("Millimetre paper") },
         }),
         self:choice_item(_("Pen key that pans"), "pan_button", {
             { "btn331", _("Key 331 (BTN_STYLUS)") },
