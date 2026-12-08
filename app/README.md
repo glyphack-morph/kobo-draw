@@ -141,7 +141,7 @@ It uses its own short connection with the same protection as the live one: the c
 
 ## Settings
 
-All of these are in the Draw menu, below New note, Open last note and Notes. Help at the end of the menu explains each one on the tablet. Changes to the ink and refresh settings apply the next time you open a note.
+All of these are in the Draw menu, below New note, Open last note and Notes. Help at the end of the menu explains each one on the tablet. A setting changed while a note is open (Menu on the side bar opens KOReader's menu over the note) takes effect in that note at once, so refresh modes and widths can be tried one after another without closing it: the note, the view, the selection, undo and the updates that wait for the screen stay as they are. Only Page pattern of new notes and Open notes with the toolbar shown wait for the next note opened or created. Hub address and Hub port apply at once, Export folder at the next export.
 
 - Hub address: IP address of the computer running the hub, with the list of addresses used before.
 - Hub port: TCP port of the hub for the tablet, 8788 by default.
@@ -182,7 +182,7 @@ All of these are in the Draw menu, below New note, Open last note and Notes. Hel
 - Refresh after pan or zoom: Full flashes once and leaves a clean page (default): GC16, or GCC16 when the page holds colour. Partial does not flash but can leave faint traces: GLR16, or GLRC16 with colour. Both go straight to the driver once the last drag frame is done and drive every pixel of the screen, since the driver sends these waveforms as full updates. The Refresh button sends the same Full refresh.
 - Debug logging: writes refresh and pen details to the KOReader log. Off by default.
 - Boost CPU while drawing: turns on the second CPU core and the performance governor while the canvas is open. Uses more battery.
-- Screen updates through KOReader (slower): off by default. On, the canvas does not open the display driver at all, so every update goes through KOReader's refresh calls and UIManager as on other devices: no CFA_SKIP, no direct clean or flashing refresh, no waits for running updates, and A2 pen mode becomes DU. A way out if the direct updates leave something unshown on a device. It applies to the next note opened.
+- Screen updates through KOReader (slower): off by default. On, the canvas does not open the display driver at all, so every update goes through KOReader's refresh calls and UIManager as on other devices: no CFA_SKIP, no direct clean or flashing refresh, no waits for running updates, and A2 pen mode becomes DU. A way out if the direct updates leave something unshown on a device. Switched with a note open it takes effect there at once: the canvas lets go of the driver (and puts its power down delay back) or opens it again, forgets what waited for the screen and shows the whole page again.
 - Safe painting (slower): off by default. Paints strokes and fills only through KOReader's own paintRectRGB32, one call per brush square as before raster.lua existed, instead of writing into the buffer memory, and turns off moving the picture in place during drags. A way out if the fast painter crashes KOReader or paints wrong pixels on a device. Can be changed from the menu without a note open; takes effect at the next paint.
 - Open notes with the toolbar shown: off by default, so a note opens with only the two arrows in the corner.
 - Send pen hover to the Mac: on by default. While the pen floats above the screen, its position goes to the Mac about 30 times a second, so the Mac can show where the pen points. It only sends when the Mac asks for it. Turn it off to never send it.
@@ -212,7 +212,7 @@ From the speed test reports. The driver's own time per update, from its log, for
 
 Full screen drag frames, from one send call to the next: DU straight to the driver with CFA_SKIP about 232 ms, KOReader's DU about 291 ms, A2 with the colour processing about 197 ms. A DU square and a still A2 square sent with CFA_SKIP showed correctly.
 
-An update sent over an area where another one is still running collides: the driver holds back those pixels and redraws them later with a waveform chosen again, which on the Libra Colour was GCC16, the slowest. The plugin therefore never sends an update over an area it is still driving, except live ink, which goes out at once for latency (it only adds black ink). The update times above are the plugin's first guesses for that and are corrected by asking the driver when an update completed. The tests check the rule with a model of the panel that runs writing, Delete, deselecting, undo, erasing, moving a selection, drags, zoom and the top bar, with clean delays of 30 and 600 ms and dithering on and off, and require the panel to match a full render at the end.
+An update sent over an area where another one is still running collides: the driver holds back those pixels and redraws them later with a waveform chosen again, which on the Libra Colour was GCC16, the slowest. The plugin therefore never sends an update over an area it is still driving, except live ink, which goes out at once for latency (it only adds black ink). The update times above are the plugin's first guesses for that and are corrected by asking the driver when an update completed. The tests check the rule with a model of the panel that runs writing, Delete, deselecting, undo, erasing, moving a selection, drags, zoom and the top bar, with clean delays of 30 and 600 ms and dithering on and off, and with those and the drag refresh changed in the menu in the middle of the work, and require the panel to match a full render at the end.
 
 ## Things only the device can confirm
 
@@ -231,6 +231,7 @@ These are guesses from kernel sources and from other plugins until someone tries
 - How the clean refresh after a coloured stroke looks.
 - Whether the Gentle clean refresh leaves black ink clean enough, and whether Full or Gentle should be the default.
 - Whether Menu over a note behaves in every case, in particular dialogs that the menu opens and a rotation picked from it.
+- Whether a setting changed in the menu over an open note really shows in that note at once on the device, in particular Screen updates through KOReader switched both ways (the driver let go of and opened again, its power down delay put back and raised again), a new drag refresh or live ink refresh, the clean refresh delay while a clean refresh waits, the CPU boost and the pen diagnostics line. The simulated runs check each one; the refresh UIManager sends as the menu closes is not one the canvas knows of, so the first update after closing the menu may still land on it.
 - Whether a deleted selection, a dropped selection frame and an undo now leave the panel at once. They go out as a fast update followed by the clean refresh, like ink and erasing; before 0.4.1 they went through KOReader's slow "ui" refresh, which left a deleted selection on the Libra Colour's panel until Refresh was tapped. Why that refresh did not show is not known: the simulated runs send the right pixels and areas either way.
 - Whether 0.6 seconds and 10 pixels feel right for snapping a stroke to a shape, and whether a resting pen jitters more than that; whether the snap thresholds let real hand drawn shapes through and keep handwriting out.
 - How the lasso line and the shape preview look with the fast refresh, and whether the area is clean after the pen lifts.
@@ -311,7 +312,7 @@ Then on the canvas:
 2. Hold the side button and move the pen over the screen. It should drag the canvas and never erase.
 3. Release the button and write again. It must write, not erase.
 4. Flip the pen and rub over a line with the eraser end. It should erase.
-5. If the side button erases and the eraser end pans, open Draw settings, Pen key that pans, pick Key 332, reopen the note and try again. Report which setting works.
+5. If the side button erases and the eraser end pans, open Draw settings, Pen key that pans, pick Key 332 and try again (the open note takes the change at once). Report which setting works.
 
 ### 3. First stroke
 
@@ -322,7 +323,7 @@ Then on the canvas:
 
 ### 4. Refresh modes
 
-1. Turn debug logging off for this step. Open Draw settings, Live ink refresh. Try each of A2 pen mode, A2, DU and UI. Close and reopen the note after each change.
+1. Turn debug logging off for this step. Open Draw settings, Live ink refresh. Try each of A2 pen mode, A2, DU and UI. Change it from Menu on the side bar with the note open; the note uses the new mode as soon as the menu closes.
 2. For each, write the same word and report which feels fastest and which leaves the least ghosting.
 3. If the log contains "A2 pen update rejected", the direct pen update does not work on this firmware; report that line.
 4. If ink lags behind more and more during long fast strokes, set Refresh every N samples to 2 or 3 and report whether that helps.

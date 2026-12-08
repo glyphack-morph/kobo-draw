@@ -809,6 +809,7 @@ function KoboDraw:input_item(label, key, opts)
             opts.apply(value)
         else
             settings:set(key, value)
+            self:setting_changed(key)
         end
         UIManager:close(dialog)
         if touchmenu then
@@ -855,7 +856,10 @@ function KoboDraw:choice_item(label, key, choices)
             text = c[2],
             radio = true,
             checked_func = function() return settings:get(key) == c[1] end,
-            callback = function() settings:set(key, c[1]) end,
+            callback = function()
+                settings:set(key, c[1])
+                self:setting_changed(key)
+            end,
         }
     end
     return {
@@ -884,8 +888,23 @@ function KoboDraw:toggle_item(label, key, opts)
             if changed then
                 changed(settings)
             end
+            self:setting_changed(key)
         end,
     }
+end
+
+-- Tells the open note, if there is one, that a setting changed in the
+-- menu, so the change takes effect there at once. An error is logged and
+-- the setting stays saved for the next note.
+function KoboDraw:setting_changed(key)
+    local open = Canvas.current()
+    if not open then
+        return
+    end
+    local ok, err = xpcall(open.apply_settings, debug.traceback, open, key)
+    if not ok then
+        logger.err("kobodraw: applying the setting", key, "to the open note failed:", err)
+    end
 end
 
 -- Switches to a hub address and remembers it in the history. Picking the
@@ -1241,7 +1260,7 @@ function KoboDraw:settings_menu()
             help = _("Paints strokes only through KOReader's own drawing calls instead of writing into screen memory. Slower; turn it on only if drawing crashes KOReader or paints wrong pixels."),
         }),
         self:toggle_item(_("Screen updates through KOReader (slower)"), "koreader_updates", {
-            help = _("Sends every screen update through KOReader instead of straight to the display driver. Slower; turn it on only if the screen does not show what you did, and tell the developer. It applies to the next note you open."),
+            help = _("Sends every screen update through KOReader instead of straight to the display driver. Slower; turn it on only if the screen does not show what you did, and tell the developer. With a note open it takes effect there at once."),
         }),
         self:toggle_item(_("Open notes with the toolbar shown"), "show_toolbar"),
         self:toggle_item(_("Send pen hover to the Mac"), "hover_cursor"),

@@ -38,7 +38,7 @@ Mouse makes the pen work as the computer's mouse. While it is on (the button sho
 
 You can also change a note on the computer: the page the hub shows is a drawing program, and what you type, draw, move or delete there appears here once the pen is away from the screen. If both sides change the same thing, the later change wins. Undo here only steps through what was done on the tablet. Rotation set on the computer is kept in the file, but the tablet draws the item upright.
 
-Hub address and Hub port apply at once. The other settings apply the next time you open a note.]],
+Settings changed while a note is open (Menu on the side bar opens the menu over the note) take effect in that note at once, so you can try one refresh mode or width after another without closing it. Only Page pattern of new notes and Open notes with the toolbar shown wait for the next note you open or create. Hub address and Hub port apply at once, Export folder at the next export.]],
     },
     {
         "Note for this book",
@@ -197,7 +197,7 @@ Off, the normal choice: strokes are painted by writing straight into the screen 
     {
         "Screen updates through KOReader",
         [[
-Off, the normal choice: on this Kobo the app sends its screen updates straight to the display driver and holds each one back until the screen is done with the update before it on the same spot, because the driver redraws overlapping updates with a much slower one. On: every update goes through KOReader instead, as on other devices and in older versions; pages and menus still work, but drags and the clean-up after writing get slower, and live ink in A2 pen mode becomes DU. Turn it on only if the screen does not show what you did (a button that does not change, a page that stays rough after a drag, ink that does not get cleaned), and tell the developer. It applies to the next note you open.]],
+Off, the normal choice: on this Kobo the app sends its screen updates straight to the display driver and holds each one back until the screen is done with the update before it on the same spot, because the driver redraws overlapping updates with a much slower one. On: every update goes through KOReader instead, as on other devices and in older versions; pages and menus still work, but drags and the clean-up after writing get slower, and live ink in A2 pen mode becomes DU. Turn it on only if the screen does not show what you did (a button that does not change, a page that stays rough after a drag, ink that does not get cleaned), and tell the developer. With a note open it takes effect there at once, either way, and the whole page is shown again.]],
     },
     {
         "Open notes with the toolbar shown",

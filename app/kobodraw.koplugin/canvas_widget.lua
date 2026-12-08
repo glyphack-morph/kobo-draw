@@ -471,21 +471,40 @@ local WAIT_RANKS = { du = 1, gentle = 2 }
 -- The kind of update (inflight.lua) a live ink refresh mode sends.
 local LIVE_KINDS = { du = "du", a2 = "a2", a2_pen = "a2", ui = "gentle" }
 
+-- The refresh settings, by setting key, each with the function that reads
+-- it into the refresh state.
+local REFRESH_SETTINGS = {
+    refresh_mode = function(r, s) r.mode = s:get("refresh_mode") end,
+    refresh_every = function(r, s) r.every = max(1, s:get("refresh_every")) end,
+    refresh_interval_ms = function(r, s) r.interval = s:get("refresh_interval_ms") / 1000 end,
+    cleanup_delay_ms = function(r, s) r.cleanup_delay = s:get("cleanup_delay_ms") / 1000 end,
+    cleanup_mode = function(r, s) r.cleanup_mode = s:get("cleanup_mode") or "full" end,
+    display_pwrdown_delay = function(r, s) r.pwrdown_delay = s:get("display_pwrdown_delay") end,
+    live_black = function(r, s) r.live_black = s:get("live_black") and true or false end,
+    gesture_end_refresh = function(r, s) r.gesture_end_mode = s:get("gesture_end_refresh") or "full" end,
+    drag_refresh = function(r, s) r.drag_mode = DRAG_MODES[s:get("drag_refresh")] or "fast" end,
+    live_dither = function(r, s) r.dither = s:get("live_dither") and true or nil end,
+}
+
+-- Reads the refresh settings into the refresh state `r`: all of them, or
+-- only the one under `key`. Without direct driver access the A2 pen mode
+-- falls back to DU.
+function Canvas:read_refresh_settings(r, key)
+    local settings = self.settings
+    for k, read in pairs(REFRESH_SETTINGS) do
+        if key == nil or key == k then
+            read(r, settings)
+        end
+    end
+    if r.mode == "a2_pen" and not self.hwtcon then
+        r.mode = "du"
+    end
+end
+
 -- Live refresh settings, the pending live refresh rect, and the area that
 -- waits for a clean refresh.
 function Canvas:new_refresh_state()
-    local settings = self.settings
     local r = {
-        mode = settings:get("refresh_mode"),
-        every = max(1, settings:get("refresh_every")),
-        interval = settings:get("refresh_interval_ms") / 1000,
-        cleanup_delay = settings:get("cleanup_delay_ms") / 1000,
-        cleanup_mode = settings:get("cleanup_mode") or "full",
-        pwrdown_delay = settings:get("display_pwrdown_delay"),
-        live_black = settings:get("live_black") and true or false,
-        gesture_end_mode = settings:get("gesture_end_refresh") or "full",
-        drag_mode = DRAG_MODES[settings:get("drag_refresh")] or "fast",
-        dither = settings:get("live_dither") and true or nil,
         -- Pending live refresh rect, its sample count and when it was last sent.
         x = 0, y = 0, w = 0, h = 0, pending = 0, last = 0,
         -- Time of the last update sent to the display.
@@ -502,24 +521,26 @@ function Canvas:new_refresh_state()
         -- goes out (see show_canvas).
         show = false, show_flash = false, show_colored = false, show_fallback = nil,
     }
-    if r.mode == "a2_pen" and not self.hwtcon then
-        r.mode = "du"
-    end
+    self:read_refresh_settings(r)
     return r
+end
+
+-- How the diagnostics line names the way touch is told from hover.
+function Canvas:contact_mode()
+    if not self.use_slot_id then
+        return "pressure"
+    end
+    return Device:isEmulator() and "id (emulator)" or "id (setting)"
 end
 
 -- Pen diagnostics: counters written by the stylus callback, drawn and
 -- logged later by a scheduled task.
 function Canvas:new_diag_state()
-    local contact_mode = "pressure"
-    if self.use_slot_id then
-        contact_mode = Device:isEmulator() and "id (emulator)" or "id (setting)"
-    end
     return {
         enabled = self.settings:get("pen_diagnostics") and true or false,
         samples = 0, contacts = 0, pressure = 0, tool = -1,
         key331 = false, key332 = false, a2_rejected = false,
-        contact_mode = contact_mode, id_samples = 0,
+        contact_mode = self:contact_mode(), id_samples = 0,
         -- Counters of the current stroke, for the debug log.
         stroke_samples = 0, refreshes = 0,
         version = 0, drawn = -1, logged = -1, last_log = 0,
@@ -921,11 +942,7 @@ function Canvas:hold_power()
     PluginShare.pause_auto_suspend = true
     UIManager:preventStandby()
     self.standby_prevented = true
-    if self.settings:get("cpu_boost") and Device.performanceCPUGovernor then
-        Device:enableCPUCores(2)
-        Device:performanceCPUGovernor()
-        self.cpu_boosted = true
-    end
+    self:boost_cpu(self.settings:get("cpu_boost"))
     self:raise_powerdown_delay()
 end
 
@@ -935,12 +952,22 @@ function Canvas:release_power()
         UIManager:allowStandby()
         self.standby_prevented = false
     end
-    if self.cpu_boosted then
+    self:boost_cpu(false)
+    self:restore_powerdown_delay()
+end
+
+-- Switches the CPU boost on (both cores, performance governor) or back to
+-- the defaults; nothing when it already is that way.
+function Canvas:boost_cpu(on)
+    if on and not self.cpu_boosted and Device.performanceCPUGovernor then
+        Device:enableCPUCores(2)
+        Device:performanceCPUGovernor()
+        self.cpu_boosted = true
+    elseif not on and self.cpu_boosted then
         Device:defaultCPUGovernor()
         Device:enableCPUCores(1)
         self.cpu_boosted = false
     end
-    self:restore_powerdown_delay()
 end
 
 -- Points the shared sync client at this canvas and starts it.
@@ -1038,6 +1065,166 @@ function Canvas:restore_powerdown_delay()
     end
     self.hwtcon:set_powerdown_delay(self.hwtcon.original_delay or Hwtcon.DEFAULT_PWRDOWN_DELAY)
     self.pwrdown_raised = false
+end
+
+-- Settings changed in the menu while the note is open.
+--
+-- The menu covers the canvas and the pen is up while a setting changes.
+-- Whatever the canvas read from a setting when it opened is read again and
+-- applied in place: the note, the view, the selection, undo, write in box
+-- mode, the card screen and the updates that wait for the panel stay as
+-- they are. What shows on screen is repainted through show_canvas,
+-- refresh_chrome and chrome_changed, which hand the repaint to UIManager
+-- while the menu is on top, so the menu stays intact.
+
+-- True while the page is dragged or zoomed, by finger or pen key.
+function Canvas:dragging()
+    local g = self.gesture
+    return g.pan_start ~= nil or g.zoom_start ~= nil or g.rough
+        or (self.pen.down and self.pen.mode == "pan")
+end
+
+-- A refresh setting: read again into the refresh state, which keeps the
+-- pending ink, the area to clean and what waits for the panel.
+function Canvas:apply_refresh_setting(key)
+    local r = self.refresh
+    local drag_mode = r.drag_mode
+    self:read_refresh_settings(r, key)
+    if key == "refresh_mode" then
+        -- A2 pen mode chosen again is tried again.
+        self.diag.a2_rejected = false
+        self.diag.version = self.diag.version + 1
+    elseif key == "drag_refresh" then
+        -- The pacer's first guess of the frame time depends on the mode.
+        if r.drag_mode ~= drag_mode and not self:dragging() then
+            self.pacer = self:new_pacer()
+        end
+    elseif key == "display_pwrdown_delay" then
+        self:restore_powerdown_delay()
+        self:raise_powerdown_delay()
+    elseif key == "cleanup_delay_ms" and r.cw > 0 and r.ch > 0 and not self.pen.down then
+        -- A clean refresh that waits goes out after the new delay, counted
+        -- from when the pen left, as before.
+        UIManager:unschedule(self.cleanup_fn)
+        UIManager:scheduleIn(0, self.cleanup_fn)
+    end
+end
+
+-- Screen updates through KOReader, switched either way: the display
+-- driver is let go of (its power down delay put back) or opened again. The
+-- driver waits for the updates the tracker and the pacer remember, so both
+-- start afresh, and the refresh settings are read again since the A2 pen
+-- mode needs the driver. What waited for the panel is dropped and the
+-- whole canvas shown again instead.
+function Canvas:apply_driver_setting()
+    local direct = not self.settings:get("koreader_updates")
+    if direct == (self.hwtcon ~= nil) then
+        return
+    end
+    if direct then
+        local hw = Canvas.new_hwtcon()
+        if not hw then
+            return
+        end
+        self.hwtcon = hw
+    else
+        self:restore_powerdown_delay()
+        self.hwtcon = nil
+    end
+    local r = self.refresh
+    self:read_refresh_settings(r)
+    r.waiting:clear()
+    r.show = false
+    UIManager:unschedule(self.changes_fn)
+    self.inflight = self:new_inflight()
+    self.pacer = self:new_pacer()
+    if direct then
+        self:raise_powerdown_delay()
+    end
+    logger.info("kobodraw: screen updates", direct and "straight to the driver" or "through KOReader")
+    self:full_repaint("partial")
+end
+
+-- The pen and shape width multipliers: the whole note is drawn again.
+function Canvas:apply_width_setting()
+    local settings = self.settings
+    self.renderer:set_multipliers(settings:get("width_multiplier"), settings:get("pen_multiplier"))
+    self:full_repaint("partial")
+end
+
+-- The pen diagnostics: the line under the toolbar and the speed counters
+-- appear or go.
+function Canvas:apply_diag_setting()
+    local d = self.diag
+    local on = self.settings:get("pen_diagnostics") and true or false
+    if on == d.enabled then
+        return
+    end
+    local old = self:chrome_insets()
+    d.enabled = on
+    d.version = d.version + 1
+    self.toolbar.extra_height = on and DIAG_HEIGHT or 0
+    UIManager:unschedule(self.diag_fn)
+    UIManager:unschedule(self.diag_draw_fn)
+    if on then
+        self.perf = self.perf or Canvas.new_perf()
+        UIManager:scheduleIn(DIAG_INTERVAL, self.diag_fn)
+    else
+        self.perf = nil
+        d.perf_text = nil
+    end
+    self:chrome_changed(old)
+end
+
+-- The defaults new elements get: the toolbar shows them.
+function Canvas:apply_ink_setting(key)
+    self.state[key] = self.settings:get(key)
+    self:repaint_toolbar()
+end
+
+-- What apply_settings does for each setting the canvas reads, by key.
+local SETTING_APPLIERS = {
+    koreader_updates = Canvas.apply_driver_setting,
+    pen_multiplier = Canvas.apply_width_setting,
+    width_multiplier = Canvas.apply_width_setting,
+    pen_diagnostics = Canvas.apply_diag_setting,
+    color = Canvas.apply_ink_setting,
+    width = Canvas.apply_ink_setting,
+    text_size = Canvas.apply_ink_setting,
+    eraser_radius = function(self) self.eraser_radius = self.settings:get("eraser_radius") end,
+    pan_button = function(self) self.pan_button = self.settings:get("pan_button") end,
+    debug_log = function(self) self.debug_log = self.settings:get("debug_log") and true or false end,
+    cpu_boost = function(self) self:boost_cpu(self.settings:get("cpu_boost")) end,
+    pen_no_pressure = function(self)
+        -- Turned off, the canvas watches again for a pen without pressure.
+        self.use_slot_id = self.settings:get("pen_no_pressure") or Device:isEmulator()
+        local d = self.diag
+        d.id_samples = 0
+        d.contact_mode = self:contact_mode()
+        d.version = d.version + 1
+    end,
+    hover_cursor = function(self)
+        local hv = self.hover
+        hv.enabled = self.settings:get("hover_cursor") and true or false
+        if not hv.enabled then
+            self:end_hover()
+        end
+    end,
+}
+for key in pairs(REFRESH_SETTINGS) do
+    SETTING_APPLIERS[key] = Canvas.apply_refresh_setting
+end
+
+-- Applies the setting under `key` to the open note after the menu changed
+-- it. Settings the canvas reads as it goes (snap_shapes) or does not read
+-- (those for new notes, the hub) and unknown keys change nothing here.
+function Canvas:apply_settings(key)
+    local apply = SETTING_APPLIERS[key]
+    if not (apply and self.active and self.canvas_bb) then
+        return
+    end
+    self:dbg("kobodraw: setting changed:", key)
+    apply(self, key)
 end
 
 function Canvas:save_now()

@@ -216,6 +216,83 @@ for _, delay in ipairs({ 30, 600 }) do
     end
 end
 
+-- Settings changed in the menu over the note in the middle of the work,
+-- through the real menu items: the clean delay from 600 to 30 ms while a
+-- clean refresh waits, dithered live ink on and another drag refresh, then
+-- back. The note stays open.
+local function drag(c)
+    c:onTouch()
+    local x, y = 0, 0
+    for _, mv in ipairs(MOVES) do
+        x, y = x + mv[1], y + mv[2]
+        Env.advance(0.04)
+        c:onPan(nil, { relative = { x = x, y = y } })
+    end
+    c:onPanRelease()
+end
+
+settings:set("cleanup_delay_ms", 600)
+settings:set("live_dither", false)
+settings:set("drag_refresh", "fast")
+plugin:new_note()
+Env.tick()
+do
+    local c = Canvas.current()
+    local m = Model.attach(Env, c)
+    Env.advance(3)
+    m:collisions()
+    T.case("settings changed in the menu in the middle: clean delay, dither, drag refresh", function()
+        flow(m, "settings changed in the menu in the middle", function()
+            write(0.3)
+            T.truthy(c.refresh.cw > 0, "the clean refresh waits")
+            local menu = Env.open_menu(c)
+            Env.type_setting(plugin, "Clean refresh delay", 30)
+            Env.toggle_setting(plugin, "Dither live refresh")
+            Env.choose_setting(plugin, "Refresh while dragging the page", "A2, fastest")
+            T.eq(c.refresh.cleanup_delay, 0.03)
+            T.eq(c.refresh.dither, true)
+            T.eq(c.refresh.drag_mode, "a2_fast")
+            Env.advance(2)
+            Env.close_menu(menu)
+            -- The refresh UIManager sends as the menu closes is not one the
+            -- canvas knows of; the pen comes back after it ended.
+            Env.advance(0.5)
+            write(0.35)
+            drag(c)
+            write(0.35)
+            hold_select(c)
+            Env.advance(0.1)
+            pen_tap(delete_x(c), 30)
+            T.falsy(c.selection)
+            Env.advance(1)
+            menu = Env.open_menu(c)
+            Env.type_setting(plugin, "Clean refresh delay", 600)
+            Env.toggle_setting(plugin, "Dither live refresh")
+            Env.choose_setting(plugin, "Refresh while dragging the page", "DU")
+            T.eq(c.refresh.drag_mode, "du")
+            Env.advance(2)
+            Env.close_menu(menu)
+            -- The refresh UIManager sends as the menu closes is not one the
+            -- canvas knows of; the pen comes back after it ended.
+            Env.advance(0.5)
+            write(0.35)
+            drag(c)
+            c:on_button("undo")
+            Env.advance(0.1)
+            c:on_button("redo")
+        end)
+        local a2 = false
+        for _, s in ipairs(m.hw.sent) do
+            a2 = a2 or s[1] == "a2_skip"
+        end
+        T.truthy(a2, "the drag after the change sent A2 frames")
+    end)
+    m:detach()
+    c:onClose()
+    Env.tick()
+    settings:set("drag_refresh", "fast")
+end
+
 if #live_over > 0 then
     io.write("  live ink that started over a running update other than live ink (allowed by design):\n    ",
         table.concat(live_over, "\n    "), "\n")

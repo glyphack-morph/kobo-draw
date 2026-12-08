@@ -75,6 +75,13 @@ function Renderer.new(opts)
     }, Renderer)
 end
 
+-- Changes the multipliers given to Renderer.new, with the same defaults.
+-- Nothing is cached by width, so the next draw uses them.
+function Renderer:set_multipliers(width_multiplier, pen_multiplier)
+    self.width_multiplier = width_multiplier or 2
+    self.pen_multiplier = pen_multiplier or Renderer.PEN_MULTIPLIER
+end
+
 -- One channel "xx" of a hex colour mixed with white: `share` percent of
 -- the colour.
 local function mixed(v, share)

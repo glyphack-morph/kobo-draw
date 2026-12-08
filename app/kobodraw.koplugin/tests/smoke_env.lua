@@ -844,6 +844,71 @@ function Env.press(text)
     return w
 end
 
+-- The Draw settings menu of a plugin (main.lua), used the way the owner
+-- does: KOReader's top menu opened over the note with its Menu button,
+-- items found by the start of their text, a choice picked, a switch
+-- turned, a value typed into the dialog an item opens and Save pressed
+-- there.
+
+-- Opens a stand-in for KOReader's top menu over the canvas with the Menu
+-- button on the side bar, and returns it.
+function Env.open_menu(canvas)
+    local menu = require("ui/widget/menu"):new{ name = "top menu" }
+    canvas.on_menu = function() UIManager:show(menu) end
+    canvas:on_button("menu")
+    Env.tick()
+    assert(Env.top() == menu, "the menu is not above the note")
+    return menu
+end
+
+-- Closes the menu; UIManager repaints what lay under it.
+function Env.close_menu(menu)
+    UIManager:close(menu, "ui")
+    Env.tick()
+end
+
+-- The item of the settings menu whose text starts with `label`.
+function Env.settings_item(plugin, label)
+    for _, item in ipairs(plugin:settings_menu()) do
+        local text = item.text or (item.text_func and item.text_func())
+        if text and text:sub(1, #label) == label then
+            return item
+        end
+    end
+    error("no settings item " .. label)
+end
+
+-- Picks the choice whose text starts with `choice` in a settings item
+-- with a list of choices.
+function Env.choose_setting(plugin, label, choice)
+    for _, sub in ipairs(Env.settings_item(plugin, label).sub_item_table) do
+        if sub.text:sub(1, #choice) == choice then
+            sub.callback()
+            Env.tick()
+            return
+        end
+    end
+    error("no choice " .. choice .. " in " .. label)
+end
+
+-- Turns a switch of the settings menu.
+function Env.toggle_setting(plugin, label)
+    Env.settings_item(plugin, label).callback()
+    Env.tick()
+end
+
+-- Opens the dialog of a settings item, types `value` and presses Save,
+-- which must be on top of the screen.
+function Env.type_setting(plugin, label, value)
+    local from = #Env.widgets + 1
+    Env.settings_item(plugin, label).callback(nil)
+    local dialog = Env.widgets_of("input", from)[1]
+    assert(dialog and Env.top() == dialog, "the dialog of " .. label .. " is not on top")
+    dialog.typed = tostring(value)
+    Env.press("Save")
+    assert(not Env.shown(dialog), "the dialog of " .. label .. " stayed open")
+end
+
 -- Closes every shown widget of a kind, as a tap outside it would.
 function Env.dismiss(kind)
     local stack = Env.UIManager._window_stack

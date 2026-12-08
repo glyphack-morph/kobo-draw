@@ -1074,5 +1074,401 @@ T.case("Screen updates through KOReader: the canvas leaves the display driver al
     Env.check_errors()
 end)
 
+-- Settings changed in the menu over an open note, through the real menu
+-- items (Env.open_menu, Env.type_setting and friends), without reopening
+-- the note.
+
+-- A stand-in driver that also records the drag frames with their flag
+-- and the power down delays it was given.
+local function recording_hwtcon()
+    local hw = fake_hwtcon()
+    hw.delays = {}
+    local function frame(kind)
+        return function(self, x, y, w, h, skip)
+            Env.Screen:_get_next_marker()
+            self.sent[#self.sent + 1] = { kind, x, y, w, h, skip and true or false }
+            return true
+        end
+    end
+    hw.send_du = frame("du")
+    local a2 = frame("a2")
+    hw.send_a2 = function(self, x, y, w, h) return a2(self, x, y, w, h, true) end
+    function hw:set_powerdown_delay(ms)
+        self.delays[#self.delays + 1] = ms
+        return true
+    end
+    return hw
+end
+
+-- The drivers the canvas opened through the Canvas.new_hwtcon seam.
+local made = {}
+local real_new_hwtcon = Canvas.new_hwtcon
+
+local function sent_kinds(hw, from)
+    local kinds = {}
+    for i = from or 1, #hw.sent do
+        local k = hw.sent[i][1]
+        kinds[k] = (kinds[k] or 0) + 1
+    end
+    return kinds
+end
+
+local SETTINGS_BEFORE = {
+    pan_lock = false, drag_refresh = "fast", refresh_mode = "du", koreader_updates = false,
+    cleanup_delay_ms = 600, cleanup_mode = "full", live_dither = false, pen_diagnostics = false,
+    refresh_every = 100, refresh_interval_ms = 16, gesture_end_refresh = "full", live_black = true,
+    display_pwrdown_delay = 5000, pen_multiplier = 4.25, width_multiplier = 2,
+    color = "#1e1e1e", width = 1, text_size = 28,
+}
+
+T.case("refresh settings changed in the menu apply to the open note at once", function()
+    if canvas() then
+        canvas():onClose()
+        Env.tick()
+    end
+    Canvas.new_hwtcon = function()
+        local hw = recording_hwtcon()
+        made[#made + 1] = hw
+        return hw
+    end
+    for k, v in pairs(SETTINGS_BEFORE) do
+        shared.settings:set(k, v)
+    end
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    local hw = c.hwtcon
+    T.truthy(hw and hw == made[#made], "direct updates")
+    Env.stroke({ 150, 300, 200, 350, 260, 330 }, { after = 0.1 })
+    local r = c.refresh
+    T.truthy(r.cw > 0, "the clean refresh waits")
+    local menu = Env.open_menu(c)
+    T.falsy(c:on_top(), "the menu covers the note")
+    local at_open = #hw.sent
+    Env.type_setting(plugin, "Clean refresh delay", 30)
+    T.eq(c.refresh, r, "the refresh state is the same table")
+    T.near(r.cleanup_delay, 0.03, 1e-9)
+    T.eq(r.cw, 0, "the clean refresh that waited went out at once with the shorter delay")
+    Env.choose_setting(plugin, "Live ink refresh", "A2 pen mode")
+    T.eq(r.mode, "a2_pen")
+    Env.type_setting(plugin, "Refresh every N samples", 5)
+    T.eq(r.every, 5)
+    Env.type_setting(plugin, "Refresh interval", 40)
+    T.near(r.interval, 0.04, 1e-9)
+    Env.choose_setting(plugin, "Clean refresh of black ink", "Gentle")
+    T.eq(r.cleanup_mode, "gentle")
+    Env.toggle_setting(plugin, "Live ink in pure black")
+    T.eq(r.live_black, false)
+    Env.toggle_setting(plugin, "Dither live refresh")
+    T.eq(r.dither, true)
+    Env.choose_setting(plugin, "Refresh after pan or zoom", "Partial")
+    T.eq(r.gesture_end_mode, "partial")
+    Env.type_setting(plugin, "Display power down delay", 3000)
+    T.eq(r.pwrdown_delay, 3000)
+    T.eq(hw.delays[#hw.delays], 3000, "the driver got the new power down delay")
+    T.eq(#hw.sent, at_open, "no driver update while the menu covers the note")
+    Env.close_menu(menu)
+    screen_equals_canvas(c, "after the menu closed")
+
+    -- New ink goes out with the new settings, straight to the driver.
+    local from = #hw.sent + 1
+    Env.stroke({ 150, 500, 200, 550, 260, 530 })
+    local kinds = sent_kinds(hw, from)
+    T.truthy(kinds.pen, "A2 pen mode live ink")
+    T.truthy(kinds.gentle, "the gentle clean refresh")
+    T.falsy(kinds.clean, "no full clean refresh")
+    screen_equals_canvas(c, "after ink with the new settings")
+
+    -- A longer delay chosen while a clean refresh waits: it waits that
+    -- long, then still goes out.
+    Env.stroke({ 300, 500, 340, 560, 380, 530 }, { after = 0.01 })
+    T.truthy(r.cw > 0, "the clean refresh waits")
+    menu = Env.open_menu(c)
+    Env.type_setting(plugin, "Clean refresh delay", 2000)
+    Env.close_menu(menu)
+    from = #hw.sent + 1
+    Env.advance(1)
+    T.truthy(r.cw > 0, "it still waits after 1 s")
+    T.falsy(sent_kinds(hw, from).gentle)
+    Env.advance(1.5)
+    T.eq(r.cw, 0, "it went out")
+    T.truthy(sent_kinds(hw, from).gentle, "to the driver")
+    screen_equals_canvas(c, "after the longer delay")
+    Env.check_errors()
+end)
+
+T.case("the drag refresh changed in the menu: the next drag sends frames of the new kind", function()
+    local c = canvas()
+    local hw = c.hwtcon
+    local menu = Env.open_menu(c)
+    Env.choose_setting(plugin, "Refresh while dragging the page", "A2, fastest")
+    T.eq(c.refresh.drag_mode, "a2_fast")
+    T.near(c.pacer.estimate, 0.14, 1e-9, "a new pacer with the first guess for A2 frames")
+    Env.close_menu(menu)
+    hw.sent = {}
+    pan_and_check(c, MOVES, "drag after the change to A2")
+    local kinds = frame_kinds(hw)
+    T.truthy(#kinds > 2, "frames were sent")
+    T.eq(kinds[1], "du+skip", "the first frame is DU")
+    for i = 2, #kinds do T.eq(kinds[i], "a2+skip") end
+    screen_equals_canvas(c, "screen after the A2 drag")
+    menu = Env.open_menu(c)
+    Env.choose_setting(plugin, "Refresh while dragging the page", "Fast")
+    T.near(c.pacer.estimate, 0.235, 1e-9)
+    Env.close_menu(menu)
+    hw.sent = {}
+    pan_and_check(c, MOVES, "drag after the change back to fast")
+    kinds = frame_kinds(hw)
+    T.truthy(#kinds > 2, "frames were sent")
+    for _, k in ipairs(kinds) do T.eq(k, "du+skip") end
+    screen_equals_canvas(c, "screen after the fast drag")
+    Env.check_errors()
+end)
+
+T.case("Screen updates through KOReader switched on and off in the menu over an open note", function()
+    local c = canvas()
+    local hw = c.hwtcon
+    local inflight = c.inflight
+    local menu = Env.open_menu(c)
+    Env.toggle_setting(plugin, "Screen updates through KOReader")
+    T.eq(c.hwtcon, nil, "the driver was let go of")
+    T.eq(hw.delays[#hw.delays], 500, "with its power down delay put back")
+    T.truthy(c.inflight ~= inflight and c.inflight.wait == nil, "a tracker without the driver's wait")
+    T.eq(c.refresh.mode, "du", "A2 pen mode needs the driver")
+    Env.close_menu(menu)
+    screen_equals_canvas(c, "after the switch")
+    local sent = #hw.sent
+    Env.stroke({ 150, 300, 200, 350, 260, 330 })
+    Env.advance(2)
+    screen_equals_canvas(c, "ink through KOReader")
+    tap(c, 10, 100)
+    T.truthy(c.state.side_open)
+    Env.advance(1)
+    screen_equals_canvas(c, "the side bar through KOReader")
+    tap(c, 10, 100)
+    pan_and_check(c, MOVES, "drag through KOReader")
+    Env.advance(1)
+    screen_equals_canvas(c, "after the drag through KOReader")
+    c:on_button("clean")
+    Env.advance(1)
+    screen_equals_canvas(c, "Refresh through KOReader")
+    T.eq(#hw.sent, sent, "nothing went to the driver it let go of")
+
+    menu = Env.open_menu(c)
+    Env.toggle_setting(plugin, "Screen updates through KOReader")
+    local hw2 = made[#made]
+    T.truthy(c.hwtcon == hw2 and hw2 ~= hw, "the driver was opened again")
+    T.eq(hw2.delays[#hw2.delays], 3000, "and its power down delay raised")
+    T.truthy(c.inflight.wait, "the tracker waits for the driver")
+    T.eq(c.refresh.mode, "a2_pen")
+    Env.close_menu(menu)
+    screen_equals_canvas(c, "after the switch back")
+    Env.stroke({ 150, 600, 200, 650, 260, 630 })
+    Env.advance(2)
+    local kinds = sent_kinds(hw2)
+    T.truthy(kinds.pen, "live ink to the driver")
+    T.truthy(kinds.gentle, "the clean refresh to the driver")
+    screen_equals_canvas(c, "ink straight to the driver again")
+    pan_and_check(c, MOVES, "drag straight to the driver again")
+    T.truthy(#frame_kinds(hw2) > 2, "drag frames to the driver")
+    screen_equals_canvas(c, "after that drag")
+    Env.check_errors()
+end)
+
+T.case("the width multipliers changed in the menu redraw the note", function()
+    local c = canvas()
+    local before = full_render(c, false)
+    T.eq(differing(before, c.canvas_bb, 0, 0, c.sw, c.sh), 0)
+    local menu = Env.open_menu(c)
+    Env.type_setting(plugin, "Pen width multiplier", 9)
+    T.eq(c.renderer.pen_multiplier, 9)
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "the canvas buffer is a full render")
+    T.truthy(differing(before, c.canvas_bb, 0, 0, c.sw, c.sh) > 0, "the strokes got wider")
+    Env.type_setting(plugin, "Shape width multiplier", 3)
+    T.eq(c.renderer.width_multiplier, 3)
+    Env.close_menu(menu)
+    screen_equals_canvas(c, "wider strokes on the screen")
+    menu = Env.open_menu(c)
+    Env.type_setting(plugin, "Pen width multiplier", 4.25)
+    Env.type_setting(plugin, "Shape width multiplier", 2)
+    Env.close_menu(menu)
+    T.eq(differing(before, c.canvas_bb, 0, 0, c.sw, c.sh), 0, "back as before")
+    screen_equals_canvas(c, "back as before on the screen")
+    Env.check_errors()
+end)
+
+T.case("pen diagnostics switched on and off in the menu over an open note", function()
+    local c = canvas()
+    c:on_button("top")
+    T.truthy(c.state.top_open)
+    local top = c:drawable_top()
+    local menu = Env.open_menu(c)
+    Env.toggle_setting(plugin, "Show pen diagnostics")
+    T.truthy(c.diag.enabled)
+    T.truthy(c.perf, "the speed counters run")
+    T.eq(c:drawable_top(), top + 20, "the line takes its strip under the top bar")
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "with the line")
+    Env.close_menu(menu)
+    Env.stroke({ 150, 400, 200, 450, 260, 430 })
+    Env.advance(1)
+    T.truthy(c.diag.samples > 0, "the line counts pen samples")
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "after ink with the line")
+    screen_equals_canvas(c, "the line on the screen")
+    menu = Env.open_menu(c)
+    Env.toggle_setting(plugin, "Show pen diagnostics")
+    T.falsy(c.diag.enabled)
+    T.eq(c.perf, nil)
+    T.eq(c:drawable_top(), top)
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "without the line")
+    Env.close_menu(menu)
+    Env.advance(1)
+    screen_equals_canvas(c, "the line gone from the screen")
+    c:on_button("top")
+    Env.advance(1)
+    Env.check_errors()
+end)
+
+-- Picks the first choice of a settings item that is not the current one.
+local function choose_other(label)
+    for _, sub in ipairs(Env.settings_item(plugin, label).sub_item_table) do
+        if not sub.checked_func() then
+            sub.callback()
+            Env.tick()
+            return
+        end
+    end
+    error("no other choice in " .. label)
+end
+
+T.case("eraser, pen key, defaults and switches changed in the menu reach the open note", function()
+    local c = canvas()
+    local settings = shared.settings
+    local menu = Env.open_menu(c)
+    Env.type_setting(plugin, "Eraser radius", 30)
+    T.eq(c.eraser_radius, 30)
+    Env.choose_setting(plugin, "Pen key that pans", "Key 331")
+    T.eq(c.pan_button, "btn331")
+    Env.choose_setting(plugin, "Pen key that pans", "Key 332")
+    T.eq(c.pan_button, "btn332")
+    local color, width, size = c.state.color, c.state.width, c.state.text_size
+    choose_other("Default color")
+    T.truthy(c.state.color ~= color and c.state.color == settings:get("color"), "the default colour")
+    choose_other("Default width")
+    T.truthy(c.state.width ~= width and c.state.width == settings:get("width"), "the default width")
+    choose_other("Text size")
+    T.truthy(c.state.text_size ~= size and c.state.text_size == settings:get("text_size"), "the text size")
+    Env.toggle_setting(plugin, "Debug logging")
+    T.eq(c.debug_log, true)
+    Env.toggle_setting(plugin, "Debug logging")
+    T.eq(c.debug_log, false)
+    Env.toggle_setting(plugin, "Pen reports no pressure")
+    T.eq(c.use_slot_id, true)
+    T.eq(c.diag.contact_mode, "id (setting)")
+    Env.toggle_setting(plugin, "Pen reports no pressure")
+    T.eq(c.use_slot_id, false)
+    T.eq(c.diag.contact_mode, "pressure")
+    c.hover.active = true
+    Env.toggle_setting(plugin, "Send pen hover")
+    T.eq(c.hover.enabled, false)
+    T.eq(c.hover.active, false, "the hover in progress ended")
+    Env.toggle_setting(plugin, "Send pen hover")
+    T.eq(c.hover.enabled, true)
+    local boosts = 0
+    local Device = Env.Device
+    local perf, default = Device.performanceCPUGovernor, Device.defaultCPUGovernor
+    Device.performanceCPUGovernor = function() boosts = boosts + 1 end
+    Device.defaultCPUGovernor = function() boosts = boosts - 1 end
+    Env.toggle_setting(plugin, "Boost CPU")
+    T.eq(c.cpu_boosted, true)
+    T.eq(boosts, 1)
+    Env.toggle_setting(plugin, "Boost CPU")
+    T.eq(c.cpu_boosted, false)
+    T.eq(boosts, 0)
+    Device.performanceCPUGovernor, Device.defaultCPUGovernor = perf, default
+    Env.close_menu(menu)
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "the toolbar shows the defaults")
+    screen_equals_canvas(c, "after the menu closed")
+    -- The next stroke takes the new default colour and width.
+    Env.stroke({ 150, 700, 200, 720, 260, 710 })
+    local last = c.note.elements[#c.note.elements]
+    T.eq(last.strokeColor, c.state.color)
+    T.eq(last.strokeWidth, c.state.width)
+    settings:set("eraser_radius", 12)
+    Env.check_errors()
+end)
+
+T.case("any setting applied twice, an unknown one, and in write in box mode", function()
+    local c = canvas()
+    for _, key in ipairs({ "refresh_mode", "cleanup_delay_ms", "drag_refresh", "display_pwrdown_delay",
+        "koreader_updates", "pen_multiplier", "pen_diagnostics", "color", "hover_cursor", "cpu_boost",
+        "pen_no_pressure", "snap_shapes", "paper", "show_toolbar", "export_dir", "hub_host" }) do
+        c:apply_settings(key)
+        c:apply_settings(key)
+    end
+    c:apply_settings("no_such_setting")
+    c:apply_settings(nil)
+    Env.advance(1)
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "nothing changed")
+    screen_equals_canvas(c, "nothing changed on the screen")
+    -- Write in box mode stays on through changes that redraw.
+    c:on_button("rectangle")
+    Env.stroke({ 150, 300, 300, 400, 400, 450 })
+    c:on_button("pen")
+    local box = c.note.elements[#c.note.elements]
+    c:select({ box.id })
+    local x, y, w, h = c.selection:frame(c.view)
+    for _ = 1, 2 do
+        Env.pen_down(x + w / 2, y + h / 2)
+        Env.pen_up(x + w / 2, y + h / 2)
+        Env.advance(0.1)
+    end
+    Env.tick()
+    T.truthy(c.writing, "write in box mode is on")
+    local view = c.view:copy()
+    local menu = Env.open_menu(c)
+    Env.type_setting(plugin, "Pen width multiplier", 6)
+    Env.toggle_setting(plugin, "Show pen diagnostics")
+    Env.toggle_setting(plugin, "Show pen diagnostics")
+    Env.toggle_setting(plugin, "Screen updates through KOReader")
+    Env.toggle_setting(plugin, "Screen updates through KOReader")
+    Env.close_menu(menu)
+    T.truthy(c.writing, "still in write in box mode")
+    T.eq(c.view.x, view.x)
+    T.eq(c.view.scale, view.scale)
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "in write in box mode")
+    screen_equals_canvas(c, "write in box mode on the screen")
+    Env.stroke({ 200, 400, 250, 420, 300, 410 })
+    local last = c.note.elements[#c.note.elements]
+    T.truthy(#last.groupIds > 0, "the stroke joined the box's group")
+    c:on_button("done")
+    T.falsy(c.writing)
+    menu = Env.open_menu(c)
+    Env.type_setting(plugin, "Pen width multiplier", 4.25)
+    Env.close_menu(menu)
+    Env.advance(1)
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0)
+    Env.check_errors()
+end)
+
+T.case("a setting changed with no note open does nothing to a note", function()
+    canvas():onClose()
+    Env.tick()
+    T.falsy(canvas())
+    local opened = #made
+    Env.toggle_setting(plugin, "Show pen diagnostics")
+    Env.toggle_setting(plugin, "Show pen diagnostics")
+    Env.toggle_setting(plugin, "Screen updates through KOReader")
+    Env.toggle_setting(plugin, "Screen updates through KOReader")
+    Env.type_setting(plugin, "Pen width multiplier", 5)
+    Env.choose_setting(plugin, "Refresh while dragging the page", "DU")
+    T.eq(#made, opened, "no driver was opened")
+    T.falsy(canvas())
+    for k, v in pairs(SETTINGS_BEFORE) do
+        shared.settings:set(k, v)
+    end
+    Canvas.new_hwtcon = real_new_hwtcon
+    Env.check_errors()
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)
