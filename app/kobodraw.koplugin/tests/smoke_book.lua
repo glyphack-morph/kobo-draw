@@ -190,6 +190,36 @@ T.case("draw in the pane, nothing in the header, scroll with drag frames", funct
     Env.check_errors()
 end)
 
+T.case("the eraser end over the header leaves drawing scrolled under it alone", function()
+    local c = canvas()
+    local top = c.card.layout.pane[2]
+    c:on_button("page_up")
+    c:on_button("page_up")
+    Env.stroke({ 150, top + 30, 300, top + 35, 560, top + 30 })
+    local n = #c.note.elements
+    local el = c.note.elements[n]
+    c.view.y = c.view.y + 60
+    c:redraw_all()
+    local sx, sy = c.view:to_screen(el.x + el.points[2][1], el.y + el.points[2][2])
+    T.truthy(sy < top, "the stroke is under the header now")
+    Env.input.stylus_eraser_active = true
+    Env.stroke({ sx - 20, sy, sx, sy, sx + 20, sy })
+    Env.input.stylus_eraser_active = false
+    T.eq(#c.note.elements, n, "nothing hidden was erased")
+    c:on_button("eraser")
+    Env.stroke({ sx - 20, sy, sx, sy, sx + 20, sy })
+    T.eq(#c.note.elements, n, "nor with the eraser tool")
+    -- An eraser stroke from the pane up into the header stops at its edge.
+    sx = c.view:to_screen(el.x + el.points[3][1] - 10, 0)
+    Env.input.stylus_eraser_active = true
+    Env.stroke({ sx, top + 200, sx, top + 100, sx, sy })
+    Env.input.stylus_eraser_active = false
+    T.eq(#c.note.elements, n, "nor from the pane")
+    c:on_button("pen")
+    c:on_button("page_up")
+    Env.check_errors()
+end)
+
 T.case("lasso, snap and selection in the pane", function()
     local c = canvas()
     local top = c.card.layout.pane[2]

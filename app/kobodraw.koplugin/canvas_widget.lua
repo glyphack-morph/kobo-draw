@@ -1803,6 +1803,11 @@ function Canvas:pen_mode_at(sx, sy, wanted)
     if wanted == "pan" and self.state.mouse then
         return "scroll"
     end
+    -- The pinned header of the card screen hides the drawing scrolled
+    -- under it, which the eraser end must not reach.
+    if wanted == "erase" and self.card and sy < self.card.layout.pane[2] then
+        return "none"
+    end
     if wanted then
         return wanted
     end
@@ -2183,7 +2188,8 @@ end
 
 -- Erases along the move from the last eraser point, in steps of half the
 -- radius so a fast eraser does not skip strokes, then redraws everything
--- the steps erased at once.
+-- the steps erased at once. On the card screen, steps over the pinned
+-- header are left out: the drawing under it is hidden.
 function Canvas:erase_along(sx, sy)
     local pen = self.pen
     local cx, cy = self.view:to_canvas(sx, sy)
@@ -2191,9 +2197,14 @@ function Canvas:erase_along(sx, sy)
     local dist = sqrt(dx * dx + dy * dy)
     local step = max(1, self.eraser_radius / 2)
     local n = max(1, ceil(dist / step))
+    local min_cy = -math.huge
+    if self.card then
+        min_cy = select(2, self.view:to_canvas(0, self.card.layout.pane[2]))
+    end
     local box
     for i = 1, n do
-        local b = self:erase_step(pen.erase_cx + dx * i / n, pen.erase_cy + dy * i / n)
+        local ey = pen.erase_cy + dy * i / n
+        local b = ey >= min_cy and self:erase_step(pen.erase_cx + dx * i / n, ey)
         if b then
             box = Geometry.box_union(box, b)
         end
