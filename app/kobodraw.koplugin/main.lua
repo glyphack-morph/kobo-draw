@@ -44,7 +44,9 @@ local NotesBrowser = require("kobodraw.notes_browser")
 local Pairing = require("kobodraw.pairing")
 local Paper = require("kobodraw.paper")
 local Protocol = require("kobodraw.protocol")
+local Raster = require("kobodraw.raster")
 local Renderer = require("kobodraw.render")
+local Scroll = require("kobodraw.scroll")
 local Settings = require("kobodraw.settings")
 local Store = require("kobodraw.store")
 local SyncClient = require("kobodraw.sync")
@@ -79,12 +81,20 @@ end
 -- Store, sync client and settings live for the whole KOReader session, so
 -- they survive the plugin being recreated when switching between the file
 -- manager and the reader.
+-- Applies the Safe painting setting to the painters.
+local function apply_painting(settings)
+    local safe = settings:get("safe_painting") == true
+    Raster.safe = safe
+    Scroll.safe = safe
+end
+
 local function shared()
     local s = PluginShare.kobodraw
     if s then
         return s
     end
     local settings = Settings.open()
+    apply_painting(settings)
     local store = Store.new{
         dir = DataStorage:getDataDir() .. "/kobodraw/notes",
         list_dir = list_dir,
@@ -653,11 +663,34 @@ function KoboDraw:show_home()
                 button(_("Help"), function() self:show_help() end),
             },
             {
+                button(_("Speed test"), function() self:speed_test() end),
                 button(_("Close"), function() end),
             },
         },
     }
     UIManager:show(dialog)
+end
+
+-- Runs the speed test (speedtest_ui.lua). A note that is open closes for
+-- it and opens again at the end.
+function KoboDraw:speed_test()
+    local s = self.shared
+    -- Loaded on first use, so plugin start does not pay for it.
+    require("kobodraw.speedtest_ui").start{
+        shared = s,
+        hub_target = function()
+            local host = s.settings:get("hub_host")
+            if not host or host == "" then
+                return nil
+            end
+            return { host = host, port = tonumber(s.settings:get("hub_port")) or Protocol.DEFAULT_PORT }
+        end,
+        reopen = function(id)
+            if s.store:exists(id) then
+                self:open_note(id)
+            end
+        end,
+    }
 end
 
 function KoboDraw:show_help()
@@ -710,6 +743,10 @@ function KoboDraw:draw_menu()
             items[#items + 1] = item
         end
         items[#items].separator = true
+        items[#items + 1] = {
+            text = _("Speed test"),
+            callback = function() self:speed_test() end,
+        }
         items[#items + 1] = {
             text = _("Help"),
             keep_menu_open = true,
@@ -835,12 +872,19 @@ function KoboDraw:choice_item(label, key, choices)
     }
 end
 
-function KoboDraw:toggle_item(label, key)
+function KoboDraw:toggle_item(label, key, opts)
     local settings = self.shared.settings
+    local changed = opts and opts.changed
     return {
         text = label,
+        help_text = opts and opts.help,
         checked_func = function() return settings:get(key) == true end,
-        callback = function() settings:set(key, not settings:get(key)) end,
+        callback = function()
+            settings:set(key, not settings:get(key))
+            if changed then
+                changed(settings)
+            end
+        end,
     }
 end
 
@@ -1191,6 +1235,10 @@ function KoboDraw:settings_menu()
             help = _("How long the display chip stays powered after an update while a note is open. Higher values make the first stroke after a pause appear sooner."),
         }),
         self:toggle_item(_("Boost CPU while drawing"), "cpu_boost"),
+        self:toggle_item(_("Safe painting (slower)"), "safe_painting", {
+            changed = apply_painting,
+            help = _("Paints strokes only through KOReader's own drawing calls instead of writing into screen memory. Slower; turn it on only if drawing crashes KOReader or paints wrong pixels."),
+        }),
         self:toggle_item(_("Open notes with the toolbar shown"), "show_toolbar"),
         self:toggle_item(_("Send pen hover to the Mac"), "hover_cursor"),
         self:input_item(_("Export folder"), "export_dir", {

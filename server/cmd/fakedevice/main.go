@@ -3,7 +3,7 @@
 // and draws synthetic handwriting in real time: strokes at 100 samples per
 // second sent every 50 ms, shapes, text and view changes. It can also replay
 // a note file and try the aiming aids: hover positions and a screenshot
-// request, and place pictures.
+// request, and place pictures, or send a text file as a speed report.
 package main
 
 import (
@@ -31,6 +31,7 @@ type options struct {
 	load       time.Duration
 	book       string
 	authors    []string
+	report     string
 }
 
 func parseFlags() options {
@@ -51,7 +52,11 @@ func parseFlags() options {
 		o.authors = append(o.authors, s)
 		return nil
 	})
+	flag.StringVar(&o.report, "report", "", "send the text of this file as a speed report, print the hub's answer and exit without drawing")
 	flag.Parse()
+	if o.report != "" && (o.pair || o.loop || o.hover || o.screenshot || o.picture || o.load > 0 || o.notePath != "" || o.book != "") {
+		log.Fatal("-report sends a report and exits without drawing, so it cannot be combined with -pair or the drawing options")
+	}
 	if o.loop && (o.hover || o.screenshot || o.picture) {
 		log.Fatal("-hover, -screenshot and -picture run after drawing, so they cannot be combined with -loop")
 	}
@@ -94,6 +99,12 @@ func main() {
 		log.Fatal(err)
 	}
 	defer t.Close()
+	if o.report != "" {
+		if err := sendReport(t, o.report); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	d := &device{t: t, rate: o.rate}
 	if o.book != "" {
 		d.book = fakeBook(o.book, o.authors)

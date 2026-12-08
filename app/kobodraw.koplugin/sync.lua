@@ -1060,4 +1060,56 @@ function SyncClient.push_notes(opts)
     return result
 end
 
+-- Largest report text the hub takes, in bytes.
+SyncClient.MAX_REPORT = 1024 * 1024
+
+-- Sends a plain text report (such as the speed test's) to a paired Mac on
+-- a short blocking connection of its own; the hub saves it as a file.
+-- opts: net, host, port, macs, timeout as for test_connection; now()
+-- seconds; kind ("speed"); text. Returns { ok = true, mac, path, file } or
+-- { ok = false, kind, error, mac } with the kinds of test_connection, plus
+-- "too_large" and "unsupported" (a hub without reports).
+function SyncClient.send_report(opts)
+    local text = opts.text or ""
+    if #text > SyncClient.MAX_REPORT then
+        return { ok = false, kind = "too_large", error = #text .. " bytes" }
+    end
+    local link, mac, welcome = open_session(opts)
+    if not link then
+        return mac
+    end
+    if welcome.reports ~= true then
+        link:close()
+        return { ok = false, kind = "unsupported", error = "this hub does not take reports", mac = mac }
+    end
+    link:settimeout(SyncClient.FETCH_TIMEOUT)
+    local ok, serr = link:send(Protocol.encode_line({ t = "report", kind = opts.kind or "speed", text = text }))
+    if not ok then
+        link:close()
+        return { ok = false, kind = "lost", error = tostring(serr), mac = mac }
+    end
+    local deadline = opts.now() + SyncClient.FETCH_TOTAL
+    while opts.now() <= deadline do
+        local msg, failure = read_message(link)
+        if not msg then
+            link:close()
+            return { ok = false, kind = failure.kind, error = failure.error, mac = mac }
+        end
+        if msg.t == "denied" then
+            link:close()
+            opts.macs:remove(mac.fingerprint)
+            return { ok = false, kind = "denied", error = tostring(msg.reason), mac = mac }
+        end
+        if msg.t == "report_saved" then
+            link:close()
+            if msg.error then
+                return { ok = false, kind = "bad_reply", error = tostring(msg.error), mac = mac }
+            end
+            return { ok = true, mac = mac, path = msg.path, file = msg.file }
+        end
+    end
+    link:close()
+    return { ok = false, kind = "lost", error = "no answer in time", mac = mac }
+end
+
 return SyncClient

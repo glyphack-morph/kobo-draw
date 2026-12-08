@@ -89,6 +89,15 @@ When the tablet is paired with more than one Mac, it first asks which one, listi
 The screen waits while the notes go, with a message that names the Mac. Notes only go from the tablet to the Mac. If the Mac holds changes made there, it sends the merged note back and the tablet keeps both sides' changes. Deleting a note on the tablet never deletes it on the Mac.]],
     },
     {
+        "Speed test",
+        [[
+Measures how fast the tablet and this app are, and writes a plain text report. It is in the Draw menu above Help and in the dialog shown when a note closes; from an open note, open the menu over it. An open note closes for the test and opens again at the end.
+
+It runs in parts and asks before each one, so any part can be skipped. First it times drawing work without the screen. Then it times every kind of screen update; the screen flashes for a minute or two, so do not touch it until it asks a yes or no question about a black square near the top. Then a blank note opens twice: scribble with the pen for 5 seconds, then drag the page with one finger for 5 seconds. Two more drags follow, one per drag refresh mode. Nothing is drawn into your notes and no setting changes.
+
+The report shows on the screen at the end. It is saved in the kobodraw/reports folder of KOReader's data folder, and when Wi-Fi is on and a paired Mac is reachable it also goes to the Mac, which saves it and says where.]],
+    },
+    {
         "Live ink refresh",
         [[
 The screen update used while the pen moves. DU is the default and the one known to work. A2 is KOReader's other fast update. A2 pen mode sends the update straight to the display driver with its handwriting flag. It is meant to be the fastest, but it is an experiment that may show no ink at all; if the driver refuses it the app falls back to DU by itself. UI is slower but can show some colour while you write. If live ink looks broken or does not show, go back to DU.]],
@@ -166,7 +175,7 @@ What happens when a drag or zoom ends. Full flashes once and leaves a clean page
     {
         "Show pen diagnostics, Debug logging",
         [[
-Diagnostics draws a line of pen and refresh numbers under the top bar while the top bar is open, and adds that line to the log when Debug logging is on too. Debug logging writes refresh, pen and screen details to the KOReader log. Both are for finding problems; leave them off for normal use, since they cost a little speed.]],
+Diagnostics draws a line of pen and refresh numbers under the top bar while the top bar is open, and adds that line to the log when Debug logging is on too. While the pen or a drag is in use the line also shows speed numbers over the last half second: pen (time the app spends per pen sample), input (how old a pen sample is when the app gets it), ink (how old the newest sample is when its ink goes to the screen) and drag (frames per second, time to draw a frame, and the frame time the app paces drags to), each as average and max in ms. Debug logging writes refresh, pen and screen details to the KOReader log. Both are for finding problems; leave them off for normal use, since they cost a little speed.]],
     },
     {
         "Display power down delay",
@@ -177,6 +186,11 @@ How long the display chip stays powered after an update while a note is open. Wi
         "Boost CPU while drawing",
         [[
 Turns on the second processor core and runs the processor at full speed while a note is open. Try it if ink lags behind the pen. It uses more battery.]],
+    },
+    {
+        "Safe painting",
+        [[
+Off, the normal choice: strokes are painted by writing straight into the screen memory, which is the fastest way, and a page drag moves the picture already drawn. On: everything is painted through KOReader's own drawing calls, one small square at a time, as older versions did, and every drag frame is drawn in full. Drawing and dragging get slower. Turn it on only if KOReader crashes while you draw or ink shows up in wrong places, and tell the developer. It applies from the next drawing on, also with a note open.]],
     },
     {
         "Open notes with the toolbar shown",

@@ -82,6 +82,10 @@ type Hub struct {
 	devices map[*deviceConn]bool
 	viewers map[*viewer]bool
 
+	// reportsMu makes picking a free report file name and writing it one
+	// step.
+	reportsMu sync.Mutex
+
 	tcpLn   net.Listener
 	httpLns []net.Listener
 	httpSrv *http.Server

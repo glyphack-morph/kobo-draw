@@ -22,7 +22,8 @@ local Ink = require("kobodraw.ink")
 local Raster = require("kobodraw.raster")
 local Style = require("kobodraw.style")
 
-local ceil, floor, max, min = math.ceil, math.floor, math.max, math.min
+local ceil, floor, max, min, sqrt = math.ceil, math.floor, math.max, math.min, math.sqrt
+local byte, find = string.byte, string.find
 local pack = Raster.pack
 local raster_fill, raster_polyline, raster_segment = Raster.fill, Raster.polyline, Raster.segment
 
@@ -65,8 +66,11 @@ function Renderer.new(opts)
         target = Raster.target(),
         -- Reused list of the elements one draw() paints.
         found = {},
-        -- Reused flat list of the screen points of one polyline.
+        -- Reused flat lists of the screen points of one polyline and of
+        -- one outline, and of the crossings of one row of a polygon.
         flat = {},
+        outline = {},
+        xs = {},
     }, Renderer)
 end
 
@@ -178,62 +182,101 @@ function Renderer:draw_rectangle(bb, el, view, w, color)
 end
 
 -- Draws a flat list x1, y1, x2, y2, ... of screen points as joined
--- segments.
-function Renderer:draw_outline(bb, flat, w, color)
-    local n = floor(#flat / 2)
+-- segments: its first `len` entries, all of them when len is nil.
+function Renderer:draw_outline(bb, flat, w, color, len)
+    local n = floor((len or #flat) / 2)
     if n < 2 then
         return
     end
     raster_polyline(self:target_for(bb), flat, n, w, pack(color), color)
 end
 
+-- The outline of an ellipse, diamond or rectangle goes into the reused
+-- list self.outline.
 function Renderer:draw_ellipse(bb, el, view, w, color)
-    local x, y = view:to_screen(el.x, el.y)
-    self:draw_outline(bb, Geometry.ellipse_points(x, y, el.width * view.scale, el.height * view.scale), w, color)
+    local flat, n = self:outline_points(el, view, self.outline)
+    self:draw_outline(bb, flat, w, color, n)
 end
 
 function Renderer:draw_diamond(bb, el, view, w, color)
-    local x, y = view:to_screen(el.x, el.y)
-    self:draw_outline(bb, Geometry.diamond_points(x, y, el.width * view.scale, el.height * view.scale), w, color)
+    local flat, n = self:outline_points(el, view, self.outline)
+    self:draw_outline(bb, flat, w, color, n)
 end
 
 -- Screen points of an element's outline as a flat list x1, y1, x2, y2,
--- ...: the sides of a box shape or the points of a line or arrow.
-function Renderer:outline_points(el, view)
+-- ...: the sides of a box shape or the points of a line or arrow. They go
+-- into `out` (entries past them are cleared), else into a new list.
+-- Returns the list and its length.
+function Renderer:outline_points(el, view, out)
     local t = el.type
     local scale = view.scale
     local x, y = view:to_screen(el.x, el.y)
     if t == "ellipse" then
-        return Geometry.ellipse_points(x, y, el.width * scale, el.height * scale)
+        return Geometry.ellipse_points(x, y, el.width * scale, el.height * scale, nil, out)
     end
+    local flat, n = out or {}, 0
     if t == "diamond" then
-        return Geometry.diamond_points(x, y, el.width * scale, el.height * scale)
-    end
-    if t == "rectangle" then
+        -- The corners of Geometry.diamond_points.
+        local w, h = el.width * scale, el.height * scale
+        local cx, cy = x + w / 2, y + h / 2
+        flat[1], flat[2], flat[3], flat[4], flat[5] = cx, y, x + w, cy, cx
+        flat[6], flat[7], flat[8], flat[9], flat[10] = y + h, x, cy, cx, y
+        n = 10
+    elseif t == "rectangle" then
         local x2, y2 = x + el.width * scale, y + el.height * scale
-        return { x, y, x2, y, x2, y2, x, y2, x, y }
+        flat[1], flat[2], flat[3], flat[4], flat[5] = x, y, x2, y, x2
+        flat[6], flat[7], flat[8], flat[9], flat[10] = y2, x, y2, x, y
+        n = 10
+    else
+        local pts = el.points
+        n = 2 * #pts
+        for i = 1, #pts do
+            local p = pts[i]
+            flat[2 * i - 1], flat[2 * i] = x + p[1] * scale, y + p[2] * scale
+        end
     end
-    local flat = {}
-    for i, p in ipairs(el.points) do
-        flat[2 * i - 1], flat[2 * i] = x + p[1] * scale, y + p[2] * scale
+    for i = n + 1, #flat do
+        flat[i] = nil
     end
-    return flat
+    return flat, n
+end
+
+-- Paints the polyline through the first n points of a flat list cut into
+-- dashes `on` long with gaps `off` long: the dashes Geometry.dashes lists,
+-- with its arithmetic, each painted as soon as it is found instead of
+-- collected in a new list.
+local function paint_dashes(t, flat, n, on, off, w, v, color)
+    local drawing, left = true, on
+    for i = 1, 2 * n - 3, 2 do
+        local x1, y1 = flat[i], flat[i + 1]
+        local dx, dy = flat[i + 2] - x1, flat[i + 3] - y1
+        local len = sqrt(dx * dx + dy * dy)
+        local at = 0
+        while len - at > 1e-9 do
+            local step = min(left, len - at)
+            if drawing then
+                local t1, t2 = at / len, (at + step) / len
+                raster_segment(t, x1 + dx * t1, y1 + dy * t1, x1 + dx * t2, y1 + dy * t2, w, v, color)
+            end
+            at = at + step
+            left = left - step
+            if left <= 1e-9 then
+                drawing = not drawing
+                left = drawing and on or off
+            end
+        end
+    end
 end
 
 -- Paints an element's outline as dashes or dots. Returns the screen points
 -- of its last side: start x, y and end x, y.
 function Renderer:draw_broken(bb, el, view, w, color)
-    local flat = self:outline_points(el, view)
+    local flat, n = self:outline_points(el, view, self.outline)
     local on, off = 8 * view.scale, 6 * view.scale + w
     if el.strokeStyle == "dotted" then
         on, off = 1, 4 * view.scale + 2 * w
     end
-    local d = Geometry.dashes(flat, on, off)
-    local t, v = self:target_for(bb), pack(color)
-    for i = 1, #d - 3, 4 do
-        raster_segment(t, d[i], d[i + 1], d[i + 2], d[i + 3], w, v, color)
-    end
-    local n = #flat
+    paint_dashes(self:target_for(bb), flat, n / 2, on, off, w, pack(color), color)
     return flat[n - 3], flat[n - 2], flat[n - 1], flat[n]
 end
 
@@ -271,7 +314,7 @@ function Renderer:fill_polygon(bb, flat, color)
     local first = max(floor(top), self.cy)
     local last = min(ceil(bottom), self.cy + self.ch - 1)
     local t, v = self:target_for(bb), pack(color)
-    local xs = {}
+    local xs = self.xs
     for row = first, last do
         local py = row + 0.5
         local k = 0
@@ -279,15 +322,20 @@ function Renderer:fill_polygon(bb, flat, color)
         for i = 1, n do
             local ix, iy = flat[2 * i - 1], flat[2 * i]
             if (iy > py) ~= (jy > py) then
+                -- Insertion sort as the crossings come: a row crosses a
+                -- few edges, and table.sort is a C call the JIT does not
+                -- compile.
+                local cx = ix + (py - iy) * (jx - ix) / (jy - iy)
+                local j = k
+                while j > 0 and xs[j] > cx do
+                    xs[j + 1] = xs[j]
+                    j = j - 1
+                end
+                xs[j + 1] = cx
                 k = k + 1
-                xs[k] = ix + (py - iy) * (jx - ix) / (jy - iy)
             end
             jx, jy = ix, iy
         end
-        for i = k + 1, #xs do
-            xs[i] = nil
-        end
-        table.sort(xs)
         for i = 1, k - 1, 2 do
             local x1, x2 = floor(xs[i] + 0.5), floor(xs[i + 1] + 0.5)
             if x2 > x1 then
@@ -385,27 +433,23 @@ local function face_for(px)
     return Font:getFace(Renderer.FONT, size)
 end
 
--- Iterates the code points of a UTF-8 string.
-local function codepoints(s)
-    local i, n = 1, #s
-    return function()
-        if i > n then
-            return nil
-        end
-        local c = s:byte(i)
-        local len, cp
-        if c < 0x80 then len, cp = 1, c
-        elseif c >= 0xF0 then len, cp = 4, c % 0x08
-        elseif c >= 0xE0 then len, cp = 3, c % 0x10
-        elseif c >= 0xC0 then len, cp = 2, c % 0x20
-        else len, cp = 1, 0xFFFD end
-        for k = 1, len - 1 do
-            local b = s:byte(i + k) or 0x80
-            cp = cp * 64 + (b % 0x40)
-        end
-        i = i + len
-        return cp
+-- The code point of the UTF-8 sequence at byte i of s, read no further
+-- than byte e - 1 (missing bytes count as 0x80), and the index of the
+-- next sequence. Returns two numbers instead of an iterator, so walking a
+-- string makes no closure.
+local function codepoint(s, i, e)
+    local c = byte(s, i)
+    local len, cp
+    if c < 0x80 then len, cp = 1, c
+    elseif c >= 0xF0 then len, cp = 4, c % 0x08
+    elseif c >= 0xE0 then len, cp = 3, c % 0x10
+    elseif c >= 0xC0 then len, cp = 2, c % 0x20
+    else len, cp = 1, 0xFFFD end
+    for k = 1, len - 1 do
+        local b = i + k < e and byte(s, i + k) or 0x80
+        cp = cp * 64 + (b % 0x40)
     end
+    return cp, i + len
 end
 
 local function split_lines(text)
@@ -447,10 +491,12 @@ function Renderer:measure_line(line, font_size)
     return w
 end
 
--- Width in screen pixels of a line drawn glyph by glyph with a face.
-local function glyph_run_width(face, line)
-    local w = 0
-    for cp in codepoints(line) do
+-- Width in screen pixels of the line of text between bytes i and e - 1,
+-- drawn glyph by glyph with a face.
+local function glyph_run_width(face, text, i, e)
+    local w, cp = 0, 0
+    while i < e do
+        cp, i = codepoint(text, i, e)
         local glyph = RenderText:getGlyph(face, cp, false)
         if glyph then
             w = w + glyph.ax
@@ -491,20 +537,36 @@ function Renderer:draw_text(bb, el, view, color)
     end
     local line_h = px * (el.lineHeight or 1.25)
     local rgb = bb:getType() == Blitbuffer.TYPE_BBRGB32
-    for i, line in ipairs(split_lines(el.text)) do
-        local baseline = floor(y + (i - 1) * line_h + (line_h - px) / 2 + ascender + 0.5)
-        local line_x = x
-        if share > 0 then
-            line_x = x - glyph_run_width(face, line) * share
-        end
-        local pen_x = floor(line_x + 0.5)
-        for cp in codepoints(line) do
-            local glyph = RenderText:getGlyph(face, cp, false)
-            if glyph then
-                self:blit_glyph(bb, glyph, pen_x + glyph.l, baseline - glyph.t, color, rgb)
-                pen_x = pen_x + glyph.ax
+    -- A line whose baseline lies further than this from the clip rect
+    -- shows none of its glyphs (no glyph reaches three font sizes from its
+    -- baseline), so its glyphs are not even looked up: the rows of a drag
+    -- frame cross few lines of a text.
+    local reach = 3 * px + 2
+    local top, bottom = self.cy - reach, self.cy + self.ch + reach
+    -- Lines are walked in place, from byte i to the next newline.
+    local text = el.text
+    local n = #text
+    local i, line = 1, 0
+    while i <= n + 1 do
+        local e = find(text, "\n", i, true) or n + 1
+        local baseline = floor(y + line * line_h + (line_h - px) / 2 + ascender + 0.5)
+        if baseline > top and baseline < bottom then
+            local line_x = x
+            if share > 0 then
+                line_x = x - glyph_run_width(face, text, i, e) * share
+            end
+            local pen_x = floor(line_x + 0.5)
+            local k, cp = i, 0
+            while k < e do
+                cp, k = codepoint(text, k, e)
+                local glyph = RenderText:getGlyph(face, cp, false)
+                if glyph then
+                    self:blit_glyph(bb, glyph, pen_x + glyph.l, baseline - glyph.t, color, rgb)
+                    pen_x = pen_x + glyph.ax
+                end
             end
         end
+        i, line = e + 1, line + 1
     end
 end
 

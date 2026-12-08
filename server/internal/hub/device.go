@@ -140,7 +140,7 @@ func (h *Hub) serveDevice(c *tabletConn, tab auth.Tablet) {
 		if d.revoked.Load() {
 			return errRevoked
 		}
-		replies, err := h.handleLine(line)
+		replies, err := h.handleLine(line, tab)
 		if err != nil {
 			log.Printf("device: %v", err)
 		}
@@ -186,13 +186,17 @@ func scanLines(r io.Reader, fn func(line []byte) error) error {
 	return io.EOF
 }
 
-// handleLine parses and applies one device line and returns the replies:
+// handleLine parses and applies one line from tab and returns the replies:
 // the answer to the line, then a need_file for every picture it shows
-// whose bytes the hub lacks.
-func (h *Hub) handleLine(line []byte) ([]protocol.Message, error) {
+// whose bytes the hub lacks. A report is saved and answered and changes
+// nothing else.
+func (h *Hub) handleLine(line []byte, tab auth.Tablet) ([]protocol.Message, error) {
 	msg, err := protocol.Parse(line)
 	if err != nil {
 		return nil, err
+	}
+	if m, ok := msg.(protocol.Report); ok {
+		return []protocol.Message{h.saveReport(tab, m)}, nil
 	}
 	reply, err := h.handleDevice(msg)
 	if err != nil {

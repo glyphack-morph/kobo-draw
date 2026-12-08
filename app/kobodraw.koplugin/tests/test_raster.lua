@@ -49,75 +49,199 @@ T.case("bind picks direct access only for plain RGB32 buffers", function()
     T.same({ t.x0, t.y0, t.x1, t.y1 }, { 0, 3, 10, 8 })
 end)
 
-T.case("single segments match the stamp painter", function()
-    math.randomseed(7)
-    local W, H = 90, 70
+T.case("binding the same buffer again keeps the target unless the clip changed", function()
     local t = Raster.target()
-    for n = 1, 600 do
-        local a, b = new_pair(W, H)
-        local w = n % 7 == 0 and math.random(20, 45) or math.random(1, 19)
-        local x1, y1 = math.random() * (W + 60) - 30, math.random() * (H + 60) - 30
-        local x2, y2 = x1 + math.random() * 80 - 40, y1 + math.random() * 80 - 40
-        if n % 11 == 0 then
-            x2, y2 = x1, y1
-        elseif n % 13 == 0 then
-            x2 = floor(x1) + 0.0
-        elseif n % 17 == 0 then
-            y2 = y1
-        end
-        local cx, cy = math.random(-10, W - 10), math.random(-10, H - 10)
-        local cw, ch = math.random(1, W), math.random(1, H)
-        local continued = n % 3 == 0
-        stamp_segment(a, x1, y1, x2, y2, w, INK, continued, max(cx, 0), max(cy, 0),
-            min(cx + cw, W) - max(cx, 0), min(cy + ch, H) - max(cy, 0))
-        Raster.bind(t, b, cx, cy, cw, ch)
-        Raster.segment(t, x1, y1, x2, y2, w, Raster.pack(INK), INK, continued)
-        check_same(a, b, string.format("segment %d (%.3f,%.3f)-(%.3f,%.3f) w %d", n, x1, y1, x2, y2, w))
-    end
+    local b = FakeBB.new(10, 8)
+    Raster.bind(t, b, 1, 2, 3, 4)
+    local ptr = t.ptr
+    Raster.bind(t, b, 1, 2, 3, 4)
+    T.truthy(t.ptr == ptr, "no new pointer")
+    Raster.bind(t, b, 0, 1, 5, 5)
+    T.same({ t.x0, t.y0, t.x1, t.y1 }, { 0, 1, 5, 6 })
+    Raster.clip(t, 2, 2, 2, 2)
+    Raster.bind(t, b, 0, 1, 5, 5)
+    T.same({ t.x0, t.y0, t.x1, t.y1 }, { 0, 1, 5, 6 }, "after Raster.clip")
+    Raster.bind(t, b)
+    T.same({ t.x0, t.y0, t.x1, t.y1 }, { 0, 0, 10, 8 }, "whole buffer")
+    local other = FakeBB.new(6, 6, 1)
+    Raster.bind(t, other)
+    T.truthy(t.ptr ~= ptr and t.bb == other and t.ax ~= 1, "another buffer")
 end)
 
-T.case("polylines match the stamp painter", function()
-    math.randomseed(11)
-    local W, H = 120, 90
+T.case("safe painting binds without direct access and takes effect at the next bind", function()
     local t = Raster.target()
-    for n = 1, 120 do
-        local a, b = new_pair(W, H)
-        local w = math.random(1, 24)
-        local cx, cy, cw, ch = math.random(0, 40), math.random(0, 30), math.random(30, W), math.random(30, H)
-        cw, ch = min(cw, W - cx), min(ch, H - cy)
-        Raster.bind(t, b, cx, cy, cw, ch)
-        local v = Raster.pack(INK)
-        local x, y = math.random() * W, math.random() * H
-        stamp_segment(a, x, y, x, y, w, INK, false, cx, cy, cw, ch)
-        Raster.segment(t, x, y, x, y, w, v, INK, false)
-        for __ = 1, 40 do
-            local nx, ny = x + math.random() * 12 - 6, y + math.random() * 12 - 6
-            stamp_segment(a, x, y, nx, ny, w, INK, true, cx, cy, cw, ch)
-            Raster.segment(t, x, y, nx, ny, w, v, INK, true)
-            x, y = nx, ny
-        end
-        check_same(a, b, "polyline " .. n)
+    local b = FakeBB.new(30, 20)
+    Raster.bind(t, b, 0, 0, 30, 20)
+    T.truthy(t.fast)
+    Raster.safe = true
+    local calls = 0
+    local paint = b.paintRectRGB32
+    b.paintRectRGB32 = function(...)
+        calls = calls + 1
+        return paint(...)
     end
+    local ok, err = pcall(function()
+        Raster.bind(t, b, 0, 0, 30, 20)
+        T.falsy(t.fast, "safe")
+        T.truthy(t.ptr == nil, "no pointer kept")
+        Raster.polyline(t, { 3, 3, 20, 12 }, 2, 3, Raster.pack(INK), INK)
+        Raster.fill(t, 1, 1, 5, 5, Raster.pack(INK), INK)
+        T.truthy(calls > 2, "painted through paintRectRGB32")
+    end)
+    Raster.safe = false
+    if not ok then
+        error(err, 0)
+    end
+    Raster.bind(t, b, 0, 0, 30, 20)
+    T.truthy(t.fast, "fast again")
 end)
 
-T.case("every rotation writes the same logical pixels", function()
-    math.randomseed(3)
-    local t = Raster.target()
-    for rotation = 0, 3 do
-        local a, b = new_pair(40, 30, rotation)
-        T.truthy(Raster.bind(t, b).fast)
-        for __ = 1, 30 do
-            local x1, y1 = math.random() * 50 - 5, math.random() * 40 - 5
-            local x2, y2 = math.random() * 50 - 5, math.random() * 40 - 5
-            local w = math.random(1, 9)
-            stamp_segment(a, x1, y1, x2, y2, w, INK, false, 0, 0, 40, 30)
-            Raster.segment(t, x1, y1, x2, y2, w, Raster.pack(INK), INK, false)
-        end
-        a:paintRectRGB32(3, 4, 20, 9, INK)
-        Raster.fill(t, 3, 4, 20, 9, Raster.pack(INK), INK)
-        check_same(a, b, "rotation " .. rotation)
+-- Both painters, square by square (narrow brushes) and by runs (wide
+-- ones), with spans written by wmemset and by plain stores, and the safe
+-- painter, must paint what the stamp painter paints.
+local STAMP_MAX = Raster.STAMP_MAX
+local PAINTERS = {
+    { "squares", STAMP_MAX, true, false },
+    { "runs", 0, true, false },
+    { "runs without wmemset", 0, false, false },
+    { "safe painting", STAMP_MAX, true, true },
+}
+
+for __, painter in ipairs(PAINTERS) do
+    local name, stamp_max, memset, safe = painter[1], painter[2], painter[3], painter[4]
+    local function case(what, fn)
+        T.case(what .. " (" .. name .. ")", function()
+            Raster.STAMP_MAX = stamp_max
+            Raster.use_wmemset(memset)
+            Raster.safe = safe
+            local ok, err = pcall(fn)
+            Raster.STAMP_MAX = STAMP_MAX
+            Raster.use_wmemset(true)
+            Raster.safe = false
+            if not ok then
+                error(err, 0)
+            end
+        end)
     end
-end)
+
+    case("single segments match the stamp painter", function()
+        math.randomseed(7)
+        local W, H = 90, 70
+        local t = Raster.target()
+        for n = 1, 600 do
+            local a, b = new_pair(W, H)
+            local w = n % 7 == 0 and math.random(20, 45) or math.random(1, 19)
+            local x1, y1 = math.random() * (W + 60) - 30, math.random() * (H + 60) - 30
+            local x2, y2 = x1 + math.random() * 80 - 40, y1 + math.random() * 80 - 40
+            if n % 11 == 0 then
+                x2, y2 = x1, y1
+            elseif n % 13 == 0 then
+                x2 = floor(x1) + 0.0
+            elseif n % 17 == 0 then
+                y2 = y1
+            end
+            local cx, cy = math.random(-10, W - 10), math.random(-10, H - 10)
+            local cw, ch = math.random(1, W), math.random(1, H)
+            local continued = n % 3 == 0
+            stamp_segment(a, x1, y1, x2, y2, w, INK, continued, max(cx, 0), max(cy, 0),
+                min(cx + cw, W) - max(cx, 0), min(cy + ch, H) - max(cy, 0))
+            Raster.bind(t, b, cx, cy, cw, ch)
+            Raster.segment(t, x1, y1, x2, y2, w, Raster.pack(INK), INK, continued)
+            check_same(a, b, string.format("segment %d (%.3f,%.3f)-(%.3f,%.3f) w %d", n, x1, y1, x2, y2, w))
+        end
+    end)
+    
+    case("polylines match the stamp painter", function()
+        math.randomseed(11)
+        local W, H = 120, 90
+        local t = Raster.target()
+        for n = 1, 120 do
+            local a, b = new_pair(W, H)
+            local w = math.random(1, 24)
+            local cx, cy, cw, ch = math.random(0, 40), math.random(0, 30), math.random(30, W), math.random(30, H)
+            cw, ch = min(cw, W - cx), min(ch, H - cy)
+            Raster.bind(t, b, cx, cy, cw, ch)
+            local v = Raster.pack(INK)
+            local x, y = math.random() * W, math.random() * H
+            stamp_segment(a, x, y, x, y, w, INK, false, cx, cy, cw, ch)
+            Raster.segment(t, x, y, x, y, w, v, INK, false)
+            for __ = 1, 40 do
+                local nx, ny = x + math.random() * 12 - 6, y + math.random() * 12 - 6
+                stamp_segment(a, x, y, nx, ny, w, INK, true, cx, cy, cw, ch)
+                Raster.segment(t, x, y, nx, ny, w, v, INK, true)
+                x, y = nx, ny
+            end
+            check_same(a, b, "polyline " .. n)
+        end
+    end)
+    
+    case("long polylines in and out of the clip match the stamp painter", function()
+        math.randomseed(5)
+        local W, H = 140, 100
+        local t = Raster.target()
+        local flat = {}
+        for n = 1, 150 do
+            local a, b = new_pair(W, H)
+            local w = n % 5 == 0 and math.random(16, 30) or math.random(1, 15)
+            local cx, cy = math.random(0, 50), math.random(0, 40)
+            local cw, ch = math.random(1, W - cx), math.random(1, H - cy)
+            if n % 4 == 0 then
+                -- A narrow strip, as a drag frame paints.
+                ch = min(ch, math.random(1, 6))
+            end
+            Raster.bind(t, b, cx, cy, cw, ch)
+            local x, y = math.random() * W, math.random() * H
+            local dx, dy = 0, 0
+            local points = math.random(1, 80)
+            for i = 1, points do
+                flat[2 * i - 1], flat[2 * i] = x, y
+                local r = math.random()
+                if r < 0.15 then
+                    -- Stay on the same pixel.
+                    x, y = floor(x) + math.random() * 0.99, floor(y) + math.random() * 0.99
+                elseif r < 0.2 then
+                    -- Jump far, often out of the buffer.
+                    x, y = math.random() * 3 * W - W, math.random() * 3 * H - H
+                else
+                    dx = max(-9, min(9, dx + math.random() * 4 - 2))
+                    dy = max(-9, min(9, dy + math.random() * 4 - 2))
+                    x, y = x + dx, y + dy
+                end
+            end
+            stamp_segment(a, flat[1], flat[2], flat[1], flat[2], w, INK, false, cx, cy, cw, ch)
+            for i = 2, points do
+                stamp_segment(a, flat[2 * i - 3], flat[2 * i - 2], flat[2 * i - 1], flat[2 * i], w, INK, true,
+                    cx, cy, cw, ch)
+            end
+            Raster.polyline(t, flat, points, w, Raster.pack(INK), INK)
+            check_same(a, b, string.format("polyline %d, %d points, w %d", n, points, w))
+        end
+    end)
+
+    case("every rotation writes the same logical pixels", function()
+        math.randomseed(3)
+        local t = Raster.target()
+        for rotation = 0, 3 do
+            local a, b = new_pair(40, 30, rotation)
+            T.eq(Raster.bind(t, b).fast, not safe)
+            for __ = 1, 30 do
+                local x1, y1 = math.random() * 50 - 5, math.random() * 40 - 5
+                local x2, y2 = math.random() * 50 - 5, math.random() * 40 - 5
+                local w = math.random(1, 9)
+                stamp_segment(a, x1, y1, x2, y2, w, INK, false, 0, 0, 40, 30)
+                Raster.segment(t, x1, y1, x2, y2, w, Raster.pack(INK), INK, false)
+            end
+            a:paintRectRGB32(3, 4, 20, 9, INK)
+            Raster.fill(t, 3, 4, 20, 9, Raster.pack(INK), INK)
+            -- Narrow rects, which are filled down their columns.
+            a:paintRectRGB32(30, 2, 2, 25, INK)
+            Raster.fill(t, 30, 2, 2, 25, Raster.pack(INK), INK)
+            a:paintRectRGB32(34, 20, 4, 4, INK)
+            Raster.fill(t, 34, 20, 4, 4, Raster.pack(INK), INK)
+            check_same(a, b, "rotation " .. rotation)
+        end
+    end)
+end
 
 T.case("buffers without direct access go through paintRectRGB32", function()
     local a, b = new_pair(40, 30, 0, 1)
@@ -166,4 +290,48 @@ T.case("spans stay inside the clip rect", function()
     a:paintRectRGB32(5, 3, 10, 1, INK)
     a:paintRectRGB32(7, 6, 2, 1, INK)
     check_same(a, b, "spans")
+end)
+
+T.case("painting and binding again allocate nothing, compiled or interpreted", function()
+    local a, b = FakeBB.new(300, 300), FakeBB.new(300, 300)
+    local ta, tb = Raster.target(), Raster.target()
+    local v = Raster.pack(INK)
+    -- One pen sample as the live ink path paints it, plus a fill.
+    local function sample(k, w)
+        local x, y = 50 + k % 200, 50 + k * 7 % 200
+        Raster.bind(ta, a, 10, 10, 280, 280)
+        Raster.segment(ta, x, y, x + 3.3, y + 2.1, w, v, INK, true)
+        Raster.bind(tb, b, 10, 10, 280, 280)
+        Raster.segment(tb, x, y, x + 3.3, y + 2.1, w, v, INK, true)
+        Raster.fill(tb, x, y, 40, 3, v, INK)
+    end
+    local function garbage(w)
+        collectgarbage()
+        collectgarbage("stop")
+        local kb = collectgarbage("count")
+        for k = 1, 2000 do
+            sample(k, w)
+        end
+        kb = collectgarbage("count") - kb
+        collectgarbage("restart")
+        return kb
+    end
+    for __, on in ipairs({ true, false }) do
+        if not on then
+            jit.off()
+        end
+        for __, w in ipairs({ 1, 4, 9, 24 }) do
+            -- Compiling traces makes collected objects, so take the
+            -- round with the least garbage.
+            local kb = math.huge
+            for __ = 1, 6 do
+                kb = min(kb, garbage(w))
+            end
+            if kb > 0.5 then
+                jit.on()
+                error(string.format("w %d, JIT %s: %.2f KB for 2000 samples", w, on and "on" or "off", kb))
+            end
+        end
+    end
+    jit.on()
 end)

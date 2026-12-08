@@ -61,6 +61,7 @@ type hubConn struct {
 	welcomed chan protocol.Welcome
 	denied   chan protocol.Denied
 	bgs      chan protocol.Background
+	reports  chan protocol.ReportSaved
 }
 
 func connect(p pairingState) (*hubConn, error) {
@@ -70,7 +71,7 @@ func connect(p pairingState) (*hubConn, error) {
 	}
 	c := &hubConn{pairing: p, conn: conn, reader: bufio.NewReaderSize(conn, 1<<20),
 		welcomed: make(chan protocol.Welcome, 1), denied: make(chan protocol.Denied, 1),
-		bgs: make(chan protocol.Background, backgroundQueue)}
+		bgs: make(chan protocol.Background, backgroundQueue), reports: make(chan protocol.ReportSaved, 1)}
 	go c.readLoop()
 	return c, nil
 }
@@ -85,7 +86,7 @@ func offer(ch chan protocol.Background, m protocol.Background) {
 }
 
 // readLoop logs acks and hover_on, hands welcome and denied to Hello and
-// queues background messages.
+// queues background and report_saved messages.
 func (c *hubConn) readLoop() {
 	for {
 		line, err := c.reader.ReadBytes('\n')
@@ -112,6 +113,12 @@ func (c *hubConn) readLoop() {
 			log.Printf("hub says hover_on: %s", bytes.TrimSpace(line))
 		case protocol.Background:
 			offer(c.bgs, m)
+		case protocol.ReportSaved:
+			select {
+			case c.reports <- m:
+			default:
+				log.Printf("report_saved dropped: %+v", m)
+			}
 		case protocol.NeedFile, protocol.FileReady:
 			log.Printf("hub says %s", bytes.TrimSpace(line))
 		}
@@ -155,6 +162,9 @@ func (c *hubConn) PutNote(n *note.Note) error {
 
 // Backgrounds delivers background messages from the hub.
 func (c *hubConn) Backgrounds() <-chan protocol.Background { return c.bgs }
+
+// ReportsSaved delivers the hub's answers to reports.
+func (c *hubConn) ReportsSaved() <-chan protocol.ReportSaved { return c.reports }
 
 func (c *hubConn) Close() error {
 	return c.conn.Close()

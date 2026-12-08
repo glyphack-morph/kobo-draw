@@ -16,11 +16,15 @@ local abs = math.abs
 
 local Scroll = {}
 
+-- Set by the "Safe painting" setting: no picture is moved in place, so a
+-- drag frame renders the whole screen.
+Scroll.safe = false
+
 local uint8pt = ffi.typeof("uint8_t *")
 
 -- True when Scroll.shift can move this buffer's picture.
 function Scroll.can_shift(bb)
-    if bb:getRotation() ~= 0 then
+    if Scroll.safe or bb:getRotation() ~= 0 then
         return false
     end
     local bpp = bb:getBpp()

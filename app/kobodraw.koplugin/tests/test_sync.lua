@@ -994,3 +994,54 @@ T.case("sync now fails like the settings test before anything is sent", function
     T.eq(push_with("").kind, "lost")
     T.eq(push_with('{"t":"denied","reason":"unknown_token"}\n').kind, "denied")
 end)
+
+-- Speed reports: plain text sent on a short connection of their own.
+
+local function report_with(reply, extra)
+    extra = extra or {}
+    local sock, conn = fake_socket(extra.socket)
+    conn.inbox = reply or ""
+    local macs = extra.macs or Fakes.macs()
+    local t = 0
+    local result = SyncClient.send_report{
+        net = { socket = sock, ssl = Fakes.ssl() },
+        host = Fakes.HOST,
+        port = 8788,
+        macs = macs,
+        timeout = 3,
+        now = function() t = t + 1 return t end,
+        kind = "speed",
+        text = extra.text or "report text\n",
+    }
+    return result, conn, macs
+end
+
+local WELCOME_REPORTS = '{"t":"welcome","proto":3,"known":[],"reports":true}\n'
+
+T.case("a speed report goes after hello and the hub says where it saved it", function()
+    local result, conn = report_with(WELCOME_REPORTS
+        .. '{"t":"ack","note":"x","updated":1}\n'
+        .. '{"t":"report_saved","kind":"speed","file":"speed-1.txt","path":"/data/reports/speed-1.txt"}\n')
+    T.truthy(result.ok)
+    T.eq(result.path, "/data/reports/speed-1.txt")
+    T.eq(result.file, "speed-1.txt")
+    T.eq(result.mac.hub, "Test Mac")
+    local lines = sent_lines(conn)
+    T.same(lines[1], P.hello(TOKEN))
+    T.same(lines[2], { t = "report", kind = "speed", text = "report text\n" })
+end)
+
+T.case("a speed report is refused when too large, by an old hub, or when the hub fails to save it", function()
+    local result, conn = report_with(WELCOME_REPORTS, { text = string.rep("x", SyncClient.MAX_REPORT + 1) })
+    T.eq(result.kind, "too_large")
+    T.eq(conn.sent, "")
+    result, conn = report_with('{"t":"welcome","proto":3,"known":[]}\n')
+    T.eq(result.kind, "unsupported")
+    T.eq(#sent_lines(conn), 1)
+    T.eq(report_with(WELCOME_REPORTS .. '{"t":"report_saved","kind":"speed","error":"disk full"}\n').error,
+        "disk full")
+    T.eq(report_with(WELCOME_REPORTS).kind, "lost")
+    local denied, __, macs = report_with(WELCOME_REPORTS .. '{"t":"denied","reason":"unknown_token"}\n')
+    T.eq(denied.kind, "denied")
+    T.eq(macs:count(), 0)
+end)
