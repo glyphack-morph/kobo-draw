@@ -13,6 +13,7 @@ local MODULES = {
     "cards",
     "crop",
     "crop_ui",
+    "docjson",
     "canvas_pictures",
     "canvas_tools",
     "canvas_widget",

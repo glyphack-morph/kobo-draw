@@ -10,6 +10,7 @@ luajit.
 ]]
 
 local Book = require("kobodraw.book")
+local DocJson = require("kobodraw.docjson")
 local ImageFiles = require("kobodraw.image_files")
 local Ink = require("kobodraw.ink")
 local codec = require("kobodraw.jsoncodec")
@@ -256,7 +257,7 @@ function Store:read_raw(id)
 end
 
 function Store:encode(note)
-    return codec.encode(note:to_table())
+    return DocJson.encode(note:to_table())
 end
 
 function Store:save(note)
