@@ -12,6 +12,8 @@ local codec = require("kobodraw.jsoncodec")
 
 local Excalidraw = {}
 
+local floor = math.floor
+
 Excalidraw.SOURCE = "kobo-draw"
 Excalidraw.FONT_FAMILY = 5
 Excalidraw.LINE_HEIGHT = 1.25
@@ -175,8 +177,11 @@ function Excalidraw.freedraw(id, color, stroke_width, xs, ys, ps, seed, now_ms)
     local x0, y0 = xs[1], ys[1]
     local el = owned(id, "freedraw", x0, y0, color, stroke_width, seed, now_ms)
     local points, pressures = {}, {}
+    -- Offsets rounded to 0.01 the way stroke messages send them (a
+    -- difference of two such numbers is rarely one exactly, and would
+    -- take 17 digits in the file).
     for i = 1, #xs do
-        points[i] = { xs[i] - x0, ys[i] - y0 }
+        points[i] = { floor((xs[i] - x0) * 100 + 0.5) / 100, floor((ys[i] - y0) * 100 + 0.5) / 100 }
         pressures[i] = ps[i] or 0.5
     end
     el.points = codec.array(points)
