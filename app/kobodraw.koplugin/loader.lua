@@ -7,6 +7,7 @@ with other plugins that use the same short file names.
 local MODULES = {
     "arrowhead",
     "boundtext",
+    "canvas_tools",
     "canvas_widget",
     "excalidraw",
     "geometry",
@@ -14,6 +15,7 @@ local MODULES = {
     "help",
     "ink",
     "json",
+    "lasso",
     "jsoncodec",
     "messages",
     "notes_browser",

@@ -1,6 +1,6 @@
 --[[
 The selection: the elements picked by holding the pen on them or by drawing
-a lasso around them, the frame drawn around them with a handle on each
+a lasso around them (lasso.lua), the frame drawn around them with a handle on each
 corner, and the drag that moves or resizes them.
 
 A shape and the text inside it act as one: the selection holds the shape,
@@ -23,7 +23,6 @@ local Groups = require("kobodraw.groups")
 local Ink = require("kobodraw.ink")
 
 local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
-local point_in_polygon = Geometry.point_in_polygon
 
 local Selection = {}
 Selection.__index = Selection
@@ -39,11 +38,6 @@ Selection.HANDLE = 28
 Selection.REACH = 40
 -- The shortest side, in screen pixels, a resize shrinks the selection to.
 Selection.MIN_SIDE = 16
--- The share of an element's sample points that must lie inside a lasso
--- for the lasso to pick it.
-Selection.LASSO_SHARE = 0.5
--- Strokes, lines and arrows are judged by at most this many of their points.
-Selection.LASSO_SAMPLES = 24
 
 -- The corners of the frame: which box edges each one drags.
 local CORNERS = {
@@ -57,10 +51,15 @@ for __, c in ipairs(CORNERS) do
     CORNER_BY_NAME[c.name] = c
 end
 
+-- True when an element may be selected: everything but a locked element.
+function Selection.selectable(el)
+    return el.locked ~= true
+end
+
 -- The ids of the elements with the given ids and of every other member of
 -- their outermost groups. The id of a text inside a shape stands for the
--- shape. Each element is kept once; ids not in the note are kept as they
--- are.
+-- shape. Locked elements are left out, also when their group is selected.
+-- Each element is kept once; ids not in the note are kept as they are.
 function Selection.expand(note, ids)
     local found, missing = {}, {}
     for __, id in ipairs(ids) do
@@ -79,7 +78,10 @@ function Selection.expand(note, ids)
         end
     end
     for __, el in ipairs(Groups.expand(note, found)) do
-        add(BoundText.owner(note, el).id)
+        local owner = BoundText.owner(note, el)
+        if Selection.selectable(owner) then
+            add(owner.id)
+        end
     end
     for __, id in ipairs(missing) do
         add(id)
@@ -365,77 +367,6 @@ function Selection:end_drag()
         BoundText.refit(self.note, out, self.note.measure_line, drag.now_ms)
     end
     return out
-end
-
--- Lasso.
-
--- Points of an element the lasso judges it by, as lists xs and ys and
--- their count: points along a stroke, line or arrow, otherwise the four
--- corners and the middle of its box.
-local function lasso_samples(note, el)
-    local t = el.type
-    if t == "freedraw" or t == "line" or t == "arrow" then
-        local pts, ox, oy = el.points, el.x, el.y
-        local count = #pts
-        local step = max(1, ceil(count / Selection.LASSO_SAMPLES))
-        local xs, ys, n = {}, {}, 0
-        for i = 1, count, step do
-            n = n + 1
-            xs[n], ys[n] = ox + pts[i][1], oy + pts[i][2]
-        end
-        if (count - 1) % step ~= 0 then
-            n = n + 1
-            xs[n], ys[n] = ox + pts[count][1], oy + pts[count][2]
-        end
-        return xs, ys, n
-    end
-    local f = Ink.element_frame(el, note.measure_text)
-    local mx, my = (f[1] + f[3]) / 2, (f[2] + f[4]) / 2
-    return { f[1], f[3], f[1], f[3], mx }, { f[2], f[2], f[4], f[4], my }, 5
-end
-
--- Ids of the elements a lasso goes around, in drawing order. The lasso is
--- the closed loop through the first n points of xs and ys; points closer
--- than `gap` canvas units to the one kept before them are skipped. An
--- element is picked when at least LASSO_SHARE of its sample points lie
--- inside. A shape brings its text along; text inside a shape is never
--- picked on its own.
-function Selection.pick(note, xs, ys, n, gap)
-    local lx, ly, m = {}, {}, 0
-    local gap_sq = (gap or 0) ^ 2
-    local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
-    for i = 1, n do
-        local x, y = xs[i], ys[i]
-        local keep = m == 0
-        if not keep then
-            local ddx, ddy = x - lx[m], y - ly[m]
-            keep = ddx * ddx + ddy * ddy >= gap_sq
-        end
-        if keep then
-            m = m + 1
-            lx[m], ly[m] = x, y
-            x1, y1, x2, y2 = min(x1, x), min(y1, y), max(x2, x), max(y2, y)
-        end
-    end
-    if m < 3 then
-        return {}
-    end
-    local ids = {}
-    for __, el in ipairs(note:elements_in_box({ x1, y1, x2, y2 })) do
-        if not BoundText.container_of(note, el) then
-            local sx, sy, count = lasso_samples(note, el)
-            local inside = 0
-            for i = 1, count do
-                if point_in_polygon(sx[i], sy[i], lx, ly, m) then
-                    inside = inside + 1
-                end
-            end
-            if count > 0 and inside >= count * Selection.LASSO_SHARE then
-                ids[#ids + 1] = el.id
-            end
-        end
-    end
-    return ids
 end
 
 return Selection

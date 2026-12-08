@@ -115,7 +115,7 @@ local HOLD_SLOP = 20
 -- The pen modes a hold can turn into a selection. "deselect" is a touch
 -- outside the frame of a selection, so holding there selects something
 -- else.
-local HOLD_MODES = { draw = true, shape = true, text = true, deselect = true }
+local HOLD_MODES = { draw = true, shape = true, text = true, deselect = true, lasso = true }
 -- How often, in seconds, the canvas checks whether KOReader opened a book
 -- or the file browser over it while its own UI is open on top.
 local BURIED_CHECK = 1
@@ -1035,6 +1035,7 @@ function Canvas:toolbar_state()
     -- A file check, so only while the side bar shows the button.
     s.wifi_on = s.side_open and s.has_wifi and require("ui/network/manager"):isWifiOn() and true or false
     s.has_menu = self.on_menu ~= nil
+    s.has_selection = self.selection ~= nil
     local first = self.selection and self.selection:elements()[1]
     s.style_shown = first and Style.of(first) or nil
     return s
@@ -1710,14 +1711,15 @@ function Canvas:pen_down(sx, sy, p, wanted, now)
 end
 
 -- What a pen that touches down at a screen point does: "pan", "scroll",
--- "erase", "toolbar", "move", "resize", "deselect", "draw", "text" or
--- "shape". `wanted` is what the pen keys and the eraser end ask for. The
+-- "erase", "toolbar", "move", "resize", "deselect", "lasso", "draw",
+-- "text" or "shape". `wanted` is what the pen keys and the eraser end ask for. The
 -- key that pans scrolls the computer instead while mouse mode is on. The
 -- eraser end erases anywhere; the eraser tool leaves the toolbar and its
 -- dot alone so they can still be tapped. In write in box mode the pen
 -- always draws, whatever tool is picked. While elements are selected the
 -- pen moves them from inside the frame, resizes them from a handle and
--- only drops the selection anywhere else.
+-- only drops the selection anywhere else; with the Select tool it draws a
+-- new lasso there.
 function Canvas:pen_mode_at(sx, sy, wanted)
     if wanted == "pan" and self.state.mouse then
         return "scroll"
@@ -1734,7 +1736,7 @@ function Canvas:pen_mode_at(sx, sy, wanted)
     if self.selection then
         local part = self.selection:part_at(self.view, sx, sy)
         if not part then
-            return "deselect"
+            return self.state.tool == "select" and "lasso" or "deselect"
         end
         return part == "inside" and "move" or "resize"
     end
@@ -1744,6 +1746,9 @@ function Canvas:pen_mode_at(sx, sy, wanted)
     end
     if tool == "eraser" then
         return "erase"
+    end
+    if tool == "select" then
+        return "lasso"
     end
     if tool == "text" then
         return "text"
@@ -1773,6 +1778,8 @@ function Canvas:begin_pen_mode(sx, sy, p, now)
         self:begin_drag(sx, sy)
     elseif mode == "deselect" then
         self:deselect()
+    elseif mode == "lasso" then
+        self:lasso_begin(sx, sy)
     end
 end
 
@@ -1860,6 +1867,8 @@ function Canvas:pen_move(sx, sy, p, now)
             pen.last_redraw = now
             self:preview_drag(sx, sy)
         end
+    elseif mode == "lasso" then
+        self:lasso_move(sx, sy, now)
     end
     pen.last_sx, pen.last_sy = sx, sy
 end
@@ -1953,6 +1962,9 @@ function Canvas:pen_up(now)
         self:schedule_cleanup()
         self:count_frame_tap(now)
     elseif mode == "deselect" then
+        self:schedule_cleanup()
+    elseif mode == "lasso" then
+        self:lasso_end(HOLD_REACH)
         self:schedule_cleanup()
     elseif mode == "toolbar" then
         local x, y = pen.last_sx, pen.last_sy
@@ -2225,9 +2237,12 @@ function Canvas:paint_selection(bb)
     return colored
 end
 
--- Repaints the toolbar when it shows the style of the selection.
+-- Repaints the toolbar when it shows the style of the selection, or when
+-- the Delete button on the open top bar turns on or off.
 function Canvas:selection_changed()
-    if self.toolbar.popup ~= "style" then
+    local s = self.state
+    local delete_changed = s.top_open and (self.selection ~= nil) ~= (s.has_selection == true)
+    if self.toolbar.popup ~= "style" and not delete_changed then
         return
     end
     if self.pen.down then
@@ -2275,7 +2290,7 @@ function Canvas:check_selection()
 end
 
 -- Runs when the pen has rested on one spot for HOLD_TIME: selects the top
--- element under it and turns the contact into a move of that element, even
+-- element under it that is not locked and turns the contact into a move of that element, even
 -- when the pen rests near a corner of a small selection. What the pen was
 -- doing until now is dropped. A pen resting on a toolbar button that has
 -- a long press (the sync cell) does that instead; lifting it then does
@@ -2297,8 +2312,7 @@ function Canvas:on_hold()
         return
     end
     local cx, cy = self.view:to_canvas(pen.start_sx, pen.start_sy)
-    local hits = self.note:hit_test(cx, cy, HOLD_REACH / self.view.scale)
-    local el = hits[#hits]
+    local el = self:element_at(cx, cy, HOLD_REACH / self.view.scale)
     if not el then
         return
     end
@@ -2306,6 +2320,8 @@ function Canvas:on_hold()
         self:cancel_stroke()
     elseif pen.mode == "shape" then
         self:drop_shape_preview()
+    elseif pen.mode == "lasso" then
+        self:lasso_cancel()
     end
     pen.mode = "move"
     self:select({ el.id })
@@ -3052,7 +3068,7 @@ local CHROME_BUTTONS = {
 }
 CHROME_BUTTONS.width = CHROME_BUTTONS.color
 CHROME_BUTTONS.style = CHROME_BUTTONS.color
-for __, tool in ipairs({ "pen", "eraser", "rectangle", "diamond", "ellipse", "line", "arrow", "text" }) do
+for __, tool in ipairs({ "pen", "select", "eraser", "rectangle", "diamond", "ellipse", "line", "arrow", "text" }) do
     CHROME_BUTTONS[tool] = function(self, id)
         self.state.tool = id
         self.toolbar:close_popup()
@@ -3078,6 +3094,7 @@ local ACTION_BUTTONS = {
     rotate = function(self) self:rotate() end,
     close = function(self) self:close_note() end,
     done = function(self) self:leave_write_mode(true) end,
+    delete = function(self) self:delete_selection() end,
     light = function(self) self:open_koreader_ui(function() Device:showLightDialog() end) end,
     wifi = function(self) self:toggle_wifi() end,
     menu = function(self)
@@ -3612,5 +3629,7 @@ end
 function Canvas.current()
     return open_canvas
 end
+
+require("kobodraw.canvas_tools").install(Canvas)
 
 return Canvas

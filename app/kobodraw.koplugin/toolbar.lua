@@ -58,9 +58,11 @@ Toolbar.ICON_SIZE = 40
 Toolbar.DISABLED_LIGHTEN = 0.6
 
 -- Buttons of the top bar right of its toggle, in display order. `tool` buttons select a drawing tool and `only_with` buttons show
--- only while that tool is selected.
+-- only while that tool is selected. Delete removes the selection and is
+-- shown disabled while nothing is selected (state.has_selection).
 Toolbar.TOP_BUTTONS = {
     { id = "pen", label = "Pen", icon = "pen", tool = true },
+    { id = "select", label = "Select", icon = "select", tool = true },
     { id = "eraser", label = "Erase", icon = "eraser", tool = true },
     { id = "eraser_mode", label = "", only_with = "eraser" },
     { id = "rectangle", glyph = "rectangle", icon = "rectangle", tool = true },
@@ -72,6 +74,7 @@ Toolbar.TOP_BUTTONS = {
     { id = "color", glyph = "color" },
     { id = "width", glyph = "width" },
     { id = "style", label = "Style", icon = "style" },
+    { id = "delete", label = "Delete", icon = "delete" },
     { id = "undo", label = "Undo", icon = "undo" },
     { id = "redo", label = "Redo", icon = "redo" },
 }
@@ -461,6 +464,7 @@ function Toolbar:draw_button(bb, def, x, y, w, h, state)
     local active = (def.tool and state.tool == def.id) or (self.popup == def.id)
         or (def.toggle and state[def.toggle]) or false
     local disabled = (def.id == "undo" and not state.can_undo) or (def.id == "redo" and not state.can_redo)
+        or (def.id == "delete" and not state.has_selection)
     local icon = def.icon and self:icon(def.icon)
     if active and not icon then
         bb:paintRect(x + 2, y + 2, w - 4, h - 4, BLACK)

@@ -72,10 +72,11 @@ T.case("the open top bar holds the drawing tools", function()
     T.eq(tb:hit(1260, 10, s), "redo")
     T.eq(tb:hit(10, 100, s), "side")
     T.eq(tb:hit(80, 100, s), nil)
-    T.eq(#tb.buttons, 13)
+    T.eq(#tb.buttons, 15)
+    T.eq(tb.buttons[2].def.id, "select")
     s.tool = "eraser"
     tb:layout(s)
-    T.eq(#tb.buttons, 14)
+    T.eq(#tb.buttons, 16)
     local last = tb.buttons[#tb.buttons]
     T.eq(last.x + last.w, 1264)
 end)
