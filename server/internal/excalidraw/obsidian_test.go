@@ -67,8 +67,8 @@ func TestParseObsidianKeepsWhatThePluginWrote(t *testing.T) {
 	if f.NoteID() != "20261208-091400-k7x2" {
 		t.Errorf("note id %q", f.NoteID())
 	}
-	if !strings.HasPrefix(f.Body(), "==⚠") || !strings.HasSuffix(f.Body(), "# Drawing ideas, not the data\n\n#\n") {
-		t.Errorf("back of the note %q", f.Body())
+	if !strings.HasPrefix(f.body, "==⚠") || !strings.HasSuffix(f.body, "# Drawing ideas, not the data\n\n#\n") {
+		t.Errorf("back of the note %q", f.body)
 	}
 	if !f.commented || f.tail != "\nZotero tail line\n" {
 		t.Errorf("commented %v tail %q", f.commented, f.tail)
@@ -89,7 +89,7 @@ updated: 2026-12-08T10:02
 kobodraw-id: 20261208-091400-k7x2
 source: kobo-draw
 ---
-` + f.Body() + `%%
+` + f.body + `%%
 # Excalidraw Data
 
 ## Text Elements
@@ -147,8 +147,8 @@ from the tablet ^abcdefgh
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.commented || f.tail != "" || !strings.HasSuffix(f.Body(), "[[2026-12-08]]\n[[Dune]]\n\n") {
-		t.Errorf("parsed back: commented %v tail %q body %q", f.commented, f.tail, f.Body())
+	if f.commented || f.tail != "" || !strings.HasSuffix(f.body, "[[2026-12-08]]\n[[Dune]]\n\n") {
+		t.Errorf("parsed back: commented %v tail %q body %q", f.commented, f.tail, f.body)
 	}
 	p.Links = nil
 	if again := string(ObsidianMarkdown(p, f)); again != got {
@@ -192,8 +192,8 @@ func TestParseObsidianBackOfNoteVariants(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 			continue
 		}
-		if f.Body() != c.body || f.commented != c.commented {
-			t.Errorf("%s: body %q commented %v, want %q %v", c.name, f.Body(), f.commented, c.body, c.commented)
+		if f.body != c.body || f.commented != c.commented {
+			t.Errorf("%s: body %q commented %v, want %q %v", c.name, f.body, f.commented, c.body, c.commented)
 		}
 	}
 }

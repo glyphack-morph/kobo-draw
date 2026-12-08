@@ -215,7 +215,20 @@ func (e *exporter) Export(n *note.Note, encoded []byte) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	id := n.ID()
+	before, had := e.names.byID[id]
 	want, previous := e.names.Assign(id, n.Name())
+	path, err := e.write(n, encoded, want, previous)
+	if path == "" && had {
+		// Nothing was written: keep the name the note's file has, so the
+		// next try still finds the file of its previous name.
+		e.names.Claim(id, before)
+	}
+	return path, err
+}
+
+// write places and writes the note's file; see Export.
+func (e *exporter) write(n *note.Note, encoded []byte, want, previous string) (string, error) {
+	id := n.ID()
 	base, prev, err := e.place(id, SafeName(n.Name()), want)
 	if err != nil {
 		return "", err

@@ -317,8 +317,8 @@ type ObsidianFile struct {
 	commented bool
 	// tail is what follows the Drawing section.
 	tail string
-	// sceneID is the kobodraw.id of an uncompressed Drawing scene.
-	sceneID string
+	// scene is the JSON of an uncompressed Drawing section.
+	scene string
 }
 
 // Errors of ParseObsidian.
@@ -385,18 +385,10 @@ func ParseObsidian(b []byte) (*ObsidianFile, error) {
 	f.commented = strings.HasPrefix(data, "%%")
 	end := -1
 	if m := reDrawing.FindStringSubmatchIndex(data); m != nil {
-		end = m[1]
-		var scene struct {
-			Kobodraw struct {
-				ID string `json:"id"`
-			} `json:"kobodraw"`
-		}
-		if json.Unmarshal([]byte(data[m[2]:m[3]]), &scene) == nil {
-			f.sceneID = scene.Kobodraw.ID
-		}
+		end, f.scene = m[1], data[m[2]:m[3]]
 	}
 	if m := reDrawingPacked.FindStringIndex(data); m != nil && (end < 0 || m[1] < end) {
-		end, f.sceneID = m[1], ""
+		end, f.scene = m[1], ""
 	}
 	if end < 0 {
 		return nil, ErrNoDrawing
@@ -453,8 +445,13 @@ func (f *ObsidianFile) NoteID() string {
 	if id, ok := f.Property(IDKey); ok {
 		return id
 	}
-	return f.sceneID
+	var scene struct {
+		Kobodraw struct {
+			ID string `json:"id"`
+		} `json:"kobodraw"`
+	}
+	if f.scene == "" || json.Unmarshal([]byte(f.scene), &scene) != nil {
+		return ""
+	}
+	return scene.Kobodraw.ID
 }
-
-// Body returns the plugin's notice and the back of the note.
-func (f *ObsidianFile) Body() string { return f.body }
