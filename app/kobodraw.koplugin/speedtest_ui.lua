@@ -568,6 +568,7 @@ local function new_hw(ctx)
             mode("DU partial", "DU", PARTIAL),
             mode("DU partial, CFA_SKIP", "DU", PARTIAL, SKIP),
             mode("A2 partial", "A2", PARTIAL),
+            mode("A2 partial, CFA_SKIP", "A2", PARTIAL, SKIP),
             mode("A2 partial, FORCE_A2_OUTPUT", "A2", PARTIAL, FORCE),
             mode("A2 partial, dithered to 1 bit", "A2", PARTIAL, DITHER, Y1),
             mode("AUTO partial", "AUTO", PARTIAL),
@@ -683,12 +684,23 @@ local running = nil
 -- (hooks cannot be removed); it records only while a phase asks.
 local hook_installed = false
 
+-- Each report is kept twice: its kernel time as it came (for the report
+-- rate), and in `report_times` on the clock of the drag frames, so gaps
+-- between frames can be checked for reports inside them. The phase
+-- canvas's Perf moves a kernel time onto that clock; when it cannot tell
+-- the kernel's clock, the time the report arrived stands in.
 local function report_hook(_, ev)
     local run = running
     local list = run and run.reports
     if list and ev.type == C.EV_SYN and ev.code == C.SYN_REPORT then
         local t = ev.time
-        list[#list + 1] = tonumber(t.sec) * 1000000 + tonumber(t.usec)
+        local raw = tonumber(t.sec) * 1000000 + tonumber(t.usec)
+        list[#list + 1] = raw
+        local times, perf = run.report_times, run.report_perf
+        if times then
+            local now = (time.monotonic or time.now)()
+            times[#times + 1] = perf and perf:event_time(raw, now) or now
+        end
     end
 end
 
@@ -772,7 +784,9 @@ function Run:ui()
     local function later(sec, cb, answer)
         UIManager:scheduleIn(sec, function() cb(answer) end)
     end
-    function ui.ask(question)
+    -- `choices`: a list of answers, one button per row (they are long),
+    -- returned as written; without it Yes, No and Not sure in one row.
+    function ui.ask(question, choices)
         local cb = self:waiter()
         local dialog
         local function button(text, answer)
@@ -781,10 +795,19 @@ function Run:ui()
                 later(SpeedTestUI.ANSWER_PAUSE, cb, answer)
             end }
         end
+        local buttons
+        if choices then
+            buttons = {}
+            for i, c in ipairs(choices) do
+                buttons[i] = { button(c, c) }
+            end
+        else
+            buttons = { { button(_("Yes"), "yes"), button(_("No"), "no"), button(_("Not sure"), "skip") } }
+        end
         dialog = ButtonDialog:new{
             title = question,
             title_align = "center",
-            buttons = { { button(_("Yes"), "yes"), button(_("No"), "no"), button(_("Not sure"), "skip") } },
+            buttons = buttons,
             tap_close_callback = function() later(SpeedTestUI.ANSWER_PAUSE, cb, "skip") end,
             -- Above the cover of the display test whatever else is shown.
             modal = true,
@@ -822,22 +845,20 @@ function Run:ui()
     return ui
 end
 
-function Run:hwtcon_cmd(text)
+-- Writes a command to the display driver; true when it worked. A test
+-- may replace it (the simulator has no driver).
+function SpeedTestUI.write_cmd(text)
     local ok, ffiUtil = pcall(require, "ffi/util")
     if not ok or type(ffiUtil) ~= "table" or not ffiUtil.writeToSysfs then
         return false
-    end
-    if text == "log 2" then
-        -- Only lines after this one belong to the test.
-        local log = self:dmesg_all()
-        self.dmesg_mark = log and log:match("([^\n]+)\n?$")
     end
     -- nil when the file cannot be opened, false on a failed write.
     local wok, written = pcall(ffiUtil.writeToSysfs, text, "/proc/hwtcon/cmd")
     return wok and written == true
 end
 
-function Run:dmesg_all()
+-- The whole kernel log as text, or nil. A test may replace it.
+function SpeedTestUI.read_dmesg()
     local ok, p = pcall(io.popen, "dmesg 2>/dev/null")
     if not ok or not p then
         return nil
@@ -847,22 +868,20 @@ function Run:dmesg_all()
     return text ~= "" and text or nil
 end
 
-function Run:dmesg()
-    local text = self:dmesg_all()
-    local mark = self.dmesg_mark
-    if text and mark then
-        local at, last = 1, nil
-        while true do
-            local s, e = text:find(mark, at, true)
-            if not s then
-                break
-            end
-            last, at = e, e + 1
-        end
-        if last then
-            text = text:sub(last + 1)
-        end
+function Run:hwtcon_cmd(text)
+    if text == "log 2" then
+        -- Only lines after these belong to the test.
+        local _, mark = SpeedTest.lines_after(SpeedTestUI.read_dmesg(), nil)
+        self.dmesg_mark = mark
     end
+    return SpeedTestUI.write_cmd(text)
+end
+
+-- The kernel log lines written since the previous read (or since "log
+-- 2"), and the mark moves past them.
+function Run:dmesg()
+    local text, mark = SpeedTest.lines_after(SpeedTestUI.read_dmesg(), self.dmesg_mark)
+    self.dmesg_mark = mark
     return text
 end
 
@@ -878,17 +897,18 @@ function Run:phase(ui, opts)
             points = size.points, shapes = size.shapes }
     end
     local note = Ink.new_note{ id = "speedtest-" .. opts.kind, name = "Speed test", elements = elements }
+    -- refresh_mode nil keeps the owner's setting.
     local canvas = new_canvas(self, note, { drag_refresh = opts.drag_mode or self.settings:get("drag_refresh"),
-        show_toolbar = false, pan_lock = false })
+        refresh_mode = opts.refresh_mode, show_toolbar = false, pan_lock = false })
     canvas.perf = Canvas.new_perf()
     local rec = canvas.perf:record()
-    self.reports = nil
+    self.reports, self.report_times, self.report_perf = nil, nil, nil
     if opts.kind == "finger" then
         if not hook_installed and Device.input.registerEventAdjustHook then
             Device.input:registerEventAdjustHook(report_hook)
             hook_installed = true
         end
-        self.reports = {}
+        self.reports, self.report_times, self.report_perf = {}, {}, canvas.perf
     end
     self:close_status()
     self.phase_canvas = canvas
@@ -921,14 +941,20 @@ function Run:phase(ui, opts)
             break
         end
     end
+    local clock_kind = canvas.perf.event_clock
     local result = {
         rec = rec,
         reports = self.reports,
+        report_times = self.report_times,
+        -- The finger phases have no pen samples, so the first report
+        -- decided the Perf's event clock.
+        report_clock = self.report_times and (clock_kind == "unknown" and "arrival time"
+            or ("kernel event time (" .. tostring(clock_kind) .. " clock)")) or nil,
         estimate = canvas.pacer and canvas.pacer.estimate,
         broken = (canvas.pacer and canvas.pacer.broken) or (canvas.inflight and canvas.inflight.broken),
-        event_clock = canvas.perf.event_clock,
+        event_clock = clock_kind,
     }
-    self.reports = nil
+    self.reports, self.report_times, self.report_perf = nil, nil, nil
     self.phase_canvas = nil
     if canvas.active then
         UIManager:close(canvas, "full")
@@ -951,7 +977,10 @@ function Run:sys(ui)
     sys.hwtcon_cmd = self.hwtcon_cmd
     sys.dmesg = function() return self:dmesg() end
     sys.phase = function(opts) return self:phase(ui, opts) end
-    sys.drag_modes = self.hw and { "du", "a2_pen" } or { "du" }
+    -- a2_pen and a2_fast need the driver; without it the canvas would
+    -- fall back to DU and fast.
+    sys.scribble_modes = self.hw and { "du", "a2", "a2_pen" } or { "du", "a2" }
+    sys.drag_modes = self.hw and { "fast", "a2_fast", "du" } or { "fast", "du" }
     return sys
 end
 
