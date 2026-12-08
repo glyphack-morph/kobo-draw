@@ -43,6 +43,8 @@ local MODULES = {
     "snap",
     "settings",
     "spatial",
+    "speedtest",
+    "speedtest_ui",
     "store",
     "style",
     "sync",

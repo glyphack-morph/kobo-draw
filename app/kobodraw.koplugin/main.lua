@@ -46,6 +46,7 @@ local Paper = require("kobodraw.paper")
 local Protocol = require("kobodraw.protocol")
 local Renderer = require("kobodraw.render")
 local Settings = require("kobodraw.settings")
+local SpeedTestUI = require("kobodraw.speedtest_ui")
 local Store = require("kobodraw.store")
 local SyncClient = require("kobodraw.sync")
 local SyncNow = require("kobodraw.sync_now")
@@ -647,11 +648,33 @@ function KoboDraw:show_home()
                 button(_("Help"), function() self:show_help() end),
             },
             {
+                button(_("Speed test"), function() self:speed_test() end),
                 button(_("Close"), function() end),
             },
         },
     }
     UIManager:show(dialog)
+end
+
+-- Runs the speed test (speedtest_ui.lua). A note that is open closes for
+-- it and opens again at the end.
+function KoboDraw:speed_test()
+    local s = self.shared
+    SpeedTestUI.start{
+        shared = s,
+        hub_target = function()
+            local host = s.settings:get("hub_host")
+            if not host or host == "" then
+                return nil
+            end
+            return { host = host, port = tonumber(s.settings:get("hub_port")) or Protocol.DEFAULT_PORT }
+        end,
+        reopen = function(id)
+            if s.store:exists(id) then
+                self:open_note(id)
+            end
+        end,
+    }
 end
 
 function KoboDraw:show_help()
@@ -704,6 +727,10 @@ function KoboDraw:draw_menu()
             items[#items + 1] = item
         end
         items[#items].separator = true
+        items[#items + 1] = {
+            text = _("Speed test"),
+            callback = function() self:speed_test() end,
+        }
         items[#items + 1] = {
             text = _("Help"),
             keep_menu_open = true,
