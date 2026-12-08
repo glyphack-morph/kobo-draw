@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"kobodraw/internal/auth"
+	"kobodraw/internal/note"
 	"kobodraw/web"
 )
 
@@ -118,8 +119,8 @@ func (h *Hub) getNotes(w http.ResponseWriter, r *http.Request) {
 
 // getNote serves <id> (the document with its pictures as data URLs),
 // <id>.excalidraw (the same as a download), <id>.excalidraw.md (the
-// Obsidian wrapper, whose pictures are only in the export folder) and
-// <id>.svg.
+// Obsidian file as a new file would be written, whose pictures are only in
+// the export folder) and <id>.svg.
 func (h *Hub) getNote(w http.ResponseWriter, r *http.Request) {
 	id, ext, _ := strings.Cut(r.PathValue("file"), ".")
 	n, ok := h.store.Get(id)
@@ -137,7 +138,7 @@ func (h *Hub) getNote(w http.ResponseWriter, r *http.Request) {
 		body, err = h.exportDocument(n)
 		download = true
 	case "excalidraw.md":
-		body, err = n.Obsidian(nil)
+		body, err = n.Obsidian(nil, note.ObsidianOptions{DailyLink: !h.cfg.NoDailyLink})
 		contentType, download = "text/markdown; charset=utf-8", true
 	case "svg":
 		body, contentType = n.SVG(h.imageURLs(n)), "image/svg+xml"

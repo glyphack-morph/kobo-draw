@@ -1,14 +1,25 @@
 package excalidraw
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"hash/fnv"
+	"regexp"
 	"strings"
+	"unicode"
 )
 
-// obsidianHeader is the front matter and notice the Obsidian Excalidraw
-// plugin writes at the top of every .excalidraw.md file.
-const obsidianHeader = "---\n\nexcalidraw-plugin: parsed\ntags: [excalidraw]\n\n---\n" +
-	"==⚠  Switch to EXCALIDRAW VIEW in the MORE OPTIONS menu of this document. ⚠==\n\n\n"
+// obsidianWarning is the notice the Obsidian Excalidraw plugin writes under
+// the front matter of every .excalidraw.md file.
+const obsidianWarning = "==⚠  Switch to EXCALIDRAW VIEW in the MORE OPTIONS menu of this document. ⚠=="
+
+// pluginKey is the property that makes Obsidian open the file in the
+// Excalidraw plugin. Its value is parsed or raw.
+const pluginKey = "excalidraw-plugin"
+
+// IDKey is the property holding the id of the note a file was written for.
+const IDKey = "kobodraw-id"
 
 const blockIDChars = "abcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -43,29 +54,407 @@ type EmbeddedFile struct {
 	Link string
 }
 
-// ObsidianMarkdown wraps a scene in the plugin's .excalidraw.md layout:
-// front matter, a Text Elements section with one block per text element,
-// an Embedded Files section with one wikilink per picture when there are
-// any, and the scene JSON inside a hidden Drawing section. scene should be
-// indented with tabs as the plugin writes it, and every TextBlock id must be
-// 8 characters and match its text element's id in the scene. The plugin
-// reads pictures from the Embedded Files section, so the scene's files map
-// stays empty.
-func ObsidianMarkdown(scene []byte, texts []TextBlock, files []EmbeddedFile) []byte {
+// Property is a front matter property the hub owns. A list is written as a
+// block list, the way Obsidian writes lists.
+type Property struct {
+	Key    string
+	Values []string
+	List   bool
+}
+
+// lines returns the property as front matter lines.
+func (p Property) lines() []string {
+	if !p.List {
+		v := ""
+		if len(p.Values) > 0 {
+			v = p.Values[0]
+		}
+		return []string{p.Key + ": " + yamlScalar(v)}
+	}
+	out := []string{p.Key + ":"}
+	for _, v := range p.Values {
+		out = append(out, "  - "+yamlScalar(v))
+	}
+	return out
+}
+
+var (
+	plainScalar = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_ .:/+-]*$`)
+	numberLike  = regexp.MustCompile(`^([-+]?[0-9][0-9_]*(\.[0-9_]*)?([eE][-+]?[0-9]+)?|0[xXoObB][0-9a-fA-F_]+)$`)
+)
+
+// yamlScalar writes v plain when YAML reads that back as the same string,
+// and as a double quoted string otherwise. A JSON string is a valid YAML
+// double quoted string.
+func yamlScalar(v string) string {
+	switch strings.ToLower(v) {
+	case "true", "false", "yes", "no", "on", "off", "y", "n", "null", "~":
+		return quoted(v)
+	}
+	if plainScalar.MatchString(v) && !numberLike.MatchString(v) && strings.IndexFunc(v, unicode.IsLetter) >= 0 &&
+		!strings.Contains(v, ": ") && !strings.HasSuffix(v, " ") && !strings.HasSuffix(v, ":") {
+		return v
+	}
+	return quoted(v)
+}
+
+func quoted(v string) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.Encode(v)
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// WikiLink returns [[target]] for a note title, without the characters
+// Obsidian does not allow in note names or that end a link, and with runs
+// of spaces made one. It returns "" when nothing is left.
+func WikiLink(title string) string {
 	var b strings.Builder
-	b.WriteString(obsidianHeader)
+	for _, r := range title {
+		switch {
+		case strings.ContainsRune(`*"\/<>:|?#^[]`, r):
+			b.WriteRune(' ')
+		case unicode.IsSpace(r), unicode.IsControl(r):
+			b.WriteRune(' ')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	target := strings.Join(strings.Fields(b.String()), " ")
+	if target == "" {
+		return ""
+	}
+	return "[[" + target + "]]"
+}
+
+// ObsidianPage is what the hub writes into a .excalidraw.md file.
+type ObsidianPage struct {
+	// Props are the properties the hub owns, in the order a new file lists
+	// them.
+	Props []Property
+	// Links are the first lines of the back of the note of a new file,
+	// like [[2026-12-08]]. A file that exists keeps its own back of the
+	// note.
+	Links []string
+	// Scene is the drawing JSON, indented with tabs as the plugin writes
+	// it. Every TextBlock id must be 8 characters and match its text
+	// element's id in the scene. The plugin reads pictures from the
+	// Embedded Files section, so the scene's files map stays empty.
+	Scene []byte
+	Texts []TextBlock
+	Files []EmbeddedFile
+}
+
+// ObsidianMarkdown returns the page in the plugin's .excalidraw.md layout:
+// front matter, the plugin's notice and the back of the note, then the
+// Excalidraw Data: a Text Elements section with one block per text element,
+// an Embedded Files section with one wikilink per picture when there are
+// any, and the scene JSON inside a hidden Drawing section.
+//
+// With prev nil it writes a new file. Otherwise it keeps everything of prev
+// the hub does not own: properties other than the page's, the notice, the
+// back of the note, whether the Excalidraw Data is hidden in a comment and
+// anything after the Drawing section. Only the page's properties and the
+// Excalidraw Data are replaced.
+func ObsidianMarkdown(p ObsidianPage, prev *ObsidianFile) []byte {
+	var front []string
+	var body, tail string
+	commented := false
+	if prev == nil {
+		front = []string{pluginKey + ": parsed", "tags:", "  - excalidraw"}
+		for _, prop := range p.Props {
+			front = append(front, prop.lines()...)
+		}
+		body = obsidianWarning + "\n\n"
+		if len(p.Links) > 0 {
+			body += strings.Join(p.Links, "\n") + "\n"
+		}
+		body += "\n"
+	} else {
+		front = mergeFront(prev.front, p.Props)
+		body, commented, tail = prev.body, prev.commented, prev.tail
+	}
+	var b strings.Builder
+	b.WriteString("---\n")
+	for _, l := range front {
+		b.WriteString(l + "\n")
+	}
+	b.WriteString("---\n")
+	b.WriteString(body)
+	if commented {
+		b.WriteString("%%\n")
+	}
 	b.WriteString("# Excalidraw Data\n\n## Text Elements\n")
-	for _, t := range texts {
+	for _, t := range p.Texts {
 		b.WriteString(t.Text + " ^" + t.ID + "\n\n")
 	}
-	if len(files) > 0 {
+	if len(p.Files) > 0 {
 		b.WriteString("## Embedded Files\n")
-		for _, f := range files {
+		for _, f := range p.Files {
 			b.WriteString(f.ID + ": [[" + f.Link + "]]\n\n")
 		}
 	}
-	b.WriteString("%%\n## Drawing\n```json\n")
-	b.Write(scene)
+	if !commented {
+		b.WriteString("%%\n")
+	}
+	b.WriteString("## Drawing\n```json\n")
+	b.Write(p.Scene)
 	b.WriteString("\n```\n%%")
+	if tail != "" {
+		if !strings.HasPrefix(tail, "\n") {
+			b.WriteString("\n")
+		}
+		b.WriteString(tail)
+	}
 	return []byte(b.String())
 }
+
+// mergeFront replaces the owned properties in the front matter lines old,
+// each where it first stood, and keeps every other line as it is. Owned
+// properties old lacks are added after its last line that is not blank, and
+// excalidraw-plugin: parsed at the top when it is missing.
+func mergeFront(old []string, owned []Property) []string {
+	byKey := make(map[string]Property, len(owned))
+	for _, p := range owned {
+		byKey[p.Key] = p
+	}
+	written := map[string]bool{}
+	hasPlugin := false
+	var out []string
+	for i := 0; i < len(old); {
+		j := i + 1
+		key, _, isKey := topKey(old[i])
+		if isKey {
+			for j < len(old) && continuation(old[j]) {
+				j++
+			}
+		}
+		hasPlugin = hasPlugin || (isKey && key == pluginKey)
+		p, own := byKey[key]
+		switch {
+		case !isKey || !own:
+			out = append(out, old[i:j]...)
+		case !written[key]:
+			out = append(out, p.lines()...)
+			written[key] = true
+		}
+		i = j
+	}
+	var add []string
+	for _, p := range owned {
+		if !written[p.Key] {
+			add = append(add, p.lines()...)
+		}
+	}
+	end := len(out)
+	for end > 0 && strings.TrimSpace(out[end-1]) == "" {
+		end--
+	}
+	merged := make([]string, 0, len(out)+len(add)+1)
+	if !hasPlugin {
+		merged = append(merged, pluginKey+": parsed")
+	}
+	merged = append(merged, out[:end]...)
+	merged = append(merged, add...)
+	return append(merged, out[end:]...)
+}
+
+// topKey reads a front matter line that starts a top level property: not
+// indented, not a comment or list item, with a colon followed by a space or
+// the end of the line. It returns the key, unquoted, and the raw value.
+func topKey(line string) (key, value string, ok bool) {
+	if line == "" || strings.ContainsRune(" \t#-", rune(line[0])) {
+		return "", "", false
+	}
+	for i := 0; i < len(line); i++ {
+		if line[i] == ':' && (i+1 == len(line) || line[i+1] == ' ' || line[i+1] == '\t') {
+			return unquote(strings.TrimSpace(line[:i])), strings.TrimSpace(line[i+1:]), true
+		}
+	}
+	return "", "", false
+}
+
+// continuation reports whether a front matter line belongs to the property
+// above it: indented, or a list item, which YAML allows without indent.
+func continuation(line string) bool {
+	return strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") || line == "-" || strings.HasPrefix(line, "- ")
+}
+
+// unquote reads a YAML scalar written on one line: double quoted, single
+// quoted, or plain with an optional comment after " #".
+func unquote(v string) string {
+	switch {
+	case len(v) >= 2 && v[0] == '"':
+		var s string
+		if end := strings.LastIndexByte(v, '"'); end > 0 && json.Unmarshal([]byte(v[:end+1]), &s) == nil {
+			return s
+		}
+		return strings.Trim(v, `"`)
+	case len(v) >= 2 && v[0] == '\'':
+		if end := strings.LastIndexByte(v, '\''); end > 0 {
+			return strings.ReplaceAll(v[1:end], "''", "'")
+		}
+		return v
+	}
+	if i := strings.Index(v, " #"); i >= 0 {
+		v = v[:i]
+	}
+	return strings.TrimSpace(v)
+}
+
+// ObsidianFile is an existing .excalidraw.md file split into the parts the
+// hub keeps and the parts it replaces.
+type ObsidianFile struct {
+	// front holds the front matter lines between the two --- lines.
+	front []string
+	// body is everything between the front matter and the Excalidraw
+	// Data: the plugin's notice and the back of the note. It ends with a
+	// newline.
+	body string
+	// commented says the Excalidraw Data starts with %%, which hides all
+	// of it in Obsidian's reading view.
+	commented bool
+	// tail is what follows the Drawing section.
+	tail string
+	// sceneID is the kobodraw.id of an uncompressed Drawing scene.
+	sceneID string
+}
+
+// Errors of ParseObsidian.
+var (
+	ErrNoFrontMatter = errors.New("no front matter")
+	ErrNoData        = errors.New("no # Excalidraw Data heading")
+	ErrNoDrawing     = errors.New("no Drawing section after # Excalidraw Data")
+	ErrLineEnds      = errors.New("the file has carriage returns (Windows line ends)")
+)
+
+// The patterns the plugin uses to find where the back of the note ends
+// (getExcalidrawMarkdownHeader in excalidrawMarkdownParsing.ts), in the
+// order it tries them, and where the Drawing section is (DRAWING_REG and
+// DRAWING_COMPRESSED_REG). The plugin's "text%%" fallback is left out: a
+// heading after %% and a line end always starts a line, so reData finds it
+// first. So are its fallbacks for files without # Excalidraw Data, which
+// the hub never wrote.
+var (
+	reDataCard       = regexp.MustCompile(`(?m)^(#\n+)%%\n+# Excalidraw Data(?:\n|$)`)
+	reDataCardInline = regexp.MustCompile(`#\n+%%\n+# Excalidraw Data(?:\n|$)`)
+	reData           = regexp.MustCompile(`(?m)^(%%\n+)?# Excalidraw Data(?:\n|$)`)
+	reDataInline     = regexp.MustCompile(`(?m)(.*)# Excalidraw Data(?:\n|$)`)
+	reDrawing        = regexp.MustCompile("\n##? Drawing\n[^`]*```json\n([\\s\\S]*?)```(?:\n|$)")
+	reDrawingPacked  = regexp.MustCompile("\n##? Drawing\n[^`]*```compressed-json\n[\\s\\S]*?```(?:\n|$)")
+)
+
+// ParseObsidian splits a .excalidraw.md file. It finds the end of the back
+// of the note the way the plugin does, so a file the plugin wrote, with a
+// json or compressed-json Drawing, parses the same. It fails when there is
+// no front matter, no # Excalidraw Data heading or no Drawing section after
+// it, and when lines end in carriage returns, since the plugin would not
+// read such a file the same way.
+func ParseObsidian(b []byte) (*ObsidianFile, error) {
+	s := string(b)
+	if strings.Contains(s, "\r") {
+		return nil, ErrLineEnds
+	}
+	front, rest, ok := splitFront(s)
+	if !ok {
+		return nil, ErrNoFrontMatter
+	}
+	f := &ObsidianFile{front: front}
+	start := -1
+	if m := reDataCard.FindStringSubmatchIndex(rest); m != nil {
+		start = m[3]
+		f.body = rest[:start]
+	} else if m := reDataCardInline.FindStringIndex(rest); m != nil {
+		start = m[0] + strings.Index(rest[m[0]:], "%%")
+		f.body = rest[:m[0]] + "\n#\n"
+	} else if m := reData.FindStringIndex(rest); m != nil {
+		start = m[0]
+		f.body = rest[:start]
+	} else if m := reDataInline.FindStringSubmatchIndex(rest); m != nil && m[3] > m[2] {
+		start = m[3]
+		f.body = rest[:start]
+	}
+	if start < 0 {
+		return nil, ErrNoData
+	}
+	if f.body != "" && !strings.HasSuffix(f.body, "\n") {
+		f.body += "\n"
+	}
+	data := rest[start:]
+	f.commented = strings.HasPrefix(data, "%%")
+	end := -1
+	if m := reDrawing.FindStringSubmatchIndex(data); m != nil {
+		end = m[1]
+		var scene struct {
+			Kobodraw struct {
+				ID string `json:"id"`
+			} `json:"kobodraw"`
+		}
+		if json.Unmarshal([]byte(data[m[2]:m[3]]), &scene) == nil {
+			f.sceneID = scene.Kobodraw.ID
+		}
+	}
+	if m := reDrawingPacked.FindStringIndex(data); m != nil && (end < 0 || m[1] < end) {
+		end, f.sceneID = m[1], ""
+	}
+	if end < 0 {
+		return nil, ErrNoDrawing
+	}
+	tail := data[end:]
+	if t := strings.TrimPrefix(tail, "\n"); strings.HasPrefix(t, "%%") && (len(t) == 2 || t[2] == '\n') {
+		tail = t[2:]
+	}
+	f.tail = tail
+	return f, nil
+}
+
+// splitFront returns the lines between a leading --- line and the next ---
+// line, and the text after that line.
+func splitFront(s string) ([]string, string, bool) {
+	if !strings.HasPrefix(s, "---\n") {
+		return nil, "", false
+	}
+	for off := 4; off <= len(s); {
+		nl := strings.IndexByte(s[off:], '\n')
+		line, next := s[off:], len(s)
+		if nl >= 0 {
+			line, next = s[off:off+nl], off+nl+1
+		}
+		if line == "---" {
+			var front []string
+			if off > 4 {
+				front = strings.Split(s[4:off-1], "\n")
+			}
+			return front, s[next:], true
+		}
+		if nl < 0 {
+			break
+		}
+		off = next
+	}
+	return nil, "", false
+}
+
+// Property returns the value of a top level property written on one line.
+func (f *ObsidianFile) Property(key string) (string, bool) {
+	for _, l := range f.front {
+		if k, v, ok := topKey(l); ok && k == key {
+			return unquote(v), true
+		}
+	}
+	return "", false
+}
+
+// NoteID returns the id of the note the file was written for: its
+// kobodraw-id property, or for a file the hub wrote before it had that
+// property, the kobodraw.id of its uncompressed Drawing scene.
+func (f *ObsidianFile) NoteID() string {
+	if id, ok := f.Property(IDKey); ok {
+		return id
+	}
+	return f.sceneID
+}
+
+// Body returns the plugin's notice and the back of the note.
+func (f *ObsidianFile) Body() string { return f.body }

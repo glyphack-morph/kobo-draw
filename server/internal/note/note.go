@@ -634,18 +634,84 @@ func (n *Note) obsidianCopy() (*Note, []excalidraw.TextBlock) {
 	return c, blocks
 }
 
+// ObsidianOptions says how a note's .excalidraw.md file is written.
+type ObsidianOptions struct {
+	// Files lists the pictures with the vault links of their image files.
+	Files []excalidraw.EmbeddedFile
+	// DailyLink makes the first line of the back of the note of a new file
+	// a link to the daily note of the day the note was created.
+	DailyLink bool
+	// Location is the time zone of the created and updated properties and
+	// the daily note. Nil means local time.
+	Location *time.Location
+}
+
+// obsidianTime is the format of the created and updated properties, which
+// Obsidian reads as a date and time.
+const obsidianTime = "2006-01-02T15:04"
+
 // Obsidian returns the note as a .excalidraw.md file for the Obsidian
-// Excalidraw plugin. Text element ids are changed to 8 characters in this
-// copy only, as the plugin requires. files lists the pictures with the
-// vault links of their image files; the scene's files map is left empty, as
-// the plugin keeps it.
-func (n *Note) Obsidian(files []excalidraw.EmbeddedFile) ([]byte, error) {
+// Excalidraw plugin. With prev nil the file is new; otherwise prev's own
+// parts are kept and only the hub's properties and the Excalidraw Data are
+// replaced (see excalidraw.ObsidianMarkdown). Text element ids are changed
+// to 8 characters in this copy only, as the plugin requires. The scene's
+// files map is left empty, as the plugin keeps it.
+func (n *Note) Obsidian(prev *excalidraw.ObsidianFile, o ObsidianOptions) ([]byte, error) {
 	c, blocks := n.obsidianCopy()
 	scene, err := json.MarshalIndent(c, "", "\t")
 	if err != nil {
 		return nil, err
 	}
-	return excalidraw.ObsidianMarkdown(scene, blocks, files), nil
+	loc := o.Location
+	if loc == nil {
+		loc = time.Local
+	}
+	page := excalidraw.ObsidianPage{Props: n.obsidianProps(loc), Scene: scene, Texts: blocks, Files: o.Files}
+	if o.DailyLink && n.Kobodraw.Created > 0 {
+		page.Links = append(page.Links, "[["+time.Unix(n.Kobodraw.Created, 0).In(loc).Format(time.DateOnly)+"]]")
+	}
+	if book := n.Kobodraw.Book; book != nil {
+		if link := excalidraw.WikiLink(book.Title); link != "" {
+			page.Links = append(page.Links, link)
+		}
+	}
+	return excalidraw.ObsidianMarkdown(page, prev), nil
+}
+
+// obsidianProps returns the properties the hub owns, in the order a new
+// file lists them: book and author for a note written in a book, then
+// created, updated, source and kobodraw-id. book and author are links, the
+// way Obsidian links notes from properties. A note without a book leaves
+// book and author alone, so the user may set them.
+func (n *Note) obsidianProps(loc *time.Location) []excalidraw.Property {
+	var props []excalidraw.Property
+	if book := n.Kobodraw.Book; book != nil {
+		if link := excalidraw.WikiLink(book.Title); link != "" {
+			props = append(props, excalidraw.Property{Key: "book", Values: []string{link}})
+		}
+		var authors []string
+		for _, a := range book.Authors {
+			if link := excalidraw.WikiLink(a); link != "" {
+				authors = append(authors, link)
+			}
+		}
+		if len(authors) > 0 {
+			props = append(props, excalidraw.Property{Key: "author", Values: authors, List: true})
+		}
+	}
+	created, updated := n.Kobodraw.Created, n.Kobodraw.Updated
+	if updated <= 0 {
+		updated = created
+	}
+	if created > 0 {
+		props = append(props, excalidraw.Property{Key: "created", Values: []string{time.Unix(created, 0).In(loc).Format(obsidianTime)}})
+	}
+	if updated > 0 {
+		props = append(props, excalidraw.Property{Key: "updated", Values: []string{time.Unix(updated, 0).In(loc).Format(obsidianTime)}})
+	}
+	return append(props,
+		excalidraw.Property{Key: "source", Values: []string{DefaultSource}},
+		excalidraw.Property{Key: excalidraw.IDKey, Values: []string{n.ID()}})
 }
 
 // SVG renders the note as a simple SVG preview. images maps file ids to

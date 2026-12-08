@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"kobodraw/internal/note"
 )
@@ -62,7 +63,7 @@ func TestGoldenExcalidraw(t *testing.T) {
 }
 
 func TestGoldenObsidian(t *testing.T) {
-	b, err := loadPartial(t).Obsidian(nil)
+	b, err := loadPartial(t).Obsidian(nil, note.ObsidianOptions{DailyLink: true, Location: time.UTC})
 	if err != nil {
 		t.Fatal(err)
 	}

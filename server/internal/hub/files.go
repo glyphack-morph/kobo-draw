@@ -190,22 +190,11 @@ func (f *fileStore) prune(noteID string, keep map[string]bool) {
 	}
 }
 
-// copyTo writes a stored picture into dir as <file id>.<ext>, unless a file
-// of that name is there already, and returns that name.
-func (f *fileStore) copyTo(noteID, id, dir string) (string, error) {
-	data, img, err := f.load(noteID, id)
-	if err != nil {
-		return "", err
-	}
-	name := id + "." + img.ext
-	path := filepath.Join(dir, name)
-	if _, err := os.Stat(path); err == nil {
-		return name, nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	return name, store.WriteFileAtomic(path, data)
+// ext returns the extension of a stored picture.
+func (f *fileStore) ext(noteID, id string) (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.find(noteID, id)
 }
 
 // dataURL returns a stored picture as a data URL with its metadata.
