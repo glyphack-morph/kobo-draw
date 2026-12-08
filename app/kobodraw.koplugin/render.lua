@@ -39,6 +39,15 @@ function Renderer.new(opts)
         line_widths = {},
         -- Ids of elements that draw() leaves out, as a set, or nil.
         hidden = nil,
+        -- Optional page pattern painter: paper:draw(bb, view, x, y, w, h)
+        -- paints lines, a grid or dots into the cleared rect.
+        paper = nil,
+        -- Optional image painter: images:draw(bb, el, view, renderer)
+        -- paints one image element inside the renderer's clip rect.
+        images = nil,
+        -- True while fast drag frames are painted: the page pattern is left
+        -- out and painters may draw a cheaper stand-in.
+        rough = false,
         -- Clip rect used by the stamp painter: x, y, w, h.
         cx = 0, cy = 0, cw = 0, ch = 0,
     }, Renderer)
@@ -480,6 +489,12 @@ end
 -- Paints one element, clipped to the current clip rect.
 function Renderer:draw_element(bb, el, view)
     local t = el.type
+    if t == "image" then
+        if self.images then
+            self.images:draw(bb, el, view, self)
+        end
+        return
+    end
     local color = self:color(el.strokeColor, el.opacity)
     if t == "text" then
         self:draw_text(bb, el, view, color)
@@ -523,6 +538,9 @@ function Renderer:draw(bb, note, view, x, y, w, h, background)
         bb:blitFrom(background, x, y, x, y, w, h)
     else
         bb:paintRectRGB32(x, y, w, h, Renderer.WHITE)
+    end
+    if self.paper and not self.rough then
+        self.paper:draw(bb, view, x, y, w, h)
     end
     -- Grow the visible box by the widest pen so thick ink at the edge shows.
     local pad = self:widest(1) / view.scale + Ink.ARROW_HEAD
