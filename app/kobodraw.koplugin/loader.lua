@@ -20,6 +20,7 @@ local MODULES = {
     "paired_macs",
     "pairing",
     "protocol",
+    "raster",
     "render",
     "selection",
     "settings",

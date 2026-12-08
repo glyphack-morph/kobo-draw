@@ -1,9 +1,14 @@
 --[[
 Paints note elements into a BlitBuffer for a viewport, clipped to a screen
-rectangle. Strokes and outlines are runs of small filled squares
-(paintRectRGB32), ellipses are short segments, arrows get Excalidraw's
+rectangle. Strokes and outlines are thick segments drawn with a square
+brush, fills are rows of pixels, both written straight into the buffer by
+raster.lua; ellipses are short segments, arrows get Excalidraw's
 arrowheads (arrowhead.lua), and text goes through KOReader's glyph cache in
 the element's colour.
+
+With `rough` set the picture is pure black and white for the fast drag
+frames: every stroke and text is black, fills and the page pattern are
+left out.
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -14,10 +19,12 @@ local Screen = require("device").screen
 local Arrowhead = require("kobodraw.arrowhead")
 local Geometry = require("kobodraw.geometry")
 local Ink = require("kobodraw.ink")
+local Raster = require("kobodraw.raster")
 local Style = require("kobodraw.style")
 
 local ceil, floor, max, min = math.ceil, math.floor, math.max, math.min
-local segment_stamps = Geometry.segment_stamps
+local pack = Raster.pack
+local raster_fill, raster_polyline, raster_segment = Raster.fill, Raster.polyline, Raster.segment
 
 local Renderer = {}
 Renderer.__index = Renderer
@@ -26,6 +33,8 @@ Renderer.FONT = "cfont"
 -- Excalidraw draws a freedraw stroke this many times its strokeWidth wide.
 Renderer.PEN_MULTIPLIER = 4.25
 Renderer.WHITE = Blitbuffer.ColorRGB32(0xFF, 0xFF, 0xFF, 0xFF)
+Renderer.BLACK = Blitbuffer.ColorRGB32(0x00, 0x00, 0x00, 0xFF)
+local WHITE_PIXEL = pack(Renderer.WHITE)
 
 -- opts: width_multiplier (device pixels per strokeWidth unit at zoom 1 for
 -- shapes, lines and arrows) and pen_multiplier (the same for pen strokes).
@@ -33,8 +42,8 @@ function Renderer.new(opts)
     return setmetatable({
         width_multiplier = opts.width_multiplier or 2,
         pen_multiplier = opts.pen_multiplier or Renderer.PEN_MULTIPLIER,
+        -- Colours by hex string, then by opacity share.
         colors = {},
-        stamps = {},
         text_sizes = {},
         line_widths = {},
         -- Ids of elements that draw() leaves out, as a set, or nil.
@@ -48,17 +57,35 @@ function Renderer.new(opts)
         -- True while fast drag frames are painted: the page pattern is left
         -- out and painters may draw a cheaper stand-in.
         rough = false,
-        -- Clip rect used by the stamp painter: x, y, w, h.
-        cx = 0, cy = 0, cw = 0, ch = 0,
+        -- Clip rect: x, y, w, h. clip_seq counts changes, so the raster
+        -- target knows when to pick it up.
+        cx = 0, cy = 0, cw = 0, ch = 0, clip_seq = 0,
+        -- Where the raster painter writes: the buffer and clip of the
+        -- last paint call.
+        target = Raster.target(),
+        -- Reused list of the elements one draw() paints.
+        found = {},
+        -- Reused flat list of the screen points of one polyline.
+        flat = {},
     }, Renderer)
+end
+
+-- One channel "xx" of a hex colour mixed with white: `share` percent of
+-- the colour.
+local function mixed(v, share)
+    return floor(255 - (255 - tonumber(v, 16)) * share / 100 + 0.5)
 end
 
 -- Cached ColorRGB32 for a "#rrggbb" string. An `opacity` under 100 mixes
 -- the colour with white by that share.
 function Renderer:color(hex, opacity)
-    local share = max(0, min(100, tonumber(opacity) or 100))
-    local key = share == 100 and hex or (tostring(hex) .. "@" .. share)
-    local c = self.colors[key]
+    local share = opacity == nil and 100 or max(0, min(100, tonumber(opacity) or 100))
+    local row = self.colors[hex or false]
+    if not row then
+        row = {}
+        self.colors[hex or false] = row
+    end
+    local c = row[share]
     if c then
         return c
     end
@@ -66,11 +93,8 @@ function Renderer:color(hex, opacity)
     if not r then
         r, g, b = "1e", "1e", "1e"
     end
-    local function mixed(v)
-        return floor(255 - (255 - tonumber(v, 16)) * share / 100 + 0.5)
-    end
-    c = Blitbuffer.ColorRGB32(mixed(r), mixed(g), mixed(b), 0xFF)
-    self.colors[key] = c
+    c = Blitbuffer.ColorRGB32(mixed(r, share), mixed(g, share), mixed(b, share), 0xFF)
+    row[share] = c
     return c
 end
 
@@ -98,57 +122,47 @@ end
 
 function Renderer:set_clip(x, y, w, h)
     self.cx, self.cy, self.cw, self.ch = x, y, w, h
+    self.clip_seq = self.clip_seq + 1
 end
 
--- Paints a thick segment between two screen points as square stamps of
+-- The raster target for painting into bb inside the clip rect. It is set
+-- up again only when the buffer, its rotation or the clip changed.
+function Renderer:target_for(bb)
+    local t = self.target
+    if t.bb ~= bb or t.config ~= bb.config or t.clip_seq ~= self.clip_seq then
+        Raster.bind(t, bb, self.cx, self.cy, self.cw, self.ch)
+        t.clip_seq = self.clip_seq
+    end
+    return t
+end
+
+-- Paints a thick segment between two screen points with a square brush of
 -- side `w`, clipped to the clip rect. With `continued` the start point was
 -- painted by the segment before it and is not painted again.
 function Renderer:segment(bb, x1, y1, x2, y2, w, color, continued)
-    local cx1, cy1 = self.cx, self.cy
-    local cx2, cy2 = cx1 + self.cw, cy1 + self.ch
-    -- A segment that lies wholly outside the clip rect paints nothing.
-    if (x1 < cx1 - w and x2 < cx1 - w) or (x1 > cx2 + w and x2 > cx2 + w)
-        or (y1 < cy1 - w and y2 < cy1 - w) or (y1 > cy2 + w and y2 > cy2 + w) then
-        return
-    end
-    local out = self.stamps
-    local n = segment_stamps(x1, y1, x2, y2, w, out, continued)
-    for i = 1, n do
-        local sx, sy = out[2 * i - 1], out[2 * i]
-        local ax, ay = max(sx, cx1), max(sy, cy1)
-        local bx, by = min(sx + w, cx2), min(sy + w, cy2)
-        if bx > ax and by > ay then
-            bb:paintRectRGB32(ax, ay, bx - ax, by - ay, color)
-        end
-    end
+    raster_segment(self:target_for(bb), x1, y1, x2, y2, w, pack(color), color, continued)
 end
 
 -- Paints an axis aligned filled rect clipped to the clip rect.
 function Renderer:fill(bb, x, y, w, h, color)
-    local rx, ry, rw, rh = Geometry.rect_clip(x, y, w, h, self.cx, self.cy, self.cw, self.ch)
-    if not rx then
-        return
-    end
-    bb:paintRectRGB32(rx, ry, rw, rh, color)
+    raster_fill(self:target_for(bb), x, y, w, h, pack(color), color)
 end
 
 -- Paints the polyline of a freedraw, line or arrow. Returns the screen
 -- points of its last segment: start x, y and end x, y.
 function Renderer:draw_points(bb, el, view, w, color)
     local pts = el.points
+    local n = #pts
     local scale = view.scale
     local ox, oy = (el.x - view.x) * scale, (el.y - view.y) * scale
-    local lx, ly = ox + pts[1][1] * scale, oy + pts[1][2] * scale
-    local x0, y0 = lx, ly
-    self:segment(bb, lx, ly, lx, ly, w, color)
-    for i = 2, #pts do
+    local flat = self.flat
+    for i = 1, n do
         local p = pts[i]
-        local qx, qy = ox + p[1] * scale, oy + p[2] * scale
-        self:segment(bb, lx, ly, qx, qy, w, color, true)
-        x0, y0 = lx, ly
-        lx, ly = qx, qy
+        flat[2 * i - 1], flat[2 * i] = ox + p[1] * scale, oy + p[2] * scale
     end
-    return x0, y0, lx, ly
+    raster_polyline(self:target_for(bb), flat, n, w, pack(color), color)
+    local last = n > 1 and n - 1 or 1
+    return flat[2 * last - 1], flat[2 * last], flat[2 * n - 1], flat[2 * n]
 end
 
 function Renderer:draw_rectangle(bb, el, view, w, color)
@@ -166,9 +180,11 @@ end
 -- Draws a flat list x1, y1, x2, y2, ... of screen points as joined
 -- segments.
 function Renderer:draw_outline(bb, flat, w, color)
-    for i = 1, #flat - 3, 2 do
-        self:segment(bb, flat[i], flat[i + 1], flat[i + 2], flat[i + 3], w, color, i > 1)
+    local n = floor(#flat / 2)
+    if n < 2 then
+        return
     end
+    raster_polyline(self:target_for(bb), flat, n, w, pack(color), color)
 end
 
 function Renderer:draw_ellipse(bb, el, view, w, color)
@@ -213,8 +229,9 @@ function Renderer:draw_broken(bb, el, view, w, color)
         on, off = 1, 4 * view.scale + 2 * w
     end
     local d = Geometry.dashes(flat, on, off)
+    local t, v = self:target_for(bb), pack(color)
     for i = 1, #d - 3, 4 do
-        self:segment(bb, d[i], d[i + 1], d[i + 2], d[i + 3], w, color)
+        raster_segment(t, d[i], d[i + 1], d[i + 2], d[i + 3], w, v, color)
     end
     local n = #flat
     return flat[n - 3], flat[n - 2], flat[n - 1], flat[n]
@@ -229,12 +246,13 @@ function Renderer:draw_fill(bb, el, view, color)
         self:fill(bb, floor(x), floor(y), floor(w + 0.5), floor(h + 0.5), color)
         return
     end
+    local t, v = self:target_for(bb), pack(color)
     local first = max(floor(y), self.cy)
     local last = min(floor(y + h), self.cy + self.ch - 1)
     for row = first, last do
         local sx, len = Geometry.shape_span(el.type, x, y, w, h, row + 0.5)
         if sx and len >= 1 then
-            self:fill(bb, floor(sx), row, floor(len + 0.5), 1, color)
+            raster_fill(t, floor(sx), row, floor(len + 0.5), 1, v, color)
         end
     end
 end
@@ -252,6 +270,7 @@ function Renderer:fill_polygon(bb, flat, color)
     end
     local first = max(floor(top), self.cy)
     local last = min(ceil(bottom), self.cy + self.ch - 1)
+    local t, v = self:target_for(bb), pack(color)
     local xs = {}
     for row = first, last do
         local py = row + 0.5
@@ -272,10 +291,19 @@ function Renderer:fill_polygon(bb, flat, color)
         for i = 1, k - 1, 2 do
             local x1, x2 = floor(xs[i] + 0.5), floor(xs[i + 1] + 0.5)
             if x2 > x1 then
-                self:fill(bb, x1, row, x2 - x1, 1, color)
+                raster_fill(t, x1, row, x2 - x1, 1, v, color)
             end
         end
     end
+end
+
+-- A flat list of element points x1, y1, ... moved to the screen.
+local function to_screen(flat, ox, oy, scale)
+    local out = {}
+    for i = 1, #flat, 2 do
+        out[i], out[i + 1] = ox + flat[i] * scale, oy + flat[i + 1] * scale
+    end
+    return out
 end
 
 -- Paints the arrowhead at one end ("start" or "end") of an arrow the way
@@ -289,17 +317,11 @@ function Renderer:draw_arrowhead(bb, el, position, view, w, color)
     end
     local scale = view.scale
     local ox, oy = (el.x - view.x) * scale, (el.y - view.y) * scale
-    local function screen(flat)
-        local out = {}
-        for i = 1, #flat, 2 do
-            out[i], out[i + 1] = ox + flat[i] * scale, oy + flat[i + 1] * scale
-        end
-        return out
-    end
     if shape.lines then
-        local l = screen(shape.lines)
+        local l = to_screen(shape.lines, ox, oy, scale)
+        local t, v = self:target_for(bb), pack(color)
         for i = 1, #l - 3, 4 do
-            self:segment(bb, l[i], l[i + 1], l[i + 2], l[i + 3], w, color)
+            raster_segment(t, l[i], l[i + 1], l[i + 2], l[i + 3], w, v, color)
         end
         return
     end
@@ -308,7 +330,7 @@ function Renderer:draw_arrowhead(bb, el, position, view, w, color)
         local d = max(shape.diameter, 1) * scale
         outline = Geometry.ellipse_points(ox + shape.cx * scale - d / 2, oy + shape.cy * scale - d / 2, d, d)
     else
-        outline = screen(shape.points)
+        outline = to_screen(shape.points, ox, oy, scale)
         outline[#outline + 1], outline[#outline + 2] = outline[1], outline[2]
     end
     self:fill_polygon(bb, outline, shape.outline and Renderer.WHITE or color)
@@ -486,7 +508,8 @@ function Renderer:draw_text(bb, el, view, color)
     end
 end
 
--- Paints one element, clipped to the current clip rect.
+-- Paints one element, clipped to the current clip rect. In rough mode its
+-- ink is black and its fill is left out.
 function Renderer:draw_element(bb, el, view)
     local t = el.type
     if t == "image" then
@@ -495,7 +518,8 @@ function Renderer:draw_element(bb, el, view)
         end
         return
     end
-    local color = self:color(el.strokeColor, el.opacity)
+    local rough = self.rough
+    local color = rough and Renderer.BLACK or self:color(el.strokeColor, el.opacity)
     if t == "text" then
         self:draw_text(bb, el, view, color)
         return
@@ -503,7 +527,7 @@ function Renderer:draw_element(bb, el, view)
     local w = t == "freedraw" and self:pen_width(el.strokeWidth, view.scale)
         or self:pixel_width(el.strokeWidth, view.scale)
     local fill = el.backgroundColor
-    if fill and fill ~= "transparent" and Style.applies(t, "backgroundColor") then
+    if not rough and fill and fill ~= "transparent" and Style.applies(t, "backgroundColor") then
         self:draw_fill(bb, el, view, self:color(fill, el.opacity))
     end
     local style = el.strokeStyle
@@ -537,7 +561,7 @@ function Renderer:draw(bb, note, view, x, y, w, h, background)
     if background then
         bb:blitFrom(background, x, y, x, y, w, h)
     else
-        bb:paintRectRGB32(x, y, w, h, Renderer.WHITE)
+        raster_fill(self:target_for(bb), x, y, w, h, WHITE_PIXEL, Renderer.WHITE)
     end
     if self.paper and not self.rough then
         self.paper:draw(bb, view, x, y, w, h)
@@ -547,7 +571,9 @@ function Renderer:draw(bb, note, view, x, y, w, h, background)
     local box = Geometry.box_expand(view:screen_rect_to_box(x, y, w, h), pad)
     local colored = false
     local hidden = self.hidden
-    for __, el in ipairs(note:elements_in_box(box)) do
+    local found = note:elements_in_box(box, self.found)
+    for i = 1, #found do
+        local el = found[i]
         if not (hidden and hidden[el.id]) then
             self:draw_element(bb, el, view)
             if Style.has_color(el) then
