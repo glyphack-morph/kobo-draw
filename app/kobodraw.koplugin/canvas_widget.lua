@@ -42,10 +42,12 @@ local CanvasPictures = require("kobodraw.canvas_pictures")
 local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
 local Groups = require("kobodraw.groups")
+local Inflight = require("kobodraw.inflight")
 local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
 local Pacing = require("kobodraw.pacing")
 local Paper = require("kobodraw.paper")
+local Perf = require("kobodraw.perf")
 local Protocol = require("kobodraw.protocol")
 local Raster = require("kobodraw.raster")
 local Renderer = require("kobodraw.render")
@@ -187,13 +189,15 @@ function Hwtcon:send_du(x, y, w, h)
     return self:send(x, y, w, h, C.HWTCON_WAVEFORM_MODE_DU, C.UPDATE_MODE_PARTIAL, 0, 0)
 end
 
--- Live ink: A2 with the handwriting flag, optionally dithered to black and
--- white.
+-- Live ink: A2 with the handwriting flag, or dithered to black and white
+-- without it. The driver applies the flag only to pixels whose processed
+-- value is exactly black or white, and dithering changes that processed
+-- format, so the two together may match nothing (FBInk drops the flag
+-- when it dithers too).
 function Hwtcon:send_pen(x, y, w, h, dither)
     if dither then
         return self:send(x, y, w, h, C.HWTCON_WAVEFORM_MODE_A2, C.UPDATE_MODE_PARTIAL,
-            bit.bor(C.HWTCON_FLAG_FORCE_A2_OUTPUT, C.HWTCON_FLAG_USE_DITHERING),
-            C.HWTCON_FLAG_USE_DITHERING_Y8_Y1_S)
+            C.HWTCON_FLAG_USE_DITHERING, C.HWTCON_FLAG_USE_DITHERING_Y8_Y1_S)
     end
     return self:send(x, y, w, h, C.HWTCON_WAVEFORM_MODE_A2, C.UPDATE_MODE_PARTIAL,
         C.HWTCON_FLAG_FORCE_A2_OUTPUT, 0)
@@ -443,6 +447,9 @@ function Canvas:new_refresh_state()
         -- Area to clean once the pen has been away a while, and whether
         -- coloured ink is in it.
         cx = 0, cy = 0, cw = 0, ch = 0, color = false,
+        -- Area whose pixels changed (not only gained ink) and that waits
+        -- until the updates running over it are done (see inflight.lua).
+        qx = 0, qy = 0, qw = 0, qh = 0,
     }
     if r.mode == "a2_pen" and not self.hwtcon then
         r.mode = "du"
@@ -474,6 +481,7 @@ end
 function Canvas:bind_tasks()
     self.stylus_fn = function(input, slot) return self:onStylus(input, slot) end
     self.cleanup_fn = function() self:cleanup_refresh() end
+    self.changes_fn = function() self:flush_changes() end
     self.zoom_end_fn = function() self:finish_zoom() end
     self.settle_fn = function() self:settle() end
     self.drag_clean_fn = function() self:clean_after_drag() end
@@ -529,12 +537,16 @@ function Canvas:init()
     self.hwtcon = Hwtcon.new()
     self.refresh = self:new_refresh_state()
     self.pacer = self:new_pacer()
+    self.inflight = self:new_inflight()
     -- Rects a drag frame uncovered, as x, y, w, h, ...
     self.exposed = {}
     self.raw = new_raw_state()
     self.pen = new_pen_state()
     self.gesture = new_gesture_state()
     self.diag = self:new_diag_state()
+    -- Speed counters (perf.lua), only while the diagnostics are on or the
+    -- speed test runs.
+    self.perf = self.diag.enabled and Canvas.new_perf() or nil
     -- Pen hover streaming to the hub. `active` is true between the first
     -- hover position sent and the matching off message.
     self.hover = {
@@ -703,6 +715,14 @@ function Canvas:setup_input()
         Close = { { Device.input.group.Back } },
         PenButtonEraser = { { "Eraser" } },
         PenButtonHighlighter = { { "Highlighter" } },
+    }
+end
+
+-- Speed counters on KOReader's clocks, in microseconds.
+function Canvas.new_perf()
+    return Perf.new{
+        clock = time.monotonic or time.now,
+        realtime = time.realtime,
     }
 end
 
@@ -882,6 +902,7 @@ function Canvas:deactivate()
     self:unhook_input()
     self:release_power()
     UIManager:unschedule(self.cleanup_fn)
+    UIManager:unschedule(self.changes_fn)
     UIManager:unschedule(self.hold_fn)
     UIManager:unschedule(self.snap_fn)
     UIManager:unschedule(self.zoom_end_fn)
@@ -1206,6 +1227,7 @@ function Canvas:diag_text()
         d.samples, d.contacts, d.pressure, self.raw.pressure_max, tostring(d.tool),
         d.key331 and "down" or "up", d.key332 and "down" or "up", d.contact_mode,
         self.refresh.mode, d.a2_rejected and " (a2_pen rejected)" or "", sync)
+        .. (d.perf_text and "  " .. d.perf_text or "")
 end
 
 -- Paints the diagnostics line, right aligned, into its strip under the
@@ -1249,6 +1271,15 @@ function Canvas:diag_tick()
     UIManager:scheduleIn(DIAG_INTERVAL, self.diag_fn)
     local d = self.diag
     local now = now_s()
+    local perf = self.perf
+    if perf and not self.pen.down then
+        local text = perf:text(self.pacer.estimate)
+        if text then
+            d.perf_text = text
+            d.version = d.version + 1
+            perf:reset()
+        end
+    end
     if d.version ~= d.logged and now - d.last_log >= DIAG_LOG_INTERVAL then
         d.logged = d.version
         d.last_log = now
@@ -1352,11 +1383,19 @@ end
 -- Refresh.
 
 -- Sends the fast refresh chosen in the settings for a rect and adds the
--- rect to the area that waits for a clean refresh.
-function Canvas:send_fast_refresh(x, y, w, h, now)
+-- rect to the area that waits for a clean refresh. With `adds` the rect
+-- only gained ink (live ink, the lasso line) and goes out at once;
+-- otherwise its pixels changed and it waits until the updates running
+-- over it are done (flush_changes).
+function Canvas:send_fast_refresh(x, y, w, h, now, adds)
     local r = self.refresh
     local ax, ay, aw, ah = Geometry.align_rect(x, y, w, h, ALIGN, self.sw, self.sh)
     if not ax then
+        return
+    end
+    if not adds then
+        r.qx, r.qy, r.qw, r.qh = Geometry.rect_union(r.qx, r.qy, r.qw, r.qh, ax, ay, aw, ah)
+        self:flush_changes(now)
         return
     end
     r.cx, r.cy, r.cw, r.ch = Geometry.rect_union(r.cx, r.cy, r.cw, r.ch, ax, ay, aw, ah)
@@ -1377,9 +1416,49 @@ function Canvas:send_fast_refresh(x, y, w, h, now)
     elseif mode ~= "a2_pen" then
         Screen:refreshFast(ax, ay, aw, ah, r.dither)
     end
+    self.inflight:sent_update(ax, ay, aw, ah, r.last_update, Screen.marker)
+    if self.perf then
+        self.perf:update_sent()
+    end
     if self.debug_log then
         self:log_refresh(mode, result, x, y, w, h, ax, ay, aw, ah)
     end
+end
+
+-- The display updates still running, by area (inflight.lua). On MTK Kobos
+-- the driver says when one is done.
+function Canvas:new_inflight()
+    local hw = self.hwtcon
+    return Inflight.new{
+        estimate = FRAME_TIME.du,
+        low = FRAME_TIME_LOW,
+        high = FRAME_TIME_HIGH,
+        wait = hw and function(marker) return hw:wait_complete(marker) end or nil,
+        clock = now_s,
+    }
+end
+
+-- Sends the refresh of the area whose pixels changed once no update is
+-- running over it any more, or schedules itself for when that should be.
+-- Sending it earlier would make the driver redraw the colliding pixels
+-- with a slow waveform after the running update.
+function Canvas:flush_changes(now)
+    local r = self.refresh
+    if r.qw <= 0 or r.qh <= 0 then
+        return
+    end
+    now = now or now_s()
+    local x, y, w, h = r.qx, r.qy, r.qw, r.qh
+    local inflight = self.inflight
+    local at = inflight:free_at(x, y, w, h, now)
+    UIManager:unschedule(self.changes_fn)
+    if at > now then
+        UIManager:scheduleIn(at - now, self.changes_fn)
+        return
+    end
+    now = inflight:settle(x, y, w, h, now)
+    r.qx, r.qy, r.qw, r.qh = 0, 0, 0, 0
+    self:send_fast_refresh(x, y, w, h, now, true)
 end
 
 -- Logs live refreshes: every one of the first ten in a stroke, then one
@@ -1418,7 +1497,7 @@ function Canvas:flush_refresh(now)
     if r.pending == 0 then
         return
     end
-    self:send_fast_refresh(r.x, r.y, r.w, r.h, now)
+    self:send_fast_refresh(r.x, r.y, r.w, r.h, now, true)
     r.x, r.y, r.w, r.h, r.pending, r.last = 0, 0, 0, 0, 0, now
 end
 
@@ -1447,6 +1526,12 @@ function Canvas:cleanup_refresh()
         return
     end
     local now = now_s()
+    if r.qw > 0 then
+        -- A changed area still waits for the panel; clean after it.
+        self:flush_changes(now)
+        UIManager:scheduleIn(FRAME_TIME_LOW, self.cleanup_fn)
+        return
+    end
     local idle = self.pen.down and 0 or now - self.pen.last_seen
     if idle < r.cleanup_delay then
         UIManager:scheduleIn(r.cleanup_delay - idle, self.cleanup_fn)
@@ -1511,6 +1596,10 @@ end
 function Canvas:show_canvas(flash, colored, fallback)
     local sw, sh = self.sw, self.sh
     self:take_cleanup_area()
+    -- The whole screen is refreshed: no changed area waits any more.
+    local r = self.refresh
+    r.qx, r.qy, r.qw, r.qh = 0, 0, 0, 0
+    UIManager:unschedule(self.changes_fn)
     local hw = self.hwtcon
     if not hw or not self:on_top() then
         UIManager:setDirty(self, fallback)
@@ -1663,8 +1752,20 @@ function Canvas:route_lifted_pen(contact)
 end
 
 -- Stylus callback: runs for every pen sample before gesture detection.
--- Returning true keeps the sample away from the gesture detector.
+-- Returning true keeps the sample away from the gesture detector. The
+-- speed counters, when on, time each sample.
 function Canvas:onStylus(input, slot)
+    local perf = self.perf
+    if not perf then
+        return self:handle_stylus(input, slot)
+    end
+    local start = perf:before_sample(slot.timev)
+    local result = self:handle_stylus(input, slot)
+    perf:after_sample(start, self.pen.down)
+    return result
+end
+
+function Canvas:handle_stylus(input, slot)
     if not self.active then
         return false
     end
@@ -2870,6 +2971,8 @@ end
 -- the toolbar covered are rendered. The first frame, a new zoom or a Mac
 -- screen picture under the ink renders the whole screen.
 function Canvas:drag_frame()
+    local perf = self.perf
+    local start = perf and perf.clock()
     local g = self.gesture
     local view, shown = self.view, g.frame_view
     local renderer = self.renderer
@@ -2899,6 +3002,9 @@ function Canvas:drag_frame()
         local top, band = self:drag_band()
         Screen.bb:blitFrom(self.canvas_bb, 0, top, 0, top, self.sw, band)
         self:send_rough_frame()
+        if perf then
+            perf:frame_sent(start)
+        end
     end
 end
 
