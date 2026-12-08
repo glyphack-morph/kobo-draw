@@ -32,6 +32,7 @@ local _ = require("gettext")
 local Book = require("kobodraw.book")
 local BookUI = require("kobodraw.book_ui")
 local Canvas = require("kobodraw.canvas_widget")
+local Cards = require("kobodraw.cards")
 local Geometry = require("kobodraw.geometry")
 local Help = require("kobodraw.help")
 local Ink = require("kobodraw.ink")
@@ -40,6 +41,7 @@ local NotesBrowser = require("kobodraw.notes_browser")
 local Pairing = require("kobodraw.pairing")
 local Paper = require("kobodraw.paper")
 local Protocol = require("kobodraw.protocol")
+local Renderer = require("kobodraw.render")
 local Settings = require("kobodraw.settings")
 local Store = require("kobodraw.store")
 local SyncClient = require("kobodraw.sync")
@@ -132,6 +134,9 @@ function KoboDraw:init()
     if self.ui and self.ui.menu then
         self.ui.menu:registerToMainMenu(self)
     end
+    if self.ui and self.ui.highlight then
+        self:hook_highlights(self.ui.highlight)
+    end
 end
 
 function KoboDraw:onDispatcherRegisterActions()
@@ -187,7 +192,7 @@ function KoboDraw:open_book_note()
         return
     end
     local ref = BookUI.here(self.ui, book)
-    self:open_note(self:book_note_id(book), { stamp_ref = ref, book = book })
+    self:open_note(self:book_note_id(book), { stamp_ref = ref, book = book, from_book = true })
 end
 
 -- The id of the note of a book, which is created when there is none yet.
@@ -206,13 +211,203 @@ function KoboDraw:book_note_id(book)
     return note.id
 end
 
+-- Cards: drawings attached to highlights.
+
+-- Adds "Draw note" to the dialog KOReader shows over selected text, and
+-- offers the drawing when a highlight that has one is tapped.
+function KoboDraw:hook_highlights(hl)
+    hl:addToHighlightDialog("12_draw_note", function(this, index)
+        return {
+            text = _("Draw note"),
+            enabled = this.selected_text ~= nil or this.hold_pos ~= nil,
+            callback = function()
+                self:draw_note_for_selection(this, index)
+            end,
+        }
+    end)
+    -- A tapped highlight goes through showHighlightNoteOrDialog. The
+    -- instance gets its own version that offers the drawing first; any
+    -- failure falls back to KOReader's own.
+    local original = hl.showHighlightNoteOrDialog
+    hl.showHighlightNoteOrDialog = function(this, index)
+        local item = this.ui.annotation and this.ui.annotation.annotations[index]
+        if BookUI.is_marked(item) then
+            local ok, shown = pcall(self.offer_card, self, this, index, original)
+            if not ok then
+                logger.warn("kobodraw: cannot offer the drawing of a highlight:", shown)
+            end
+            if ok and shown then
+                return
+            end
+        end
+        return original(this, index)
+    end
+end
+
+-- The book note of the book in the reader and its cards; creates the note
+-- when `create` is set. Returns note, cards (or nil).
+function KoboDraw:book_cards(create)
+    local book = self:open_book()
+    if not book then
+        return nil
+    end
+    local store = self.shared.store
+    local id = create and self:book_note_id(book) or store:find_book(book)
+    local note = id and store:load(id)
+    if not note then
+        return nil
+    end
+    return note, Cards.list(note)
+end
+
+-- Shows what can be done with a tapped highlight that has a drawing.
+-- Returns false when its drawing is not found.
+function KoboDraw:offer_card(hl, index, original)
+    local item = hl.ui.annotation.annotations[index]
+    local note, cards = self:book_cards(false)
+    local card = note and Cards.find_link(cards, BookUI.item_link(self.ui, item))
+    if not card then
+        return false
+    end
+    local dialog
+    local function button(text, fn)
+        return {
+            text = text,
+            callback = function()
+                UIManager:close(dialog)
+                fn()
+            end,
+        }
+    end
+    dialog = ButtonDialog:new{
+        title = Cards.title(card),
+        title_align = "center",
+        buttons = {
+            { button(_("Open drawing"), function() self:open_card(note.id, card.id) end) },
+            {
+                button(_("Highlight menu"), function() hl:showHighlightDialog(index) end),
+                button(_("Show note"), function() original(hl, index) end),
+            },
+            { button(_("Cancel"), function() end) },
+        },
+    }
+    UIManager:show(dialog)
+    return true
+end
+
+-- "Draw note" on selected text: opens the drawing of that text, made
+-- first when it has none. The text is saved as a normal highlight, with a
+-- short note that says it has a drawing. `index` is the highlight the
+-- selection belongs to, when KOReader passes one.
+function KoboDraw:draw_note_for_selection(hl, index)
+    if hl.highlight_dialog then
+        UIManager:close(hl.highlight_dialog)
+        hl.highlight_dialog = nil
+    end
+    local annotations = self.ui.annotation and self.ui.annotation.annotations or {}
+    local item = index and annotations[index]
+    if item then
+        hl:clear()
+    else
+        if hl.hold_pos and not hl.selected_text then
+            hl:highlightFromHoldPos()
+        end
+        local sel = hl.selected_text
+        if not (sel and sel.pos0 and sel.pos1) then
+            hl:clear()
+            return
+        end
+        local note, cards = self:book_cards(false)
+        local card = note and BookUI.card_for_selection(self.ui, cards, sel)
+        if card then
+            hl:clear()
+            self:open_card(note.id, card.id)
+            return
+        end
+        local saved = hl:saveHighlight(true)
+        hl:clear()
+        item = saved and annotations[saved]
+        if not item then
+            return
+        end
+    end
+    local note, cards = self:book_cards(true)
+    if not note then
+        tell(_("The note of this book cannot be opened."))
+        return
+    end
+    local link = BookUI.item_link(self.ui, item)
+    local card = Cards.find_link(cards, link)
+    if not card then
+        card = self:add_card(note, cards, {
+            hl = link,
+            ref = BookUI.item_ref(self.ui, self:open_book(), item),
+            quote = item.text,
+        })
+    end
+    BookUI.mark_drawing(self.ui, item)
+    if card then
+        self:open_card(note.id, card.id)
+    end
+end
+
+-- Adds a card to a note, to the right of the other cards, and saves the
+-- note. args: ref, hl, quote, picture, picture_max (cards.lua). Returns
+-- the new card.
+function KoboDraw:add_card(note, cards, args)
+    local screen = Device.screen
+    local renderer = Renderer.new{}
+    args.id = Cards.new_id(os.time())
+    args.x = Cards.next_x(cards)
+    args.w = math.min(screen:getWidth(), screen:getHeight())
+    args.next_id = function(t) return note:next_id(t) end
+    args.next_seed = function() return note:next_seed() end
+    args.now_ms = note:now_ms()
+    args.measure = function(line, size) return renderer:measure_line(line, size) end
+    local elements = Cards.header(args)
+    note:apply(Ink.change(nil, elements))
+    self.shared.store:save(note)
+    return Cards.get(note, args.id)
+end
+
+-- Opens the card screen of a card in a book note.
+function KoboDraw:open_card(note_id, card_id)
+    local book = self:open_book()
+    self:open_note(note_id, {
+        card = card_id,
+        book = book,
+        from_book = book ~= nil,
+        stamp_ref = book and BookUI.here(self.ui, book),
+    })
+end
+
+-- The "Drawings in this book" list: one entry per card, left to right.
+function KoboDraw:cards_menu()
+    local note, cards = self:book_cards(false)
+    local items = {}
+    for __, card in ipairs(cards or {}) do
+        local place = card.ref and Book.label(card.ref) or ""
+        items[#items + 1] = {
+            text = place ~= "" and T("%1 (%2)", Cards.title(card, 40), place) or Cards.title(card, 40),
+            callback = function() self:open_card(note.id, card.id) end,
+        }
+    end
+    if #items == 0 then
+        items[1] = {
+            text = _("No drawings yet. Select text and tap Draw note."),
+            enabled = false,
+        }
+    end
+    return items
+end
+
 -- Notes and canvas.
 
 -- Opens a note on the canvas. opts (optional): book (the book block of
 -- the book open in the reader, which a book note's own is brought up to
 -- date with, for a moved file), stamp_ref (the reader's place, for the
--- page stamp). A note opened from a book closes straight back to the
--- reader.
+-- page stamp), from_book (closing shows the reader again), card (the id
+-- of a card whose card screen opens).
 function KoboDraw:open_note(id, opts)
     opts = opts or {}
     local s = self.shared
@@ -234,7 +429,7 @@ function KoboDraw:open_note(id, opts)
     end
     s.sync:set_address(s.settings:get("hub_host"), s.settings:get("hub_port"))
     s.settings:set("last_note", note.id)
-    local from_book = opts.stamp_ref ~= nil
+    local from_book = opts.from_book == true
     UIManager:show(Canvas:new{
         note = note,
         store = s.store,
@@ -245,6 +440,7 @@ function KoboDraw:open_note(id, opts)
         on_menu = self:menu_opener(),
         pick_mac = function(after) return self:sync_now_runner():pick_mac(_("Sync with which Mac?"), after) end,
         stamp_ref = opts.stamp_ref,
+        card_id = opts.card,
         on_goto = function(ref) BookUI.go_to(ref) end,
     }, "full")
 end
@@ -411,6 +607,10 @@ function KoboDraw:book_menu_items()
         {
             text = _("Note for this book"),
             callback = function() self:open_book_note() end,
+        },
+        {
+            text = _("Drawings in this book"),
+            sub_item_table_func = function() return self:cards_menu() end,
             separator = true,
         },
     }

@@ -16,8 +16,13 @@ local T = require("ffi/util").template
 local _ = require("gettext")
 
 local Book = require("kobodraw.book")
+local Cards = require("kobodraw.cards")
 
 local BookUI = {}
+
+-- The note KOReader shows on a highlight that has a drawing, so the reader
+-- can see it has one. A tap on such a highlight offers the drawing.
+BookUI.MARK = _("Drawing in Draw")
 
 local function tell(text)
     UIManager:show(InfoMessage:new{ text = text })
@@ -63,6 +68,78 @@ function BookUI.here(ui, book)
         chapter = ok and type(title) == "string" and title or ""
     end
     return Book.ref{ file = book.file, id = book.id, title = book.title, page = page, xp = xp, chapter = chapter }
+end
+
+-- Highlights.
+
+local function xy(p)
+    if type(p) == "table" then
+        return { x = p.x, y = p.y }
+    end
+    return p
+end
+
+-- The link of a card to a KOReader annotation (cards.lua).
+function BookUI.item_link(ui, item)
+    if ui.paging then
+        return Cards.link{ datetime = item.datetime, page = item.page, pos0 = xy(item.pos0), pos1 = xy(item.pos1) }
+    end
+    return Cards.link{ datetime = item.datetime, page = item.page, pos0 = item.pos0, pos1 = item.pos1 }
+end
+
+-- The links a text selection can have to a card: its own positions and,
+-- in a reflowable book, the positions KOReader's Highlight would save
+-- (extended to the sentence segment).
+function BookUI.selection_links(ui, sel)
+    if ui.paging then
+        local page = type(sel.pos0) == "table" and sel.pos0.page or nil
+        return { Cards.link{ page = page, pos0 = xy(sel.pos0), pos1 = xy(sel.pos1) } }
+    end
+    local out = { Cards.link{ pos0 = sel.pos0, pos1 = sel.pos1 } }
+    local ok, ext = pcall(ui.document.extendXPointersToSentenceSegment, ui.document, sel.pos0, sel.pos1)
+    if ok and type(ext) == "table" and ext.pos0 and ext.pos1 then
+        out[2] = Cards.link{ pos0 = ext.pos0, pos1 = ext.pos1 }
+    end
+    return out
+end
+
+-- The card of a text selection among `cards`, or nil.
+function BookUI.card_for_selection(ui, cards, sel)
+    for _, link in ipairs(BookUI.selection_links(ui, sel)) do
+        local card = Cards.find_link(cards, link)
+        if card then
+            return card
+        end
+    end
+    return nil
+end
+
+-- The place of an annotation in the book.
+function BookUI.item_ref(ui, book, item)
+    local xp = not ui.paging and type(item.pos0) == "string" and item.pos0 or nil
+    local page = tonumber(item.pageno) or (type(item.page) == "number" and item.page) or nil
+    return Book.ref{ file = book.file, id = book.id, title = book.title, page = page, xp = xp,
+        chapter = type(item.chapter) == "string" and item.chapter or "" }
+end
+
+-- Gives a highlight the note that says it has a drawing, the way
+-- KOReader's own note editor does: the counts of highlights and notes
+-- follow, and a PDF gets the note written into it when KOReader writes
+-- highlights there. A highlight that has a note already keeps it.
+function BookUI.mark_drawing(ui, item)
+    if item.note then
+        return
+    end
+    item.note = BookUI.MARK
+    ui:handleEvent(Event:new("AnnotationsModified", { item, nb_highlights_added = -1, nb_notes_added = 1 }))
+    if ui.highlight and ui.highlight.writePdfAnnotation then
+        ui.highlight:writePdfAnnotation("content", item, BookUI.MARK)
+    end
+end
+
+-- True when an annotation is marked as having a drawing.
+function BookUI.is_marked(item)
+    return type(item) == "table" and type(item.note) == "string" and item.note:find(BookUI.MARK, 1, true) ~= nil
 end
 
 -- True when the reader shows the book a reference points into.

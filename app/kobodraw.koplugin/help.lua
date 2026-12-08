@@ -50,6 +50,15 @@ To open it with a tap in a corner or a gesture instead: in the book, open the to
 A new book note starts with an empty page above the place where drawings for highlights go (below). Draw as in any note. The first thing you draw after opening the note from the book gets a small grey label just above it, such as "Ch. The Abbey, p. 41": the chapter and page you were reading. Only one label is added each time you open the note, and none when you draw nothing. Tap a label with a finger later: a small window offers "Go to p. 41". That saves and closes the note and turns the book to that place; when another book is open, or none, the book is opened there. KOReader's own Back (the back key, or the Go back action in the gesture manager) then returns to where you were before. If the book file is gone, a message says so.]],
     },
     {
+        "Draw note on a highlight",
+        [[
+Select text in the book (hold a word, then drag). The window over the selection has a Draw note button. It saves the text as a normal highlight, with the note "Drawing in Draw" so you can see it has one, and opens its drawing: the chapter and page and the quoted text stay at the top of the screen, and you draw in the space under it, which scrolls up and down with two fingers (it does not zoom). A very long quote is cut at about 40 percent of the screen; tap it to read it all. The pen does nothing on the quote. Close brings you back to the page.
+
+To get back to a drawing: tap the highlight in the book and pick Open drawing (Highlight menu and Show note give KOReader's own choices). Draw note on the same text opens the same drawing. Or open the top menu, tools, Draw, Drawings in this book, which lists them all.
+
+All drawings of a book live in the book's note, side by side from y = 0 down, one column each. Opened as a whole (Note for this book), tap the top of a column with a finger: Open drawing shows it on its own, Go to turns the book to its page. On the drawing screen, tap the quote for Go to, Show the whole quote and Whole note. A highlight in a scanned PDF has no text, so its drawing shows only the chapter and page.]],
+    },
+    {
         "Hub address, Hub port, Pair with Mac, Forget this Mac, Test connection",
         [[
 The address of the computer that runs the hub. Tap Hub address to type a new one or pick one you used before; the last 8 are kept. Use the IP address, not a name: a name is looked up every time a note opens and the screen waits for it. The port is 8788 unless you started the hub with another one.
