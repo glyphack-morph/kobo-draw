@@ -240,10 +240,9 @@ function CanvasPictures.install(Canvas, helpers)
     end
 
     -- Handles a background line from the hub: an error, or a new screen
-    -- picture ({ note, rev, file, w, h }) to fetch and place. rev is
-    -- compared as a whole number and may be large, such as Unix
-    -- milliseconds. A cleared line needs nothing: the hub deletes the
-    -- screen picture elements itself.
+    -- picture ({ note, rev, file, w, h }) to fetch and place, or the screen
+    -- picture cleared on the Mac. rev is compared as a whole number and may
+    -- be large, such as Unix milliseconds.
     function Canvas:on_background(msg)
         if not self.active or msg.note ~= self.note.id then
             return
@@ -255,6 +254,9 @@ function CanvasPictures.install(Canvas, helpers)
             return
         end
         if msg.cleared == true then
+            -- A hub with pictures deleted the elements already; this is
+            -- for one from before pictures.
+            self:remove_pictures(ImageFiles.SCREEN)
             return
         end
         local rev = tonumber(msg.rev)
@@ -266,8 +268,14 @@ function CanvasPictures.install(Canvas, helpers)
         local placed = Protocol.whole_number(rev)
         for _, el in ipairs(ImageFiles.with_role(self.note, ImageFiles.SCREEN)) do
             local data = el.customData
-            if (msg.file ~= nil and el.fileId == msg.file)
-                    or (placed and type(data) == "table" and data.kobodraw_rev == placed) then
+            -- A hub with pictures names the file; an older one only the rev.
+            local same
+            if msg.file ~= nil then
+                same = el.fileId == msg.file
+            else
+                same = placed ~= nil and type(data) == "table" and data.kobodraw_rev == placed
+            end
+            if same then
                 self:send_taken(rev)
                 return
             end

@@ -185,6 +185,8 @@ Without -obsidian, the plugin can still open plain .excalidraw files. It shows a
 
 The API can also give you the Obsidian file for any note: GET /api/notes/NOTE-ID.excalidraw.md with the local key.
 
+Pictures in a note (the Mac screen picture, for one) are written as image files into the kobodraw-files folder inside the export folder, named FILE-ID.png or FILE-ID.jpg, and the .excalidraw.md file lists them in its "## Embedded Files" section as FILE-ID: [[FILE-ID.png]], which is how the plugin finds them. These copies are never deleted by the hub, also when the picture leaves the note. Only pictures go there: the drawing itself stays in the .excalidraw.md file.
+
 ## Start the hub at login
 
 Let Hammerspoon start it: spoon.KoboDraw:run({ hub = { export = ... } }) in init.lua starts ~/.local/bin/kobodraw-hub detached and skips the start when one is already running. Logs go to ~/Library/Logs/kobo-draw/hub.log. See hammerspoon/README.md.
@@ -217,9 +219,10 @@ Other options, passed after the task name like mise run server:fake -loop, or to
 - -rate 200 streams 200 pen samples per second instead of 100. A real pen sends about 100 to 200.
 - -load 45s writes pages without stopping for 45 seconds, with hover positions at 30 per second along the way between two strokes, like a real pen. Use it to measure CPU while writing, for example together with -rate 200.
 - -hover draws the page, then sends pen hover positions moving around a circle, 30 per second for about 8 seconds, and then one hover off. It prints the hover state from the welcome and any hover_on the hub sends.
-- -screenshot draws the page, then asks for a screenshot. It waits up to 15 seconds for the background answer and prints it. When an image is ready it downloads it on its own connection with get_background and prints its type, size and byte count. Without a viewer connected the answer is the error form, {"t":"background","note":"...","error":"no overlay connected"}.
+- -screenshot draws the page, then asks for a screenshot. It waits up to 15 seconds for the background answer and prints it. When an image is ready it downloads it on its own connection with get_background and prints its type, size and byte count. When the answer names a file it also places the picture in the note as the screen picture element below everything and answers taken, like the tablet. Without a viewer connected the answer is the error form, {"t":"background","note":"...","error":"no overlay connected"}.
+- -picture draws the page, then places a generated PNG in the note as an image element and sends its bytes with put_file on a files connection, then fetches it back with get_file. Watch it appear on the live page.
 
--hover and -screenshot can be used together. They cannot be combined with -loop.
+-hover, -screenshot and -picture can be used together. They cannot be combined with -loop.
 
 ## HTTP API
 
@@ -227,13 +230,14 @@ Only on this Mac. Every /api route needs the header Authorization: Bearer KEY, w
 
 - GET /api/status: protocol version, active note, whether a tablet is connected, number of viewers, whether hover streaming is on
 - GET /api/notes: all notes, newest first
-- GET /api/notes/NOTE-ID: the note as a .excalidraw document
+- GET /api/notes/NOTE-ID: the note as a .excalidraw document, with its pictures inside as data URLs
 - GET /api/notes/NOTE-ID.excalidraw: the same, as a download
 - GET /api/notes/NOTE-ID.excalidraw.md: the Obsidian file
-- GET /api/notes/NOTE-ID.svg: a simple SVG preview
+- GET /api/notes/NOTE-ID.svg: a simple SVG preview. Pictures link to /api/notes/NOTE-ID/files/FILE-ID; a picture whose bytes the hub lacks is a grey frame
 - POST /api/notes/NOTE-ID/background: store a PNG or JPEG (at most 16 MB) as the note's background. The type is read from the image itself. Answers 204, or 415 for anything else. The hub then sends a background message to every viewer and every tablet.
 - GET /api/notes/NOTE-ID/background.png: the stored background with its real content type (a JPEG is served as image/jpeg under the same path). 404 when there is none.
-- DELETE /api/notes/NOTE-ID/background: remove the background and send a background message with cleared true. Answers 204, also when there was none.
+- DELETE /api/notes/NOTE-ID/background: remove the background and send a background message with cleared true. The Mac screen picture elements of the note (image elements with customData.kobodraw_role "screen") are deleted too, on the tablet and the live page alike. Answers 204, also when there was none.
+- GET /api/notes/NOTE-ID/files/FILE-ID: the bytes of one picture of the note, with its content type. 404 when the hub does not hold them.
 - GET /api/tablets: the paired tablets with id, name, date added and whether each is connected
 - DELETE /api/tablets/ID: forget a tablet and close its connections
 - POST /api/pair/arm: open pairing for 3 minutes. Answers {"seconds": 180}, or 409 with {"error": "...", "seconds": N} while pairing is closed after failed tries
@@ -249,7 +253,7 @@ These are the choices the hub makes where the protocol leaves room.
 - An event for a note the hub does not have creates an empty note. Its name is the note id and its updated is 0, so any snapshot from the tablet replaces it.
 - When no note is active, the first begin or add makes its note the active one.
 - hello with a known token must be the first line on a tablet connection. A later hello is answered with welcome again.
-- Element fields the device sends beyond the ones it owns are kept, not replaced by defaults. Fields Excalidraw does not define for that element type are dropped. Element types other than freedraw, rectangle, ellipse, line, arrow and text are rejected.
+- Element fields the device sends beyond the ones it owns are kept, not replaced by defaults. Fields Excalidraw does not define for that element type are dropped. Element types other than freedraw, rectangle, ellipse, line, arrow, text and image are rejected. An image needs a fileId (letters, digits, dash and underscore, at most 128) and a positive width and height.
 - Version bump: add and update store version as the larger of the sent and stored version, plus one. pts and end add one. versionNonce gets a new random value each time. Snapshots are stored as sent.
 - A freedraw element with one point is stored with that point twice, because Excalidraw drops freedraw elements with fewer than two points. When more points arrive the copy is dropped, so the stored stroke matches the tablet's own. Only that copy is dropped: two equal points the tablet sent itself are both kept. Pressures are padded or cut to one per point.
 - A note snapshot is always stored, but it is sent on to viewers only when it draws differently from the copy the hub already held. While writing, the tablet's safety snapshot usually matches what viewers already built from the live events, so they are spared decoding and redrawing the whole note. Element version, versionNonce, updated and seed are left out of that comparison, since the hub sets its own and the tablet does not send seed. Spaces inside raw JSON fields such as customData do not count as a difference.
@@ -265,3 +269,17 @@ These are the choices the hub makes where the protocol leaves room.
 - A background message with an error from a viewer goes to every tablet. The overlay sends one when screen pictures are off on the Mac (Allow screen pictures in the chooser, off until turned on) or the capture failed.
 - Backgrounds live in <data-dir>/backgrounds as NOTE-ID.png or NOTE-ID.jpg, one per note. They are not part of the note document and are never exported. rev starts at 1 for images found at start and goes up by one on every new image or delete.
 - Viewers get the background url as a path, /api/notes/NOTE-ID/background.png. A tablet gets no url: it fetches the image on a second TLS connection with get_background. The hub sends the background message when the tablet makes a note active that has a background, and whenever a background changes.
+- A background message also carries "file": the id of the same bytes in the note's picture store (the SHA-1 of the bytes, in hex). A tablet with pictures fetches the image, places it in the note as a locked image element with that fileId below everything (customData.kobodraw_role "screen"), and answers {"t":"background","note":"...","rev":R,"taken":true}. When rev still matches, the hub then forgets the background without telling anyone, so it is not offered again; the picture lives on as an element. An older tablet never sends taken and keeps getting the background as before. rev may come as a float such as 3.0.
+
+### Pictures
+
+A note's pictures are Excalidraw image elements. The note document holds only their metadata in its files map ({mimeType, id, created, lastRetrieved}); the bytes travel and are stored on their own. Stored notes never hold dataURL values: they are dropped when a note arrives and added only in exports.
+
+- Storage: <data-dir>/files/NOTE-ID/FILE-ID.png or .jpg, mode 0600 in folders of mode 0700. Limits: 16 MB a picture, 4096 by 4096 pixels, 256 pictures and 256 MB of pictures per note. The type is read from the bytes and must match the type sent. A picture no element of its note shows and older than 10 minutes is deleted when the note is saved, so an undo on the tablet still finds it. Backgrounds keep their own store above as well, for tablets from before pictures.
+- Files connection: the tablet opens a second pinned TLS connection to the tablet port, like the one for get_background, and sends requests one after the other. Each request carries the token; the first must. The hub closes the connection after 10 seconds without a request.
+  - {"t":"get_file","note":N,"file":F,"token":T} is answered with {"t":"image","note":N,"file":F,"type":"image/png","size":S,"w":W,"h":H} followed by exactly S raw bytes, or with {"t":"image","note":N,"file":F,"error":"no such file"}.
+  - {"t":"put_file","note":N,"file":F,"type":"image/png","size":S,"token":T} followed by exactly S raw bytes is answered with {"t":"file_stored","note":N,"file":F}, or the same with "error" when the picture breaks a limit or its type. A size of 0 or over 16 MB is answered with an error and the connection is closed, since the bytes cannot be skipped.
+- On the stroke connection: welcome carries "need":[{"note":N,"file":F}, ...] listing pictures the hub's notes show but whose bytes it lacks (left out when none). After a snapshot, add or update that shows a picture the hub lacks, the hub sends {"t":"need_file","note":N,"file":F}. When the hub gets new bytes it sends {"t":"file","note":N,"file":F,"type":T} to tablets, and the same with "url":"/api/notes/N/files/F" to viewers, which fetch it with the local key.
+- The hub appends added elements at the end. A tablet that puts a picture below the others sends a snapshot right after, which sets the order.
+- Merging two copies of a note joins their files maps.
+- Exports: .excalidraw files carry each picture as a data URL, so excalidraw.com shows them. Obsidian files link to copies in the kobodraw-files folder (see Obsidian).

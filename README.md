@@ -1,6 +1,6 @@
 # kobo-draw
 
-Handwriting and Excalidraw style shapes on a Kobo Libra Colour with the Kobo Stylus 2, streamed live over Wi-Fi to your Mac. Notes are real Excalidraw files. The Mac shows them live in Excalidraw in the browser and, if you want, as a transparent overlay on top of your screen through Hammerspoon. To draw on a chosen part of the Mac screen there is a movable frame, a hover cursor that follows the pen before it touches, and a Mac screen snapshot shown on the tablet under the ink.
+Handwriting and Excalidraw style shapes on a Kobo Libra Colour with the Kobo Stylus 2, streamed live over Wi-Fi to your Mac. Notes are real Excalidraw files. The Mac shows them live in Excalidraw in the browser and, if you want, as a transparent overlay on top of your screen through Hammerspoon. To draw on a chosen part of the Mac screen there is a movable frame, a hover cursor that follows the pen before it touches, and a Mac screen snapshot placed in the note on the tablet under the ink. Notes can hold pictures (Excalidraw image elements); their bytes sync over the same paired, encrypted connection and they show on the tablet, on the live page and in exports, Obsidian included.
 
 ## Parts
 
