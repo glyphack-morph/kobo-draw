@@ -263,6 +263,56 @@ T.case("open and close the top bar on the card screen", function()
     Env.check_errors()
 end)
 
+T.case("the card header goes away while its card screen shows", function()
+    local c = canvas()
+    T.truthy(c.card, "on the card screen")
+    local card = c.card.card
+    local n = #c.note.elements
+    c:on_button("clear")
+    Env.press("Clear")
+    Env.advance(1)
+    Env.check_errors()
+    -- Taps, scrolling and drawing keep working.
+    local top = c.card.layout.pane[2]
+    pan_and_check(c, MOVES, "scroll after the clear")
+    Env.stroke({ 150, top + 60, 250, top + 90 })
+    c:onTap(nil, { pos = { x = 300, y = 40 } })
+    Env.tick()
+    Env.press("Cancel")
+    Env.check_errors()
+    c:on_button("undo")
+    c:on_button("undo")
+    T.eq(#c.note.elements, n, "the clear is undone")
+    Env.advance(1)
+    clean(c, "after the undo")
+    -- The hub deletes the header.
+    local ids = {}
+    for _, el in ipairs(c.note.elements) do
+        if el.customData and el.customData.kobodraw_card and el.customData.kobodraw_card.id == card.id then ids[#ids + 1] = el.id end
+    end
+    T.truthy(#ids > 0, "the header has elements")
+    local copies = {}
+    for i, id in ipairs(ids) do
+        local copy = {}
+        for k, v in pairs(c.note.by_id[id]) do copy[k] = v end
+        copies[i] = copy
+    end
+    c:on_remote({ t = "delete", note = c.note.id, ids = ids })
+    Env.advance(1)
+    clean(c, "after the hub delete")
+    pan_and_check(c, MOVES, "scroll after the hub delete")
+    -- And sends it back.
+    for _, copy in ipairs(copies) do
+        copy.updated = c.note.deleted[copy.id] + 1
+        copy.version = (copy.version or 1) + 1
+        c:on_remote({ t = "update", note = c.note.id, el = copy })
+    end
+    Env.advance(1)
+    T.eq(#c.note.elements, n, "the header is back")
+    clean(c, "after the hub put it back")
+    Env.check_errors()
+end)
+
 T.case("a tap on the header offers the whole note, then the card again", function()
     local c = canvas()
     Env.advance(1)

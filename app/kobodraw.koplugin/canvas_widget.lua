@@ -1286,12 +1286,25 @@ function Canvas:redraw_rect(x, y, w, h)
     return rx, ry, rw, rh
 end
 
--- Screen rect of a canvas box, padded by the widest visual stroke.
+-- Screen rect of a canvas box, padded by the widest visual stroke. On the
+-- card screen it also covers where the pinned header shows the box with
+-- its own view, so a change to the header is drawn again there.
 function Canvas:box_rect(box)
     local view = self:shown_view()
     local x, y, w, h = view:box_to_screen_rect(box)
     local pad = self.renderer:widest(view.scale) + 2
-    return x - pad, y - pad, w + 2 * pad, h + 2 * pad
+    x, y, w, h = x - pad, y - pad, w + 2 * pad, h + 2 * pad
+    local c = self.card
+    if c then
+        local hx, hy, hw, hh = c.hview:box_to_screen_rect(box)
+        local hpad = self.renderer:widest(c.hview.scale) + 2
+        hx, hy, hw, hh = Geometry.rect_clip(hx - hpad, hy - hpad, hw + 2 * hpad, hh + 2 * hpad,
+            0, 0, self.sw, c.layout.pane[2])
+        if hx then
+            x, y, w, h = Geometry.rect_union(x, y, w, h, hx, hy, hw, hh)
+        end
+    end
+    return x, y, w, h
 end
 
 -- True when a coloured element lies in the canvas box.
