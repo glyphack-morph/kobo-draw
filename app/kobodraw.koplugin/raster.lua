@@ -304,6 +304,59 @@ function Raster.span(t, x0, x1, y, v, c)
     end
 end
 
+-- Paints every `period`th pixel of a line one pixel thick, clipped to the
+-- clip rect. The line starts at (x, y) and runs `len` pixels to the right,
+-- or down when `down` is true. The pixel at position i along the line's
+-- axis (its screen x, or its screen y for a line going down) is painted
+-- when (i + phase) % period is 0, so the dots do not depend on where the
+-- clip rect cuts the line. A period of 1 paints the whole line.
+function Raster.dots(t, x, y, len, down, period, phase, v, c)
+    x, y = floor(x), floor(y)
+    local lo, hi
+    if down then
+        if x < t.x0 or x >= t.x1 then
+            return
+        end
+        lo, hi = y, y + len
+        if lo < t.y0 then lo = t.y0 end
+        if hi > t.y1 then hi = t.y1 end
+    else
+        if y < t.y0 or y >= t.y1 then
+            return
+        end
+        lo, hi = x, x + len
+        if lo < t.x0 then lo = t.x0 end
+        if hi > t.x1 then hi = t.x1 end
+    end
+    local first = lo + (-(lo + phase)) % period
+    if first >= hi then
+        return
+    end
+    local count = floor((hi - 1 - first) / period) + 1
+    if not t.fast then
+        local bb = t.bb
+        for i = 0, count - 1 do
+            local at = first + i * period
+            if down then
+                bb:paintRectRGB32(x, at, 1, 1, c)
+            else
+                bb:paintRectRGB32(at, y, 1, 1, c)
+            end
+        end
+        return
+    end
+    local p = t.ptr
+    local q, step
+    if down then
+        q, step = t.base + x * t.ax + first * t.ay, t.ay * period
+    else
+        q, step = t.base + first * t.ax + y * t.ay, t.ax * period
+    end
+    for i = 0, count - 1 do
+        p[q + i * step] = v
+    end
+end
+
 -- Paints the part of the square of side w at (sx, sy) inside the clip
 -- edges, for the square painters: few squares cross the edge of the clip,
 -- so a plain loop over its pixels does.

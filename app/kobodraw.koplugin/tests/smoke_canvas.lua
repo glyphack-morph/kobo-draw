@@ -596,6 +596,96 @@ T.case("every toolbar button by finger tap, popups and their values", function()
     Env.check_errors()
 end)
 
+-- Counts the pixels of the rect (x, y, w, h) of bb that are black and that
+-- are neither black nor white.
+local function ink_and_grey(bb, x, y, w, h)
+    local black, grey = 0, 0
+    for py = y, y + h - 1 do
+        for px = x, x + w - 1 do
+            local p = bb:getPixel(px, py):getColorRGB32()
+            if p.r == 0 and p.g == 0 and p.b == 0 then
+                black = black + 1
+            elseif not (p.r == 255 and p.g == 255 and p.b == 255) then
+                grey = grey + 1
+            end
+        end
+    end
+    return black, grey
+end
+
+T.case("the Page button on the side bar steps plain, lined, millimetre paper, plain", function()
+    if canvas() then
+        canvas():onClose()
+        Env.tick()
+    end
+    -- The sweep above left the finger lock on in the settings.
+    shared.settings:set("pan_lock", false)
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    T.eq(Paper.of(c.note), "none")
+    T.falsy(c.state.pan_lock)
+    tap(c, 10, 100)
+    T.truthy(c.state.side_open, "side bar open")
+    local cell = c.toolbar:side_cell_rect("paper")
+    T.truthy(cell, "the side bar has the Page button")
+    local bx, by = cell[1] + cell[3] / 2, cell[2] + cell[4] / 2
+    -- An empty part of the page, right of the side bar.
+    local x, y, w, h = 200, 300, 400, 300
+    T.same({ ink_and_grey(c.canvas_bb, x, y, w, h) }, { 0, 0 }, "a plain page")
+    local plain_cell = ink_and_grey(c.canvas_bb, cell[1] + 2, cell[2] + 2, cell[3] - 4, cell[4] - 4)
+
+    tap(c, bx, by)
+    T.eq(Paper.of(c.note), "lined")
+    local black, grey = ink_and_grey(c.canvas_bb, x, y, w, h)
+    T.truthy(black == 0 and grey > 0, "lined paper is grey: " .. black .. " black, " .. grey .. " grey")
+    T.truthy(c:toolbar_state().paper_on)
+    local on_cell = ink_and_grey(c.canvas_bb, cell[1] + 2, cell[2] + 2, cell[3] - 4, cell[4] - 4)
+    -- A pressed cell is the plain one inverted.
+    T.eq(on_cell, (cell[3] - 4) * (cell[4] - 4) - plain_cell, "the button shows as pressed")
+    T.truthy(on_cell ~= plain_cell)
+    screen_equals_canvas(c, "lined paper is on the screen")
+
+    tap(c, bx, by)
+    T.eq(Paper.of(c.note), "mm")
+    black, grey = ink_and_grey(c.canvas_bb, x, y, w, h)
+    T.truthy(black > 0 and grey == 0, "millimetre paper is black pixels only: " .. black .. " black, " .. grey .. " grey")
+    -- About 34 lines each way; a fine line has a quarter of its pixels.
+    T.truthy(black > 5000 and black < w * h / 10, "light enough to write on: " .. black .. " of " .. w * h)
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "repainted with millimetre paper")
+    screen_equals_canvas(c, "millimetre paper is on the screen")
+    -- The pattern is in the rough frames of a drag and moves with the page.
+    local rough = full_render(c, true)
+    T.truthy(ink_and_grey(rough, x, y, w, h) > 5000, "the rough frame has the millimetre lines")
+    local start = c.view:copy()
+    local vx, vy = start.x, start.y
+    pan_and_check(c, { { 40, 25 }, { -13.4, 30.2 }, { 21.7, -8.5 }, { 55, 61 }, { -7, 3 }, { 1, 1 }, { 2.6, -3.3 } },
+        "pan over millimetre paper")
+    T.truthy(c.view.x < vx - 90 and c.view.y < vy - 90, "the page moved")
+    -- Ink over it leaves it as it is.
+    Env.stroke({ 300, 400, 380, 460, 460, 420 })
+    Env.advance(2)
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "ink over millimetre paper")
+    T.eq(#c.note.elements, 1, "the pattern is no element")
+
+    tap(c, bx, by)
+    T.eq(Paper.of(c.note), "none")
+    T.falsy(c:toolbar_state().paper_on)
+    T.eq(c.note.app_state[Paper.KEY], nil)
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "plain again")
+    -- A pattern picked in the Style panel goes back to plain.
+    c:set_paper("dotted")
+    tap(c, bx, by)
+    T.eq(Paper.of(c.note), "none")
+    tap(c, 10, 100)
+    T.falsy(c.state.side_open)
+    -- The cases below expect the page where a new note shows it.
+    c.view:set(start)
+    c:full_repaint("partial")
+    Env.tick()
+    Env.check_errors()
+end)
+
 T.case("text tool: a tap asks for text and adds it", function()
     local c = canvas()
     c.state.tool = "text"

@@ -284,7 +284,7 @@ time("full screen render, zoom 1, 150 dashed, dotted, filled shapes", 10, functi
 end)
 local Paper = require("kobodraw.paper")
 local empty = Ink.new_note{ id = "empty", elements = {} }
-for __, kind in ipairs({ "lined", "grid", "dotted" }) do
+for __, kind in ipairs({ "lined", "grid", "dotted", "mm" }) do
     time("full screen render, zoom 1, empty, " .. kind .. " page", 10, function()
         renderer.paper = Paper.new(renderer, kind)
         renderer:draw(bb, empty, view1, 0, 0, SW, SH)
