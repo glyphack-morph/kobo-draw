@@ -85,7 +85,9 @@ function SyncNow:pick_mac(title, after)
     buttons[#buttons + 1] = {
         { text = _("Cancel"), callback = function() UIManager:close(dialog) end },
     }
-    dialog = ButtonDialog:new{ title = title, title_align = "center", buttons = buttons }
+    -- Modal, so it shows above the canvas when asked from there (a long
+    -- press on the sync cell) instead of under it.
+    dialog = ButtonDialog:new{ title = title, title_align = "center", modal = true, buttons = buttons }
     UIManager:show(dialog)
     return true
 end
