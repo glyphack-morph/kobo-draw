@@ -411,6 +411,12 @@ function KoboDraw:picture_of_page()
         return
     end
     local ref = BookUI.here(self.ui, book)
+    -- Chosen from the menu over a note, the note covers the page: it
+    -- closes (saved) first.
+    local open = Canvas.current()
+    if open then
+        UIManager:close(open)
+    end
     -- Wait for the menu or gesture that started this to be gone from the
     -- screen, then copy it.
     UIManager:nextTick(function()
