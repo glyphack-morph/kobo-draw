@@ -29,6 +29,8 @@ type options struct {
 	picture    bool
 	rate       int
 	load       time.Duration
+	book       string
+	authors    []string
 }
 
 func parseFlags() options {
@@ -44,6 +46,11 @@ func parseFlags() options {
 	flag.BoolVar(&o.picture, "picture", false, "after drawing, place a generated picture and send its bytes on a files connection")
 	flag.IntVar(&o.rate, "rate", defaultRate, "pen samples per second while a stroke is drawn")
 	flag.DurationVar(&o.load, "load", 0, "write without pauses for this long, with hover positions at 30 per second between strokes")
+	flag.StringVar(&o.book, "book", "", "send the note as written in the book of this title: a book in its kobodraw block and a book position in the customData of its text")
+	flag.Func("author", "an author of the -book; repeat for more", func(s string) error {
+		o.authors = append(o.authors, s)
+		return nil
+	})
 	flag.Parse()
 	if o.loop && (o.hover || o.screenshot || o.picture) {
 		log.Fatal("-hover, -screenshot and -picture run after drawing, so they cannot be combined with -loop")
@@ -53,6 +60,9 @@ func parseFlags() options {
 	}
 	if o.load > 0 && (o.loop || o.notePath != "") {
 		log.Fatal("-load cannot be combined with -loop or -note")
+	}
+	if len(o.authors) > 0 && o.book == "" {
+		log.Fatal("-author needs -book")
 	}
 	return o
 }
@@ -85,6 +95,9 @@ func main() {
 	}
 	defer t.Close()
 	d := &device{t: t, rate: o.rate}
+	if o.book != "" {
+		d.book = fakeBook(o.book, o.authors)
+	}
 	if err := d.connect(); err != nil {
 		log.Fatal(err)
 	}
@@ -159,7 +172,7 @@ func drawPage(d *device, round int) error {
 		d.box(excalidraw.Ellipse, "#1971c2", 980, top, 180, 130),
 		d.segment(excalidraw.Arrow, "#e03131", 940, top+220, 760, top+150),
 		d.segment(excalidraw.Line, "#868e96", 60, top+300, 1160, top+300),
-		d.text("#1e1e1e", 735, top+45, 28, fmt.Sprintf("page %d", round+1)),
+		d.bookRef(d.text("#1e1e1e", 735, top+45, 28, fmt.Sprintf("page %d", round+1)), round+1),
 		d.text("#2f9e44", 980, top+200, 20, "two lines\nof text"),
 	}
 	for _, el := range shapes {

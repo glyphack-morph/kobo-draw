@@ -32,6 +32,8 @@ type device struct {
 	strokes  int
 	// rate is how many pen samples per second a stroke streams.
 	rate int
+	// book, when set, is sent in the kobodraw block of every snapshot.
+	book *note.Book
 }
 
 func newNoteID() string {
@@ -75,6 +77,9 @@ func (d *device) open() error {
 }
 
 func (d *device) snapshot() error {
+	if d.book != nil {
+		d.note.Kobodraw.Book = d.book
+	}
 	d.note.Kobodraw.Updated = time.Now().Unix()
 	d.lastSnap = time.Now()
 	return d.t.PutNote(d.note.Clone())
