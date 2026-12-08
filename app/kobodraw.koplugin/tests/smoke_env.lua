@@ -1,0 +1,922 @@
+--[[
+Stand-ins for KOReader, enough to load the real canvas_widget.lua and
+main.lua under plain LuaJIT and drive them end to end. Used by the
+tests/smoke_*.lua scripts, each of which runs in a process of its own
+(run.lua starts them), since these stand-ins replace modules that the unit
+tests fake differently.
+
+Real KOReader modules are used where that is practical: ffi/blitbuffer
+(its Lua blitter), ui/geometry and ffi/linux_input_h from the clone in
+vendor/koreader. Everything else is a small fake:
+
+- a clock the script moves (Env.advance), and a UIManager whose scheduled
+  tasks run when the clock passes their time, with a window stack, show
+  and close that send Show, FlushSettings and CloseWidget like the real one;
+- a screen whose bb is a real BlitBuffer, which records every refresh;
+- an input object with the stylus callback and the event adjust hook, and
+  Env.pen_* helpers that send pen samples the way KOReader does;
+- widgets (dialogs, menus, toasts) that remember what they were built with,
+  so a script can find a button by its text and press it;
+- a reader (Env.reader) with a document, highlights and a table of
+  contents, for book notes and cards.
+
+Usage: local Env = dofile(tests_dir .. "/smoke_env.lua").setup{ w = 300, h = 400 }
+]]
+
+local Env = {}
+
+local script = debug.getinfo(1, "S").source:sub(2)
+if script:sub(1, 1) ~= "/" then
+    script = io.popen("pwd"):read("*l") .. "/" .. script
+end
+local tests_dir = script:match("^(.*)/[^/]+$")
+local plugin_dir = tests_dir:match("^(.*)/[^/]+$")
+local vendor = plugin_dir .. "/../../vendor/koreader"
+Env.tests_dir, Env.plugin_dir = tests_dir, plugin_dir
+
+local ffi = require("ffi")
+
+local function unpack_args(t)
+    return unpack(t, 1, t.n or #t)
+end
+
+-- Clock and scheduler.
+
+Env.clock = 1000
+Env.tasks = {}
+Env.errors = {}
+
+function Env.now()
+    return Env.clock
+end
+
+-- Runs one task, recording an error instead of stopping the script, the
+-- way KOReader logs an error raised by a scheduled task.
+local function run_task(fn, args)
+    local ok, err = xpcall(function() fn(unpack_args(args or {})) end, debug.traceback)
+    if not ok then
+        Env.errors[#Env.errors + 1] = err
+    end
+end
+
+-- Runs every task due by the clock, in time order, including tasks they
+-- schedule that are due too.
+function Env.run_due()
+    local runs = {}
+    for _ = 1, 10000 do
+        local best, best_i
+        for i, t in ipairs(Env.tasks) do
+            if t.at <= Env.clock and (not best or t.at < best.at or (t.at == best.at and t.seq < best.seq)) then
+                best, best_i = t, i
+            end
+        end
+        if not best then
+            return
+        end
+        table.remove(Env.tasks, best_i)
+        runs[best.fn] = (runs[best.fn] or 0) + 1
+        run_task(best.fn, best.args)
+    end
+    local names = {}
+    for fn, n in pairs(runs) do
+        if n > 100 then
+            local info = debug.getinfo(fn, "S")
+            names[#names + 1] = info.short_src .. ":" .. info.linedefined .. " ran " .. n .. " times"
+        end
+    end
+    error("scheduled tasks keep rescheduling themselves at once: " .. table.concat(names, ", "))
+end
+
+-- Moves the clock forward by `sec`, running tasks as they come due.
+function Env.advance(sec)
+    local target = Env.clock + sec
+    while true do
+        local next_at
+        for _, t in ipairs(Env.tasks) do
+            if t.at <= target and (not next_at or t.at < next_at) then
+                next_at = t.at
+            end
+        end
+        if not next_at then
+            break
+        end
+        if next_at > Env.clock then
+            Env.clock = next_at
+        end
+        Env.run_due()
+    end
+    Env.clock = target
+    Env.UIManager:repaint_dirty()
+end
+
+-- Runs the tasks queued with nextTick (and anything due now).
+function Env.tick()
+    Env.run_due()
+    Env.UIManager:repaint_dirty()
+end
+
+local seq = 0
+local function schedule(sec, fn, ...)
+    seq = seq + 1
+    sec = sec or 0
+    -- A task asked for a moment later never runs in the same instant, as
+    -- on the device where time moves on; float rounding could otherwise
+    -- make it due again at once.
+    if sec > 0 then
+        sec = math.max(sec, 1e-4)
+    end
+    Env.tasks[#Env.tasks + 1] = { at = Env.clock + math.max(0, sec), fn = fn, seq = seq,
+        args = { n = select("#", ...), ... } }
+end
+
+-- True when a task with this function is waiting.
+function Env.scheduled(fn)
+    for _, t in ipairs(Env.tasks) do
+        if t.fn == fn then
+            return true
+        end
+    end
+    return false
+end
+
+-- Module stand-ins.
+
+local function preload(name, value)
+    package.loaded[name] = nil
+    package.preload[name] = function() return value end
+end
+
+-- tostring of every argument, for the logger.
+local function tostringall(...)
+    local out = {}
+    for i = 1, select("#", ...) do
+        out[i] = tostring((select(i, ...)))
+    end
+    return unpack(out, 1, select("#", ...))
+end
+
+-- Events as KOReader's ui/event: handler "on" .. name, args.
+local Event = {}
+Event.__index = Event
+function Event:new(name, ...)
+    return setmetatable({ name = name, handler = "on" .. name, args = { n = select("#", ...), ... } }, Event)
+end
+
+-- The widget base: extend, new (calls init), handleEvent (calls the
+-- handler, then the children's when it returns nothing).
+local Widget = {}
+Widget.__index = Widget
+function Widget:extend(subclass)
+    subclass = subclass or {}
+    setmetatable(subclass, self)
+    subclass.__index = subclass
+    return subclass
+end
+function Widget:new(o)
+    o = self:extend(o)
+    if o.init then
+        o:init()
+    end
+    return o
+end
+function Widget:handleEvent(event)
+    for i = 1, #self do
+        local child = self[i]
+        if type(child) == "table" and child.handleEvent and child:handleEvent(event) then
+            return true
+        end
+    end
+    local fn = self[event.handler]
+    if fn then
+        return fn(self, unpack_args(event.args))
+    end
+end
+function Widget:getSize()
+    return { w = self.width or 100, h = self.height or 40 }
+end
+function Widget:paintTo() end
+function Widget:free() end
+
+-- Every dialog, toast and menu built, in order, for the script to inspect.
+Env.widgets = {}
+local function recorded(kind)
+    local w = Widget:extend{ kind = kind }
+    function w:init()
+        Env.widgets[#Env.widgets + 1] = self
+    end
+    return w
+end
+
+-- UIManager.
+
+local UIManager = { _window_stack = {}, dirty = {}, repaints = 0, zmq = {} }
+Env.UIManager = UIManager
+
+function UIManager:show(widget, refreshtype)
+    if not widget then
+        return
+    end
+    local stack = self._window_stack
+    local window = { x = 0, y = 0, widget = widget }
+    for i = #stack, 0, -1 do
+        local top = stack[i]
+        if top and top.widget.toast then
+            if widget.toast then
+                table.insert(stack, i + 1, window)
+                break
+            end
+        elseif widget.modal or not top or not top.widget.modal then
+            table.insert(stack, i + 1, window)
+            break
+        end
+    end
+    self:setDirty(widget, refreshtype)
+    widget:handleEvent(Event:new("Show"))
+end
+
+function UIManager:close(widget, refreshtype)
+    if not widget then
+        return
+    end
+    widget:handleEvent(Event:new("FlushSettings"))
+    widget:handleEvent(Event:new("CloseWidget"))
+    local stack = self._window_stack
+    for i = #stack, 1, -1 do
+        if stack[i].widget == widget then
+            table.remove(stack, i)
+        end
+    end
+    self:setDirty(nil, refreshtype)
+end
+
+function UIManager:setDirty(widget, refreshtype, region)
+    if type(refreshtype) == "function" then
+        refreshtype, region = refreshtype()
+    end
+    self.dirty[#self.dirty + 1] = { widget = widget, mode = refreshtype, region = region }
+end
+
+-- Paints the window stack into the screen buffer, bottom up, like
+-- UIManager's repaint, and forgets the dirty list.
+function UIManager:forceRePaint()
+    self.repaints = self.repaints + 1
+    local bb = Env.Screen.bb
+    for _, w in ipairs(self._window_stack) do
+        if w.widget.paintTo then
+            w.widget:paintTo(bb, w.x, w.y)
+        end
+    end
+    self.dirty = {}
+end
+
+-- KOReader's main loop repaints after running the due tasks when
+-- something was marked dirty.
+function UIManager:repaint_dirty()
+    if #self.dirty > 0 then
+        self:forceRePaint()
+    end
+end
+
+function UIManager:scheduleIn(sec, fn, ...)
+    assert(type(fn) == "function", "scheduleIn needs a function")
+    schedule(sec, fn, ...)
+end
+function UIManager:nextTick(fn, ...)
+    assert(type(fn) == "function", "nextTick needs a function")
+    schedule(0, fn, ...)
+end
+UIManager.tickAfterNext = UIManager.nextTick
+function UIManager:unschedule(fn)
+    for i = #Env.tasks, 1, -1 do
+        if Env.tasks[i].fn == fn then
+            table.remove(Env.tasks, i)
+        end
+    end
+end
+function UIManager:preventStandby() self.standby_held = (self.standby_held or 0) + 1 end
+function UIManager:allowStandby() self.standby_held = (self.standby_held or 0) - 1 end
+function UIManager:insertZMQ(z) self.zmq[z] = true return z end
+function UIManager:removeZMQ(z) self.zmq[z] = nil end
+function UIManager:broadcastEvent(event)
+    for i = #self._window_stack, 1, -1 do
+        local w = self._window_stack[i]
+        if w then
+            w.widget:handleEvent(event)
+        end
+    end
+end
+function UIManager:sendEvent(event)
+    local top = self._window_stack[#self._window_stack]
+    if top then
+        return top.widget:handleEvent(event)
+    end
+end
+
+-- The topmost widget, and whether one is shown.
+function Env.top()
+    local top = UIManager._window_stack[#UIManager._window_stack]
+    return top and top.widget
+end
+
+function Env.shown(widget)
+    for _, w in ipairs(UIManager._window_stack) do
+        if w.widget == widget then
+            return true
+        end
+    end
+    return false
+end
+
+-- Screen and device.
+
+local Blitbuffer
+
+local function load_blitbuffer()
+    package.path = vendor .. "/base/?.lua;" .. vendor .. "/frontend/?.lua;" .. package.path
+    preload("ffi/util", {
+        idiv = function(a, b) return math.floor(a / b) end,
+        template = function(text, ...)
+            local args = { ... }
+            return (tostring(text):gsub("%%(%d+)", function(i) return tostring(args[tonumber(i)]) end))
+        end,
+        writeToSysfs = function(value, path) Env.sysfs[#Env.sysfs + 1] = { path, value } end,
+        orderedPairs = pairs,
+        usleep = function() end,
+    })
+    preload("ffi/posix_h", true)
+    pcall(ffi.cdef, "void *malloc(size_t); void *calloc(size_t, size_t); void free(void *);")
+    pcall(ffi.cdef, "void *memmove(void *dest, const void *src, size_t n);")
+    pcall(ffi.cdef, "int memcmp(const void *a, const void *b, size_t n);")
+    ffi.loadlib = function() error("no C blitter in the smoke harness") end
+    -- PNG: a real signature and IHDR with the size, then the raw pixels'
+    -- first byte, enough for image_files.lua and the fake decoder.
+    preload("ffi/png", {
+        encodeToFile = function(filename, data, w, h)
+            local function u32(v)
+                return string.char(math.floor(v / 16777216) % 256, math.floor(v / 65536) % 256,
+                    math.floor(v / 256) % 256, v % 256)
+            end
+            local f = assert(io.open(filename, "wb"))
+            f:write("\137PNG\r\n\26\n", u32(13), "IHDR", u32(w), u32(h), "\8\6\0\0\0", "fakepixels")
+            f:close()
+            return true
+        end,
+    })
+    Blitbuffer = require("ffi/blitbuffer")
+    return Blitbuffer
+end
+
+Env.sysfs = {}
+
+local function new_screen(w, h)
+    local Screen = {
+        bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB32),
+        marker = 0,
+        refreshes = {},
+        night_mode = false,
+        rotation = 0,
+        fb_bpp = 32,
+    }
+    Screen.bb:fill(Blitbuffer.COLOR_WHITE)
+    function Screen:getWidth() return self.bb:getWidth() end
+    function Screen:getHeight() return self.bb:getHeight() end
+    function Screen:getRotationMode() return self.rotation end
+    function Screen:setRotationMode(mode)
+        self.rotation = mode
+        self.bb:setRotation(mode)
+    end
+    function Screen:getTouchRotation() return self.rotation end
+    function Screen:scaleBySize(v) return v end
+    function Screen:isColorEnabled() return false end
+    function Screen:_get_next_marker()
+        self.marker = self.marker + 1
+        return self.marker
+    end
+    for _, kind in ipairs({ "Fast", "A2", "UI", "Partial", "Full", "FlashUI", "FlashPartial" }) do
+        Screen["refresh" .. kind] = function(self, x, y, rw, rh)
+            self:_get_next_marker()
+            self.refreshes[#self.refreshes + 1] = { kind = kind, x = x, y = y, w = rw, h = rh, at = Env.clock }
+        end
+    end
+    return Screen
+end
+
+local function new_input()
+    local input = {
+        cur_slot = 0, ev_slots = {}, group = { Back = { "Back" } },
+        stylus_callback = nil, hooks = {},
+        stylus_eraser_active = false, stylus_highlighter_active = false,
+    }
+    function input:registerStylusCallback(fn) self.stylus_callback = fn end
+    function input:unregisterStylusCallback() self.stylus_callback = nil end
+    function input:registerEventAdjustHook(hook) self.hooks[#self.hooks + 1] = hook end
+    return input
+end
+
+-- Pen helpers: raw events through the adjust hooks, then the slot through
+-- the stylus callback, as KOReader's input loop does at each report.
+local C = ffi.C
+local function raw_event(code, value)
+    local ev = { type = C.EV_ABS, code = code, value = value }
+    for _, hook in ipairs(Env.input.hooks) do
+        hook(Env.input, ev)
+    end
+end
+
+Env.pen_slot = 1
+Env.pen_id = 10
+
+local function screen_to_touch(sx, sy)
+    -- The fake screen reports touch rotation 0 unless turned; turning is
+    -- only tested with fingers, so pen points are screen points.
+    return sx, sy
+end
+
+-- Sends one pen sample at a screen point; pressure 0 means hovering.
+function Env.pen_sample(sx, sy, pressure)
+    local input = Env.input
+    raw_event(C.ABS_MT_SLOT, Env.pen_slot)
+    raw_event(C.ABS_MT_TOOL_TYPE, 1)
+    raw_event(C.ABS_MT_PRESSURE, pressure or 0)
+    local x, y = screen_to_touch(sx, sy)
+    local slot = { slot = Env.pen_slot, id = (pressure or 0) > 0 and Env.pen_id or -1, x = x, y = y, tool = 1 }
+    if input.stylus_callback then
+        return input.stylus_callback(input, slot)
+    end
+    return false
+end
+
+function Env.pen_down(sx, sy, pressure)
+    return Env.pen_sample(sx, sy, pressure or 2000)
+end
+
+function Env.pen_move(sx, sy, pressure)
+    Env.advance(0.01)
+    return Env.pen_sample(sx, sy, pressure or 2000)
+end
+
+function Env.pen_up(sx, sy)
+    Env.advance(0.01)
+    raw_event(C.ABS_MT_TRACKING_ID, -1)
+    local r = Env.pen_sample(sx, sy, 0)
+    Env.pen_id = Env.pen_id + 1
+    return r
+end
+
+-- A pen stroke through a list of screen points { x, y, ... }, then the pen
+-- lifts and moves away (no hover for a second).
+function Env.stroke(points, opts)
+    opts = opts or {}
+    Env.pen_down(points[1], points[2])
+    for i = 3, #points - 1, 2 do
+        Env.pen_move(points[i], points[i + 1])
+    end
+    if opts.rest then
+        for _ = 1, math.floor(opts.rest / 0.05) do
+            Env.advance(0.05)
+            Env.pen_sample(points[#points - 1], points[#points], 2000)
+        end
+    end
+    Env.pen_up(points[#points - 1], points[#points])
+    Env.advance(opts.after or 1.5)
+end
+
+-- KOReader widgets.
+
+local function setup_modules(opts)
+    preload("ui/time", {
+        now = function() return Env.clock end,
+        realtime = function() return 1762700000 + Env.clock end,
+        to_s = function(t) return t end,
+        to_ms = function(t) return t * 1000 end,
+        s = function(t) return t end,
+    })
+    preload("logger", {
+        info = function() end, dbg = function() end,
+        warn = function(...) Env.warnings[#Env.warnings + 1] = table.concat({ tostringall(...) }, " ") end,
+        err = function(...) Env.errors[#Env.errors + 1] = "logger.err: " .. table.concat({ tostringall(...) }, " ") end,
+    })
+    preload("gettext", function(s) return s end)
+    preload("dbg", { guard = function() end, dassert = function(c) return c end, turnOn = function() end,
+        turnOff = function() end, is_on = false })
+    preload("version", { getCurrentRevision = function() return "v2026.07-smoke" end })
+    preload("pluginshare", {})
+    preload("ui/event", Event)
+    preload("libs/libkoreader-lfs", require("lfs"))
+
+    Env.Screen = new_screen(opts.w or 300, opts.h or 400)
+    Env.input = new_input()
+    local Device = {
+        screen = Env.Screen, input = Env.input,
+        isMTK = function() return false end,
+        isKobo = function() return false end,
+        isEmulator = function() return false end,
+        hasKaleidoWfm = function() return true end,
+        hasFrontlight = function() return true end,
+        hasWifiToggle = function() return true end,
+        hasKeys = function() return true end,
+        hasDPad = function() return false end,
+        hasBGRFrameBuffer = function() return false end,
+        hasClipboard = function() return false end,
+        showLightDialog = function() Env.light_dialogs = (Env.light_dialogs or 0) + 1 end,
+        enableCPUCores = function() end,
+        performanceCPUGovernor = function() end,
+        defaultCPUGovernor = function() end,
+    }
+    Env.Device = Device
+    preload("device", Device)
+    -- ffi/linux_input_h from the clone needs ffi/posix_h, faked above.
+    package.loaded["ffi/linux_input_h"] = nil
+
+    preload("ui/gesturerange", { new = function(_, o) return o end })
+    preload("ui/widget/container/inputcontainer", Widget:extend{})
+    preload("ui/widget/container/widgetcontainer", Widget:extend{})
+    preload("ui/widget/widget", Widget)
+    preload("ui/uimanager", UIManager)
+
+    -- Modal and toast as in KOReader, so they stack above the canvas.
+    local InfoMessage = recorded("info")
+    InfoMessage.modal = true
+    preload("ui/widget/infomessage", InfoMessage)
+    local Notification = recorded("notification")
+    Notification.toast = true
+    preload("ui/widget/notification", Notification)
+    -- Both close themselves after their timeout, as in KOReader.
+    for _, w in ipairs({ InfoMessage, Notification }) do
+        function w:onShow()
+            if self.timeout then
+                self._timeout_func = function()
+                    self._timeout_func = nil
+                    UIManager:close(self)
+                end
+                UIManager:scheduleIn(self.timeout, self._timeout_func)
+            end
+        end
+        function w:onCloseWidget()
+            if self._timeout_func then
+                UIManager:unschedule(self._timeout_func)
+                self._timeout_func = nil
+            end
+        end
+    end
+    Notification.timeout = 2
+    local ConfirmBox = recorded("confirm")
+    ConfirmBox.modal = true
+    preload("ui/widget/confirmbox", ConfirmBox)
+    local InputDialog = recorded("input")
+    function InputDialog:getInputText() return self.typed or self.input end
+    function InputDialog:onShowKeyboard() end
+    preload("ui/widget/inputdialog", InputDialog)
+    preload("ui/widget/buttondialog", recorded("buttons"))
+    preload("ui/widget/textviewer", recorded("textviewer"))
+    preload("ui/widget/menu", recorded("menu"))
+    preload("ui/widget/buttontable", recorded("buttontable"))
+    preload("ui/widget/textwidget", recorded("text"))
+    preload("ui/widget/verticalgroup", Widget:extend{})
+    local Frame = Widget:extend{}
+    function Frame:getSize() return { w = Env.Screen:getWidth(), h = 60 } end
+    preload("ui/widget/container/framecontainer", Frame)
+    preload("ui/size", { padding = { default = 5 }, border = { window = 2 } })
+
+    -- Fonts and text: fixed width glyphs, each a small block.
+    local glyphs = {}
+    preload("ui/font", {
+        getFace = function(_, name, size)
+            size = size or 12
+            return { name = name, size = size,
+                ftsize = { getHeightAndAscender = function() return size * 1.2, size * 0.8 end } }
+        end,
+    })
+    preload("ui/rendertext", {
+        sizeUtf8Text = function(_, __, ___, face, text)
+            local size = face and face.size or 12
+            return { x = #tostring(text) * math.ceil(size / 2), y_top = size, y_bottom = math.ceil(size / 4) }
+        end,
+        renderUtf8Text = function(_, bb, x, y, face, text)
+            Env.texts[#Env.texts + 1] = text
+        end,
+        getGlyph = function(_, face, cp)
+            local size = math.max(2, math.floor(face.size))
+            local g = glyphs[size]
+            if not g then
+                local gw, gh = math.ceil(size / 2), size
+                local gbb = Blitbuffer.new(gw, gh, Blitbuffer.TYPE_BB8)
+                gbb:fill(Blitbuffer.COLOR_WHITE)
+                g = { bb = gbb, l = 0, t = math.floor(size * 0.8), ax = gw }
+                glyphs[size] = g
+            end
+            return g
+        end,
+    })
+    -- Images: PNG sizes from the header, decoded as a grey picture; SVG
+    -- icons as small transparent squares.
+    local ImageFiles = require("kobodraw.image_files")
+    preload("ui/renderimage", {
+        renderImageData = function(_, data)
+            local mime, _, w, h = ImageFiles.check(data)
+            if not mime then
+                return nil
+            end
+            local bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB32)
+            bb:fill(Blitbuffer.ColorRGB32(0x80, 0x80, 0x80, 0xFF))
+            Env.decoded = (Env.decoded or 0) + 1
+            return bb
+        end,
+        scaleBlitBuffer = function(_, bb, w, h, free_orig)
+            if bb:getWidth() == w and bb:getHeight() == h then
+                return bb
+            end
+            local scaled = bb:scale(w, h)
+            if free_orig ~= false then
+                bb:free()
+            end
+            return scaled
+        end,
+        renderSVGImageFile = function(_, __, w, h)
+            local bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB32)
+            bb:fill(Blitbuffer.ColorRGB32(0, 0, 0, 0))
+            return bb, true
+        end,
+    })
+
+    local NetworkMgr = { wifi = false }
+    function NetworkMgr:isConnected() return self.wifi end
+    function NetworkMgr:isWifiOn() return self.wifi end
+    function NetworkMgr:isOnline() return self.wifi end
+    function NetworkMgr:queryNetworkState() end
+    function NetworkMgr:runWhenConnected(fn) if self.wifi then fn() end end
+    function NetworkMgr:turnOnWifiAndWaitForConnection(fn) Env.wifi_requests = (Env.wifi_requests or 0) + 1 end
+    function NetworkMgr:toggleWifiOn() end
+    function NetworkMgr:toggleWifiOff() end
+    function NetworkMgr:promptWifi() end
+    Env.NetworkMgr = NetworkMgr
+    preload("ui/network/manager", NetworkMgr)
+
+    -- Settings files: a table per path.
+    Env.settings_files = {}
+    local LuaSettings = {}
+    LuaSettings.__index = LuaSettings
+    function LuaSettings:open(path)
+        local data = Env.settings_files[path] or {}
+        Env.settings_files[path] = data
+        return setmetatable({ data = data }, LuaSettings)
+    end
+    function LuaSettings:readSetting(k) return self.data[k] end
+    function LuaSettings:saveSetting(k, v) self.data[k] = v end
+    function LuaSettings:flush() end
+    preload("luasettings", LuaSettings)
+    Env.data_dir = os.tmpname()
+    os.remove(Env.data_dir)
+    os.execute('mkdir -p "' .. Env.data_dir .. '"')
+    preload("datastorage", {
+        getDataDir = function() return Env.data_dir end,
+        getSettingsDir = function() return Env.data_dir .. "/settings" end,
+    })
+    preload("util", {
+        makePath = function(dir) os.execute('mkdir -p "' .. dir .. '"') end,
+        trim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end,
+        arrayContains = function(t, v)
+            for i, x in ipairs(t) do
+                if x == v then return i end
+            end
+            return false
+        end,
+        tableEquals = function(a, b)
+            local function eq(x, y)
+                if type(x) ~= type(y) then return false end
+                if type(x) ~= "table" then return x == y end
+                for k, v in pairs(x) do
+                    if not eq(v, y[k]) then return false end
+                end
+                for k in pairs(y) do
+                    if x[k] == nil then return false end
+                end
+                return true
+            end
+            return eq(a, b)
+        end,
+    })
+    preload("dispatcher", { registerAction = function() end })
+    -- No network at all: the hub is never reached.
+    preload("socket", {
+        tcp = function() return nil, "no network in the smoke harness" end,
+        dns = { toip = function() return nil, "no network" end, getaddrinfo = function() return nil, "no network" end },
+        gettime = function() return Env.clock end,
+        select = function() return {}, {}, "timeout" end,
+    })
+    preload("ssl", nil)
+    package.preload["ssl"] = function() error("no LuaSec in the smoke harness") end
+    preload("ffi/sha2", { hmac = function() return string.rep("0", 64) end, sha256 = function() return string.rep("0", 64) end })
+    preload("rapidjson", nil)
+    package.preload["rapidjson"] = function() error("no rapidjson") end
+    preload("apps/reader/readerui", Env.ReaderUI)
+    preload("apps/filemanager/filemanager", { instance = nil })
+end
+
+Env.warnings = {}
+Env.texts = {}
+
+-- A fake reader for book notes: a document with a file, pages, an optional
+-- xpointer (EPUB), highlights and the highlight module's hooks.
+Env.ReaderUI = { instance = nil, opened = {} }
+function Env.ReaderUI:showReader(file, _, __, ___, after)
+    self.opened[#self.opened + 1] = file
+    local reader = Env.new_reader{ file = file }
+    if after then
+        after(reader)
+    end
+end
+
+function Env.new_reader(o)
+    o = o or {}
+    local events = {}
+    local reader = {
+        events = events,
+        rolling = o.epub and {} or nil,
+        paging = (not o.epub) and { current_page = o.page or 12 } or nil,
+        page = o.page or 12,
+        doc_props = { title = o.title or "A Book", authors = o.authors or "Some One" },
+        doc_settings = { readSetting = function(_, k) if k == "partial_md5_checksum" then return o.md5 or "md5abc" end end },
+        toc = { getTocTitleByPage = function() return "Chapter One" end },
+        annotation = { annotations = {} },
+        link = { stack = 0, addCurrentLocationToStack = function(self) self.stack = self.stack + 1 end },
+    }
+    reader.document = {
+        file = o.file or (Env.data_dir .. "/book.pdf"),
+        is_pdf = not o.epub,
+        getXPointer = function() return "/body/DocFragment[3]/body/p[7]/text().0" end,
+        getCurrentPage = function() return reader.page end,
+        extendXPointersToSentenceSegment = function(_, p0, p1) return { pos0 = p0, pos1 = p1, text = "text" } end,
+    }
+    function reader:getCurrentPage()
+        return self.paging and self.paging.current_page or self.page
+    end
+    function reader:handleEvent(ev)
+        events[#events + 1] = ev
+        if ev.name == "GotoPage" then
+            self.page = ev.args[1]
+            if self.paging then self.paging.current_page = ev.args[1] end
+        end
+    end
+    function reader:switchDocument(file, _, after)
+        Env.ReaderUI.opened[#Env.ReaderUI.opened + 1] = file
+        local new = Env.new_reader{ file = file }
+        Env.ReaderUI.instance = new
+        if after then after(new) end
+    end
+    -- ReaderHighlight with a selection made by the script.
+    local hl = { ui = reader, _highlight_buttons = {}, view = { highlight = {} } }
+    function hl:addToHighlightDialog(idx, fn) self._highlight_buttons[idx] = fn end
+    function hl:showHighlightNoteOrDialog(index) self.shown_note = index end
+    function hl:showHighlightDialog(index) self.shown_dialog = index end
+    function hl:clear() self.selected_text = nil self.hold_pos = nil self.cleared = (self.cleared or 0) + 1 end
+    function hl:highlightFromHoldPos() end
+    function hl:writePdfAnnotation(action, item, content) self.pdf_writes = (self.pdf_writes or 0) + 1 end
+    function hl:saveHighlight()
+        local sel = self.selected_text
+        if not (sel and sel.pos0 and sel.pos1) then return nil end
+        local item = { pos0 = sel.pos0, pos1 = sel.pos1, text = sel.text, datetime = sel.datetime or "2026-12-08 10:00:00",
+            chapter = "Chapter One", drawer = "lighten" }
+        if reader.paging then
+            item.page = sel.pos0.page
+        else
+            item.page = sel.pos0
+        end
+        local list = reader.annotation.annotations
+        list[#list + 1] = item
+        return #list
+    end
+    reader.highlight = hl
+    reader.menu = { registerToMainMenu = function() end, onShowMenu = function() Env.menus_opened = (Env.menus_opened or 0) + 1 end }
+    return reader
+end
+
+-- Finds the newest recorded widget with a button labelled `text`, and
+-- that button. A ConfirmBox's ok and cancel count as buttons.
+function Env.find_button(text)
+    for i = #Env.widgets, 1, -1 do
+        local w = Env.widgets[i]
+        if w.kind == "confirm" then
+            if (w.ok_text or "OK") == text then
+                return { text = text, callback = function()
+                    Env.UIManager:close(w)
+                    if w.ok_callback then w.ok_callback() end
+                end }, w
+            elseif (w.cancel_text or "Cancel") == text then
+                return { text = text, callback = function()
+                    Env.UIManager:close(w)
+                    if w.cancel_callback then w.cancel_callback() end
+                end }, w
+            end
+        end
+        for _, row in ipairs(w.buttons or {}) do
+            for _, b in ipairs(row) do
+                if b.text == text then
+                    return b, w
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Presses the button with this text on the newest widget that has one.
+function Env.press(text)
+    local b, w = Env.find_button(text)
+    assert(b, "no button " .. text)
+    assert(b.enabled ~= false, "button " .. text .. " is disabled")
+    b.callback()
+    Env.tick()
+    return w
+end
+
+-- Closes every shown widget of a kind, as a tap outside it would.
+function Env.dismiss(kind)
+    local stack = Env.UIManager._window_stack
+    for i = #stack, 1, -1 do
+        local w = stack[i] and stack[i].widget
+        if w and w.kind == kind then
+            Env.UIManager:close(w)
+        end
+    end
+    Env.tick()
+end
+
+-- The widgets of a kind shown since index `from`.
+function Env.widgets_of(kind, from)
+    local out = {}
+    for i = from or 1, #Env.widgets do
+        if Env.widgets[i].kind == kind then
+            out[#out + 1] = Env.widgets[i]
+        end
+    end
+    return out
+end
+
+-- Counts the pixels whose colour differs between two buffers in the rect
+-- x0, y0, w, h. Rows whose bytes are equal are skipped quickly when both
+-- buffers are unrotated RGB32 with the same inversion.
+function Env.differing(a, b, x0, y0, w, h)
+    local fast = a:getRotation() == 0 and b:getRotation() == 0 and a:getInverse() == b:getInverse()
+        and a:getType() == Env.Blitbuffer.TYPE_BBRGB32 and b:getType() == Env.Blitbuffer.TYPE_BBRGB32
+    local n = 0
+    local fx, fy, lx, ly
+    for y = y0, y0 + h - 1 do
+        local same = false
+        if fast then
+            local pa = ffi.cast("uint8_t *", a.data) + y * a.stride + x0 * 4
+            local pb = ffi.cast("uint8_t *", b.data) + y * b.stride + x0 * 4
+            same = ffi.C.memcmp(pa, pb, w * 4) == 0
+        end
+        if not same then
+            for x = x0, x0 + w - 1 do
+                local p, q = a:getPixel(x, y):getColorRGB32(), b:getPixel(x, y):getColorRGB32()
+                if p.r ~= q.r or p.g ~= q.g or p.b ~= q.b then
+                    n = n + 1
+                    fx, fy = fx or x, fy or y
+                    lx, ly = x, y
+                end
+            end
+        end
+    end
+    if n > 0 and os.getenv("SMOKE_VERBOSE") then
+        io.write(string.format("    %d pixels differ, first %d,%d last %d,%d\n", n, fx, fy, lx, ly))
+    end
+    return n
+end
+
+-- Fails when a scheduled task or logger.err recorded an error.
+function Env.check_errors()
+    if #Env.errors > 0 then
+        local all = table.concat(Env.errors, "\n\n")
+        Env.errors = {}
+        error("errors inside scheduled tasks or callbacks:\n" .. all, 2)
+    end
+end
+
+function Env.setup(opts)
+    opts = opts or {}
+    -- The same run every time: random ids and the wall clock follow the
+    -- fake clock.
+    math.randomseed(opts.seed or 7)
+    -- The JIT may fuse a multiply and an add (on ARM64), which rounds
+    -- differently from the interpreter, so a compiled render can differ
+    -- from an interpreted one of the same view by a pixel. Interpreted
+    -- only, renders compare exactly.
+    jit.off()
+    local os_time = os.time
+    os.time = function(t)
+        if t then
+            return os_time(t)
+        end
+        return 1762700000 + math.floor(Env.clock)
+    end
+    package.path = tests_dir .. "/?.lua;" .. package.path
+    dofile(plugin_dir .. "/loader.lua").register(plugin_dir)
+    load_blitbuffer()
+    setup_modules(opts)
+    Env.Blitbuffer = Blitbuffer
+    return Env
+end
+
+return Env

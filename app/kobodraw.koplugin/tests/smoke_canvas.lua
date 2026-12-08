@@ -1,0 +1,714 @@
+--[[
+Smoke test of the canvas: loads the real main.lua and canvas_widget.lua
+over the stand-ins of tests/smoke_env.lua and drives whole flows through
+the stylus callback, finger gestures and toolbar taps. Run on its own:
+
+  luajit tests/smoke_canvas.lua
+
+run.lua starts it in a process of its own.
+]]
+
+local script = debug.getinfo(1, "S").source:sub(2)
+if script:sub(1, 1) ~= "/" then
+    script = io.popen("pwd"):read("*l") .. "/" .. script
+end
+local tests_dir = script:match("^(.*)/[^/]+$")
+local Env = dofile(tests_dir .. "/smoke_env.lua").setup{ w = 600, h = 800 }
+
+local T = require("helper")
+T.file("smoke_canvas.lua")
+
+local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
+local Canvas = require("kobodraw.canvas_widget")
+local ImageFiles = require("kobodraw.image_files")
+local Paper = require("kobodraw.paper")
+
+local plugin = KoboDraw:new{}
+local shared = plugin.shared
+
+local function canvas()
+    return Canvas.current()
+end
+
+-- Counts pixels that differ between two buffers of the same size.
+local differing = Env.differing
+
+-- A full render of the canvas at its current view into a new buffer.
+local function full_render(c, rough)
+    local bb = Env.Blitbuffer.new(c.sw, c.sh, c.canvas_bb:getType())
+    local saved = c.canvas_bb
+    c.canvas_bb = bb
+    c.renderer.rough = rough or false
+    c:redraw_all()
+    c.renderer.rough = false
+    c.canvas_bb = saved
+    return bb
+end
+
+local function UIManagerStandby()
+    return Env.UIManager.standby_held or 0
+end
+
+local function UIManagerRepaint()
+    Env.UIManager:forceRePaint()
+end
+
+local function count_type(note, t)
+    local n = 0
+    for _, el in ipairs(note.elements) do
+        if el.type == t then n = n + 1 end
+    end
+    return n
+end
+
+T.case("open a new note and draw strokes with the pen", function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    T.truthy(c, "a canvas is open")
+    T.truthy(c.active, "it is active")
+    T.truthy(Env.input.stylus_callback, "the stylus callback is registered")
+    Env.stroke({ 150, 300, 160, 310, 180, 320, 200, 325, 220, 340 })
+    Env.stroke({ 150, 400, 250, 410, 300, 460 })
+    T.eq(count_type(c.note, "freedraw"), 2)
+    T.truthy(#Env.Screen.refreshes > 0, "live ink was refreshed")
+    Env.check_errors()
+end)
+
+T.case("undo and redo the last stroke", function()
+    local c = canvas()
+    c:on_button("undo")
+    T.eq(count_type(c.note, "freedraw"), 1)
+    c:on_button("redo")
+    T.eq(count_type(c.note, "freedraw"), 2)
+    Env.check_errors()
+end)
+
+T.case("erase a stroke with the eraser tool", function()
+    local c = canvas()
+    c:on_button("eraser")
+    T.eq(c.state.tool, "eraser")
+    Env.stroke({ 140, 405, 220, 405, 260, 420 })
+    T.eq(count_type(c.note, "freedraw"), 1, "one stroke left")
+    c:on_button("undo")
+    T.eq(count_type(c.note, "freedraw"), 2, "undo brings it back")
+    c:on_button("pen")
+    Env.check_errors()
+end)
+
+
+-- Finger pans through the drag frame code; after every frame the canvas
+-- buffer must equal a full rough render of the view it shows, and the
+-- screen the canvas buffer.
+local function pan_and_check(c, moves, label)
+    c:onTouch()
+    local x, y = 0, 0
+    for i, m in ipairs(moves) do
+        x, y = x + m[1], y + m[2]
+        Env.advance(0.03)
+        c:onPan(nil, { relative = { x = x, y = y } })
+        if c.gesture.frame_view and not c.gesture.frame_due then
+            local ref = full_render(c, true)
+            local n = differing(ref, c.canvas_bb, 0, 0, c.sw, c.sh)
+            if n > 0 then
+                error(string.format("%s: frame %d differs from a full rough render in %d pixels", label, i, n))
+            end
+        end
+    end
+    c:onPanRelease()
+    Env.advance(1)
+    T.falsy(c.gesture.frame_view, "the drag ended")
+    local ref = full_render(c, false)
+    T.eq(differing(ref, c.canvas_bb, 0, 0, c.sw, c.sh), 0, label .. ": the end of the drag shows a clean render")
+    Env.check_errors()
+end
+
+local MOVES = {}
+for i = 1, 25 do
+    MOVES[i] = { (i % 3 - 1) * 7.3, (i % 5 - 2) * 5.1 }
+end
+
+T.case("finger pan: drag frames equal a full render", function()
+    local c = canvas()
+    -- Shapes, text and a filled box, so the rough frames have work.
+    c:on_button("rectangle")
+    Env.stroke({ 200, 500, 260, 540, 320, 600 })
+    c:on_button("ellipse")
+    Env.stroke({ 330, 200, 400, 300, 450, 330 })
+    c:on_button("arrow")
+    Env.stroke({ 150, 650, 300, 700, 400, 720 })
+    c:on_button("pen")
+    T.eq(count_type(c.note, "rectangle"), 1)
+    T.eq(count_type(c.note, "ellipse"), 1)
+    T.eq(count_type(c.note, "arrow"), 1)
+    pan_and_check(c, MOVES, "pan")
+end)
+
+T.case("pinch zoom through drag frames", function()
+    local c = canvas()
+    c:onTouch()
+    local scale0 = c.view.scale
+    for i = 1, 10 do
+        Env.advance(0.04)
+        c:onZoomMoveOut(nil, { span = 100 + i * 10, start_span = 100, start_pos = { x = 300, y = 400 },
+            pos = { x = 300 + i, y = 400 } })
+        if c.gesture.frame_view and not c.gesture.frame_due then
+            T.eq(differing(full_render(c, true), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "zoom frame " .. i)
+        end
+    end
+    c:onSpread(nil, { span = 220, start_span = 100, start_pos = { x = 300, y = 400 }, pos = { x = 311, y = 400 } })
+    Env.advance(1)
+    T.truthy(c.view.scale > scale0, "zoomed in")
+    T.falsy(c.gesture.zoom_start, "zoom ended")
+    T.falsy(c.gesture.frame_view)
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "clean after zoom")
+    c:on_button("home")
+    Env.check_errors()
+end)
+
+T.case("page down and up", function()
+    local c = canvas()
+    local y0 = c.view.y
+    c:on_button("page_down")
+    T.truthy(c.view.y > y0)
+    c:on_button("page_up")
+    T.near(c.view.y, y0, 1e-6)
+    Env.advance(1)
+    Env.check_errors()
+end)
+
+T.case("hold selects, a drag moves, a handle resizes, undo", function()
+    local c = canvas()
+    local rect
+    for _, el in ipairs(c.note.elements) do
+        if el.type == "rectangle" then rect = el end
+    end
+    local sx, sy = c.view:to_screen(rect.x, rect.y)
+    -- Hold on the outline.
+    Env.pen_down(sx, sy + 10)
+    Env.advance(0.6)
+    T.truthy(c.selection, "the hold selected")
+    T.eq(c.pen.mode, "move")
+    for i = 1, 5 do
+        Env.pen_move(sx + i * 10, sy + 10 + i * 6)
+    end
+    Env.pen_up(sx + 50, sy + 40)
+    Env.advance(1)
+    local moved = c.note.by_id[rect.id]
+    T.near(moved.x, rect.x + 50, 1.0, "moved by the pen")
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "after the move")
+    -- Resize from the bottom right handle.
+    local handles = c.selection:handles(c.view)
+    local se = handles[4]
+    Env.pen_down(se.x, se.y)
+    Env.pen_move(se.x + 20, se.y + 20)
+    Env.pen_move(se.x + 40, se.y + 30)
+    Env.pen_up(se.x + 40, se.y + 30)
+    Env.advance(1)
+    T.truthy(c.note.by_id[rect.id].width > moved.width, "resized")
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "after the resize")
+    c:on_button("undo")
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "after the first undo")
+    c:on_button("undo")
+    T.near(c.note.by_id[rect.id].x, rect.x, 1e-6, "undo puts it back")
+    c:deselect()
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "after the undo")
+    Env.check_errors()
+end)
+
+T.case("select tool: lasso, delete button, undo", function()
+    local c = canvas()
+    c:on_button("select")
+    local n = #c.note.elements
+    -- A loop around the strokes at the top left.
+    Env.stroke({ 120, 280, 260, 280, 360, 300, 360, 480, 250, 500, 120, 480, 110, 300, 120, 280 })
+    T.truthy(c.selection, "the lasso selected")
+    local picked = #c.selection:elements()
+    T.truthy(picked >= 1)
+    c:on_button("delete")
+    T.falsy(c.selection)
+    T.eq(#c.note.elements, n - picked)
+    c:on_button("undo")
+    T.eq(#c.note.elements, n)
+    c:on_button("pen")
+    Env.check_errors()
+end)
+
+T.case("hold the pen at the end of a stroke to snap it to a shape", function()
+    local c = canvas()
+    shared.settings:set("snap_shapes", true)
+    local rects = count_type(c.note, "rectangle")
+    local lines = count_type(c.note, "line")
+    -- A rough rectangle, then the pen rests.
+    local pts = {}
+    local function add(x, y) pts[#pts + 1] = x pts[#pts + 1] = y end
+    for x = 150, 450, 15 do add(x, 250) end
+    for y = 250, 400, 15 do add(450, y) end
+    for x = 450, 150, -15 do add(x, 400) end
+    for y = 400, 255, -15 do add(150, y) end
+    add(152, 252)
+    Env.stroke(pts, { rest = 1 })
+    T.eq(count_type(c.note, "rectangle"), rects + 1, "snapped to a rectangle")
+    -- A straight line, then the pen rests and moves on.
+    local freedraws = count_type(c.note, "freedraw")
+    Env.pen_down(150, 600)
+    for x = 160, 400, 10 do Env.pen_move(x, 600 + (x - 150) / 10) end
+    for _ = 1, 16 do Env.advance(0.05) Env.pen_sample(400, 625, 2000) end
+    T.eq(c.pen.mode, "snap", "the line snapped")
+    Env.pen_move(420, 650)
+    Env.advance(0.05)
+    Env.pen_move(440, 680)
+    Env.pen_up(440, 680)
+    Env.advance(1)
+    T.eq(count_type(c.note, "line"), lines + 1)
+    T.eq(count_type(c.note, "freedraw"), freedraws, "the stroke was dropped")
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "the preview left nothing behind")
+    shared.settings:set("snap_shapes", false)
+    Env.check_errors()
+end)
+
+T.case("page pattern from the style panel", function()
+    local c = canvas()
+    c:on_button("top")
+    c:on_button("style")
+    T.eq(c.toolbar.popup, "style")
+    c:pick_popup_value("style", { key = "paper", value = "grid" })
+    T.eq(Paper.of(c.note), "grid")
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "repainted with the grid")
+    pan_and_check(c, MOVES, "pan over the grid")
+    c.toolbar:close_popup()
+    c:on_button("top")
+    Env.check_errors()
+end)
+
+T.case("write in box mode: double tap a box, write, done", function()
+    local c = canvas()
+    c:on_button("rectangle")
+    Env.stroke({ 150, 300, 300, 400, 400, 450 })
+    c:on_button("pen")
+    local box = c.note.elements[#c.note.elements]
+    T.eq(box.type, "rectangle")
+    c:select({ box.id })
+    local x, y, w, h = c.selection:frame(c.view)
+    local cx, cy = x + w / 2, y + h / 2
+    for _ = 1, 2 do
+        Env.pen_down(cx, cy)
+        Env.pen_up(cx, cy)
+        Env.advance(0.1)
+    end
+    Env.tick()
+    T.truthy(c.writing, "write in box mode is on")
+    Env.stroke({ 200, 400, 250, 420, 300, 410 })
+    local last = c.note.elements[#c.note.elements]
+    T.eq(last.type, "freedraw")
+    T.truthy(#last.groupIds > 0, "the stroke joined the box's group")
+    pan_and_check(c, MOVES, "pan in write in box mode")
+    c:on_button("done")
+    T.falsy(c.writing)
+    Env.advance(1)
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0)
+    Env.check_errors()
+end)
+
+T.case("add a picture, render it, drag over it, it is locked when the Mac sends it", function()
+    local c = canvas()
+    local Blitbuffer = Env.Blitbuffer
+    local pic = Blitbuffer.new(120, 80, Blitbuffer.TYPE_BBRGB32)
+    pic:fill(Blitbuffer.ColorRGB32(0x30, 0x60, 0x90, 0xFF))
+    local el, err = c:add_image_bb(pic, { box = { 100, 300, 220, 380 } })
+    T.truthy(el, tostring(err))
+    T.truthy(c.note.files[el.fileId], "the files map has it")
+    T.truthy(shared.store:file_path(c.note.id, el.fileId), "the bytes are stored")
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0)
+    pan_and_check(c, MOVES, "pan over a picture")
+    -- The Mac screen picture: locked, at the bottom.
+    c:place_screen({ data = (function()
+        local f = io.open(shared.store:file_path(c.note.id, el.fileId), "rb")
+        local d = f:read("*a") f:close() return d end)(), rev = 7 }, nil)
+    local screen = ImageFiles.with_role(c.note, ImageFiles.SCREEN)[1]
+    T.truthy(screen, "screen picture placed")
+    T.eq(c.note.elements[1], screen, "it is at the bottom")
+    T.truthy(screen.locked)
+    -- Not selectable by hold, lasso or eraser.
+    T.falsy(c:element_at(screen.x + 5, screen.y + 5, 10) == screen)
+    c:on_button("eraser")
+    local sx, sy = c.view:to_screen(screen.x + 3, screen.y + 3)
+    Env.stroke({ sx, sy, sx + 30, sy + 30 })
+    T.truthy(c.note.by_id[screen.id], "the eraser leaves it")
+    c:on_button("pen")
+    c:hide_background()
+    T.falsy(c.note.by_id[screen.id], "Mac screen hidden")
+    c:on_button("undo")
+    T.truthy(c.note.by_id[screen.id], "undo brings it back")
+    Env.check_errors()
+end)
+
+T.case("save, close and reload keep elements, pattern and pictures", function()
+    local c = canvas()
+    local id = c.note.id
+    local n = #c.note.elements
+    local files = 0
+    for _ in pairs(c.note.files) do files = files + 1 end
+    c:on_button("close")
+    Env.tick()
+    T.falsy(Canvas.current(), "closed")
+    T.falsy(Env.input.stylus_callback, "the pen is handed back")
+    T.eq(UIManagerStandby(), 0, "standby allowed again")
+    local back = assert(shared.store:load(id))
+    T.eq(#back.elements, n)
+    T.eq(Paper.of(back), "grid")
+    local back_files = 0
+    for fid in pairs(back.files) do
+        back_files = back_files + 1
+        T.truthy(shared.store:file_path(id, fid), "picture bytes kept")
+    end
+    T.eq(back_files, files)
+    -- Open again: everything renders, pictures too.
+    plugin:open_note(id)
+    Env.tick()
+    c = canvas()
+    T.truthy(c)
+    T.eq(#c.note.elements, n)
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "the reopened note shows everything")
+    Env.check_errors()
+end)
+
+T.case("close in the middle of a drag, a lasso and a snap", function()
+    local c = canvas()
+    c:onTouch()
+    c:onPan(nil, { relative = { x = 10, y = 10 } })
+    Env.advance(0.01)
+    c:onPan(nil, { relative = { x = 30, y = 20 } })
+    c:on_button("close")
+    Env.advance(2)
+    T.falsy(Canvas.current())
+    Env.check_errors()
+    plugin:open_last()
+    Env.tick()
+    c = canvas()
+    c:on_button("select")
+    Env.pen_down(150, 300)
+    Env.pen_move(250, 300)
+    Env.pen_move(250, 400)
+    c:onClose()
+    Env.advance(2)
+    T.falsy(Canvas.current())
+    Env.check_errors()
+    plugin:open_last()
+    Env.tick()
+    c = canvas()
+    c.state.tool = "pen"
+    shared.settings:set("snap_shapes", true)
+    Env.pen_down(150, 600)
+    for x = 160, 400, 10 do Env.pen_move(x, 600) end
+    for _ = 1, 16 do Env.advance(0.05) Env.pen_sample(400, 600, 2000) end
+    T.eq(c.pen.mode, "snap")
+    local n = #c.note.elements
+    c:onClose()
+    Env.advance(2)
+    shared.settings:set("snap_shapes", false)
+    local back = shared.store:load(c.note.id)
+    T.eq(#back.elements, n + 1, "the snapped line was saved")
+    Env.check_errors()
+end)
+
+
+local function tap(c, x, y)
+    Env.advance(0.5)
+    c:onTouch()
+    c:onTap(nil, { pos = { x = x, y = y } })
+    Env.tick()
+end
+
+local function screen_equals_canvas(c, label)
+    T.eq(differing(Env.Screen.bb, c.canvas_bb, 0, 0, c.sw, c.sh), 0, label)
+end
+
+T.case("every toolbar button by finger tap, popups and their values", function()
+    local c
+    if canvas() then
+        canvas():onClose()
+        Env.tick()
+    end
+    plugin:new_note()
+    Env.tick()
+    c = canvas()
+    Env.stroke({ 150, 300, 200, 320, 260, 330 })
+    tap(c, 10, 10)
+    T.truthy(c.state.top_open, "top bar open")
+    tap(c, 10, 100)
+    T.truthy(c.state.side_open, "side bar open")
+    local skip = { close = true, notes = true, clear = true, rotate = true, menu = true, wifi = true, light = true }
+    for _, b in ipairs(c.toolbar.buttons) do
+        local id = b.def.id
+        if not skip[id] then
+            tap(c, b.x + b.w / 2, 30)
+            if c.toolbar.popup then
+                local cells = c.toolbar.popup_cells
+                T.truthy(cells and #cells > 0, "popup " .. id .. " has cells")
+                local cell = cells[#cells]
+                tap(c, cell.x + cell.w / 2, cell.y + cell.h / 2)
+                if c.toolbar.popup then
+                    tap(c, 300, 700)
+                end
+            end
+            Env.check_errors()
+        end
+    end
+    for _, cell in ipairs(c.toolbar.side_cells) do
+        local id = cell.def.id
+        if not skip[id] then
+            tap(c, 30, cell.y + cell.h / 2)
+            Env.advance(1)
+            -- The user taps a message away.
+            Env.dismiss("info")
+            Env.check_errors()
+        end
+    end
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "after the sweep")
+    tap(c, 10, 10)
+    tap(c, 10, 100)
+    c.state.tool = "pen"
+    c.state.pan_lock = false
+    c.state.mouse = false
+    -- The toggles show their state, so paint them again.
+    c:redraw_all()
+    Env.check_errors()
+end)
+
+T.case("text tool: a tap asks for text and adds it", function()
+    local c = canvas()
+    c.state.tool = "text"
+    local from = #Env.widgets + 1
+    Env.pen_down(300, 500)
+    Env.pen_up(300, 500)
+    Env.tick()
+    local dialogs = Env.widgets_of("input", from)
+    T.eq(#dialogs, 1, "the text dialog opened")
+    dialogs[1].typed = "Hello there"
+    Env.press("Add")
+    local last = c.note.elements[#c.note.elements]
+    T.eq(last.type, "text")
+    T.eq(last.text, "Hello there")
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "text shown")
+    c.state.tool = "pen"
+    Env.check_errors()
+end)
+
+T.case("changes from the hub to a selected element", function()
+    local c = canvas()
+    local el = c.note.elements[#c.note.elements]
+    c:select({ el.id })
+    local copy = {}
+    for k, v in pairs(el) do copy[k] = v end
+    copy.x = copy.x + 80
+    copy.updated = el.updated + 1000
+    copy.version = (el.version or 1) + 1
+    c:on_remote({ t = "update", note = c.note.id, el = copy })
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "after a remote move")
+    c:on_remote({ t = "delete", note = c.note.id, ids = { el.id } })
+    T.falsy(c.selection, "the selection went with it")
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "after a remote delete")
+    Env.check_errors()
+end)
+
+T.case("clear the note and undo", function()
+    local c = canvas()
+    local n = #c.note.elements
+    c:on_button("clear")
+    Env.press("Clear")
+    T.eq(#c.note.elements, 0)
+    c:on_button("undo")
+    T.eq(#c.note.elements, n)
+    Env.check_errors()
+end)
+
+-- A stand-in for direct driver access on MTK Kobos: every update is
+-- accepted and gets a marker.
+local function fake_hwtcon()
+    local hw = { sent = {} }
+    local function rec(kind)
+        return function(self, x, y, w, h)
+            Env.Screen:_get_next_marker()
+            self.sent[#self.sent + 1] = { kind, x, y, w, h }
+            return true
+        end
+    end
+    hw.send_du, hw.send_pen, hw.send_clean = rec("du"), rec("pen"), rec("clean")
+    hw.send_gentle, hw.send_full = rec("gentle"), rec("full")
+    function hw:wait_complete() return true end
+    function hw:get_powerdown_delay() return 500 end
+    function hw:set_powerdown_delay() return true end
+    return hw
+end
+
+T.case("direct driver path: live ink, clean refresh and drag frames", function()
+    local c = canvas()
+    c.hwtcon = fake_hwtcon()
+    shared.settings:set("refresh_mode", "a2_pen")
+    shared.settings:set("display_pwrdown_delay", 2000)
+    c.refresh = c:new_refresh_state()
+    c.pacer = c:new_pacer()
+    Env.stroke({ 150, 300, 200, 350, 260, 330 })
+    local kinds = {}
+    for _, s in ipairs(c.hwtcon.sent) do kinds[s[1]] = (kinds[s[1]] or 0) + 1 end
+    T.truthy(kinds.pen, "live ink went to the driver")
+    T.truthy(kinds.clean, "the clean refresh went to the driver")
+    pan_and_check(c, MOVES, "pan with direct DU frames")
+    kinds = {}
+    for _, s in ipairs(c.hwtcon.sent) do kinds[s[1]] = (kinds[s[1]] or 0) + 1 end
+    T.truthy(kinds.du, "drag frames went to the driver")
+    screen_equals_canvas(c, "screen after the drag")
+    shared.settings:set("cleanup_mode", "gentle")
+    c.refresh = c:new_refresh_state()
+    Env.stroke({ 150, 500, 200, 550, 260, 530 })
+    c:onFlushSettings()
+    c:onSuspend()
+    c:onResume()
+    Env.advance(1)
+    shared.settings:set("refresh_mode", "du")
+    shared.settings:set("cleanup_mode", "full")
+    shared.settings:set("display_pwrdown_delay", 0)
+    c:restore_powerdown_delay()
+    T.eq(c.hwtcon.sent and #c.hwtcon.sent > 0, true)
+    c.hwtcon = nil
+    c.refresh = c:new_refresh_state()
+    c.pacer = c:new_pacer()
+    Env.check_errors()
+end)
+
+T.case("pen key pans; mouse mode clicks", function()
+    local c = canvas()
+    local x0, y0 = c.view.x, c.view.y
+    Env.input.stylus_highlighter_active = true
+    Env.pen_down(300, 400)
+    for i = 1, 10 do Env.pen_move(300 + i * 5, 400 + i * 7) end
+    T.eq(c.pen.mode, "pan")
+    Env.pen_up(350, 470)
+    Env.input.stylus_highlighter_active = false
+    Env.advance(1)
+    T.truthy(c.view.x ~= x0 or c.view.y ~= y0, "the pen key panned")
+    T.falsy(c.gesture.frame_view, "the drag ended")
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "after the pen pan")
+    c.state.mouse = true
+    Env.input.stylus_highlighter_active = true
+    Env.pen_down(300, 400)
+    Env.pen_up(300, 400)
+    Env.input.stylus_highlighter_active = false
+    c.state.mouse = false
+    Env.advance(1)
+    Env.check_errors()
+end)
+
+T.case("holding the sync cell with two paired Macs asks which one, above the note", function()
+    local c = canvas()
+    local macs = shared.macs
+    macs:add{ fingerprint = string.rep("ab", 32), token = "t1", hub = "Studio", host = "10.0.0.2" }
+    macs:add{ fingerprint = string.rep("cd", 32), token = "t2", hub = "Laptop", host = "10.0.0.3" }
+    local from = #Env.widgets + 1
+    c:long_press("sync")
+    Env.tick()
+    local dialogs = Env.widgets_of("buttons", from)
+    T.eq(#dialogs, 1, "the Mac picker opened")
+    T.eq(Env.top(), dialogs[1], "the picker is above the note")
+    Env.press("Cancel")
+    T.falsy(Env.shown(dialogs[1]))
+    macs:remove(string.rep("ab", 32))
+    macs:remove(string.rep("cd", 32))
+    Env.check_errors()
+end)
+
+T.case("turn the screen and back, with drags", function()
+    local c = canvas()
+    c:on_button("rotate")
+    T.eq(c.sw, 800, "wide now")
+    T.eq(c.canvas_bb:getWidth(), 800)
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "after the turn")
+    pan_and_check(c, MOVES, "pan on its side")
+    Env.stroke({ 300, 300, 400, 350, 500, 330 })
+    c:on_button("rotate")
+    T.eq(c.sw, 600)
+    pan_and_check(c, MOVES, "pan upright again")
+    Env.check_errors()
+end)
+
+T.case("night mode: ink and drags on an inverted screen", function()
+    local c = canvas()
+    Env.Screen.bb:invert()
+    Env.Screen.night_mode = true
+    UIManagerRepaint()
+    Env.stroke({ 150, 600, 200, 650, 260, 630 })
+    pan_and_check(c, MOVES, "pan in night mode")
+    UIManagerRepaint()
+    screen_equals_canvas(c, "screen shows the canvas in night mode")
+    Env.Screen.bb:invert()
+    Env.Screen.night_mode = false
+    Env.check_errors()
+end)
+
+T.case("toasts, dialogs on top and a book opened over the note", function()
+    local c = canvas()
+    local InfoMessage = require("ui/widget/infomessage")
+    local toast = InfoMessage:new{ text = "hello", timeout = 2 }
+    Env.UIManager:show(toast)
+    Env.pen_down(300, 400)
+    Env.pen_up(300, 400)
+    Env.tick()
+    T.falsy(Env.shown(toast), "the pen closed the toast")
+    local n = #c.note.elements
+    -- A dialog on top takes the pen.
+    local dialog = require("ui/widget/buttondialog"):new{ modal = true, buttons = {} }
+    Env.UIManager:show(dialog)
+    Env.stroke({ 300, 400, 320, 420 })
+    T.eq(#c.note.elements, n, "no ink under a dialog")
+    Env.UIManager:close(dialog)
+    -- The menu opens a book over the note: the note closes.
+    local opened = 0
+    c.on_menu = function() opened = opened + 1 end
+    c:on_button("menu")
+    T.eq(opened, 1, "the menu opened")
+    T.falsy(c.modal)
+    -- Loaded on the device whenever a book can open.
+    require("apps/reader/readerui")
+    local reader = { name = "reader", handleEvent = function() end }
+    Env.ReaderUI.instance = reader
+    Env.UIManager:show(reader)
+    Env.advance(2)
+    T.falsy(Canvas.current(), "the note closed under the book")
+    Env.UIManager:close(reader)
+    Env.ReaderUI.instance = nil
+    Env.check_errors()
+end)
+
+T.case("a picture whose bytes are missing, then arrive", function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    local Blitbuffer = Env.Blitbuffer
+    local pic = Blitbuffer.new(64, 48, Blitbuffer.TYPE_BBRGB32)
+    pic:fill(Blitbuffer.ColorRGB32(0x10, 0x20, 0x30, 0xFF))
+    local el = assert(c:add_image_bb(pic, { box = { 50, 300, 250, 450 } }))
+    local path = shared.store:file_path(c.note.id, el.fileId)
+    local f = io.open(path, "rb")
+    local data = f:read("*a")
+    f:close()
+    c:onClose()
+    Env.tick()
+    os.remove(path)
+    plugin:open_last()
+    Env.tick()
+    c = canvas()
+    T.truthy(c.images:is_missing(el.fileId), "drawn as an outline")
+    pan_and_check(c, MOVES, "pan over a missing picture")
+    shared.store:write_file(c.note.id, el.fileId, data)
+    c:on_picture_file(c.note.id, el.fileId)
+    Env.advance(2)
+    T.falsy(c.images:is_missing(el.fileId), "read again")
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "shown once its bytes came")
+    c:onClose()
+    Env.tick()
+    Env.check_errors()
+end)
+
+Env.done = true
+os.exit(T.report() and 0 or 1)

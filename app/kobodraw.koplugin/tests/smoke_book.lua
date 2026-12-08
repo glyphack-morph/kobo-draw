@@ -1,0 +1,395 @@
+--[[
+Smoke test of book notes, cards and picture cards: the real main.lua and
+canvas over the stand-ins of tests/smoke_env.lua, with a fake reader.
+Run on its own:
+
+  luajit tests/smoke_book.lua
+
+run.lua starts it in a process of its own.
+]]
+
+local script = debug.getinfo(1, "S").source:sub(2)
+if script:sub(1, 1) ~= "/" then
+    script = io.popen("pwd"):read("*l") .. "/" .. script
+end
+local tests_dir = script:match("^(.*)/[^/]+$")
+local Env = dofile(tests_dir .. "/smoke_env.lua").setup{ w = 600, h = 800 }
+
+local T = require("helper")
+T.file("smoke_book.lua")
+
+local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
+local Book = require("kobodraw.book")
+local BookUI = require("kobodraw.book_ui")
+local Canvas = require("kobodraw.canvas_widget")
+local Cards = require("kobodraw.cards")
+
+local function canvas()
+    return Canvas.current()
+end
+
+local differing = Env.differing
+
+local function full_render(c, rough)
+    local bb = Env.Blitbuffer.new(c.sw, c.sh, c.canvas_bb:getType())
+    local saved = c.canvas_bb
+    c.canvas_bb = bb
+    c.renderer.rough = rough or false
+    c:redraw_all()
+    c.renderer.rough = false
+    c.canvas_bb = saved
+    return bb
+end
+
+local function clean(c, label)
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, label)
+end
+
+local function pan_and_check(c, moves, label)
+    c:onTouch()
+    local x, y = 0, 0
+    for i, m in ipairs(moves) do
+        x, y = x + m[1], y + m[2]
+        Env.advance(0.03)
+        c:onPan(nil, { relative = { x = x, y = y } })
+        if c.gesture.frame_view and not c.gesture.frame_due then
+            -- Drag frames move only the band of the drawing pane; the
+            -- pinned header above it stays as it was drawn.
+            local top = c:drag_band()
+            local n = differing(full_render(c, true), c.canvas_bb, 0, top, c.sw, c.sh - top)
+                + differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, top)
+            if n > 0 then
+                error(string.format("%s: frame %d differs from a full rough render in %d pixels", label, i, n))
+            end
+        end
+    end
+    c:onPanRelease()
+    Env.advance(1)
+    T.falsy(c.gesture.frame_view, "the drag ended")
+    clean(c, label .. ": the end of the drag shows a clean render")
+    Env.check_errors()
+end
+
+-- A book file on disk, so going back to it can open it.
+local book_file = Env.data_dir .. "/A Book.pdf"
+io.open(book_file, "wb"):close()
+
+local reader = Env.new_reader{ file = book_file, page = 12 }
+Env.ReaderUI.instance = reader
+local plugin = KoboDraw:new{ ui = reader }
+local shared = plugin.shared
+plugin:onReaderReady()
+
+local function ref_elements(note)
+    local out = {}
+    for _, el in ipairs(note.elements) do
+        if Book.ref_of(el) and not Cards.data_of(el) then
+            out[#out + 1] = el
+        end
+    end
+    return out
+end
+
+T.case("the book note opens from the reader and stamps the first stroke", function()
+    T.truthy(plugin.book, "the book is known")
+    T.truthy(reader.highlight._highlight_buttons["12_draw_note"], "Draw note is in the highlight dialog")
+    plugin:onKoboDrawBookNote()
+    Env.tick()
+    local c = canvas()
+    T.truthy(c, "the note is open")
+    T.truthy(c.note.book, "it is a book note")
+    Env.stroke({ 150, 300, 200, 320, 260, 330 })
+    local stamps = ref_elements(c.note)
+    T.eq(#stamps, 1, "one page stamp")
+    T.eq(Book.ref_of(stamps[1]).page, 12)
+    clean(c, "after the first stroke and its stamp")
+    Env.stroke({ 150, 400, 200, 420, 260, 430 })
+    T.eq(#ref_elements(c.note), 1, "only the first element gets a stamp")
+    c:on_button("undo")
+    clean(c, "after the first undo")
+    c:on_button("undo")
+    T.eq(#c.note.elements, 0, "undo takes the stroke and its stamp in one step")
+    clean(c, "after the second undo")
+    c:on_button("redo")
+    T.eq(#c.note.elements, 2)
+    clean(c, "after undo and redo")
+    Env.check_errors()
+end)
+
+T.case("a tap on the stamp goes back to the page in the reader", function()
+    local c = canvas()
+    local stamp = ref_elements(c.note)[1]
+    local sx, sy = c.view:to_screen(stamp.x + 5, stamp.y + 5)
+    reader.page = 30
+    reader.paging.current_page = 30
+    Env.advance(1)
+    c:onTap(nil, { pos = { x = sx, y = sy } })
+    Env.tick()
+    Env.press("Go to p. 12")
+    Env.advance(0.1)
+    T.falsy(canvas(), "the note closed")
+    T.eq(reader.page, 12, "the reader is back on page 12")
+    T.eq(reader.link.stack, 1, "the place left is on the location stack")
+    Env.check_errors()
+end)
+
+local card_note_id
+
+T.case("Draw note on a selection makes a card and opens the card screen", function()
+    local hl = reader.highlight
+    hl.selected_text = {
+        pos0 = { x = 10, y = 20, page = 12 }, pos1 = { x = 200, y = 40, page = 12 },
+        text = "A long sentence that the reader highlighted, long enough to wrap over a few lines of the header.",
+        datetime = "2026-12-08 10:00:00",
+    }
+    local button = hl._highlight_buttons["12_draw_note"](hl, nil)
+    T.truthy(button.enabled)
+    button.callback()
+    Env.tick()
+    local c = canvas()
+    T.truthy(c, "a canvas opened")
+    T.truthy(c.card, "on the card screen")
+    card_note_id = c.note.id
+    local item = reader.annotation.annotations[1]
+    T.truthy(item, "the highlight was saved")
+    T.truthy(BookUI.is_marked(item), "and marked as having a drawing")
+    T.eq(#Cards.list(c.note), 1)
+    clean(c, "card screen")
+    Env.check_errors()
+end)
+
+local MOVES = {}
+for i = 1, 20 do
+    MOVES[i] = { (i % 3 - 1) * 4, -9.3 + (i % 4) }
+end
+
+T.case("draw in the pane, nothing in the header, scroll with drag frames", function()
+    local c = canvas()
+    local L = c.card.layout
+    local pane_top = L.pane[2]
+    local n = #c.note.elements
+    Env.stroke({ 200, pane_top - 40, 260, pane_top - 30 })
+    T.eq(#c.note.elements, n, "the header takes no ink")
+    Env.stroke({ 150, pane_top + 50, 250, pane_top + 80, 350, pane_top + 120 })
+    T.eq(#c.note.elements, n + 1, "the pane takes ink, without a stamp")
+    local header_before = Env.Blitbuffer.new(c.sw, pane_top, c.canvas_bb:getType())
+    header_before:blitFrom(c.canvas_bb, 0, 0, 0, 0, c.sw, pane_top)
+    pan_and_check(c, MOVES, "card pane scroll")
+    T.eq(differing(header_before, c.canvas_bb, 0, 0, c.sw, pane_top), 0, "the header stayed")
+    local y = c.view.y
+    c:on_button("page_down")
+    T.truthy(c.view.y > y)
+    c:on_button("page_up")
+    c:on_button("page_up")
+    T.near(c.view.y, c.card.layout.min_y, 1e-6, "never above the drawing area")
+    clean(c, "after paging")
+    -- Zoom is off on the card screen.
+    local scale = c.view.scale
+    c:zoom_by(1.25)
+    T.eq(c.view.scale, scale)
+    Env.check_errors()
+end)
+
+T.case("lasso, snap and selection in the pane", function()
+    local c = canvas()
+    local top = c.card.layout.pane[2]
+    c:on_button("select")
+    Env.stroke({ 120, top + 20, 420, top + 20, 420, top + 200, 120, top + 200, 120, top + 25 })
+    T.truthy(c.selection, "the lasso selected the stroke")
+    clean(c, "after the lasso")
+    -- Move it by the pen, then scroll with it selected.
+    local x, y, w, h = c.selection:frame(c.view)
+    Env.pen_down(x + w / 2, y + h / 2)
+    Env.pen_move(x + w / 2 + 20, y + h / 2 + 10)
+    Env.pen_move(x + w / 2 + 40, y + h / 2 + 20)
+    Env.pen_up(x + w / 2 + 40, y + h / 2 + 20)
+    Env.advance(1)
+    clean(c, "after the move")
+    pan_and_check(c, MOVES, "scroll with a selection")
+    c:on_button("delete")
+    c:on_button("pen")
+    shared.settings:set("snap_shapes", true)
+    Env.pen_down(150, top + 300)
+    for px = 160, 400, 10 do Env.pen_move(px, top + 300) end
+    for _ = 1, 16 do Env.advance(0.05) Env.pen_sample(400, top + 300, 2000) end
+    T.eq(c.pen.mode, "snap")
+    Env.pen_move(420, top + 310)
+    Env.pen_up(420, top + 310)
+    Env.advance(1)
+    shared.settings:set("snap_shapes", false)
+    clean(c, "after the snap")
+    Env.check_errors()
+end)
+
+T.case("open and close the top bar on the card screen", function()
+    local c = canvas()
+    local y = c.card.layout.pane[2]
+    c:on_button("top")
+    T.truthy(c.card.layout.pane[2] > y, "the pane moved down")
+    clean(c, "top bar open")
+    pan_and_check(c, MOVES, "scroll with the top bar open")
+    c:on_button("top")
+    clean(c, "top bar closed")
+    Env.check_errors()
+end)
+
+T.case("a tap on the header offers the whole note, then the card again", function()
+    local c = canvas()
+    Env.advance(1)
+    c:onTap(nil, { pos = { x = 300, y = 40 } })
+    Env.tick()
+    Env.press("Whole note")
+    T.falsy(c.card, "the whole note shows")
+    clean(c, "whole note")
+    -- Tap the card's header in the whole note.
+    local card = Cards.list(c.note)[1]
+    local sx, sy = c.view:to_screen(card.x + card.w / 2, card.bottom / 2)
+    if sx < 0 or sx >= c.sw or sy < 0 or sy >= c.sh then
+        c.view.x, c.view.y = card.x, -50
+        c:gesture_end()
+        sx, sy = c.view:to_screen(card.x + card.w / 2, card.bottom / 2)
+    end
+    c:onTap(nil, { pos = { x = sx, y = sy } })
+    Env.tick()
+    Env.press("Open drawing")
+    T.truthy(c.card, "the card screen again")
+    -- The back key leaves for the whole note.
+    c:onClose()
+    T.falsy(c.card)
+    T.truthy(canvas(), "still open")
+    c:onClose()
+    Env.tick()
+    T.falsy(canvas(), "closed")
+    Env.check_errors()
+end)
+
+T.case("tapping the highlight offers its drawing", function()
+    local hl = reader.highlight
+    hl:showHighlightNoteOrDialog(1)
+    Env.tick()
+    T.falsy(hl.shown_note, "KOReader's own dialog is not shown first")
+    Env.press("Open drawing")
+    local c = canvas()
+    T.truthy(c and c.card, "the card screen opened")
+    c:on_button("close")
+    Env.tick()
+    T.falsy(canvas())
+    -- Draw note on the same selection again opens the same card.
+    hl.selected_text = { pos0 = { x = 10, y = 20, page = 12 }, pos1 = { x = 200, y = 40, page = 12 },
+        text = "again", datetime = "2026-12-08 10:00:00" }
+    hl._highlight_buttons["12_draw_note"](hl, nil).callback()
+    Env.tick()
+    c = canvas()
+    T.eq(#Cards.list(c.note), 1, "no second card")
+    c:on_button("close")
+    Env.tick()
+    Env.check_errors()
+end)
+
+T.case("picture of the page: crop, Draw on it and Draw under it", function()
+    -- Something on the screen to copy.
+    Env.Screen.bb:paintRect(100, 100, 200, 150, Env.Blitbuffer.COLOR_BLACK)
+    for _, on_it in ipairs({ true, false }) do
+        plugin:onKoboDrawPagePicture()
+        Env.tick()
+        local crop = Env.top()
+        T.eq(crop.on_rect ~= nil, true, "the crop screen shows")
+        crop:onCropPan(nil, { start_pos = { x = 80, y = 80 }, pos = { x = 320, y = 270 } })
+        crop:onCropRelease(nil, {})
+        Env.tick()
+        Env.press(on_it and "Draw on it" or "Draw under it")
+        Env.tick()
+        T.falsy(Env.shown(crop), "the crop screen closed")
+        local c = canvas()
+        T.truthy(c and c.card, "a picture card opened")
+        local images = 0
+        for _, el in ipairs(c.note.elements) do
+            if el.type == "image" then
+                images = images + 1
+                T.truthy(shared.store:file_path(c.note.id, el.fileId), "picture bytes stored")
+                T.truthy(c.note.files[el.fileId], "picture in the files map")
+            end
+        end
+        T.eq(images, on_it and 1 or 2)
+        clean(c, "picture card")
+        pan_and_check(c, MOVES, "scroll a picture card")
+        c:on_button("close")
+        Env.tick()
+    end
+    -- Cancel frees the copy and leaves.
+    plugin:onKoboDrawPagePicture()
+    Env.tick()
+    local crop = Env.top()
+    crop:onClose()
+    T.falsy(Env.shown(crop))
+    Env.check_errors()
+end)
+
+T.case("the book note keeps its book, cards and pictures after a reload", function()
+    local note = assert(shared.store:load(card_note_id))
+    T.truthy(note.book and note.book.title == "A Book", "book block kept")
+    T.eq(#Cards.list(note), 3, "three cards")
+    for id in pairs(note.files) do
+        T.truthy(shared.store:file_path(note.id, id), "file " .. id)
+    end
+    -- Opening the note again keeps every picture file.
+    plugin:open_card(note.id, Cards.list(note)[3].id)
+    Env.tick()
+    local c = canvas()
+    T.truthy(c.card)
+    for id in pairs(note.files) do
+        T.truthy(shared.store:file_path(note.id, id), "file kept after opening " .. id)
+    end
+    c:on_button("close")
+    Env.tick()
+    Env.check_errors()
+end)
+
+T.case("an EPUB reader: xpointer stamps and going back", function()
+    local epub_file = Env.data_dir .. "/Other.epub"
+    io.open(epub_file, "wb"):close()
+    local r2 = Env.new_reader{ file = epub_file, epub = true, title = "Other", md5 = "md5other" }
+    Env.ReaderUI.instance = r2
+    local p2 = KoboDraw:new{ ui = r2 }
+    p2:onReaderReady()
+    p2:onKoboDrawBookNote()
+    Env.tick()
+    local c = canvas()
+    Env.stroke({ 150, 300, 200, 320, 260, 330 })
+    local stamp = ref_elements(c.note)[1]
+    T.truthy(stamp and Book.ref_of(stamp).xp, "the stamp has the xpointer")
+    local sx, sy = c.view:to_screen(stamp.x + 3, stamp.y + 3)
+    Env.advance(1)
+    c:onTap(nil, { pos = { x = sx, y = sy } })
+    Env.tick()
+    Env.press("Go to p. 12")
+    Env.advance(0.1)
+    local last = r2.events[#r2.events]
+    T.eq(last and last.name, "GotoXPointer")
+    -- A selection in an EPUB.
+    r2.highlight.selected_text = { pos0 = "/body/p[2]/text().0", pos1 = "/body/p[2]/text().20", text = "epub text",
+        datetime = "2026-12-08 11:00:00" }
+    r2.highlight._highlight_buttons["12_draw_note"](r2.highlight, nil).callback()
+    Env.tick()
+    c = canvas()
+    T.truthy(c and c.card)
+    c:on_button("close")
+    Env.tick()
+    -- The book note of a book that is not open: going back opens it.
+    Env.ReaderUI.instance = nil
+    local p3 = KoboDraw:new{}
+    p3:open_note(c.note.id)
+    Env.tick()
+    c = canvas()
+    stamp = ref_elements(c.note)[1]
+    sx, sy = c.view:to_screen(stamp.x + 3, stamp.y + 3)
+    Env.advance(1)
+    c:onTap(nil, { pos = { x = sx, y = sy } })
+    Env.tick()
+    Env.press("Go to p. 12")
+    Env.advance(0.1)
+    T.eq(Env.ReaderUI.opened[#Env.ReaderUI.opened], epub_file, "the book was opened")
+    Env.check_errors()
+end)
+
+os.exit(T.report() and 0 or 1)
