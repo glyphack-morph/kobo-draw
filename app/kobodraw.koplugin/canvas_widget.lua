@@ -2680,8 +2680,10 @@ end
 -- for the driver to finish the frame before.
 function Canvas:new_pacer()
     local hw = self.hwtcon
+    -- Without direct driver access "fast" frames are DU frames.
+    local mode = hw and self.refresh.drag_mode or "du"
     return Pacing.new{
-        estimate = FRAME_TIME[self.refresh.drag_mode] or FRAME_TIME.du,
+        estimate = FRAME_TIME[mode] or FRAME_TIME.du,
         low = FRAME_TIME_LOW,
         high = FRAME_TIME_HIGH,
         wait = hw and function(marker) return hw:wait_complete(marker) end or nil,
