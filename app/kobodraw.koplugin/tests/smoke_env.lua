@@ -426,9 +426,18 @@ end
 Env.pen_slot = 1
 Env.pen_id = 10
 
+-- The raw touch position of a screen point: the inverse of the rotation
+-- KOReader's gesture detector (and Geometry.rotate_touch) applies.
 local function screen_to_touch(sx, sy)
-    -- The fake screen reports touch rotation 0 unless turned; turning is
-    -- only tested with fingers, so pen points are screen points.
+    local screen = Env.Screen
+    local mode, w, h = screen:getTouchRotation(), screen:getWidth(), screen:getHeight()
+    if mode == 1 then
+        return sy, w - sx
+    elseif mode == 2 then
+        return w - sx, h - sy
+    elseif mode == 3 then
+        return h - sy, sx
+    end
     return sx, sy
 end
 
