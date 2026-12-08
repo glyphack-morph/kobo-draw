@@ -43,9 +43,12 @@ local Geometry = require("kobodraw.geometry")
 local Groups = require("kobodraw.groups")
 local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
+local Pacing = require("kobodraw.pacing")
 local Paper = require("kobodraw.paper")
 local Protocol = require("kobodraw.protocol")
+local Raster = require("kobodraw.raster")
 local Renderer = require("kobodraw.render")
+local Scroll = require("kobodraw.scroll")
 local Selection = require("kobodraw.selection")
 local Store = require("kobodraw.store")
 local Style = require("kobodraw.style")
@@ -59,7 +62,6 @@ local Screen = Device.screen
 
 local abs, ceil, floor, max, min, sqrt = math.abs, math.ceil, math.floor, math.max, math.min, math.sqrt
 local rotate_touch = Geometry.rotate_touch
-local segment_stamps = Geometry.segment_stamps
 
 -- Input event codes the adjust hook compares against for every raw event.
 local EV_ABS = C.EV_ABS
@@ -89,13 +91,18 @@ local DIAG_HEIGHT = 20
 -- Samples with a contact id but no pressure ever reported before contact
 -- detection switches to the id.
 local NO_PRESSURE_SAMPLES = 40
--- Seconds between rough frames while the page is dragged or zoomed. A
--- full screen fast update takes about this long, and a frame sent while
--- the one before is still being shown mixes the two on screen.
-local GESTURE_REDRAW_INTERVAL = 0.25
--- How long after the last rough frame the clean refresh that ends a drag
--- waits, so it never lands in the middle of a fast update.
-local ROUGH_SETTLE = 0.35
+-- First guesses, in seconds, of how long a full screen frame takes on the
+-- panel while the page is dragged or zoomed, by drag refresh: DU ("fast"
+-- and "du") and A2 ("a2_pen"). The pacer (pacing.lua) adapts them to the
+-- panel; a frame sent while the one before is still being shown mixes the
+-- two on screen.
+local FRAME_TIME = { fast = 0.25, du = 0.25, a2_pen = 0.15 }
+-- Bounds for the adapted frame time.
+local FRAME_TIME_LOW, FRAME_TIME_HIGH = 0.06, 0.8
+-- Margin after the last rough frame should be done before the clean
+-- refresh that ends a drag, so it never lands in the middle of a fast
+-- update.
+local ROUGH_SETTLE = 0.05
 -- A drag or zoom with no frame for this long is treated as ended.
 local SETTLE_DELAY = 0.6
 local PREVIEW_INTERVAL = 0.04
@@ -172,6 +179,13 @@ function Hwtcon:send(x, y, w, h, waveform, update_mode, flags, dither_mode)
     return C.ioctl(Screen.fd, C.HWTCON_SEND_UPDATE, upd) ~= -1
 end
 
+-- A drag frame: DU as a PARTIAL update, the update KOReader's fast refresh
+-- sends on MTK Kobos (refresh_kobo_mtk) and the one live ink is known to
+-- show with, but sent without KOReader's waits on earlier updates.
+function Hwtcon:send_du(x, y, w, h)
+    return self:send(x, y, w, h, C.HWTCON_WAVEFORM_MODE_DU, C.UPDATE_MODE_PARTIAL, 0, 0)
+end
+
 -- Live ink: A2 with the handwriting flag, optionally dithered to black and
 -- white.
 function Hwtcon:send_pen(x, y, w, h, dither)
@@ -214,6 +228,24 @@ end
 -- what the fast waveforms left behind during a drag.
 function Hwtcon:send_full(x, y, w, h)
     return self:send(x, y, w, h, C.HWTCON_WAVEFORM_MODE_GC16, C.UPDATE_MODE_FULL, 0, 0)
+end
+
+-- Blocks until the update with this marker is shown, or returns at once
+-- when it already is. Returns false when the driver call failed.
+function Hwtcon:wait_complete(marker)
+    local data = self.marker_data
+    if not data then
+        data = ffi.new("struct hwtcon_update_marker_data")
+        self.marker_data = data
+    end
+    data.update_marker = marker
+    data.collision_test = 0
+    local ok, rv = pcall(C.ioctl, Screen.fd, C.HWTCON_WAIT_FOR_UPDATE_COMPLETE, data)
+    if not ok or rv == -1 then
+        logger.warn("kobodraw: waiting for a display update failed:", ok and ffi.errno() or rv)
+        return false
+    end
+    return true
 end
 
 -- Reads the driver's current power down delay in ms, or nil.
@@ -359,7 +391,7 @@ end
 local function new_gesture_state()
     return {
         pan_start = nil, zoom_start = nil, anchor_x = 0, anchor_y = 0,
-        last_redraw = 0, blocked = false, last_event = -math.huge,
+        blocked = false, last_event = -math.huge,
         -- True from touch down until the finger first drags the canvas.
         fresh = false,
         -- Finger travel since touch down at the moment the current pan
@@ -368,8 +400,15 @@ local function new_gesture_state()
         -- True while the screen shows a fast drag frame instead of a clean
         -- render of the current view.
         rough = false,
+        -- During a drag, the view the canvas buffer shows (see drag_frame).
+        frame_view = nil,
+        -- True while a drag frame is scheduled.
+        frame_due = false,
     }
 end
+
+-- Drag refresh settings to modes; "a2" was the A2 of older versions.
+local DRAG_MODES = { fast = "fast", du = "du", a2_pen = "a2_pen", off = "off", a2 = "fast" }
 
 -- Live refresh settings, the pending live refresh rect, and the area that
 -- waits for a clean refresh.
@@ -384,7 +423,7 @@ function Canvas:new_refresh_state()
         pwrdown_delay = settings:get("display_pwrdown_delay"),
         live_black = settings:get("live_black") and true or false,
         gesture_end_mode = settings:get("gesture_end_refresh") or "full",
-        drag_mode = settings:get("drag_refresh") or "du",
+        drag_mode = DRAG_MODES[settings:get("drag_refresh")] or "fast",
         dither = settings:get("live_dither") and true or nil,
         -- Pending live refresh rect, its sample count and when it was last sent.
         x = 0, y = 0, w = 0, h = 0, pending = 0, last = 0,
@@ -427,6 +466,7 @@ function Canvas:bind_tasks()
     self.zoom_end_fn = function() self:finish_zoom() end
     self.settle_fn = function() self:settle() end
     self.drag_clean_fn = function() self:clean_after_drag() end
+    self.frame_fn = function() self:due_frame() end
     self.lookup_fn = function() self:run_lookup() end
     self.block_fn = function() self:tell_block() end
     self.buried_fn = function() self:check_buried() end
@@ -477,6 +517,9 @@ function Canvas:init()
     }
     self.hwtcon = Hwtcon.new()
     self.refresh = self:new_refresh_state()
+    self.pacer = self:new_pacer()
+    -- Rects a drag frame uncovered, as x, y, w, h, ...
+    self.exposed = {}
     self.raw = new_raw_state()
     self.pen = new_pen_state()
     self.gesture = new_gesture_state()
@@ -499,7 +542,9 @@ function Canvas:init()
     -- true at the same time, for the toolbar.
     self.writing = nil
     self.points = Protocol.PointBuffer.new(8192)
-    self.stamps = {}
+    -- Live ink painters for the canvas buffer and the framebuffer.
+    self.ink_canvas = Raster.target()
+    self.ink_fb = Raster.target()
     self:bind_tasks()
     self.autosaver = Store.Autosaver.new{
         now = os.time,
@@ -1098,11 +1143,13 @@ function Canvas:chrome_changed(old)
 end
 
 -- Renders a screen rect of the note into the canvas buffer, with the
--- selection frame and the elements being dragged on top. Returns true when
--- any painted element is not black.
+-- selection frame and the elements being dragged on top, at the view the
+-- buffer shows (see shown_view). Returns true when any painted element is
+-- not black.
 function Canvas:render(x, y, w, h)
-    local colored = self.renderer:draw(self.canvas_bb, self.note, self.view, x, y, w, h)
-    if self:paint_selection(self.canvas_bb) then
+    local view = self:shown_view()
+    local colored = self.renderer:draw(self.canvas_bb, self.note, view, x, y, w, h)
+    if self:paint_selection(self.canvas_bb, view) then
         colored = true
     end
     return colored
@@ -1209,8 +1256,9 @@ end
 
 -- Screen rect of a canvas box, padded by the widest visual stroke.
 function Canvas:box_rect(box)
-    local x, y, w, h = self.view:box_to_screen_rect(box)
-    local pad = self.renderer:widest(self.view.scale) + 2
+    local view = self:shown_view()
+    local x, y, w, h = view:box_to_screen_rect(box)
+    local pad = self.renderer:widest(view.scale) + 2
     return x - pad, y - pad, w + 2 * pad, h + 2 * pad
 end
 
@@ -1455,28 +1503,17 @@ end
 
 -- Paints a pen segment in screen coordinates into the canvas and the
 -- framebuffer, clipped to the area outside the open bars, and queues its
--- refresh. With
--- `continued` the start point was painted by the segment before it.
+-- refresh. With `continued` the start point was painted by the segment
+-- before it.
 function Canvas:ink_segment(x1, y1, x2, y2, now, continued)
     local pen = self.pen
     local w = pen.pixel_w
-    local color, live_color = pen.color, pen.live_color
     local top, left = pen.top, pen.left
-    local out = self.stamps
-    local canvas, fb = self.canvas_bb, Screen.bb
-    local sw, sh = self.sw, self.sh
-    local n = segment_stamps(x1, y1, x2, y2, w, out, continued)
-    for i = 1, n do
-        local sx, sy = out[2 * i - 1], out[2 * i]
-        local cx0 = sx < left and left or sx
-        local cy0 = sy < top and top or sy
-        local cx1 = sx + w > sw and sw or sx + w
-        local cy1 = sy + w > sh and sh or sy + w
-        if cx1 > cx0 and cy1 > cy0 then
-            canvas:paintRectRGB32(cx0, cy0, cx1 - cx0, cy1 - cy0, color)
-            fb:paintRectRGB32(cx0, cy0, cx1 - cx0, cy1 - cy0, live_color)
-        end
-    end
+    local cw, ch = self.sw - left, self.sh - top
+    local ct = Raster.bind(self.ink_canvas, self.canvas_bb, left, top, cw, ch)
+    Raster.segment(ct, x1, y1, x2, y2, w, Raster.pack(pen.color), pen.color, continued)
+    local ft = Raster.bind(self.ink_fb, Screen.bb, left, top, cw, ch)
+    Raster.segment(ft, x1, y1, x2, y2, w, Raster.pack(pen.live_color), pen.live_color, continued)
     local half = w / 2 + 1
     local rx, ry = max(min(x1, x2) - half, left), max(min(y1, y2) - half, top)
     local rw, rh = max(x1, x2) + half - rx, max(y1, y2) + half - ry
@@ -1771,7 +1808,6 @@ function Canvas:begin_pen_mode(sx, sy, p, now)
     local pen = self.pen
     local mode = pen.mode
     if mode == "pan" then
-        pen.last_redraw = now
         self.gesture.pan_start = self.gesture.pan_start or self.view:copy()
     elseif mode == "scroll" then
         pen.scroll_dx, pen.scroll_dy, pen.scroll_sent = 0, 0, now
@@ -1859,10 +1895,7 @@ function Canvas:pen_move(sx, sy, p, now)
         self:erase_along(sx, sy)
     elseif mode == "pan" then
         self.view:pan_screen(sx - pen.last_sx, sy - pen.last_sy)
-        if now - pen.last_redraw >= GESTURE_REDRAW_INTERVAL then
-            pen.last_redraw = now
-            self:pan_frame()
-        end
+        self:request_frame()
     elseif mode == "scroll" then
         pen.scroll_dx = pen.scroll_dx + sx - pen.last_sx
         pen.scroll_dy = pen.scroll_dy + sy - pen.last_sy
@@ -2066,7 +2099,9 @@ end
 
 -- Eraser.
 
-function Canvas:erase_at(cx, cy)
+-- Erases what the eraser circle at a canvas point touches and tells the
+-- hub. Returns the canvas box of what changed, or nil.
+function Canvas:erase_step(cx, cy)
     local note = self.note
     local r = self.eraser_radius
     local changes
@@ -2077,18 +2112,30 @@ function Canvas:erase_at(cx, cy)
         changes = change and { change } or nil
     end
     if not changes then
+        return nil
+    end
+    self:sync_effects(changes)
+    return note:effects_box(changes)
+end
+
+-- Re-renders and refreshes the screen area of an erased canvas box.
+function Canvas:show_erased(box)
+    if not box then
         return
     end
-    local box = note:effects_box(changes)
-    self:sync_effects(changes)
     local x, y, w, h = self:redraw_rect(self:box_rect(box))
     if x then
         self:send_fast_refresh(x, y, w, h)
     end
 end
 
+function Canvas:erase_at(cx, cy)
+    self:show_erased(self:erase_step(cx, cy))
+end
+
 -- Erases along the move from the last eraser point, in steps of half the
--- radius so a fast eraser does not skip strokes.
+-- radius so a fast eraser does not skip strokes, then redraws everything
+-- the steps erased at once.
 function Canvas:erase_along(sx, sy)
     local pen = self.pen
     local cx, cy = self.view:to_canvas(sx, sy)
@@ -2096,10 +2143,15 @@ function Canvas:erase_along(sx, sy)
     local dist = sqrt(dx * dx + dy * dy)
     local step = max(1, self.eraser_radius / 2)
     local n = max(1, ceil(dist / step))
+    local box
     for i = 1, n do
-        self:erase_at(pen.erase_cx + dx * i / n, pen.erase_cy + dy * i / n)
+        local b = self:erase_step(pen.erase_cx + dx * i / n, pen.erase_cy + dy * i / n)
+        if b then
+            box = Geometry.box_union(box, b)
+        end
     end
     pen.erase_cx, pen.erase_cy = cx, cy
+    self:show_erased(box)
 end
 
 -- Shapes.
@@ -2228,13 +2280,15 @@ end
 
 -- Paints the elements being dragged and the selection frame, a dashed
 -- rect with a square handle on each corner, inside the renderer's clip
--- rect. Returns true when a dragged element is not black.
-function Canvas:paint_selection(bb)
+-- rect, at `view` (the canvas view when not given). Returns true when a
+-- dragged element is not black.
+function Canvas:paint_selection(bb, view)
     local sel = self.selection
     if not sel then
         return false
     end
-    local r, view = self.renderer, self.view
+    local r = self.renderer
+    view = view or self.view
     local colored = false
     if sel.preview then
         for __, el in ipairs(sel.preview.elements) do
@@ -2395,7 +2449,14 @@ function Canvas:preview_drag(sx, sy)
     if not x or not ox then
         return
     end
-    self:show_rect(Geometry.rect_union(ox, oy, ow, oh, x, y, w, h))
+    local ux, uy, uw, uh = Geometry.rect_union(ox, oy, ow, oh, x, y, w, h)
+    if uw * uh <= 1.5 * (ow * oh + w * h) then
+        self:show_rect(ux, uy, uw, uh)
+        return
+    end
+    -- Far apart: two rects cost less than the box around both.
+    self:show_rect(ox, oy, ow, oh)
+    self:show_rect(x, y, w, h)
 end
 
 -- Ends a drag: the selected elements become their dragged copies as one
@@ -2652,13 +2713,14 @@ end
 
 -- Runs when no drag frame came for SETTLE_DELAY: ends a pan or zoom that
 -- never reported its end, so the screen does not stay in the fast waveform.
--- A pen that still holds its pan key keeps the drag open.
+-- A pen that still holds its pan key, or a frame still waiting for the
+-- panel, keeps the drag open.
 function Canvas:settle()
     local g = self.gesture
     if not g.rough or not self.active then
         return
     end
-    if self.pen.down and self.pen.mode == "pan" then
+    if g.frame_due or (self.pen.down and self.pen.mode == "pan") then
         UIManager:scheduleIn(SETTLE_DELAY, self.settle_fn)
         return
     end
@@ -2667,18 +2729,150 @@ function Canvas:settle()
     self:gesture_end()
 end
 
--- Refreshes the whole screen with the fast waveform after a drag or zoom
--- frame was painted into the framebuffer, and tells the hub the view.
-function Canvas:send_rough_frame()
-    -- DU is the fast waveform confirmed to show on the Libra Colour; with
-    -- A2 the page may stay still until the drag ends.
-    if self.refresh.drag_mode == "a2" then
-        Screen:refreshA2(0, 0, self.sw, self.sh)
-    else
-        Screen:refreshFast(0, 0, self.sw, self.sh)
+-- The pacer of drag and zoom frames (pacing.lua). On MTK Kobos it waits
+-- for the driver to finish the frame before.
+function Canvas:new_pacer()
+    local hw = self.hwtcon
+    -- Without direct driver access "fast" frames are DU frames.
+    local mode = hw and self.refresh.drag_mode or "du"
+    return Pacing.new{
+        estimate = FRAME_TIME[mode] or FRAME_TIME.du,
+        low = FRAME_TIME_LOW,
+        high = FRAME_TIME_HIGH,
+        wait = hw and function(marker) return hw:wait_complete(marker) end or nil,
+        clock = now_s,
+    }
+end
+
+-- The view the canvas buffer shows: during a drag the view of the last
+-- frame, which trails the finger by up to a frame, otherwise the view.
+function Canvas:shown_view()
+    return self.gesture.frame_view or self.view
+end
+
+-- Asks for a drag or zoom frame of the current view. It is drawn at once
+-- when the panel should be done with the frame before, otherwise as soon
+-- as it should be; moves in between only change what that frame shows.
+function Canvas:request_frame()
+    local g = self.gesture
+    if g.frame_due or self:skip_rough_frame() then
+        return
     end
-    self.refresh.last_update = now_s()
-    self.gesture.last_rough = self.refresh.last_update
+    local delay = self.pacer:delay(now_s())
+    if delay <= 0 then
+        self:drag_frame()
+        return
+    end
+    g.frame_due = true
+    UIManager:scheduleIn(delay, self.frame_fn)
+end
+
+-- The frame request_frame put off, unless the drag ended since.
+function Canvas:due_frame()
+    local g = self.gesture
+    if not g.frame_due then
+        return
+    end
+    g.frame_due = false
+    local pen_pan = self.pen.down and self.pen.mode == "pan"
+    if self.active and (g.pan_start or g.zoom_start or pen_pan) then
+        self:drag_frame()
+    end
+end
+
+-- One drag or zoom frame: brings the canvas buffer to the current view in
+-- rough mode (black ink, no fills) and sends it with the drag refresh.
+-- While only the position changes, the picture already in the buffer is
+-- moved by whole pixels and only the strips it uncovered and the places
+-- the toolbar covered are rendered. The first frame, a new zoom or a Mac
+-- screen picture under the ink renders the whole screen.
+function Canvas:drag_frame()
+    local g = self.gesture
+    local view, shown = self.view, g.frame_view
+    local renderer = self.renderer
+    renderer.rough = true
+    local changed = true
+    if shown and shown.scale == view.scale and Scroll.can_shift(self.canvas_bb) then
+        local s = view.scale
+        local dx = floor((shown.x - view.x) * s + 0.5)
+        local dy = floor((shown.y - view.y) * s + 0.5)
+        if dx == 0 and dy == 0 then
+            changed = false
+        else
+            -- The frame shows the last one moved by whole pixels, so the
+            -- moved picture and the new strips fit together exactly.
+            shown.x, shown.y = shown.x - dx / s, shown.y - dy / s
+            self:scroll_canvas(dx, dy)
+        end
+    else
+        g.frame_view = view:copy()
+        self:render(0, 0, self.sw, self.sh)
+        self:paint_chrome(self.canvas_bb)
+        self:paint_diag()
+    end
+    renderer.rough = false
+    if changed then
+        Screen.bb:blitFrom(self.canvas_bb, 0, 0, 0, 0, self.sw, self.sh)
+        self:send_rough_frame()
+    end
+end
+
+-- Moves the canvas picture by (dx, dy) pixels and renders what that
+-- uncovered: the strips at the edges and the places the moved copy of the
+-- toolbar landed. The toolbar is then painted again where it belongs.
+function Canvas:scroll_canvas(dx, dy)
+    local bb, sw, sh = self.canvas_bb, self.sw, self.sh
+    Scroll.shift(bb, dx, dy)
+    local rects = self.exposed
+    for i = 0, Scroll.exposed(sw, sh, dx, dy, rects) - 1 do
+        self:render(rects[4 * i + 1], rects[4 * i + 2], rects[4 * i + 3], rects[4 * i + 4])
+    end
+    for __, r in ipairs(self.toolbar:rects(self.state)) do
+        local x, y, w, h = Geometry.rect_clip(r[1] + dx, r[2] + dy, r[3], r[4], 0, 0, sw, sh)
+        if x then
+            self:render(x, y, w, h)
+        end
+    end
+    self:paint_chrome(bb)
+    self:paint_diag()
+end
+
+-- Refreshes the whole screen with the drag refresh after a frame was
+-- copied to the framebuffer, and tells the hub the view. "fast" sends DU
+-- straight to the driver on MTK Kobos, so nothing waits on earlier updates;
+-- "a2_pen" sends A2 with the handwriting flag the same way (an experiment:
+-- the Libra Colour accepted that update for live ink but showed nothing);
+-- "du", other devices and a driver that refused the direct update send DU
+-- through KOReader. The panel's previous frame is waited for first (see
+-- Pacing).
+function Canvas:send_rough_frame()
+    local r = self.refresh
+    local now = self.pacer:ready(now_s())
+    local marker = nil
+    local hw = self.hwtcon
+    if hw and (r.drag_mode == "fast" or r.drag_mode == "a2_pen") then
+        self:wake_display(now, 0)
+        local sent
+        if r.drag_mode == "a2_pen" then
+            sent = hw:send_pen(0, 0, self.sw, self.sh)
+        else
+            sent = hw:send_du(0, 0, self.sw, self.sh)
+        end
+        if sent then
+            marker = Screen.marker
+        else
+            logger.warn("kobodraw: direct drag frame rejected, using KOReader's DU for drags from now on")
+            r.drag_mode = "du"
+            self.pacer.estimate = max(self.pacer.estimate, FRAME_TIME.du)
+        end
+    end
+    if not marker then
+        Screen:refreshFast(0, 0, self.sw, self.sh)
+        marker = Screen.marker
+    end
+    r.last_update = now
+    self.gesture.last_rough = now
+    self.pacer:sent(now, marker)
     self:mark_rough()
     if self.sync then
         self.sync:send_view(self.note, false)
@@ -2699,58 +2893,6 @@ function Canvas:skip_rough_frame()
     return true
 end
 
--- One low rate frame while zooming: the note rendered at the current view.
-function Canvas:gesture_frame()
-    if self:skip_rough_frame() then
-        return
-    end
-    self:redraw_all()
-    Screen.bb:blitFrom(self.canvas_bb, 0, 0, 0, 0, self.sw, self.sh)
-    self:send_rough_frame()
-end
-
--- Fills a framebuffer rect with white.
-local function wipe(fb, x, y, w, h)
-    if w <= 0 or h <= 0 then
-        return
-    end
-    fb:paintRect(x, y, w, h, Blitbuffer.COLOR_WHITE)
-end
-
--- A drag frame: the canvas rendered at the start of the drag is shown moved
--- by the drag distance, and the strips it no longer covers are wiped. The
--- moved copy of the toolbar (or its dot) is wiped too and the toolbar
--- painted in place. Nothing is re-rendered until the drag ends.
-function Canvas:pan_frame()
-    local start = self.gesture.pan_start
-    if not start then
-        return self:gesture_frame()
-    end
-    if self:skip_rough_frame() then
-        return
-    end
-    local view = self.view
-    local dx = floor((start.x - view.x) * view.scale + 0.5)
-    local dy = floor((start.y - view.y) * view.scale + 0.5)
-    local fb, sw, sh = Screen.bb, self.sw, self.sh
-    local w, h = sw - abs(dx), sh - abs(dy)
-    if w > 0 and h > 0 then
-        fb:blitFrom(self.canvas_bb, max(dx, 0), max(dy, 0), max(-dx, 0), max(-dy, 0), w, h)
-        wipe(fb, 0, dy > 0 and 0 or h, sw, abs(dy))
-        wipe(fb, dx > 0 and 0 or w, 0, abs(dx), sh)
-    else
-        wipe(fb, 0, 0, sw, sh)
-    end
-    for __, r in ipairs(self.toolbar:rects(self.state)) do
-        local gx, gy, gw, gh = Geometry.rect_clip(r[1] + dx, r[2] + dy, r[3], r[4], 0, 0, sw, sh)
-        if gx then
-            wipe(fb, gx, gy, gw, gh)
-        end
-    end
-    self:paint_chrome(fb)
-    self:send_rough_frame()
-end
-
 -- Ends a drag or zoom: renders the note at the new view and refreshes the
 -- whole screen without waiting for the panel, so the pen can go on at once.
 -- The refresh flashes unless the setting asks for a partial one or the
@@ -2758,8 +2900,12 @@ end
 function Canvas:gesture_end()
     UIManager:unschedule(self.settle_fn)
     UIManager:unschedule(self.drag_clean_fn)
+    UIManager:unschedule(self.frame_fn)
     local g = self.gesture
     g.rough = false
+    g.frame_due = false
+    g.frame_view = nil
+    self.renderer.rough = false
     local colored = self:redraw_all()
     local partial = self.refresh.gesture_end_mode == "partial"
     local has_background = self:shows_pictures()
@@ -2767,11 +2913,13 @@ function Canvas:gesture_end()
     g.last_rough = nil
     if last_rough then
         -- Rough frames were shown: the clean refresh goes through UIManager,
-        -- like the Refresh button, once the last fast update has finished.
-        -- Sent straight to the driver on top of a running fast update it
-        -- can leave the page smeared.
+        -- like the Refresh button, once the last fast update should have
+        -- finished. Sent on top of a running fast update it can leave the
+        -- page smeared.
         g.clean_mode = (partial or has_background) and "partial" or "full"
-        UIManager:scheduleIn(max(0, ROUGH_SETTLE - (now_s() - last_rough)), self.drag_clean_fn)
+        local done = self.pacer:done_at() or last_rough
+        self.pacer:reset()
+        UIManager:scheduleIn(max(0, done + ROUGH_SETTLE - now_s()), self.drag_clean_fn)
     else
         self:show_canvas(not partial and not has_background, colored or has_background, partial and "partial" or "full")
     end
@@ -2890,7 +3038,6 @@ function Canvas:onPan(__, ges)
         return true
     end
     local g = self.gesture
-    local now = now_s()
     if not g.pan_start then
         g.pan_start = self.view:copy()
         g.base_x, g.base_y = 0, 0
@@ -2898,14 +3045,10 @@ function Canvas:onPan(__, ges)
             g.base_x, g.base_y = rel.x, rel.y
         end
         g.fresh = false
-        g.last_redraw = 0
     end
     self.view:set(g.pan_start)
     self.view:pan_screen(rel.x - g.base_x, rel.y - g.base_y)
-    if now - g.last_redraw >= GESTURE_REDRAW_INTERVAL then
-        g.last_redraw = now
-        self:pan_frame()
-    end
+    self:request_frame()
     return true
 end
 
@@ -2959,19 +3102,14 @@ function Canvas:zoom_to(ges)
         return true
     end
     local g = self.gesture
-    local now = now_s()
     local start_pt = ges.start_pos or ges.pos
     local cur_pt = ges.end_pos or ges.pos
     if not g.zoom_start then
         g.zoom_start = self.view:copy()
         g.anchor_x, g.anchor_y = start_pt.x, start_pt.y
-        g.last_redraw = 0
     end
     self.view:pinch_from(g.zoom_start, g.anchor_x, g.anchor_y, cur_pt.x, cur_pt.y, ges.span / ges.start_span)
-    if now - g.last_redraw >= GESTURE_REDRAW_INTERVAL then
-        g.last_redraw = now
-        self:gesture_frame()
-    end
+    self:request_frame()
     UIManager:unschedule(self.zoom_end_fn)
     UIManager:scheduleIn(0.5, self.zoom_end_fn)
     return true

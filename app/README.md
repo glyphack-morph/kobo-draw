@@ -145,7 +145,7 @@ All of these are in the Draw menu, below New note, Open last note and Notes. Hel
 - Show pen diagnostics: off by default. Draws a small grey status line under the toolbar and writes the same line to the KOReader log every 2 seconds while the pen is used. See "Reading the pen diagnostics" below.
 - Live ink in pure black: on by default. Shows ink black while you write, because the fast refresh cannot show dark grey or colour; the real colour appears with the clean refresh.
 - Dither live refresh: asks the driver to dither the fast refresh. Off by default.
-- Refresh while dragging the page: what shows while you drag or zoom. DU (default) shows rough black and white frames about four times a second. Off leaves the page still and shows it at its new place when you let go. A2 is what older versions used; on the Libra Colour it could leave the page still until the drag ended. After rough frames the clean redraw waits until the last fast update has finished and goes through KOReader, like the Refresh button.
+- Refresh while dragging the page: what shows while you drag or zoom. Fast (default) shows rough frames (all ink black, no fills) with DU sent straight to the driver on MTK Kobos, the update live ink is known to show with but without KOReader's waits on earlier updates (KOReader's DU elsewhere, or once the driver refuses it). DU through KOReader shows the same frames with KOReader's own fast refresh. A2 pen mode sends A2 with the handwriting flag straight to the driver, an experiment: for live ink the Libra Colour accepted that update but showed nothing. Off leaves the page still and shows it at its new place when you let go. Frames follow the panel: the next one goes out as soon as the panel should be done with the one before, using an estimate of the update time that the plugin corrects by asking the driver to wait for the previous update. While you only drag, each frame moves the picture already drawn and renders only the strips that came into view. After rough frames the clean redraw waits until the last fast update should have finished and goes through KOReader, like the Refresh button. The old value A2 counts as Fast.
 - Refresh after pan or zoom: Full flashes once and leaves a clean page (default). Partial does not flash but can leave faint traces.
 - Debug logging: writes refresh and pen details to the KOReader log. Off by default.
 - Boost CPU while drawing: turns on the second CPU core and the performance governor while the canvas is open. Uses more battery.
@@ -162,11 +162,12 @@ All of these are in the Draw menu, below New note, Open last note and Notes. Hel
 
 ## Run the tests on a Mac
 
-The pure modules (geometry, note model, Excalidraw elements, groups, selection, lasso, shape snapping, page patterns, toolbar layout, write in box, JSON codec, protocol, store, sync client, TLS connector and pairing) have tests that run under plain LuaJIT. They do not need KOReader. TLS and sockets are faked. The pairing proofs are also checked against HMAC values computed with openssl, using KOReader's own sha2.lua. That check needs a KOReader clone in vendor/koreader (not included: git clone https://github.com/koreader/koreader vendor/koreader from the project folder); without it, that one test fails with a clear message.
+The pure modules (geometry, note model and its spatial index, Excalidraw elements, groups, selection, lasso, shape snapping, page patterns, toolbar layout, write in box, JSON codec, protocol, store, sync client, TLS connector, pairing, the pixel painter, buffer scrolling and drag frame pacing) have tests that run under plain LuaJIT. They do not need KOReader. TLS and sockets are faked. The pairing proofs are also checked against HMAC values computed with openssl, using KOReader's own sha2.lua. That check needs a KOReader clone in vendor/koreader (not included: git clone https://github.com/koreader/koreader vendor/koreader from the project folder); without it, that one test fails with a clear message.
 
 1. Install LuaJIT: brew install luajit
 2. From the project folder run: mise run app:test. Or from the plugin folder: luajit tests/run.lua
 3. It prints one line per test and exits with a non zero status when any test fails. Pass a word to run only matching files, for example luajit tests/run.lua sync
+4. luajit tests/bench_render.lua times rendering a dense note (full screens at three zooms, drag strips, the spatial index). It is not part of the test run. With vendor/koreader it uses KOReader's real BlitBuffer; set KOBODRAW_LIBBLITBUFFER to a libblitbuffer.so built from vendor/koreader/base/blitbuffer.c to use the C blitter as the device does.
 
 The tests use the pure Lua JSON file that ships with the plugin. If lua-rapidjson is installed for LuaJIT, the JSON tests also run against it, and the plugin uses it, as it does inside KOReader.
 
@@ -180,6 +181,8 @@ These are guesses from kernel sources and from other plugins until someone tries
 - The pen report rate.
 - Which refresh mode feels best, and whether the screen keeps up with one refresh per sample.
 - Whether the A2 pen mode works at all from a plugin.
+- Whether the Fast drag refresh (DU sent straight to the driver, full screen) shows the page moving cleanly on the Libra Colour, whether the wait for the previous update returns at once when it is done, and what frame time the pacer settles on. If Fast misbehaves, pick DU through KOReader.
+- How long a full screen A2 and DU frame takes, and whether waiting for the previous update keeps drags smooth.
 - How the clean refresh after a coloured stroke looks.
 - Whether the Gentle clean refresh leaves black ink clean enough, and whether Full or Gentle should be the default.
 - Whether Light, Wi-Fi and Menu over a note behave in every case, in particular dialogs that the menu opens and a rotation picked from it.
