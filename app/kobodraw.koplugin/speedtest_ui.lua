@@ -798,7 +798,7 @@ end
 
 function Run:hwtcon_cmd(text)
     local ok, ffiUtil = pcall(require, "ffi/util")
-    if not ok or not ffiUtil.writeToSysfs or not io.open("/proc/hwtcon/cmd", "r") then
+    if not ok or type(ffiUtil) ~= "table" or not ffiUtil.writeToSysfs then
         return false
     end
     if text == "log 2" then
@@ -806,7 +806,9 @@ function Run:hwtcon_cmd(text)
         local log = self:dmesg_all()
         self.dmesg_mark = log and log:match("([^\n]+)\n?$")
     end
-    return ffiUtil.writeToSysfs(text, "/proc/hwtcon/cmd") == true
+    -- nil when the file cannot be opened, false on a failed write.
+    local wok, written = pcall(ffiUtil.writeToSysfs, text, "/proc/hwtcon/cmd")
+    return wok and written == true
 end
 
 function Run:dmesg_all()
@@ -863,6 +865,7 @@ function Run:phase(ui, opts)
         self.reports = {}
     end
     self:close_status()
+    self.phase_canvas = canvas
     UIManager:show(canvas, "full")
     local started_at
     local waited = 0
@@ -900,6 +903,7 @@ function Run:phase(ui, opts)
         event_clock = canvas.perf.event_clock,
     }
     self.reports = nil
+    self.phase_canvas = nil
     if canvas.active then
         UIManager:close(canvas, "full")
     end
@@ -943,7 +947,12 @@ function Run:finish(text, failure)
         return
     end
     running = nil
+    self.reports = nil
     self:close_status()
+    local phase = self.phase_canvas
+    if phase and phase.active then
+        UIManager:close(phase, "full")
+    end
     if self.held then
         UIManager:close(self.held, "full")
         self.held = nil
