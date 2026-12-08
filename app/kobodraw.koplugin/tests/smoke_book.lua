@@ -263,6 +263,33 @@ T.case("open and close the top bar on the card screen", function()
     Env.check_errors()
 end)
 
+T.case("a double tap on a box does not write into it on the card screen", function()
+    local c = canvas()
+    T.truthy(c.card)
+    local top = c.card.layout.pane[2]
+    c:on_button("rectangle")
+    Env.stroke({ 150, top + 250, 300, top + 300, 400, top + 380 })
+    c:on_button("pen")
+    local box = c.note.elements[#c.note.elements]
+    T.eq(box.type, "rectangle")
+    c:select({ box.id })
+    local x, y, w, h = c.selection:frame(c.view)
+    local cx, cy = x + w / 2, y + h / 2
+    for _ = 1, 2 do
+        Env.pen_down(cx, cy)
+        Env.pen_up(cx, cy)
+        Env.advance(0.1)
+    end
+    Env.tick()
+    -- The card screen keeps its zoom, so a box is not written into there.
+    T.falsy(c.writing, "no write in box mode")
+    T.truthy(c.selection, "the box stays selected")
+    T.near(c.view.scale, c.card.layout.scale, 1e-9, "the card scale stays")
+    c:on_button("delete")
+    clean(c, "after the double tap")
+    Env.check_errors()
+end)
+
 T.case("turn the screen on the card screen and back", function()
     local c = canvas()
     T.truthy(c.card)
@@ -420,6 +447,39 @@ T.case("picture of the page: crop, Draw on it and Draw under it", function()
     local crop = Env.top()
     crop:onClose()
     T.falsy(Env.shown(crop))
+    Env.check_errors()
+end)
+
+T.case("picture of this page from the menu over the book note copies the page", function()
+    -- The reader shows a page with a black block on it.
+    function reader:paintTo(bb, x, y)
+        bb:paintRect(x, y, Env.Screen:getWidth(), Env.Screen:getHeight(), Env.Blitbuffer.COLOR_WHITE)
+        bb:paintRect(x + 100, y + 500, 200, 150, Env.Blitbuffer.COLOR_BLACK)
+    end
+    Env.UIManager:show(reader)
+    plugin:onKoboDrawBookNote()
+    Env.tick()
+    local c = canvas()
+    T.truthy(c, "the book note opened over the reader")
+    c:on_button("menu")
+    local item
+    for _, it in ipairs(plugin:draw_menu()) do
+        if it.text == "Picture of this page" then item = it end
+    end
+    T.truthy(item, "the Draw menu has the entry")
+    item.callback()
+    Env.tick()
+    local crop = Env.top()
+    T.truthy(crop.picture, "the crop screen shows")
+    T.eq(crop.picture:getPixel(150, 550):getColorRGB32().r, 0, "the copy shows the page")
+    crop:onClose()
+    Env.tick()
+    if canvas() then
+        canvas():onClose()
+        Env.tick()
+    end
+    Env.UIManager:close(reader)
+    reader.paintTo = nil
     Env.check_errors()
 end)
 
