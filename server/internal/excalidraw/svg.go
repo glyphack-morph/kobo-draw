@@ -47,7 +47,7 @@ func (e *Element) bounds() box {
 // drawWidth is the line width the element is drawn with. Freedraw follows
 // Excalidraw's pressure rule at the stroke's mean pressure.
 func (e *Element) drawWidth() float64 {
-	if e.Type == Text {
+	if e.Type == Text || e.Type == Image {
 		return 0
 	}
 	if e.Type != Freedraw {
@@ -65,8 +65,11 @@ func (e *Element) drawWidth() float64 {
 }
 
 // SVG renders elements as a plain SVG image on a white background: strokes
-// as polylines, shapes as outlines, arrows with their arrowheads, and text.
-func SVG(elements []Element) []byte {
+// as polylines, shapes as outlines, arrows with their arrowheads, text, and
+// pictures. images maps the file id of each picture to the URL it is shown
+// from, usually a data URL; a picture without one is drawn as a thin grey
+// frame.
+func SVG(elements []Element, images map[string]string) []byte {
 	b := box{0, 0, 100, 100}
 	for i := range elements {
 		if i == 0 {
@@ -82,7 +85,11 @@ func SVG(elements []Element) []byte {
 		num(x), num(y), num(w), num(h), num(w), num(h))
 	fmt.Fprintf(&s, `<rect x="%s" y="%s" width="%s" height="%s" fill="#ffffff"/>`+"\n", num(x), num(y), num(w), num(h))
 	for i := range elements {
-		s.WriteString(elements[i].svg())
+		if elements[i].Type == Image {
+			s.WriteString(elements[i].svgImage(images[elements[i].FileID]))
+		} else {
+			s.WriteString(elements[i].svg())
+		}
 		s.WriteByte('\n')
 	}
 	s.WriteString("</svg>\n")
@@ -118,6 +125,17 @@ func (e *Element) svg() string {
 		return e.svgText()
 	}
 	return ""
+}
+
+// svgImage draws a picture stretched over the element's box, or a thin grey
+// frame when href is empty. Rotation and crop are not drawn.
+func (e *Element) svgImage(href string) string {
+	if href == "" {
+		return fmt.Sprintf(`<rect x="%s" y="%s" width="%s" height="%s" fill="none" stroke="#adb5bd" stroke-width="1"/>`,
+			num(e.X), num(e.Y), num(e.Width), num(e.Height))
+	}
+	return fmt.Sprintf(`<image x="%s" y="%s" width="%s" height="%s" preserveAspectRatio="none" href="%s"/>`,
+		num(e.X), num(e.Y), num(e.Width), num(e.Height), html.EscapeString(href))
 }
 
 func pointList(pts [][2]float64) string {

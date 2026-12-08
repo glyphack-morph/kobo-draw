@@ -49,6 +49,15 @@ type ownedText struct {
 	ContainerID   *string `json:"containerId"`
 }
 
+// ownedImage writes what the device sets on a picture it places: its file,
+// that it is locked and what it is for.
+type ownedImage struct {
+	ownedBase
+	FileID     string          `json:"fileId"`
+	Locked     bool            `json:"locked"`
+	CustomData json.RawMessage `json:"customData"`
+}
+
 // MarshalJSON writes the device owned fields of the element's type.
 func (o Owned) MarshalJSON() ([]byte, error) {
 	e := o.El
@@ -61,6 +70,8 @@ func (o Owned) MarshalJSON() ([]byte, error) {
 	case Text:
 		return json.Marshal(ownedText{b, e.Text, e.OriginalText, e.FontSize, e.FontFamily,
 			e.TextAlign, e.VerticalAlign, e.LineHeight, e.AutoResize, nil})
+	case Image:
+		return json.Marshal(ownedImage{b, e.FileID, e.Locked, orNull(e.CustomData)})
 	}
 	return json.Marshal(b)
 }

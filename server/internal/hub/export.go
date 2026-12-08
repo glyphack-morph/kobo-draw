@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"kobodraw/internal/excalidraw"
 	"kobodraw/internal/note"
 	"kobodraw/internal/store"
 )
@@ -83,18 +85,28 @@ func withID(base, id string) string {
 // exporter writes notes into the export folder as .excalidraw files holding
 // the stored document, or as .excalidraw.md files in the Obsidian Excalidraw
 // plugin format.
+//
+// Pictures go into the .excalidraw file as data URLs. For Obsidian they are
+// written as image files into the picturesDir subfolder, named by their
+// file id, and linked from the Embedded Files section; Obsidian finds a
+// wikilink by its unique file name wherever the folder sits in the vault.
 type exporter struct {
 	dir      string
 	obsidian bool
+	files    *fileStore
 	mu       sync.Mutex
 	names    *namer
 }
 
-func newExporter(dir string, obsidian bool) (*exporter, error) {
+// picturesDir is the subfolder of the export folder that holds the image
+// files of Obsidian exports.
+const picturesDir = "kobodraw-files"
+
+func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("create export dir: %w", err)
 	}
-	return &exporter{dir: dir, obsidian: obsidian, names: newNamer()}, nil
+	return &exporter{dir: dir, obsidian: obsidian, files: files, names: newNamer()}, nil
 }
 
 // Reserve assigns file names to existing notes, oldest first, so names stay
@@ -121,12 +133,33 @@ func (e *exporter) ext() string {
 }
 
 // render returns the content of the export file: the note's own file
-// bytes, or the Obsidian wrapper around the note.
+// bytes, or the Obsidian wrapper around the note. A note with pictures gets
+// them as data URLs, or as image files next to the Obsidian file.
 func (e *exporter) render(n *note.Note, encoded []byte) ([]byte, error) {
 	if e.obsidian {
-		return n.Obsidian()
+		return n.Obsidian(e.embedded(n))
 	}
-	return encoded, nil
+	if len(n.FileIDs()) == 0 {
+		return encoded, nil
+	}
+	return n.EncodeWithFiles(e.files.documentFiles(n))
+}
+
+// embedded writes the image file of every stored picture the note shows
+// into the pictures folder and returns the Embedded Files lines.
+func (e *exporter) embedded(n *note.Note) []excalidraw.EmbeddedFile {
+	var out []excalidraw.EmbeddedFile
+	for _, id := range n.FileIDs() {
+		name, err := e.files.copyTo(n.ID(), id, filepath.Join(e.dir, picturesDir))
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				log.Printf("export picture %s of %s: %v", id, n.ID(), err)
+			}
+			continue
+		}
+		out = append(out, excalidraw.EmbeddedFile{ID: id, Link: name})
+	}
+	return out
 }
 
 // Export writes the note file and removes the file written under the note's

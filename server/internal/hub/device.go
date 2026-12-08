@@ -140,11 +140,11 @@ func (h *Hub) serveDevice(c *tabletConn, tab auth.Tablet) {
 		if d.revoked.Load() {
 			return errRevoked
 		}
-		reply, err := h.handleLine(line)
+		replies, err := h.handleLine(line)
 		if err != nil {
 			log.Printf("device: %v", err)
 		}
-		if reply != nil {
+		for _, reply := range replies {
 			d.send(reply)
 		}
 		return nil
@@ -186,8 +186,10 @@ func scanLines(r io.Reader, fn func(line []byte) error) error {
 	return io.EOF
 }
 
-// handleLine parses and applies one device line and returns the reply.
-func (h *Hub) handleLine(line []byte) (protocol.Message, error) {
+// handleLine parses and applies one device line and returns the replies:
+// the answer to the line, then a need_file for every picture it shows
+// whose bytes the hub lacks.
+func (h *Hub) handleLine(line []byte) ([]protocol.Message, error) {
 	msg, err := protocol.Parse(line)
 	if err != nil {
 		return nil, err
@@ -196,7 +198,11 @@ func (h *Hub) handleLine(line []byte) (protocol.Message, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", msg.Kind(), err)
 	}
-	return reply, nil
+	var out []protocol.Message
+	if reply != nil {
+		out = append(out, reply)
+	}
+	return append(out, h.needFiles(msg)...), nil
 }
 
 // forgetTablet removes a paired tablet and closes its connections after

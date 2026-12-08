@@ -62,7 +62,7 @@ func TestGoldenExcalidraw(t *testing.T) {
 }
 
 func TestGoldenObsidian(t *testing.T) {
-	b, err := loadPartial(t).Obsidian()
+	b, err := loadPartial(t).Obsidian(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestGoldenObsidian(t *testing.T) {
 }
 
 func TestGoldenSVG(t *testing.T) {
-	golden(t, "note.svg", loadPartial(t).SVG())
+	golden(t, "note.svg", loadPartial(t).SVG(nil))
 }
 
 // Field lists from research/mac-route.md: the keys Excalidraw 0.18.1 writes,

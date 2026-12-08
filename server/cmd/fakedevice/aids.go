@@ -58,20 +58,26 @@ func screenshot(d *device) error {
 			if b.Note != id {
 				continue
 			}
-			return showBackground(d.t, b)
+			return showBackground(d, b)
 		case <-deadline:
 			return fmt.Errorf("no background within %s", screenshotWait)
 		}
 	}
 }
 
-func showBackground(c *hubConn, b protocol.Background) error {
+// showBackground places a screen picture the hub keeps as a file in the
+// note, like the tablet does, or downloads one from an older hub with
+// get_background.
+func showBackground(d *device, b protocol.Background) error {
 	line, _ := protocol.Encode(b)
 	log.Printf("background: %s", line)
 	if b.Error != "" || b.Cleared {
 		return nil
 	}
-	img, data, err := c.FetchBackground(b.Note, b.Rev)
+	if b.File != "" {
+		return placeScreen(d, b)
+	}
+	img, data, err := d.t.FetchBackground(b.Note, b.Rev)
 	if err != nil {
 		return err
 	}

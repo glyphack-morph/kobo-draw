@@ -136,11 +136,12 @@ func TestBackgroundBroadcastToViewer(t *testing.T) {
 	v := dialViewer(t, h)
 	v.expect("hover_on")
 	url := h.base + "/api/notes/" + testNote + "/background"
-	if code := h.do(t, http.MethodPost, url, "image/png", testImage(t, "png", 12, 9)); code != 204 {
+	body := testImage(t, "png", 12, 9)
+	if code := h.do(t, http.MethodPost, url, "image/png", body); code != 204 {
 		t.Fatalf("POST: %d", code)
 	}
 	b := v.expect("background").(protocol.Background)
-	want := protocol.Background{Note: testNote, URL: "/api/notes/" + testNote + "/background.png", W: 12, H: 9, Rev: b.Rev}
+	want := protocol.Background{Note: testNote, URL: "/api/notes/" + testNote + "/background.png", W: 12, H: 9, Rev: b.Rev, File: fileIDOf(body)}
 	if b != want || b.Rev < int(time.Now().Add(-time.Minute).UnixMilli()) {
 		t.Fatalf("background %+v, want %+v with a rev from the clock", b, want)
 	}
@@ -277,7 +278,7 @@ func TestBackgroundOnItsOwnConnection(t *testing.T) {
 	d.send(snapshotLine("n", 100), `{"t":"active","note":"`+testNote+`"}`)
 	d.read()
 	b, ok := d.read().(protocol.Background)
-	if want := (protocol.Background{Note: testNote, W: 4, H: 3, Rev: b.Rev}); !ok || b != want || b.Rev <= 0 {
+	if want := (protocol.Background{Note: testNote, W: 4, H: 3, Rev: b.Rev, File: fileIDOf(body)}); !ok || b != want || b.Rev <= 0 {
 		t.Fatalf("background %+v, want %+v", b, want)
 	}
 	line, _ := protocol.Encode(b)

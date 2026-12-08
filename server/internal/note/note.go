@@ -121,15 +121,69 @@ type Merged struct {
 // deletedLife is how long a deleted element's id is remembered.
 const deletedLife = 30 * 24 * time.Hour
 
-// Files is Excalidraw's binary file map. Notes never hold files, so it
-// always encodes as {} and decodes from anything.
-type Files struct{}
+// FileMeta is one entry of Excalidraw's files map without its bytes. The
+// hub keeps the bytes of each picture in a file of its own and adds them as
+// a data URL only to exported documents.
+type FileMeta struct {
+	MimeType      string `json:"mimeType"`
+	ID            string `json:"id"`
+	Created       int64  `json:"created"`
+	LastRetrieved int64  `json:"lastRetrieved,omitempty"`
+}
 
-// MarshalJSON writes an empty object.
-func (Files) MarshalJSON() ([]byte, error) { return []byte("{}"), nil }
+// FileData is one entry of an exported files map: the metadata with the
+// picture's bytes as a data URL, the way Excalidraw writes it.
+type FileData struct {
+	MimeType      string `json:"mimeType"`
+	ID            string `json:"id"`
+	DataURL       string `json:"dataURL"`
+	Created       int64  `json:"created"`
+	LastRetrieved int64  `json:"lastRetrieved,omitempty"`
+}
 
-// UnmarshalJSON accepts and drops any value.
-func (*Files) UnmarshalJSON([]byte) error { return nil }
+// Files is Excalidraw's files map: file id to the picture's metadata. It
+// encodes as {} when empty. Decoding drops data URLs and any entry that is
+// not an object with a valid file id, so a document from anywhere loads.
+type Files map[string]FileMeta
+
+// MarshalJSON writes an object, {} when there are no files.
+func (f Files) MarshalJSON() ([]byte, error) {
+	if len(f) == 0 {
+		return []byte("{}"), nil
+	}
+	return json.Marshal(map[string]FileMeta(f))
+}
+
+// UnmarshalJSON keeps the metadata of every well formed entry and drops the
+// rest, also when the value is not an object at all. Times written as
+// whole numbers with a zero fraction are read too.
+func (f *Files) UnmarshalJSON(b []byte) error {
+	*f = nil
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(b, &raw) != nil {
+		return nil
+	}
+	for id, entry := range raw {
+		var m struct {
+			MimeType      string      `json:"mimeType"`
+			Created       json.Number `json:"created"`
+			LastRetrieved json.Number `json:"lastRetrieved"`
+		}
+		if !excalidraw.ValidFileID(id) || json.Unmarshal(entry, &m) != nil {
+			continue
+		}
+		created, err1 := wholeNumber("created", m.Created)
+		retrieved, err2 := wholeNumber("lastRetrieved", m.LastRetrieved)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		if *f == nil {
+			*f = Files{}
+		}
+		(*f)[id] = FileMeta{MimeType: m.MimeType, ID: id, Created: created, LastRetrieved: retrieved}
+	}
+	return nil
+}
 
 // Note is one drawing as a complete Excalidraw document.
 type Note struct {
@@ -216,6 +270,24 @@ func (n *Note) Encode() ([]byte, error) {
 	return json.Marshal(n)
 }
 
+// EncodeWithFiles returns the note as a complete Excalidraw document whose
+// files map is files, the pictures with their bytes, instead of the stored
+// metadata.
+func (n *Note) EncodeWithFiles(files map[string]FileData) ([]byte, error) {
+	if files == nil {
+		files = map[string]FileData{}
+	}
+	return json.Marshal(struct {
+		Type     string               `json:"type"`
+		Version  int                  `json:"version"`
+		Source   string               `json:"source"`
+		Elements []excalidraw.Element `json:"elements"`
+		AppState AppState             `json:"appState"`
+		Files    map[string]FileData  `json:"files"`
+		Kobodraw Meta                 `json:"kobodraw"`
+	}{n.Type, n.Version, n.Source, n.Elements, n.AppState, files, n.Kobodraw})
+}
+
 // Validate checks the document header and every element, including id uniqueness.
 func (n *Note) Validate() error {
 	if n.Type != "excalidraw" {
@@ -261,6 +333,7 @@ func (n *Note) Clone() *Note {
 		c.AppState.GridSize = &g
 	}
 	c.Kobodraw.Deleted = maps.Clone(n.Kobodraw.Deleted)
+	c.Files = maps.Clone(n.Files)
 	return &c
 }
 
@@ -393,6 +466,8 @@ func (n *Note) forgetOldDeleted(now int64) {
 }
 
 // Merge folds a document from the tablet into the note, element by element.
+// The files map becomes the union of both: a picture's bytes never change,
+// and a tablet that does not know pictures sends an empty map.
 // Of two copies of an element the one with the later updated time stays. An
 // element one side deleted at or after the other side's updated time stays
 // deleted. Elements keep the document's order, followed by the ones only the
@@ -445,6 +520,16 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 		merged = append(merged, el)
 		diverged = true
 	}
+	files := maps.Clone(n.Files)
+	for id, f := range snap.Files {
+		if _, ok := files[id]; !ok {
+			if files == nil {
+				files = Files{}
+			}
+			files[id] = f
+		}
+	}
+	filesChanged := len(files) != len(n.Files)
 	updated := max(n.Kobodraw.Updated, snap.Kobodraw.Updated)
 	if snap.Kobodraw.Updated >= n.Kobodraw.Updated {
 		head := snap.Clone()
@@ -452,10 +537,11 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 		*n = *head
 	}
 	n.Elements = merged
+	n.Files = files
 	n.Kobodraw.Updated = updated
 	n.Kobodraw.Deleted = deleted
 	n.forgetOldDeleted(time.Now().UnixMilli())
-	changed := !sameStamps(before, merged) || !sameAppState(beforeApp, n.AppState) || !beforeMeta.Equal(n.Kobodraw)
+	changed := filesChanged || !sameStamps(before, merged) || !sameAppState(beforeApp, n.AppState) || !beforeMeta.Equal(n.Kobodraw)
 	return Merged{Diverged: diverged, Changed: changed}, nil
 }
 
@@ -531,6 +617,7 @@ func (n *Note) Apply(e Event) error {
 // the Obsidian plugin needs, and the matching text blocks.
 func (n *Note) obsidianCopy() (*Note, []excalidraw.TextBlock) {
 	c := n.Clone()
+	c.Files = nil
 	var blocks []excalidraw.TextBlock
 	for i := range c.Elements {
 		el := &c.Elements[i]
@@ -545,17 +632,34 @@ func (n *Note) obsidianCopy() (*Note, []excalidraw.TextBlock) {
 
 // Obsidian returns the note as a .excalidraw.md file for the Obsidian
 // Excalidraw plugin. Text element ids are changed to 8 characters in this
-// copy only, as the plugin requires.
-func (n *Note) Obsidian() ([]byte, error) {
+// copy only, as the plugin requires. files lists the pictures with the
+// vault links of their image files; the scene's files map is left empty, as
+// the plugin keeps it.
+func (n *Note) Obsidian(files []excalidraw.EmbeddedFile) ([]byte, error) {
 	c, blocks := n.obsidianCopy()
 	scene, err := json.MarshalIndent(c, "", "\t")
 	if err != nil {
 		return nil, err
 	}
-	return excalidraw.ObsidianMarkdown(scene, blocks), nil
+	return excalidraw.ObsidianMarkdown(scene, blocks, files), nil
 }
 
-// SVG renders the note as a simple SVG preview.
-func (n *Note) SVG() []byte {
-	return excalidraw.SVG(n.Elements)
+// SVG renders the note as a simple SVG preview. images maps file ids to
+// the URLs pictures are shown from; see excalidraw.SVG.
+func (n *Note) SVG(images map[string]string) []byte {
+	return excalidraw.SVG(n.Elements, images)
+}
+
+// FileIDs returns the file ids the note's pictures show, each once, in
+// drawing order.
+func (n *Note) FileIDs() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, el := range n.Elements {
+		if el.Type == excalidraw.Image && !seen[el.FileID] {
+			seen[el.FileID] = true
+			out = append(out, el.FileID)
+		}
+	}
+	return out
 }

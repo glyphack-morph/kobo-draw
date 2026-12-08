@@ -112,6 +112,8 @@ func (c *hubConn) readLoop() {
 			log.Printf("hub says hover_on: %s", bytes.TrimSpace(line))
 		case protocol.Background:
 			offer(c.bgs, m)
+		case protocol.NeedFile, protocol.FileReady:
+			log.Printf("hub says %s", bytes.TrimSpace(line))
 		}
 	}
 }

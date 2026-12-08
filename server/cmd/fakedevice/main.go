@@ -3,7 +3,7 @@
 // and draws synthetic handwriting in real time: strokes at 100 samples per
 // second sent every 50 ms, shapes, text and view changes. It can also replay
 // a note file and try the aiming aids: hover positions and a screenshot
-// request.
+// request, and place pictures.
 package main
 
 import (
@@ -26,6 +26,7 @@ type options struct {
 	loop       bool
 	hover      bool
 	screenshot bool
+	picture    bool
 	rate       int
 	load       time.Duration
 }
@@ -39,12 +40,13 @@ func parseFlags() options {
 	flag.StringVar(&o.notePath, "note", "", "replay this note file (.excalidraw with a kobodraw block) instead of synthetic strokes")
 	flag.BoolVar(&o.loop, "loop", false, "keep drawing new strokes until stopped")
 	flag.BoolVar(&o.hover, "hover", false, "after drawing, send hover positions around a circle for about 8 seconds")
-	flag.BoolVar(&o.screenshot, "screenshot", false, "after drawing, ask for a screenshot and fetch the background the hub sends back")
+	flag.BoolVar(&o.screenshot, "screenshot", false, "after drawing, ask for a screenshot and place the picture the hub sends back")
+	flag.BoolVar(&o.picture, "picture", false, "after drawing, place a generated picture and send its bytes on a files connection")
 	flag.IntVar(&o.rate, "rate", defaultRate, "pen samples per second while a stroke is drawn")
 	flag.DurationVar(&o.load, "load", 0, "write without pauses for this long, with hover positions at 30 per second between strokes")
 	flag.Parse()
-	if o.loop && (o.hover || o.screenshot) {
-		log.Fatal("-hover and -screenshot run after drawing, so they cannot be combined with -loop")
+	if o.loop && (o.hover || o.screenshot || o.picture) {
+		log.Fatal("-hover, -screenshot and -picture run after drawing, so they cannot be combined with -loop")
 	}
 	if o.rate < 1 {
 		log.Fatal("-rate must be at least 1")
@@ -107,8 +109,13 @@ func main() {
 	log.Printf("done: note %s, %d strokes, %d elements", d.note.ID(), d.strokes, len(d.note.Elements))
 }
 
-// aids runs the hover and screenshot tests the options ask for.
+// aids runs the picture, hover and screenshot tests the options ask for.
 func aids(d *device, o options) error {
+	if o.picture {
+		if err := picture(d); err != nil {
+			return err
+		}
+	}
 	if o.hover {
 		if err := hover(d); err != nil {
 			return err

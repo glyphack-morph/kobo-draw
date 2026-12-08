@@ -35,6 +35,10 @@ func (h *Hub) handleDevice(m protocol.Message) (protocol.Message, error) {
 	case protocol.Screenshot:
 		return h.requestScreenshot(m), nil
 	case protocol.Background:
+		if m.Taken {
+			h.bg.take(m.Note, m.Rev)
+			return nil, nil
+		}
 		if !m.Cleared {
 			return nil, nil
 		}
@@ -49,7 +53,7 @@ func (h *Hub) welcome() protocol.Welcome {
 	h.mu.Lock()
 	hover := h.hover
 	h.mu.Unlock()
-	w := protocol.Welcome{Proto: protocol.Proto, Known: []protocol.Known{}, Hover: hover}
+	w := protocol.Welcome{Proto: protocol.Proto, Known: []protocol.Known{}, Hover: hover, Need: h.allMissingFiles()}
 	for _, s := range h.store.List() {
 		w.Known = append(w.Known, protocol.Known{ID: s.ID, Updated: s.Updated})
 	}
