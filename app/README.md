@@ -176,6 +176,7 @@ All of these are in the Draw menu, below New note, Open last note and Notes. Hel
 - Refresh after pan or zoom: Full flashes once and leaves a clean page (default). Partial does not flash but can leave faint traces.
 - Debug logging: writes refresh and pen details to the KOReader log. Off by default.
 - Boost CPU while drawing: turns on the second CPU core and the performance governor while the canvas is open. Uses more battery.
+- Safe painting (slower): off by default. Paints strokes and fills only through KOReader's own paintRectRGB32, one call per brush square as before raster.lua existed, instead of writing into the buffer memory, and turns off moving the picture in place during drags. A way out if the fast painter crashes KOReader or paints wrong pixels on a device. Can be changed from the menu without a note open; takes effect at the next paint.
 - Open notes with the toolbar shown: off by default, so a note opens with only the two arrows in the corner.
 - Send pen hover to the Mac: on by default. While the pen floats above the screen, its position goes to the Mac about 30 times a second, so the Mac can show where the pen points. It only sends when the Mac asks for it. Turn it off to never send it.
 - Export folder: where the Export action copies .excalidraw files. Empty means a kobodraw folder in your KOReader home folder, or /mnt/onboard/kobodraw, which you can see over USB.

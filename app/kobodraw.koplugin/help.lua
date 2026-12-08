@@ -188,6 +188,11 @@ How long the display chip stays powered after an update while a note is open. Wi
 Turns on the second processor core and runs the processor at full speed while a note is open. Try it if ink lags behind the pen. It uses more battery.]],
     },
     {
+        "Safe painting",
+        [[
+Off, the normal choice: strokes are painted by writing straight into the screen memory, which is the fastest way, and a page drag moves the picture already drawn. On: everything is painted through KOReader's own drawing calls, one small square at a time, as older versions did, and every drag frame is drawn in full. Drawing and dragging get slower. Turn it on only if KOReader crashes while you draw or ink shows up in wrong places, and tell the developer. It applies from the next drawing on, also with a note open.]],
+    },
+    {
         "Open notes with the toolbar shown",
         [[
 Off: a note opens with only the two arrows in the corner, leaving the whole page free. On: the top bar is open from the start.]],

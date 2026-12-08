@@ -45,6 +45,10 @@ Settings.DEFAULTS = {
     -- ink looks as heavy on the tablet as on the computer.
     pen_multiplier = 4.25,
     cpu_boost = false,
+    -- Paint only through KOReader's own BlitBuffer calls, never straight
+    -- into buffer memory: slower, a way out if the fast painter misbehaves
+    -- on a device (raster.lua, scroll.lua).
+    safe_painting = false,
     -- Open a note with the toolbar shown instead of collapsed to its dot.
     show_toolbar = false,
     -- Which stylus key pans: "btn331" (BTN_STYLUS, the barrel side button
