@@ -1,11 +1,15 @@
 --[[
 Notes on disk: one Excalidraw document per note at <dir>/<id>.excalidraw.
+The bytes of a note's pictures live next to it as
+<dir>/<id>.files/<file id>.png or .jpg; the document's files map holds only
+their metadata.
 Writes go to a temporary file first and are then renamed over the old file,
 so a crash never leaves half a note. Directory listing and folder creation
 are passed in, so this module runs both inside KOReader and under plain
 luajit.
 ]]
 
+local ImageFiles = require("kobodraw.image_files")
 local Ink = require("kobodraw.ink")
 local codec = require("kobodraw.jsoncodec")
 
@@ -93,6 +97,140 @@ function Store.write_atomic(path, data)
     return true
 end
 
+-- Pictures.
+
+-- The folder holding a note's pictures.
+function Store:files_dir(id)
+    return self.dir .. "/" .. id .. ".files"
+end
+
+-- Path of a stored picture of a note and its extension, or nil.
+function Store:file_path(id, file_id)
+    if not Ink.valid_file_id(file_id) then
+        return nil
+    end
+    for _, ext in ipairs({ "png", "jpg" }) do
+        local path = self:files_dir(id) .. "/" .. file_id .. "." .. ext
+        local f = io.open(path, "rb")
+        if f then
+            f:close()
+            return path, ext
+        end
+    end
+    return nil
+end
+
+function Store:has_file(id, file_id)
+    return self:file_path(id, file_id) ~= nil
+end
+
+-- The bytes of a stored picture and its MIME type, or nil.
+function Store:read_file(id, file_id)
+    local path, ext = self:file_path(id, file_id)
+    local data = path and read_file(path)
+    if not data then
+        return nil
+    end
+    return data, ext == "png" and ImageFiles.PNG or ImageFiles.JPEG
+end
+
+-- Stores the bytes of a picture of a note, once: a picture that is already
+-- there is kept. Returns the MIME type, width and height, or nil and why
+-- not.
+function Store:write_file(id, file_id, data)
+    if not Ink.valid_file_id(file_id) then
+        return nil, "bad file id"
+    end
+    local mime, ext, w, h = ImageFiles.check(data)
+    if not mime then
+        return nil, ext
+    end
+    if not self:has_file(id, file_id) then
+        if self.make_dir then
+            self.make_dir(self:files_dir(id))
+        end
+        local ok, err = Store.write_atomic(self:files_dir(id) .. "/" .. file_id .. "." .. ext, data)
+        if not ok then
+            return nil, err
+        end
+    end
+    return mime, w, h
+end
+
+-- File ids of the pictures stored for a note, with their file names.
+function Store:stored_files(id)
+    local out = {}
+    if not self.list_dir then
+        return out
+    end
+    for _, name in ipairs(self.list_dir(self:files_dir(id))) do
+        local file_id, ext = name:match("^([%w_%-]+)%.(%a+)$")
+        if file_id and (ext == "png" or ext == "jpg") then
+            out[file_id] = name
+        end
+    end
+    return out
+end
+
+-- Deletes the stored pictures no element of the note shows, and their
+-- metadata. Run when a note is opened, before any undo history exists that
+-- could bring an element back; never while the note is open.
+function Store:prune_files(note)
+    local keep = {}
+    for _, file_id in ipairs(note:file_ids()) do
+        keep[file_id] = true
+    end
+    for file_id, name in pairs(self:stored_files(note.id)) do
+        if not keep[file_id] then
+            os.remove(self:files_dir(note.id) .. "/" .. name)
+        end
+    end
+    for file_id in pairs(note.files) do
+        if not keep[file_id] then
+            note.files[file_id] = nil
+        end
+    end
+end
+
+-- Pictures a note shows whose bytes are not stored: a list of file ids.
+function Store:missing_files(id, file_ids)
+    local out = {}
+    for _, file_id in ipairs(file_ids or {}) do
+        if Ink.valid_file_id(file_id) and not self:has_file(id, file_id) then
+            out[#out + 1] = file_id
+        end
+    end
+    return out
+end
+
+-- The note as a stand-alone Excalidraw document: its pictures' bytes go
+-- into the files map as data URLs, so excalidraw.com shows them. Pictures
+-- whose bytes the tablet lacks are left out of the map. Returns the JSON
+-- text, or nil and an error.
+function Store:export_document(id)
+    local note, err = self:load(id)
+    if not note then
+        return nil, err
+    end
+    local t = note:to_table()
+    local files = {}
+    for _, file_id in ipairs(note:file_ids()) do
+        local data, mime = self:read_file(id, file_id)
+        if data then
+            local meta = note.files[file_id] or ImageFiles.meta(file_id, mime, note.clock())
+            files[file_id] = codec.object({
+                mimeType = mime,
+                id = file_id,
+                dataURL = ImageFiles.data_url(mime, data),
+                created = meta.created,
+                lastRetrieved = meta.lastRetrieved or meta.created,
+            })
+        end
+    end
+    t.files = codec.object(files)
+    return codec.encode(t)
+end
+
 -- Loads a note by id. Returns the note or nil and an error.
 function Store:load(id)
     local data = read_file(self:path(id))
@@ -149,11 +287,16 @@ function Store:merge_document(doc)
     return self:save(note) == true
 end
 
+-- Deletes a note and its pictures.
 function Store:delete(id)
     if self.summaries then
         self.summaries[id] = nil
         self.index_dirty = true
     end
+    for __, name in pairs(self:stored_files(id)) do
+        os.remove(self:files_dir(id) .. "/" .. name)
+    end
+    os.remove(self:files_dir(id))
     return os.remove(self:path(id))
 end
 
@@ -178,7 +321,9 @@ function Store:_load_index()
         return
     end
     for id, s in pairs(t) do
-        if type(s) == "table" and type(id) == "string" then
+        -- An entry from before pictures has no files list; the note is
+        -- read again once to fill it.
+        if type(s) == "table" and type(id) == "string" and type(s.files) == "table" then
             s.id = id
             self.summaries[id] = s
         end
@@ -188,7 +333,8 @@ end
 function Store:_save_index()
     local t = {}
     for id, s in pairs(self.summaries) do
-        t[id] = { name = s.name, created = s.created, updated = s.updated, size = s.size }
+        t[id] = { name = s.name, created = s.created, updated = s.updated, size = s.size,
+            files = codec.array(s.files or {}) }
     end
     if Store.write_atomic(self.dir .. "/" .. Store.INDEX, codec.encode(codec.object(t))) then
         self.index_dirty = false
@@ -215,7 +361,8 @@ function Store:_summary(id)
     return s
 end
 
--- Summaries {id, name, created, updated} of every note, newest first. A
+-- Summaries {id, name, created, updated, files} of every note, newest
+-- first; files lists the file ids its pictures show. A
 -- note file is only decoded when the index has no entry for it or its size
 -- changed, so listing many notes stays quick.
 function Store:list()
@@ -227,7 +374,8 @@ function Store:list()
             present[id] = true
             local s = self:_summary(id)
             if s then
-                out[#out + 1] = { id = id, name = s.name, created = s.created, updated = s.updated }
+                out[#out + 1] = { id = id, name = s.name, created = s.created, updated = s.updated,
+                    files = s.files or {} }
             end
         end
     end

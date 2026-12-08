@@ -28,7 +28,7 @@ This is the tablet part of kobo-draw. It is a KOReader plugin for the Kobo Libra
 - Rest the pen on something for half a second to select it (a shape without a fill by its outline; the pen finds anything within about 2 mm). A dashed frame with a square on each corner appears. Keep the pen down and drag to move it right away, drag inside the frame later to move it again, drag a corner square to resize it, and touch anywhere outside the frame to drop the selection. Resting the pen outside the frame selects what lies there instead. On a small selection the middle always moves it; the corner squares can be grabbed from just outside the frame. Colour, width and Style change the selected item too, and Delete on the top bar removes it as one undo step (Delete is greyed out while nothing is selected). Locked elements (locked set to true, such as images placed on the computer) are never selected.
 - Select (the lasso on the top bar) selects several things at once: draw a loop around them. A thin black line follows the pen (drawn like live ink, only on screen) and the area is redrawn when the pen lifts. The loop is closed with a straight line from its last point to its first. A pen stroke, line or arrow is inside when at least half of its points are (judged by up to 24 points spread along it); a rectangle, diamond, ellipse, text or image when the middle of its box is. Text inside a shape comes with its shape and is never picked alone, and any member of a group brings the whole group. The selection then moves, resizes, restyles and deletes like any other. A tap (a loop smaller than 24 pixels both ways) selects the item under the pen like a hold does, or drops the selection on empty space. Inside the frame or on a corner square the pen still moves or resizes; outside it a new loop replaces the selection. The rules live in lasso.lua.
 - Groups work as in Excalidraw. Every element keeps Excalidraw's groupIds list (deepest group first). Selecting any member of a group selects every element of its outermost group, and move, resize, colour, width and Style apply to all of them. The stroke and pixel erasers still act on single elements; the pieces the pixel eraser leaves stay in the stroke's groups. Groups made on the computer arrive with the elements and are kept on every path (save, sync, snapshots, the hub).
-- Write in a box: select a rectangle, diamond or ellipse (rest the pen on its outline), then tap twice quickly with the pen inside the frame (two taps under 0.4 s each, the second within 0.4 s of the first lift and within about 3.4 mm of the first; a single tap or a drag does what it always did). The frame goes away and the view zooms so the box fills the area under the open bars, keeping its shape with a 24 pixel margin, with a white on black Done button in the top right corner. Now the pen always writes with the pen's colour and width, whatever tool is picked, and holding it still never selects. Each stroke is stored with the width divided by the zoom, so it shows as wide as normal ink while zoomed and comes out small in the box (stored widths stay between 0.1 and 4; Excalidraw stores any positive width). Every stroke gets the box's groupIds; a box without a group gets a new random group id, which it and its text take on in the same undo step as the first stroke. The eraser end still erases, fingers still pan, pinch and undo, and Turn fits the box to the turned screen. Done (pen or finger) or the back key leaves the mode: the view goes back to exactly what it was, and when ink written in the mode reaches past the outline the box (and the text in it) grows to hold it with 8 units to spare, as one undo step of its own; ink is never shrunk. Close and Notes leave the mode the same way and close the note. Doing it again on a box that already has grouped ink adds to the same group. The hub and the live page see normal stroke, add and update messages and the zoomed view; a Mac screen picture stays fixed to the screen as always.
+- Write in a box: select a rectangle, diamond or ellipse (rest the pen on its outline), then tap twice quickly with the pen inside the frame (two taps under 0.4 s each, the second within 0.4 s of the first lift and within about 3.4 mm of the first; a single tap or a drag does what it always did). The frame goes away and the view zooms so the box fills the area under the open bars, keeping its shape with a 24 pixel margin, with a white on black Done button in the top right corner. Now the pen always writes with the pen's colour and width, whatever tool is picked, and holding it still never selects. Each stroke is stored with the width divided by the zoom, so it shows as wide as normal ink while zoomed and comes out small in the box (stored widths stay between 0.1 and 4; Excalidraw stores any positive width). Every stroke gets the box's groupIds; a box without a group gets a new random group id, which it and its text take on in the same undo step as the first stroke. The eraser end still erases, fingers still pan, pinch and undo, and Turn fits the box to the turned screen. Done (pen or finger) or the back key leaves the mode: the view goes back to exactly what it was, and when ink written in the mode reaches past the outline the box (and the text in it) grows to hold it with 8 units to spare, as one undo step of its own; ink is never shrunk. Close and Notes leave the mode the same way and close the note. Doing it again on a box that already has grouped ink adds to the same group. The hub and the live page see normal stroke, add and update messages and the zoomed view; a Mac screen picture zooms with the page like the ink.
 - Style opens a panel with the other Excalidraw settings: Fill, Fill style, Stroke, Sloppiness, Edges, Opacity, Arrow start and Arrow end, and the page pattern of the note (Page, below). A value applies to what you draw next and to the selected item. The tablet shows flat fills, dashes, dots, opacity and the arrowheads; fill style, sloppiness and round edges show on the computer only.
 - Page, the last row of the Style panel, gives the open note a page pattern: None, Lined, Grid or Dots. Lines are 94 canvas units apart (8 mm at zoom 1 on the 300 ppi screen), grid lines and dots 59 (5 mm). Lines are 2 pixels thick in #b4b4b4, dots 4 pixels square in #8c8c8c, at every zoom. The pattern is fixed to the canvas, so it pans and zooms with the ink, and it is left out once its marks would lie closer than 28 pixels (zoomed out below about 0.3 for lines and 0.48 for grid and dots) and in the rough frames shown while the page is dragged. It is stored in the note's file as appState.kobodrawPaper; the hub does not keep unknown appState fields, so the pattern stays on the tablet and never reaches the Mac or the computer's Excalidraw. It is never an element. New notes get the pattern set under Page pattern of new notes.
 - Arrow start and Arrow end offer Excalidraw's arrowheads: none, arrow, triangle, triangle_outline, bar, circle (a dot), circle_outline, diamond and diamond_outline. They apply to arrows only, as in Excalidraw, and the tablet draws them at Excalidraw's size. Excalidraw has no arrowhead size setting: the size comes from the kind (arrow 25, diamond 12, the others 15 scene units, against a stroke width of 1, 2 or 4), shrinks to half of a short last segment (a quarter for diamonds), and the stroke width only adds to a dot's diameter. The cardinality (crow's foot) heads Excalidraw also has are not offered; an arrow that has one from the computer shows a plain arrowhead on the tablet.
@@ -40,8 +40,8 @@ This is the tablet part of kobo-draw. It is a KOReader plugin for the Kobo Libra
 - The Notes button closes the canvas and shows the notes list. Long press a note there to rename, delete, export it or send it to the Mac (Send to Mac). The second line of the list, Sync notes now, sends every note the Mac lacks; see "Send notes to the Mac without opening them" below.
 - Home brings the view back to where a new note starts: canvas origin at the top left, zoom 1. Fit zooms out to show everything.
 - More on some side bar buttons:
-  - Mac screen: asks the Mac for a picture of the screen area under the overlay and shows it under your ink. See "Mac screen as background" below.
-  - Hide screen: removes that picture. It only shows while a picture is on screen.
+  - Mac screen: asks the Mac for a picture of the screen area under the overlay and puts it in the note under your ink. See "Mac screen picture" below.
+  - Hide screen: removes that picture from the note. It only shows while the note holds one.
   - Clear: removes everything in the note after a confirmation. Undo brings it back.
   - Refresh: redraws the whole screen to wipe ghosting.
   - Light: opens KOReader's frontlight dialog (brightness and warmth) over the note. Only on devices with a frontlight.
@@ -49,11 +49,35 @@ This is the tablet part of kobo-draw. It is a KOReader plugin for the Kobo Libra
   - Menu: opens KOReader's top menu over the note, the same menu as tapping the top of the screen in the file browser or a book. Everything in it works with the pen and fingers. Closing it shows the note again. Opening a book or the file browser from it saves and closes the note; opening another note from the Draw entry closes this one first. A rotation picked in the menu stays when the note closes.
 - To open Draw with a gesture, go to Settings, Taps and gestures, Gesture manager, pick a gesture, then General and choose "Draw: open last note".
 
-## Mac screen as background
+## Mac screen picture
 
-Open the side bar and tap Mac screen. The Mac takes a picture of the screen area the overlay covers and the tablet shows it under your ink, so you can draw on top of what the Mac shows. The picture stays fixed to the tablet screen: panning or zooming the note moves the ink but not the picture. It needs the hub connected, the Hammerspoon overlay running on the Mac and Allow screen pictures turned on in the KoboDraw chooser there (it is off until you turn it on); otherwise a message says what is missing. Tap Hide screen on the same page to remove it. The picture lives only while the note is open. It is never saved on the tablet and never exported with the note.
+Open the side bar and tap Mac screen. The Mac takes a picture of the screen area the overlay covers and the tablet puts it in the note, so you can draw on top of what the Mac shows. It needs the hub connected, the Hammerspoon overlay running on the Mac and Allow screen pictures turned on in the KoboDraw chooser there (it is off until you turn it on); otherwise a message says what is missing.
 
-The picture comes over a second short encrypted connection to the hub, not over the stroke connection. The screen waits while it downloads, at most about 10 seconds per step.
+Step by step:
+
+1. Mac screen remembers the part of the page the tablet shows right now and sends screenshot to the hub, which passes it to the overlay.
+2. The overlay captures the screen inside its frame and posts the PNG to the hub, which keeps it as the note's background and tells the tablet with a background line naming the picture's file id.
+3. Once the pen is away the tablet downloads the PNG on a second short encrypted connection (the screen waits, at most about 10 seconds per step) and stores it next to the note.
+4. The picture becomes an Excalidraw image element below everything, stretched over the part of the page remembered in step 1. It is locked, with customData.kobodraw_role "screen". An earlier Mac screen picture is removed in the same step, so one undo brings the old one back.
+5. The tablet tells the hub it placed the picture (taken), so the hub does not offer it again.
+
+From then on the picture is part of the note like the ink: it moves and zooms with the page, the eraser and hold to select leave it alone, it is saved, synced to the Mac and exported. Hide screen removes it (undo brings it back), and so does Clear tablet background on the Mac. After Turn the picture stays where it was on the page; ask for a new one to match the Mac again.
+
+## Pictures
+
+A note can hold pictures (Excalidraw image elements): the Mac screen picture, pictures added on the computer in the live page or Excalidraw, and pictures added by code (see below). The note file keeps only their metadata in its files map; the bytes sit next to it as <notes folder>/<note id>.files/<file id>.png or .jpg, so saving a note never rewrites them. A picture may be PNG or JPEG, at most 16 MB and 4096 by 4096 pixels, the hub's limits.
+
+- Drawing: each picture is decoded once and scaled once per zoom; panning and zooming show a thin grey outline in its place until the gesture ends. A picture whose bytes have not arrived yet shows as the same outline.
+- Pictures are locked: the eraser and hold to select pass through them.
+- Sync: the bytes go over a second encrypted connection to the paired Mac with the same token and pinned certificate as the strokes, one picture at a time and only while the pen is away. After every reconnect the tablet sends the pictures the hub says it lacks and fetches the pictures its notes show that it lacks. See server/README.md, Pictures, for the wire format.
+- Deleting a note deletes its pictures. A picture no element shows any more is deleted the next time the note is opened.
+- Export from the notes list writes the pictures into the .excalidraw file as data URLs, so it opens with them on excalidraw.com.
+
+For code inside the plugin, the open canvas (Canvas.current()) has:
+
+- canvas:add_image(data, opts): adds a picture from PNG or JPEG bytes. opts.box = { x1, y1, x2, y2 } is the canvas box it is stretched over (default: its pixel size, at most 80 percent of the view, centred in the view); opts.at = "bottom" puts it below everything ("top", the default, above); opts.role sets customData.kobodraw_role; opts.replace_role removes the pictures of that role in the same change; opts.file_id reuses a file id; opts.custom adds customData fields. One undoable change that syncs. Returns the element, or nil and why not.
+- canvas:add_image_bb(bb, opts): the same from a KOReader BlitBuffer, written as PNG first.
+- canvas:remove_pictures(role): removes the pictures of a role as one undoable change.
 
 ## Set the hub address and pair
 
@@ -132,7 +156,8 @@ All of these are in the Draw menu, below New note, Open last note and Notes. Hel
 ## Where things are stored
 
 - Notes: koreader/kobodraw/notes/<id>.excalidraw inside KOReader's data folder (on a Kobo that is .adds/koreader/kobodraw/notes). Each file is a complete Excalidraw document. You can open it on excalidraw.com as it is. Saves are written to a temporary file, synced to storage and then renamed, so a power loss never leaves a broken note. The note also saves when KOReader enters USB mode or the device sleeps, when a dialog opens over the canvas, and at least every 30 seconds while you keep writing without a pause.
-- A small .index.json in the same folder caches note names and dates so the notes list opens quickly. Deleting it is harmless.
+- Pictures: koreader/kobodraw/notes/<id>.files/<file id>.png or .jpg, next to their note.
+- A small .index.json in the same folder caches note names, dates and picture ids so the notes list opens quickly. Deleting it is harmless.
 - Settings: koreader/settings/kobodraw.lua.
 
 ## Run the tests on a Mac
@@ -161,6 +186,7 @@ These are guesses from kernel sources and from other plugins until someone tries
 - Whether 0.6 seconds and 10 pixels feel right for snapping a stroke to a shape, and whether a resting pen jitters more than that; whether the snap thresholds let real hand drawn shapes through and keep handwriting out.
 - How the lasso line and the shape preview look with the fast refresh, and whether the area is clean after the pen lifts.
 - Whether the grey page pattern (#b4b4b4 lines, #8c8c8c dots) is light enough to write on and dark enough to see after a clean refresh, and how it looks while fast refreshes (live ink, rough drag frames) briefly hide it.
+- Pictures: decoding, scaling and drawing with KOReader's image code, the memory a large picture takes, and how long a picture transfer holds the screen.
 
 ## Reading the pen diagnostics
 
@@ -253,11 +279,12 @@ Then on the canvas:
 3. Open a note and write while the hub's web page is open on the Mac. Strokes should appear there as you write, as fast as before.
 4. Turn Wi-Fi off, write something, turn Wi-Fi on. The plugin reconnects by itself; tapping the sync button also works. The Mac should catch up.
 5. Put the Kobo to sleep with a note open, wake it, and write. The Mac should catch up within a few seconds.
-6. Tap Mac screen. The picture should show under the ink. Tap Hide screen.
+6. Tap Mac screen. The picture should show under the ink and cover what the screen showed. Pan and zoom: it moves with the ink, with a grey outline while the finger drags. Erase across it and rest the pen on it: nothing should happen. Check that it shows on the live page, then tap Hide screen and undo it. Close and reopen the note: the picture should still be there.
 7. Forget the tablet on the Mac while a note is open. The tablet should say "This Mac forgot this tablet. Pair again." and the sync cell should show Pair.
 8. With a second Mac running the hub, pair with it too, then switch between the two addresses under Hub address. Each should connect without pairing again.
 9. With a note open and two Macs paired, tap the sync cell. It should connect to the Mac in use without asking. Then hold the sync cell for half a second, once with the pen and once with a finger. It should list both Macs. Pick the other one: the cell should reconnect to it without closing the note, and its live page should show the note. With only one Mac paired, holding the cell should do the same as a tap.
 10. Close the note. In the Draw menu tap Sync notes now. With two Macs paired, pick one; the message should name it and say how many notes went. Tap it again: it should say the Mac already has every note. Long press a note in the notes list and tap Send to Mac. Turn Wi-Fi off and tap Sync notes now: Wi-Fi should come on, then the notes go. Stop the hub on the Mac and try again: it should say the Mac could not be reached.
+11. Add a picture to a note in the live page on the Mac. It should show on the tablet after a moment, first as a grey outline. Export the note from the notes list and open the file on excalidraw.com: the picture should be there.
 
 ### 9. Groups and writing in a box
 
@@ -266,7 +293,7 @@ Then on the canvas:
 3. Write one stroke across the right edge of the box, then tap Done. The view should come back exactly as before and the box should have grown to hold the ink. Undo once: the box shrinks back. Redo.
 4. Rest the pen on the box: the box, its writing and any text in it should be selected together; drag to move them, drag a corner to resize them, change the colour.
 5. Enter the mode on the same box again, turn the screen with Turn, write, and press the back key. Then try Done with a finger, and Close from the side bar while in the mode (the note should close with the view from before the mode).
-6. On the Mac, the live page should show the strokes as they are written, the zoom while in the mode and the view after leaving it. Select one stroke there: Excalidraw should select the box and its writing as one group. With a Mac screen picture shown, enter and leave the mode: the picture stays and the page refreshes in colour.
+6. On the Mac, the live page should show the strokes as they are written, the zoom while in the mode and the view after leaving it. Select one stroke there: Excalidraw should select the box and its writing as one group. With a Mac screen picture in the note, enter and leave the mode: the picture zooms with the page and the page refreshes in colour.
 
 ### 10. Capture the log
 

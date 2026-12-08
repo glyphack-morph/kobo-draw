@@ -58,7 +58,7 @@ func encoded(t *testing.T, n *note.Note) []byte {
 
 func TestExporterWritesAndRenames(t *testing.T) {
 	dir := t.TempDir()
-	ex, err := newExporter(dir, false)
+	ex, err := newExporter(dir, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestExporterWritesAndRenames(t *testing.T) {
 
 func TestExporterObsidian(t *testing.T) {
 	dir := t.TempDir()
-	ex, _ := newExporter(dir, true)
+	ex, _ := newExporter(dir, true, nil)
 	board := note.New("a1", "Board", 1)
 	p, err := ex.Export(board, encoded(t, board))
 	if err != nil {

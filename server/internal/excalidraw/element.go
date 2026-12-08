@@ -26,7 +26,11 @@ const (
 	Line      Kind = "line"
 	Arrow     Kind = "arrow"
 	Text      Kind = "text"
+	Image     Kind = "image"
 )
+
+// MaxFileID is the longest file id of an image element accepted.
+const MaxFileID = 128
 
 // Point is a [dx, dy] offset from the element's x, y.
 type Point [2]float64
@@ -90,6 +94,14 @@ type Element struct {
 	AutoResize    bool    `json:"autoResize"`
 	LineHeight    float64 `json:"lineHeight"`
 
+	// FileID names the picture of an image element in the document's files
+	// map. Status, Scale and Crop are kept as Excalidraw writes them; Crop
+	// is raw JSON and defaults to null.
+	FileID string          `json:"fileId"`
+	Status string          `json:"status"`
+	Scale  [2]float64      `json:"scale"`
+	Crop   json.RawMessage `json:"crop"`
+
 	// padded says the second point of a freedraw is a copy of its only
 	// point, added by Normalize. It is not part of the JSON form.
 	padded bool
@@ -105,7 +117,7 @@ func ValidID(s string) bool {
 // Known reports whether k is one of the element types a note may hold.
 func (k Kind) Known() bool {
 	switch k {
-	case Freedraw, Rectangle, Ellipse, Diamond, Line, Arrow, Text:
+	case Freedraw, Rectangle, Ellipse, Diamond, Line, Arrow, Text, Image:
 		return true
 	}
 	return false
@@ -173,6 +185,12 @@ func (e Element) Clone() Element {
 	return e
 }
 
+// ValidFileID reports whether s can name a file: an id of letters, digits,
+// dash and underscore of at most MaxFileID characters.
+func ValidFileID(s string) bool {
+	return len(s) <= MaxFileID && ValidID(s)
+}
+
 // Validate checks the element against the note format rules.
 func (e *Element) Validate() error {
 	if !ValidID(e.ID) {
@@ -191,6 +209,8 @@ func (e *Element) Validate() error {
 		return e.validateSegment()
 	case Rectangle, Ellipse, Diamond:
 		return e.validateBox()
+	case Image:
+		return e.validateImage()
 	}
 	return e.validateText()
 }
@@ -214,6 +234,13 @@ func (e *Element) validateBox() error {
 		return fmt.Errorf("%s %s: width and height must be positive", e.Type, e.ID)
 	}
 	return nil
+}
+
+func (e *Element) validateImage() error {
+	if !ValidFileID(e.FileID) {
+		return fmt.Errorf("image %s: fileId %q is not valid", e.ID, e.FileID)
+	}
+	return e.validateBox()
 }
 
 func (e *Element) validateText() error {
@@ -247,7 +274,7 @@ func (e Element) SameDrawing(o Element) bool {
 	}
 	raws := [][2]json.RawMessage{
 		{e.BoundElements, o.BoundElements}, {e.CustomData, o.CustomData}, {e.LastCommittedPoint, o.LastCommittedPoint},
-		{e.StartBinding, o.StartBinding}, {e.EndBinding, o.EndBinding},
+		{e.StartBinding, o.StartBinding}, {e.EndBinding, o.EndBinding}, {e.Crop, o.Crop},
 	}
 	for _, r := range raws {
 		if !sameRaw(r[0], r[1]) {
@@ -258,8 +285,8 @@ func (e Element) SameDrawing(o Element) bool {
 	o.Version, o.VersionNonce, o.Updated, o.Seed, o.padded = 0, 0, 0, 0, false
 	e.Points, e.Pressures, e.GroupIDs = nil, nil, nil
 	o.Points, o.Pressures, o.GroupIDs = nil, nil, nil
-	e.BoundElements, e.CustomData, e.LastCommittedPoint, e.StartBinding, e.EndBinding = nil, nil, nil, nil, nil
-	o.BoundElements, o.CustomData, o.LastCommittedPoint, o.StartBinding, o.EndBinding = nil, nil, nil, nil, nil
+	e.BoundElements, e.CustomData, e.LastCommittedPoint, e.StartBinding, e.EndBinding, e.Crop = nil, nil, nil, nil, nil, nil
+	o.BoundElements, o.CustomData, o.LastCommittedPoint, o.StartBinding, o.EndBinding, o.Crop = nil, nil, nil, nil, nil, nil
 	return reflect.DeepEqual(e, o)
 }
 

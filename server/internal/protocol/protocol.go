@@ -42,12 +42,24 @@ type Known struct {
 	Updated int64  `json:"updated"`
 }
 
+// FileRef names one picture of a note.
+type FileRef struct {
+	Note string `json:"note"`
+	File string `json:"file"`
+}
+
 // Welcome answers Hello with every note the hub holds.
-// Hover tells the device whether to stream hover positions.
+// Hover tells the device whether to stream hover positions. Need lists the
+// pictures the hub's notes show but whose bytes it lacks, so the tablet can
+// send them; it is left out when there are none.
 type Welcome struct {
-	Proto int     `json:"proto"`
-	Known []Known `json:"known"`
-	Hover bool    `json:"hover"`
+	Proto int       `json:"proto"`
+	Known []Known   `json:"known"`
+	Hover bool      `json:"hover"`
+	Need  []FileRef `json:"need,omitempty"`
+	// Files says the hub keeps pictures and answers get_file and
+	// put_file, so a tablet never sends those to an older hub.
+	Files bool `json:"files,omitempty"`
 }
 
 // Ack confirms that a note snapshot was stored.
@@ -172,22 +184,30 @@ type Screenshot struct {
 	Note string `json:"note"`
 }
 
-// Background says a background image for a note is ready, was cleared, or
+// Background says a screen picture for a note is ready, was cleared, or
 // could not be made. It encodes in one of three shapes:
 //
-//	{"t":"background","note":"<id>","url":"<path>","w":1264,"h":1680,"rev":3}
+//	{"t":"background","note":"<id>","url":"<path>","w":1264,"h":1680,"rev":3,"file":"<file id>"}
 //	{"t":"background","note":"<id>","rev":4,"cleared":true}
 //	{"t":"background","note":"<id>","error":"<text>"}
 //
 // Tablets get the first shape without url; viewers get it with the path of
-// the image on port 8787. Fields that are zero are left out.
+// the image on port 8787. File is the id the picture has in the note's file
+// store, which a tablet fetches with get_file and places as an image
+// element. Fields that are zero are left out.
+//
+// A tablet sends {"t":"background","note":"<id>","rev":3,"taken":true} once
+// it placed the picture of rev 3 in the note; the hub then forgets that
+// picture as the note's background without telling anyone.
 type Background struct {
 	Note    string `json:"note"`
 	URL     string `json:"url"`
 	W       int    `json:"w"`
 	H       int    `json:"h"`
 	Rev     int    `json:"rev"`
+	File    string `json:"file"`
 	Cleared bool   `json:"cleared"`
+	Taken   bool   `json:"taken"`
 	Error   string `json:"error"`
 }
 
@@ -199,16 +219,62 @@ type GetBackground struct {
 	Token string `json:"token"`
 }
 
-// Image is the header line before the raw bytes of a background image. With
-// Error set no bytes follow.
+// Image is the header line before the raw bytes of a background image or
+// of a picture asked for with get_file, which carries File. With Error set
+// no bytes follow.
 type Image struct {
 	Note  string `json:"note"`
+	File  string `json:"file,omitempty"`
 	Rev   int    `json:"rev,omitempty"`
 	Type  string `json:"type,omitempty"`
 	Size  int    `json:"size,omitempty"`
 	W     int    `json:"w,omitempty"`
 	H     int    `json:"h,omitempty"`
 	Error string `json:"error,omitempty"`
+}
+
+// GetFile asks for the bytes of one picture of a note on a files
+// connection. The hub answers with an Image header and the bytes. Token is
+// needed on the first line of the connection only.
+type GetFile struct {
+	Note  string `json:"note"`
+	File  string `json:"file"`
+	Token string `json:"token,omitempty"`
+}
+
+// PutFile announces Size raw bytes of one picture of a note, which follow
+// the line on a files connection. Type is image/png or image/jpeg. The hub
+// answers with FileStored. Token is needed on the first line only.
+type PutFile struct {
+	Note  string `json:"note"`
+	File  string `json:"file"`
+	Type  string `json:"type"`
+	Size  int    `json:"size"`
+	Token string `json:"token,omitempty"`
+}
+
+// FileStored answers PutFile. With Error set the picture was not stored.
+type FileStored struct {
+	Note  string `json:"note"`
+	File  string `json:"file"`
+	Error string `json:"error,omitempty"`
+}
+
+// NeedFile tells a tablet that the hub lacks the bytes of a picture one of
+// its notes shows, so the tablet sends them when it has them.
+type NeedFile struct {
+	Note string `json:"note"`
+	File string `json:"file"`
+}
+
+// FileReady says the hub now holds the bytes of a picture. Viewers get the
+// URL path to load it from on port 8787; tablets get no URL and fetch it
+// with get_file when an open note shows it.
+type FileReady struct {
+	Note string `json:"note"`
+	File string `json:"file"`
+	Type string `json:"type"`
+	URL  string `json:"url,omitempty"`
 }
 
 // Denied tells a tablet the hub does not accept its token. The hub closes
@@ -307,6 +373,11 @@ func (Mouse) Kind() string         { return "mouse" }
 func (Background) Kind() string    { return "background" }
 func (GetBackground) Kind() string { return "get_background" }
 func (Image) Kind() string         { return "image" }
+func (GetFile) Kind() string       { return "get_file" }
+func (PutFile) Kind() string       { return "put_file" }
+func (FileStored) Kind() string    { return "file_stored" }
+func (NeedFile) Kind() string      { return "need_file" }
+func (FileReady) Kind() string     { return "file" }
 func (Denied) Kind() string        { return "denied" }
 func (Pair) Kind() string          { return "pair" }
 func (PairWait) Kind() string      { return "pair_wait" }
@@ -332,6 +403,29 @@ func (m *GetBackground) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*m = GetBackground{Note: raw.Note, Token: raw.Token}
+	if raw.Rev == "" {
+		return nil
+	}
+	f, err := raw.Rev.Float64()
+	if err != nil || f != math.Trunc(f) {
+		return fmt.Errorf("rev %q is not a whole number", raw.Rev)
+	}
+	m.Rev = int(f)
+	return nil
+}
+
+// UnmarshalJSON also reads a rev written as a float with a zero fraction,
+// as GetBackground does, since a tablet echoes the rev in a taken message.
+func (m *Background) UnmarshalJSON(b []byte) error {
+	type plain Background
+	var raw struct {
+		plain
+		Rev json.Number `json:"rev"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	*m = Background(raw.plain)
 	if raw.Rev == "" {
 		return nil
 	}
@@ -370,8 +464,8 @@ func (m Hover) MarshalJSON() ([]byte, error) {
 }
 
 // MarshalJSON writes the error shape when Error is set, the cleared shape
-// when Cleared is set and the ready shape otherwise, as described on
-// Background.
+// when Cleared is set, the taken shape when Taken is set and the ready shape
+// otherwise, as described on Background.
 func (m Background) MarshalJSON() ([]byte, error) {
 	if m.Error != "" {
 		return json.Marshal(struct {
@@ -386,13 +480,21 @@ func (m Background) MarshalJSON() ([]byte, error) {
 			Cleared bool   `json:"cleared"`
 		}{m.Note, m.Rev, true})
 	}
+	if m.Taken {
+		return json.Marshal(struct {
+			Note  string `json:"note"`
+			Rev   int    `json:"rev,omitempty"`
+			Taken bool   `json:"taken"`
+		}{m.Note, m.Rev, true})
+	}
 	return json.Marshal(struct {
 		Note string `json:"note"`
 		URL  string `json:"url,omitempty"`
 		W    int    `json:"w,omitempty"`
 		H    int    `json:"h,omitempty"`
 		Rev  int    `json:"rev,omitempty"`
-	}{m.Note, m.URL, m.W, m.H, m.Rev})
+		File string `json:"file,omitempty"`
+	}{m.Note, m.URL, m.W, m.H, m.Rev, m.File})
 }
 
 // decodeAs reads line into a message of type T and returns it as a value.
@@ -440,6 +542,11 @@ var decoders = byKind(
 	decoderOf[Background](),
 	decoderOf[GetBackground](),
 	decoderOf[Image](),
+	decoderOf[GetFile](),
+	decoderOf[PutFile](),
+	decoderOf[FileStored](),
+	decoderOf[NeedFile](),
+	decoderOf[FileReady](),
 	decoderOf[Denied](),
 	decoderOf[Pair](),
 	decoderOf[PairWait](),

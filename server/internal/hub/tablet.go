@@ -116,7 +116,8 @@ func (h *Hub) failed(ip, format string, args ...any) {
 }
 
 // serveTablet runs the TLS handshake, reads the first line and hands the
-// connection to the stroke stream, the background download or pairing.
+// connection to the stroke stream, the background download, the picture
+// transfers or pairing.
 func (h *Hub) serveTablet(raw net.Conn, ip string) {
 	defer h.wg.Done()
 	release := sync.OnceFunc(func() { <-h.pending })
@@ -152,10 +153,12 @@ func (h *Hub) serveTablet(raw net.Conn, ip string) {
 		h.serveHello(c, m)
 	case protocol.GetBackground:
 		h.serveBackgroundFile(c, m)
+	case protocol.GetFile, protocol.PutFile:
+		h.serveFiles(c, m)
 	case protocol.Pair:
 		h.pairing.serve(c, m)
 	default:
-		h.failed(ip, "first line is %q, not hello, get_background or pair", msg.Kind())
+		h.failed(ip, "first line is %q, not hello, get_background, get_file, put_file or pair", msg.Kind())
 	}
 }
 

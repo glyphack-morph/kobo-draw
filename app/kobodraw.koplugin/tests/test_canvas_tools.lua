@@ -4,10 +4,10 @@ local T = require("helper")
 -- test sets, a scheduler that only records, and a screen buffer.
 local clock = { now = 0 }
 local scheduled = {}
-package.preload["ui/time"] = function()
+package.loaded["ui/time"] = (function()
     return { now = function() return clock.now end, to_s = function(t) return t end }
-end
-package.preload["ui/uimanager"] = function()
+end)()
+package.loaded["ui/uimanager"] = (function()
     return {
         scheduleIn = function(__, sec, fn) scheduled[#scheduled + 1] = { at = clock.now + sec, fn = fn } end,
         unschedule = function(__, fn)
@@ -16,8 +16,8 @@ package.preload["ui/uimanager"] = function()
             end
         end,
     }
-end
-package.preload["device"] = function() return { screen = { bb = {} } } end
+end)()
+package.loaded["device"] = (function() return { screen = { bb = {} } } end)()
 
 local G = require("kobodraw.geometry")
 local Ink = require("kobodraw.ink")

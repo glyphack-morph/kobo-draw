@@ -69,6 +69,15 @@ type textJSON struct {
 	LineHeight    float64 `json:"lineHeight"`
 }
 
+// imageJSON adds the fields of an image element, as Excalidraw writes them.
+type imageJSON struct {
+	baseJSON
+	Status string          `json:"status"`
+	FileID string          `json:"fileId"`
+	Scale  [2]float64      `json:"scale"`
+	Crop   json.RawMessage `json:"crop"`
+}
+
 func orNull(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
 		return jsonNull()
@@ -123,6 +132,8 @@ func (e Element) MarshalJSON() ([]byte, error) {
 	case Text:
 		return json.Marshal(textJSON{e.base(), e.Text, e.OriginalText, e.FontSize, e.FontFamily,
 			e.TextAlign, e.VerticalAlign, e.ContainerID, e.AutoResize, e.LineHeight})
+	case Image:
+		return json.Marshal(imageJSON{e.base(), e.Status, e.FileID, e.Scale, orNull(e.Crop)})
 	}
 	return json.Marshal(e.base())
 }

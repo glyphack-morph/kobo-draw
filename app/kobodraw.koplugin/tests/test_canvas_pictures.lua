@@ -1,0 +1,164 @@
+local T = require("helper")
+local Fakes = require("fakes")
+
+-- Stand-ins for the KOReader modules canvas_pictures.lua loads.
+local scheduled = {}
+package.preload["ui/widget/infomessage"] = function()
+    return { new = function(_, o) return o end }
+end
+package.loaded["ui/uimanager"] = (function()
+    return {
+        show = function() end,
+        close = function() end,
+        forceRePaint = function() end,
+        scheduleIn = function(_, sec, fn) scheduled[#scheduled + 1] = fn end,
+    }
+end)()
+package.preload["logger"] = package.preload["logger"] or function()
+    return { warn = function() end, info = function() end, dbg = function() end }
+end
+package.loaded["gettext"] = package.loaded["gettext"] or function(text) return text end
+package.loaded["ffi/util"] = package.loaded["ffi/util"] or {
+    template = function(text, ...)
+        local args = { ... }
+        return (text:gsub("%%(%d)", function(i) return tostring(args[tonumber(i)]) end))
+    end,
+}
+
+local CanvasPictures = require("kobodraw.canvas_pictures")
+local Geometry = require("kobodraw.geometry")
+local ImageFiles = require("kobodraw.image_files")
+local Ink = require("kobodraw.ink")
+local X = require("kobodraw.excalidraw")
+
+local Canvas = {}
+Canvas.__index = Canvas
+local toasts = {}
+CanvasPictures.install(Canvas, {
+    toast = function(text) toasts[#toasts + 1] = text return {} end,
+    close_if_shown = function() end,
+})
+
+-- A canvas with what the picture code uses, on an in memory store and a
+-- fake sync client.
+local function new_canvas()
+    local files = {}
+    local store = {
+        dir = "/tmp",
+        write_file = function(_, note_id, file_id, data)
+            local mime = ImageFiles.check(data)
+            if not mime then return nil, "bad" end
+            files[note_id .. "/" .. file_id] = data
+            return mime
+        end,
+        file_path = function(_, note_id, file_id)
+            if files[note_id .. "/" .. file_id] then return "/p", "png" end
+        end,
+    }
+    local sent, raw, snapshots = {}, {}, 0
+    local sync = {
+        is_ready = function() return true end,
+        blocked_reason = function() return nil end,
+        send = function(_, msg) sent[#sent + 1] = msg return true end,
+        send_raw = function(_, line) raw[#raw + 1] = line return true end,
+        send_snapshot = function() snapshots = snapshots + 1 end,
+        send_all = function(_, msgs) for _, m in ipairs(msgs) do sent[#sent + 1] = m end end,
+        files = { download = function() end },
+        fetch_background = function() return nil, { kind = "missing" } end,
+    }
+    local note = Ink.new_note{ id = "n1", name = "n", created = 1, updated = 1, clock = function() return 1000 end }
+    note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 1) }))
+    local c = setmetatable({
+        note = note, view = Geometry.Viewport.new(100, 50, 2), sw = 1000, sh = 600,
+        store = store, sync = sync, active = true, canvas_bb = {},
+        renderer = {}, redraws = 0,
+        autosaver = { mark_dirty = function() end },
+    }, Canvas)
+    function c:sync_effects(effects)
+        for _, e in ipairs(effects) do
+            self.sync:send_all(Ink.change_messages(self.note.id, e))
+        end
+        self:sync_picture_order(effects)
+    end
+    function c:after_change() end
+    function c:check_selection() end
+    function c:redraw_all() self.redraws = self.redraws + 1 end
+    function c:show_canvas() end
+    function c:pen_near() return false end
+    c.files, c.sent, c.raw = files, sent, raw
+    c.snapshots = function() return snapshots end
+    return c
+end
+
+T.case("a picture from bytes goes on top, centred and fitted, and can be undone", function()
+    local c = new_canvas()
+    local el = assert(c:add_image(Fakes.png(2000, 100)))
+    T.eq(c.note.elements[#c.note.elements], el)
+    T.eq(el.type, "image")
+    T.eq(el.locked, true)
+    -- The view shows 500 by 300 canvas units from (100, 50).
+    T.near(el.width, 400, 1e-9)
+    T.near(el.x, 150, 1e-9)
+    T.near(el.y + el.height / 2, 200, 1e-9)
+    T.truthy(c.files["n1/" .. el.fileId])
+    T.eq(c.note.files[el.fileId].mimeType, "image/png")
+    T.eq(c.sent[#c.sent].t, "add")
+    T.eq(c.snapshots(), 0)
+    c.note:undo()
+    T.eq(#c.note.elements, 1)
+    T.eq(c:add_image("not a picture"), nil)
+end)
+
+T.case("the screen picture goes below everything and replaces the earlier one", function()
+    local c = new_canvas()
+    c:request_screenshot()
+    T.eq(c.sent[#c.sent].t, "screenshot")
+    local hub_file = string.rep("5a", 20)
+    c:place_screen({ data = Fakes.png(1000, 600), rev = 1794390000123 }, hub_file)
+    local pic = c.note.elements[1]
+    T.eq(pic.fileId, hub_file)
+    T.eq(ImageFiles.role(pic), "screen")
+    T.eq(pic.x, 100)
+    T.eq(pic.y, 50)
+    T.eq(pic.width, 500)
+    T.eq(pic.height, 300)
+    T.eq(c.snapshots(), 1)
+    T.truthy(c.raw[1]:find('"rev":1794390000123}\n', 1, true), c.raw[1])
+    local taken = require("kobodraw.jsoncodec").decode(c.raw[1])
+    T.eq(taken.t, "background")
+    T.eq(taken.taken, true)
+    T.truthy(c:has_screen_picture())
+
+    -- The hub offers the same picture again: nothing changes, it is taken.
+    c:on_background({ t = "background", note = "n1", rev = 1794390000123, file = hub_file })
+    T.eq(#c.raw, 2)
+    T.eq(#scheduled, 0)
+
+    c:place_screen({ data = Fakes.png(1000, 600), rev = 1794390000999 }, nil)
+    local screens = ImageFiles.with_role(c.note, "screen")
+    T.eq(#screens, 1)
+    T.truthy(screens[1].fileId ~= hub_file)
+    T.eq(c.note.elements[1], screens[1])
+    T.eq(#c.note.elements, 2)
+    c.note:undo()
+    T.eq(ImageFiles.with_role(c.note, "screen")[1].fileId, hub_file)
+
+    c:hide_background()
+    T.falsy(c:has_screen_picture())
+    T.eq(#c.note.elements, 1)
+    local cleared
+    for _, m in ipairs(c.sent) do
+        if m.t == "background" and m.cleared then cleared = true end
+    end
+    T.truthy(cleared)
+end)
+
+T.case("a new offered screen picture is fetched once the pen is away", function()
+    local c = new_canvas()
+    c:on_background({ t = "background", note = "n1", rev = 7, file = string.rep("1a", 20) })
+    T.eq(#scheduled, 1)
+    table.remove(scheduled, 1)()
+    T.eq(toasts[#toasts], "The Mac has no screen picture for this note.")
+    c:on_background({ t = "background", note = "other", rev = 8 })
+    T.eq(#scheduled, 0)
+end)

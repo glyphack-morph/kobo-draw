@@ -79,8 +79,8 @@ Press the chooser hotkey (hyper P with the snippet above) to open a searchable l
 - Open live page: opens the hub's live Excalidraw page as http://localhost:8787/#t=<local token>. The page saves the token and removes it from the address bar. The part after # never reaches the server. The line below the entry shows the address without the token. When the token file cannot be read, the page opens without it and asks for the token itself.
 - Show frame or Hide frame: shows or hides the frame outline and its two handles.
 - Reset frame: puts the frame back to the largest tablet shaped area centred on the screen.
-- Send Mac screen to tablet: captures the screen inside the frame and sends it to the tablet as the note's background.
-- Clear tablet background: removes that background from the note.
+- Send Mac screen to tablet: captures the screen inside the frame and sends it to the tablet, which places it in the note as the Mac screen picture.
+- Clear tablet background: removes the Mac screen picture from the note.
 - Hover cursor: on or off: asks the tablet to start or stop sending the pen's hover position. The label shows the state the hub last reported.
 - Allow tablet mouse: on or off: whether pen taps and pen scrolls from the tablet click and scroll on the Mac. Off by default. See Mac switches.
 - Allow screen pictures: on or off: whether the tablet may ask for the screen inside the frame. Off by default. See Mac switches.
@@ -153,7 +153,7 @@ Send Mac screen to tablet, or the screenshot button on the tablet, does this:
 2. Captures the screen inside the frame and scales it to exactly 1264 by 1680 pixels, also on a Retina screen. With the tablet on its side it captures the whole screen at the tablet's scale, 1680 pixels wide on a screen that is wider in shape than the tablet.
 3. Shows the overlay again.
 4. Flashes the captured area white with a blue edge for a moment and shows the alert "Sending screen to tablet". This happens on every capture, also while the overlay is hidden, so a capture never goes unnoticed.
-5. Posts the PNG to the hub at /api/notes/<note id>/background with the local token. The hub sends it to the tablet, which shows it under the ink.
+5. Posts the PNG to the hub at /api/notes/<note id>/background with the local token. The hub sends it to the tablet, which puts it in the note as a locked picture (an Excalidraw image element) below the ink, over the part of the page it showed when it asked (or shows now, when you sent it from the chooser). A new one replaces the earlier one. The picture is then part of the note: the live page shows it and it is saved and exported with the note. The overlay does not draw pictures; it skips image elements like other unknown types.
 
 - A request from the tablet is only served while Allow screen pictures is on. Send Mac screen to tablet in the chooser works either way, since you start it yourself.
 - When no note is open on the tablet it shows "No note open on the tablet".

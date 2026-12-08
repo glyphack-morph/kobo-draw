@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
@@ -26,6 +27,7 @@ func (h *Hub) routes() http.Handler {
 	mux.HandleFunc("POST /api/notes/{id}/background", h.postBackground)
 	mux.HandleFunc("GET /api/notes/{id}/background.png", h.getBackground)
 	mux.HandleFunc("DELETE /api/notes/{id}/background", h.deleteBackground)
+	mux.HandleFunc("GET /api/notes/{id}/files/{file}", h.getFile)
 	mux.HandleFunc("GET /api/tablets", h.getTablets)
 	mux.HandleFunc("DELETE /api/tablets/{id}", h.deleteTablet)
 	mux.HandleFunc("GET /api/pair", h.getPair)
@@ -114,8 +116,10 @@ func (h *Hub) getNotes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.store.List())
 }
 
-// getNote serves <id> (the stored document), <id>.excalidraw (the same as a
-// download), <id>.excalidraw.md (the Obsidian wrapper) and <id>.svg.
+// getNote serves <id> (the document with its pictures as data URLs),
+// <id>.excalidraw (the same as a download), <id>.excalidraw.md (the
+// Obsidian wrapper, whose pictures are only in the export folder) and
+// <id>.svg.
 func (h *Hub) getNote(w http.ResponseWriter, r *http.Request) {
 	id, ext, _ := strings.Cut(r.PathValue("file"), ".")
 	n, ok := h.store.Get(id)
@@ -128,15 +132,15 @@ func (h *Hub) getNote(w http.ResponseWriter, r *http.Request) {
 	contentType, download := "application/json", false
 	switch ext {
 	case "", "json":
-		body, err = n.Encode()
+		body, err = h.exportDocument(n)
 	case "excalidraw":
-		body, err = n.Encode()
+		body, err = h.exportDocument(n)
 		download = true
 	case "excalidraw.md":
-		body, err = n.Obsidian()
+		body, err = n.Obsidian(nil)
 		contentType, download = "text/markdown; charset=utf-8", true
 	case "svg":
-		body, contentType = n.SVG(), "image/svg+xml"
+		body, contentType = n.SVG(h.imageURLs(n)), "image/svg+xml"
 		download = r.URL.Query().Has("download")
 	case "canvas":
 		writeError(w, http.StatusNotImplemented, "JSON Canvas export is not available yet")
@@ -154,6 +158,22 @@ func (h *Hub) getNote(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Write(body)
+}
+
+// getFile serves one stored picture of a note with its real content type.
+func (h *Hub) getFile(w http.ResponseWriter, r *http.Request) {
+	data, img, err := h.files.load(r.PathValue("id"), r.PathValue("file"))
+	if errors.Is(err, os.ErrNotExist) {
+		writeError(w, http.StatusNotFound, "no such picture")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", img.contentType)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Write(data)
 }
 
 func (h *Hub) getTablets(w http.ResponseWriter, r *http.Request) {

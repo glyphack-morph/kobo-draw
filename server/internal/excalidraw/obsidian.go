@@ -36,17 +36,33 @@ type TextBlock struct {
 	Text string
 }
 
+// EmbeddedFile is one line of the Embedded Files section: the file id of a
+// picture and the vault link of its image file.
+type EmbeddedFile struct {
+	ID   string
+	Link string
+}
+
 // ObsidianMarkdown wraps a scene in the plugin's .excalidraw.md layout:
 // front matter, a Text Elements section with one block per text element,
-// and the scene JSON inside a hidden Drawing section. scene should be
+// an Embedded Files section with one wikilink per picture when there are
+// any, and the scene JSON inside a hidden Drawing section. scene should be
 // indented with tabs as the plugin writes it, and every TextBlock id must be
-// 8 characters and match its text element's id in the scene.
-func ObsidianMarkdown(scene []byte, texts []TextBlock) []byte {
+// 8 characters and match its text element's id in the scene. The plugin
+// reads pictures from the Embedded Files section, so the scene's files map
+// stays empty.
+func ObsidianMarkdown(scene []byte, texts []TextBlock, files []EmbeddedFile) []byte {
 	var b strings.Builder
 	b.WriteString(obsidianHeader)
 	b.WriteString("# Excalidraw Data\n\n## Text Elements\n")
 	for _, t := range texts {
 		b.WriteString(t.Text + " ^" + t.ID + "\n\n")
+	}
+	if len(files) > 0 {
+		b.WriteString("## Embedded Files\n")
+		for _, f := range files {
+			b.WriteString(f.ID + ": [[" + f.Link + "]]\n\n")
+		}
 	}
 	b.WriteString("%%\n## Drawing\n```json\n")
 	b.Write(scene)

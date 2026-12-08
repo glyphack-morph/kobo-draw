@@ -37,6 +37,7 @@ local RenderText = require("ui/rendertext")
 local Version = require("version")
 
 local BoundText = require("kobodraw.boundtext")
+local CanvasPictures = require("kobodraw.canvas_pictures")
 local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
 local Groups = require("kobodraw.groups")
@@ -487,8 +488,6 @@ function Canvas:init()
         throttle = Protocol.Throttle.new(HOVER_INTERVAL),
         active = false,
     }
-    -- Mac screen image shown under the ink: { bb = BlitBuffer, rev = n }.
-    self.background = nil
     -- The Selection while elements are selected, otherwise nil.
     self.selection = nil
     -- Pen taps inside the selection frame; a double tap there on a box
@@ -514,6 +513,7 @@ function Canvas:init()
     self:setup_input()
     self:turn_to_saved()
     self:build_buffers()
+    self:setup_pictures()
 end
 
 -- Screen rotation. Even modes are upright, odd modes lie on their side.
@@ -602,10 +602,7 @@ function Canvas:build_buffers()
     end
     self.sw, self.sh = Screen:getWidth(), Screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = self.sw, h = self.sh }
-    local bg = self.background
-    if bg and (bg.bb:getWidth() ~= self.sw or bg.bb:getHeight() ~= self.sh) then
-        self:free_background()
-    end
+    self:pictures_resized()
     self.canvas_bb = Blitbuffer.new(self.sw, self.sh, Screen.bb:getType())
     self.toolbar = Toolbar.new{ width = self.sw, screen_height = self.sh, renderer = self.renderer,
         icon_dir = require("kobodraw.plugin_dir") .. "/icons" }
@@ -781,6 +778,11 @@ function Canvas:attach_sync()
     sync.busy = function() return self:pen_near() end
     sync.on_background = function(msg) self:on_background(msg) end
     sync.on_remote = function(msg) self:on_remote(msg) end
+    sync.files.on_file = function(note_id, file_id) self:on_picture_file(note_id, file_id) end
+    sync.files.hold = function()
+        local g = self.gesture
+        return g ~= nil and (g.pan_start ~= nil or g.zoom_start ~= nil)
+    end
     if not sync:resolve_host() then
         self:schedule_lookup(LOOKUP_BACKOFF[1])
     end
@@ -798,6 +800,8 @@ function Canvas:detach_sync()
     end
     sync.on_background = nil
     sync.on_remote = nil
+    sync.files.on_file = nil
+    sync.files.hold = nil
     sync.on_status = nil
     UIManager:removeZMQ(sync)
     -- One last non blocking pass to hand queued messages to the socket.
@@ -885,7 +889,7 @@ function Canvas:onCloseWidget()
         self.canvas_bb:free()
         self.canvas_bb = nil
     end
-    self:free_background()
+    self:free_pictures()
     if not self.keep_rotation then
         self:restore_rotation()
     end
@@ -1034,7 +1038,7 @@ function Canvas:toolbar_state()
     local s = self.state
     s.can_undo = self.note:can_undo()
     s.can_redo = self.note:can_redo()
-    s.has_background = self.background ~= nil
+    s.has_background = self:has_screen_picture()
     s.has_frontlight = Device:hasFrontlight() and true or false
     s.has_wifi = Device:hasWifiToggle() and true or false
     -- A file check, so only while the side bar shows the button.
@@ -1097,7 +1101,7 @@ end
 -- selection frame and the elements being dragged on top. Returns true when
 -- any painted element is not black.
 function Canvas:render(x, y, w, h)
-    local colored = self.renderer:draw(self.canvas_bb, self.note, self.view, x, y, w, h, self:background_bb())
+    local colored = self.renderer:draw(self.canvas_bb, self.note, self.view, x, y, w, h)
     if self:paint_selection(self.canvas_bb) then
         colored = true
     end
@@ -1356,7 +1360,7 @@ function Canvas:cleanup_refresh()
         return
     end
     local x, y, w, h, colored = self:take_cleanup_area()
-    colored = colored or self.background ~= nil
+    colored = colored or self:shows_pictures()
     -- Colour only shows with the full refresh. With "off", plain black ink
     -- keeps what the fast refresh drew: pure black for Excalidraw's near
     -- black #1e1e1e when live ink is pure black, which looks the same.
@@ -2057,6 +2061,7 @@ function Canvas:sync_effects(effects)
     for __, effect in ipairs(effects) do
         self.sync:send_all(Ink.change_messages(self.note.id, effect))
     end
+    self:sync_picture_order(effects)
 end
 
 -- Eraser.
@@ -2704,13 +2709,9 @@ function Canvas:gesture_frame()
     self:send_rough_frame()
 end
 
--- Fills a framebuffer rect with the background image, or white without one.
-local function wipe(fb, bg, x, y, w, h)
+-- Fills a framebuffer rect with white.
+local function wipe(fb, x, y, w, h)
     if w <= 0 or h <= 0 then
-        return
-    end
-    if bg then
-        fb:blitFrom(bg, x, y, x, y, w, h)
         return
     end
     fb:paintRect(x, y, w, h, Blitbuffer.COLOR_WHITE)
@@ -2732,19 +2733,18 @@ function Canvas:pan_frame()
     local dx = floor((start.x - view.x) * view.scale + 0.5)
     local dy = floor((start.y - view.y) * view.scale + 0.5)
     local fb, sw, sh = Screen.bb, self.sw, self.sh
-    local bg = self:background_bb()
     local w, h = sw - abs(dx), sh - abs(dy)
     if w > 0 and h > 0 then
         fb:blitFrom(self.canvas_bb, max(dx, 0), max(dy, 0), max(-dx, 0), max(-dy, 0), w, h)
-        wipe(fb, bg, 0, dy > 0 and 0 or h, sw, abs(dy))
-        wipe(fb, bg, dx > 0 and 0 or w, 0, abs(dx), sh)
+        wipe(fb, 0, dy > 0 and 0 or h, sw, abs(dy))
+        wipe(fb, dx > 0 and 0 or w, 0, abs(dx), sh)
     else
-        wipe(fb, bg, 0, 0, sw, sh)
+        wipe(fb, 0, 0, sw, sh)
     end
     for __, r in ipairs(self.toolbar:rects(self.state)) do
         local gx, gy, gw, gh = Geometry.rect_clip(r[1] + dx, r[2] + dy, r[3], r[4], 0, 0, sw, sh)
         if gx then
-            wipe(fb, bg, gx, gy, gw, gh)
+            wipe(fb, gx, gy, gw, gh)
         end
     end
     self:paint_chrome(fb)
@@ -2753,8 +2753,8 @@ end
 
 -- Ends a drag or zoom: renders the note at the new view and refreshes the
 -- whole screen without waiting for the panel, so the pen can go on at once.
--- The refresh flashes unless the setting asks for a partial one or a Mac
--- screen image is shown.
+-- The refresh flashes unless the setting asks for a partial one or the
+-- note holds a picture.
 function Canvas:gesture_end()
     UIManager:unschedule(self.settle_fn)
     UIManager:unschedule(self.drag_clean_fn)
@@ -2762,7 +2762,7 @@ function Canvas:gesture_end()
     g.rough = false
     local colored = self:redraw_all()
     local partial = self.refresh.gesture_end_mode == "partial"
-    local has_background = self.background ~= nil
+    local has_background = self:shows_pictures()
     local last_rough = g.last_rough
     g.last_rough = nil
     if last_rough then
@@ -3380,23 +3380,6 @@ function Canvas:redo()
     self:show_effects(self.note:redo())
 end
 
--- Mac screen background.
-
--- The background BlitBuffer, or nil when none is shown.
-function Canvas:background_bb()
-    local bg = self.background
-    return bg and bg.bb or nil
-end
-
-function Canvas:free_background()
-    local bg = self.background
-    if not bg then
-        return
-    end
-    self.background = nil
-    bg.bb:free()
-end
-
 local function toast(text, timeout)
     local widget = InfoMessage:new{ text = text, timeout = timeout }
     UIManager:show(widget)
@@ -3422,149 +3405,7 @@ function Canvas:toast_block(reason)
     toast(Messages.block(reason, self.sync and self.sync.host), 5)
 end
 
--- Asks the hub for a picture of the Mac screen under the overlay.
-function Canvas:request_screenshot()
-    local reason = self.sync and self.sync:blocked_reason()
-    if reason then
-        self:toast_block(reason)
-        return
-    end
-    if not (self.sync and self.sync:is_ready()) then
-        toast(_("Connect to the hub first."), 3)
-        return
-    end
-    self.sync:send({ t = "screenshot", note = self.note.id })
-    self.asking_toast = toast(_("Asking the Mac for its screen..."), 2)
-end
-
--- Handles a background line from the hub: an error, a cleared background,
--- or a new image ({ note, rev, w, h }) to fetch on a connection of its own.
--- rev is compared as a whole number and may be large, such as Unix
--- milliseconds.
-function Canvas:on_background(msg)
-    if not self.active or msg.note ~= self.note.id then
-        return
-    end
-    close_if_shown(self.asking_toast)
-    self.asking_toast = nil
-    if type(msg.error) == "string" and msg.error ~= "" then
-        toast(msg.error, 3)
-        return
-    end
-    if msg.cleared == true then
-        if self.background then
-            self:set_background(nil)
-        end
-        return
-    end
-    local rev = tonumber(msg.rev)
-    if not rev then
-        return
-    end
-    self:load_background(rev)
-end
-
--- Downloads and shows background rev once the pen is away, since the
--- download holds the screen until it ends.
-function Canvas:load_background(rev)
-    if not self.active then
-        return
-    end
-    local bg = self.background
-    if bg and bg.rev == rev then
-        return
-    end
-    if self:pen_near() then
-        UIManager:scheduleIn(PEN_NEAR, function() self:load_background(rev) end)
-        return
-    end
-    local loading = InfoMessage:new{ text = _("Loading the Mac screen...") }
-    UIManager:show(loading)
-    UIManager:scheduleIn(0.05, function()
-        if not self.active then
-            close_if_shown(loading)
-            return
-        end
-        if self:pen_near() then
-            close_if_shown(loading)
-            UIManager:scheduleIn(PEN_NEAR, function() self:load_background(rev) end)
-            return
-        end
-        UIManager:forceRePaint()
-        local image, err = self:fetch_background(rev)
-        close_if_shown(loading)
-        if not image then
-            if err then
-                toast(err, 3)
-            end
-            return
-        end
-        if not (self.active and self.canvas_bb) then
-            image.bb:free()
-            return
-        end
-        self:set_background({ bb = self:screen_image(image.bb), rev = image.rev })
-    end)
-end
-
--- Downloads the note's background from the hub on a TLS connection of its
--- own and decodes it. Blocks the UI thread until the download ends or
--- times out. Returns { bb, rev } with a BlitBuffer the caller frees, or nil
--- and an error text. The text is nil when the sync client stopped
--- connecting, since that is told on its own.
-function Canvas:fetch_background(rev)
-    local sync = self.sync
-    local ok, image, failure = pcall(sync.fetch_background, sync, self.note.id, rev)
-    if not ok then
-        logger.warn("kobodraw: fetching the background failed:", image)
-        return nil, _("Could not load the Mac screen.")
-    end
-    if not image then
-        logger.warn("kobodraw: fetching the background failed:", failure.kind, failure.error)
-        if Messages.is_block(failure.kind) then
-            return nil, nil
-        end
-        return nil, Messages.background_failure(failure)
-    end
-    local RenderImage = require("ui/renderimage")
-    local data = image.data
-    local bb = RenderImage:renderImageData(data, #data, false)
-    if not bb then
-        return nil, _("The Mac screen image could not be read.")
-    end
-    return { bb = bb, rev = image.rev or rev }
-end
-
--- Copies a decoded image onto a white screen sized RGB buffer, top left
--- corners together, and frees the decoded image.
-function Canvas:screen_image(image)
-    local sw, sh = self.sw, self.sh
-    local bb = Blitbuffer.new(sw, sh, Blitbuffer.TYPE_BBRGB32)
-    bb:paintRect(0, 0, sw, sh, Blitbuffer.COLOR_WHITE)
-    local iw, ih = image:getWidth(), image:getHeight()
-    local w, h = min(iw, sw), min(ih, sh)
-    bb:blitFrom(image, 0, 0, 0, 0, w, h)
-    image:free()
-    return bb
-end
-
--- Drops the background here and on the hub, so it does not come back on
--- the next connection.
-function Canvas:hide_background()
-    if self.sync and self.sync:is_ready() then
-        self.sync:send({ t = "background", note = self.note.id, cleared = true })
-    end
-    self:set_background(nil)
-end
-
--- Shows a new background, or none when bg is nil, and refreshes the whole
--- screen in colour.
-function Canvas:set_background(bg)
-    self:free_background()
-    self.background = bg
-    self:redraw_all()
-    self:show_canvas(false, true, "full")
-end
+CanvasPictures.install(Canvas, { toast = toast, close_if_shown = close_if_shown, pen_wait = PEN_NEAR })
 
 -- A tap on the sync cell: connects now to the Mac in use, or says why it
 -- cannot.

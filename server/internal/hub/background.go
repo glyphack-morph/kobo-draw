@@ -20,17 +20,22 @@ import (
 	"kobodraw/internal/store"
 )
 
-// maxBackground is the largest background image accepted.
+// maxBackground is the largest background image accepted. A background
+// is a Mac screen picture: the hub keeps it here for tablets that show it
+// behind the ink, and in the note's picture store for tablets that place it
+// in the note as an image element.
 const maxBackground = 16 << 20
 
 // errNotImage is returned for content that is neither PNG nor JPEG.
 var errNotImage = errors.New("background must be a PNG or JPEG image")
 
-// bgImage describes one stored background file.
+// bgImage describes one stored background or picture file. file is the id
+// a background has in the note's picture store, the SHA-1 of its bytes.
 type bgImage struct {
 	ext         string
 	contentType string
 	w, h        int
+	file        string
 }
 
 // backgrounds keeps one image per note as <dir>/<id>.png or <dir>/<id>.jpg.
@@ -74,6 +79,7 @@ func openBackgrounds(dir string) (*backgrounds, error) {
 		if err != nil {
 			continue
 		}
+		img.file = fileIDOf(data)
 		b.images[id] = img
 		b.revs[id] = int(info.ModTime().UnixMilli())
 	}
@@ -131,6 +137,7 @@ func (b *backgrounds) put(id string, data []byte, announce func(img bgImage, rev
 	if err != nil {
 		return err
 	}
+	img.file = fileIDOf(data)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := store.WriteFileMode(b.path(id, img.ext), data, store.PrivateFile); err != nil {
@@ -163,6 +170,22 @@ func (b *backgrounds) remove(id string, announce func(rev int)) error {
 	return nil
 }
 
+// take forgets the note's image without telling anyone when its rev is
+// rev: a tablet placed that picture in the note, where it now lives. A
+// newer image stays.
+func (b *backgrounds) take(id string, rev int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	img, ok := b.images[id]
+	if !ok || b.revs[id] != rev {
+		return
+	}
+	if err := os.Remove(b.path(id, img.ext)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("backgrounds: remove taken %s: %v", id, err)
+	}
+	delete(b.images, id)
+}
+
 // backgroundPath is the URL path of a note's background on this hub.
 func backgroundPath(id string) string {
 	return "/api/notes/" + id + "/background.png"
@@ -175,7 +198,7 @@ func (h *Hub) backgroundFor(id string) protocol.Message {
 	if !ok {
 		return nil
 	}
-	return protocol.Background{Note: id, W: img.w, H: img.h, Rev: rev}
+	return protocol.Background{Note: id, W: img.w, H: img.h, Rev: rev, File: img.file}
 }
 
 // announceBackground sends m to every device and to every viewer, viewers
@@ -206,8 +229,21 @@ func (h *Hub) postBackground(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// The picture also goes into the note's picture store, where a tablet
+	// fetches it to place it in the note as an image element.
+	if _, err := h.storeFile(id, fileIDOf(data), "", data); err != nil {
+		switch {
+		case errors.Is(err, errNotImage):
+			writeError(w, http.StatusUnsupportedMediaType, err.Error())
+		case errors.Is(err, errTooMany), errors.Is(err, errPixels):
+			writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
 	err = h.bg.put(id, data, func(img bgImage, rev int) {
-		h.announceBackground(protocol.Background{Note: id, W: img.w, H: img.h, Rev: rev})
+		h.announceBackground(protocol.Background{Note: id, W: img.w, H: img.h, Rev: rev, File: img.file})
 	})
 	if errors.Is(err, errNotImage) {
 		writeError(w, http.StatusUnsupportedMediaType, err.Error())
@@ -245,11 +281,16 @@ func (h *Hub) clearBackground(id string) error {
 	})
 }
 
-// deleteBackground removes the note's background. Deleting a background that
-// does not exist also answers 204 and announces nothing.
+// deleteBackground removes the note's background and the screen pictures a
+// tablet placed in the note. Deleting a background that does not exist also
+// answers 204 and announces nothing.
 func (h *Hub) deleteBackground(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if err := h.clearBackground(id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := h.removeScreenPictures(id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

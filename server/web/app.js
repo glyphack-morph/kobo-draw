@@ -226,6 +226,8 @@ class Viewer {
     this.edit = true;
     this.unsent = new Unsent();
     this.lastView = null;
+    // Pictures handed to Excalidraw or being loaded, by file id.
+    this.files = new Set();
     this.ws = null;
     this.retry = RETRY_START;
     this.token = readToken();
@@ -319,6 +321,7 @@ class Viewer {
     const fresh = this.scene.id !== id;
     if (fresh) this.unsent.drop();
     this.scene.load(note);
+    this.loadFiles(id, note.elements);
     this.showEmpty(false);
     this.renderTitle();
     this.renderLinks();
@@ -372,6 +375,7 @@ class Viewer {
       case "add":
       case "update":
         this.scene.put(m.el);
+        this.loadFiles(m.note, [m.el]);
         return;
       case "pts":
         this.scene.appendPoints(m.id, m.points, m.pressures);
@@ -379,6 +383,43 @@ class Viewer {
       case "delete":
         this.scene.remove(m.ids || []);
         return;
+    }
+  }
+
+  // loadFiles hands Excalidraw the pictures that image elements show and
+  // it does not have yet. The hub serves them on /api; a picture the hub
+  // does not hold yet comes with a file message later.
+  loadFiles(note, elements) {
+    for (const el of elements || []) {
+      if (el.type === "image" && el.fileId) this.loadFile(note, el.fileId);
+    }
+  }
+
+  async loadFile(note, id) {
+    if (this.files.has(id)) return;
+    this.files.add(id);
+    try {
+      const resp = await api(`/api/notes/${encodeURIComponent(note)}/files/${encodeURIComponent(id)}`);
+      if (!resp.ok) throw new Error(`${resp.status}`);
+      const blob = await resp.blob();
+      const dataURL = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
+      this.api.addFiles([{ id, dataURL, mimeType: blob.type, created: Date.now() }]);
+    } catch {
+      this.files.delete(id);
+    }
+  }
+
+  // onFile loads a picture the hub just received when the shown note has it.
+  onFile(m) {
+    if (m.note !== this.scene.id) return;
+    this.files.delete(m.file);
+    if ([...this.scene.els.values()].some((el) => el.type === "image" && el.fileId === m.file)) {
+      this.loadFile(m.note, m.file);
     }
   }
 
@@ -547,6 +588,7 @@ Viewer.prototype.handlers = {
   view: Viewer.prototype.onView,
   rename: Viewer.prototype.onRename,
   screen: Viewer.prototype.onScreen,
+  file: Viewer.prototype.onFile,
 };
 
 function App() {

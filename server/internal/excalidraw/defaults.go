@@ -31,6 +31,7 @@ func Defaults(k Kind) Element {
 		Seed: 1, Version: 1, VersionNonce: 1,
 		BoundElements: jsonNull(), CustomData: customDataMark(),
 		LastCommittedPoint: jsonNull(), StartBinding: jsonNull(), EndBinding: jsonNull(),
+		Crop: jsonNull(),
 	}
 	switch k {
 	case Rectangle:
@@ -43,6 +44,8 @@ func Defaults(k Kind) Element {
 		e.Roundness = &Roundness{Type: 2}
 	case Arrow:
 		e.Roundness, e.EndArrowhead = &Roundness{Type: 2}, ptr("arrow")
+	case Image:
+		e.StrokeColor, e.Status, e.Scale = "transparent", "saved", [2]float64{1, 1}
 	case Text:
 		e.FontSize, e.FontFamily = 20, FontExcalifont
 		e.TextAlign, e.VerticalAlign = "left", "top"

@@ -156,3 +156,53 @@ T.case("the hub's copy of a stored note is folded into its file", function()
     T.eq(store:merge_document(doc), false)
     T.eq(store:merge_document({ kobodraw = { id = "20200101-000000-none" }, elements = {} }), false)
 end)
+
+T.case("pictures are stored next to their note and deleted with it", function()
+    local Fakes = require("fakes")
+    local ImageFiles = require("kobodraw.image_files")
+    local note = store:create(1762700500, function() return 7 end)
+    local png = Fakes.png(4, 3)
+    local file_id = string.rep("ab", 20)
+    local mime, w, h = store:write_file(note.id, file_id, png)
+    T.eq(mime, ImageFiles.PNG)
+    T.eq(w, 4)
+    T.eq(h, 3)
+    T.truthy(store:has_file(note.id, file_id))
+    local data, back_mime = store:read_file(note.id, file_id)
+    T.eq(data, png)
+    T.eq(back_mime, ImageFiles.PNG)
+    T.eq(store:write_file(note.id, "../x", png), nil)
+    local ok, why = store:write_file(note.id, file_id, "not a picture")
+    T.eq(ok, nil)
+    T.truthy(why)
+    T.eq(#store:missing_files(note.id, { file_id, "cd" }), 1)
+
+    note:apply(Ink.change({}, { X.image("i1", file_id, 0, 0, 4, 3, 1, 1) }))
+    note.files[file_id] = ImageFiles.meta(file_id, mime, 1)
+    store:save(note)
+    local raw = store:read_raw(note.id)
+    T.truthy(raw:find(file_id, 1, true))
+    T.falsy(raw:find("dataURL", 1, true))
+    local listed
+    for _, s in ipairs(store:list()) do
+        if s.id == note.id then listed = s end
+    end
+    T.eq(listed.files[1], file_id)
+
+    local exported = codec.decode(store:export_document(note.id))
+    T.eq(exported.files[file_id].dataURL, ImageFiles.data_url("image/png", png))
+    T.eq(exported.files[file_id].mimeType, "image/png")
+
+    -- A picture no element shows is pruned when the note is opened.
+    local other = string.rep("cd", 20)
+    store:write_file(note.id, other, png)
+    local loaded = store:load(note.id)
+    T.truthy(store:has_file(note.id, other))
+    store:prune_files(loaded)
+    T.falsy(store:has_file(note.id, other))
+    T.truthy(store:has_file(note.id, file_id))
+
+    store:delete(note.id)
+    T.falsy(store:has_file(note.id, file_id))
+    T.eq(#list_dir(store:files_dir(note.id)), 0)
+end)

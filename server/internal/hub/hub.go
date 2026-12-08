@@ -55,6 +55,7 @@ type Hub struct {
 	exporter *exporter
 	saver    *debouncer
 	bg       *backgrounds
+	files    *fileStore
 
 	identity   auth.Identity
 	tlsConfig  *tls.Config
@@ -105,8 +106,12 @@ func New(cfg Config) (*Hub, error) {
 	if err != nil {
 		return nil, err
 	}
+	files, err := openFiles(filepath.Join(cfg.DataDir, "files"))
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &Hub{cfg: cfg, store: st, bg: bg, hover: true, devices: map[*deviceConn]bool{}, viewers: map[*viewer]bool{},
+	h := &Hub{cfg: cfg, store: st, bg: bg, files: files, hover: true, devices: map[*deviceConn]bool{}, viewers: map[*viewer]bool{},
 		limiter: auth.NewLimiter(), pending: make(chan struct{}, maxPending), macName: macName(), ctx: ctx, cancel: cancel}
 	if err := h.openSecrets(); err != nil {
 		cancel()
@@ -117,7 +122,7 @@ func New(cfg Config) (*Hub, error) {
 	if cfg.ExportDir == "" {
 		return h, nil
 	}
-	if h.exporter, err = newExporter(cfg.ExportDir, cfg.Obsidian); err != nil {
+	if h.exporter, err = newExporter(cfg.ExportDir, cfg.Obsidian, files); err != nil {
 		cancel()
 		return nil, err
 	}
@@ -326,19 +331,20 @@ func (h *Hub) Close() error {
 	return err
 }
 
-// persist saves a note to disk when it is not there yet and writes its
-// export file from the same bytes.
+// persist saves a note to disk when it is not there yet, deletes old
+// pictures no element shows any more and writes its export file.
 func (h *Hub) persist(id string) {
 	data, err := h.store.Save(id)
 	if err != nil {
 		log.Printf("save %s: %v", id, err)
 		return
 	}
-	if h.exporter == nil {
-		return
-	}
 	n, ok := h.store.Get(id)
 	if !ok {
+		return
+	}
+	h.pruneFiles(n)
+	if h.exporter == nil {
 		return
 	}
 	path, err := h.exporter.Export(n, data)
