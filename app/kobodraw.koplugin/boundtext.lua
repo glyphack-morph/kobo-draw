@@ -72,19 +72,20 @@ function BoundText.owner(note, el)
     return BoundText.container_of(note, el) or el
 end
 
+local function add_once(out, seen, el)
+    if el and not seen[el.id] then
+        seen[el.id] = true
+        out[#out + 1] = el
+    end
+end
+
 -- The elements with the text of each shape and the shape of each text
 -- added, each element once, in the order they were found.
 function BoundText.with_partners(note, elements)
     local out, seen = {}, {}
-    local function add(el)
-        if el and not seen[el.id] then
-            seen[el.id] = true
-            out[#out + 1] = el
-        end
-    end
     for __, el in ipairs(elements) do
-        add(el)
-        add(BoundText.text_of(note, el) or BoundText.container_of(note, el))
+        add_once(out, seen, el)
+        add_once(out, seen, BoundText.text_of(note, el) or BoundText.container_of(note, el))
     end
     return out
 end

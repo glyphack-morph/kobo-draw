@@ -1725,6 +1725,13 @@ function Canvas:watch_for_missing_pressure(slot, slot_index)
     UIManager:nextTick(self.diag_fallback_fn)
 end
 
+-- Closes a widget, for UIManager:nextTick. A closure made in the stylus
+-- callback would stop LuaJIT from compiling it (closing an upvalue is not
+-- compiled), so the callback passes the widget instead.
+local function close_widget(widget)
+    UIManager:close(widget)
+end
+
 -- Decides whether a sample of a lifted pen belongs to the canvas. Returns
 -- nil when it does, otherwise the value the stylus callback must return:
 -- false hands the pen to a dialog or keyboard on top (the note is saved
@@ -1745,7 +1752,7 @@ function Canvas:route_lifted_pen(contact)
     end
     if target == "toast" and contact then
         self.pen.dismissing = true
-        UIManager:nextTick(function() UIManager:close(widget) end)
+        UIManager:nextTick(close_widget, widget)
         return true
     end
     return nil
@@ -2161,7 +2168,7 @@ function Canvas:pen_up(now)
     elseif mode == "text" then
         if not pen.moved then
             local cx, cy = self.view:to_canvas(pen.start_sx, pen.start_sy)
-            UIManager:nextTick(function() self:open_text_dialog(cx, cy) end)
+            UIManager:nextTick(self.open_text_dialog, self, cx, cy)
         end
     elseif mode == "move" or mode == "resize" then
         -- Previews are throttled, so the last moves may not be shown yet;
@@ -2178,8 +2185,7 @@ function Canvas:pen_up(now)
         self:lasso_end(HOLD_REACH)
         self:schedule_cleanup()
     elseif mode == "toolbar" then
-        local x, y = pen.last_sx, pen.last_sy
-        UIManager:nextTick(function() self:handle_tap(x, y) end)
+        UIManager:nextTick(self.handle_tap, self, pen.last_sx, pen.last_sy)
     end
     if self.toolbar_dirty then
         self.toolbar_dirty = false
