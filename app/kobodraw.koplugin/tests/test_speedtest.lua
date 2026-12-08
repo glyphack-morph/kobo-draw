@@ -70,6 +70,128 @@ T.case("the driver log gives time taken per marker and waveform changes", functi
     T.eq(SpeedTest.parse_driver_log(nil).lines, 0)
 end)
 
+-- The lines one update writes with log 2, in the kernel's format.
+local function update_lines(m, wfm, ms, chosen, start)
+    start = start or 1000 * m
+    local out = {
+        string.format("[  %d.1] [HWTCON LOG 1]user update %d [400 300 64 32] wfm=1(%s)->1(%s), partial,flags=0x8000,dither=0x0,upd interval=5ms",
+            m, m, wfm, wfm),
+        string.format("[  %d.2] [HWTCON LOG 2]SUBMIT:task:0x%x marker:%d wf_mode:1(%s)", m, m, m, wfm),
+        string.format("[  %d.3] [HWTCON LOG 2][%d] update start marker=%d, start time=%d", m, m, m, start),
+    }
+    if chosen then
+        out[#out + 1] = string.format("[  %d.4] [HWTCON LOG 2]driver update %d [400 300 64 32] wfm=1(%s)->3(%s), partial,flags=0x0,dither=0x0",
+            m, m, wfm, chosen)
+    end
+    out[#out + 1] = string.format("[  %d.5] [HWTCON LOG 2][%d] update end marker=%d,", m, m, m)
+    out[#out + 1] = string.format("[  %d.6] [HWTCON LOG 2]end time=%d, time taken=%d ms", m, start + ms, ms)
+    return out
+end
+
+T.case("the driver log keeps waveform, region and times per marker, across reads split anywhere", function()
+    local lines = {}
+    for _, l in ipairs(update_lines(1, "du", 220)) do lines[#lines + 1] = l end
+    for _, l in ipairs(update_lines(2, "a2", 120, nil, 1500)) do lines[#lines + 1] = l end
+    for _, l in ipairs(update_lines(3, "auto", 300, "gc16")) do lines[#lines + 1] = l end
+    -- Every place to split the text in two reads gives the same log,
+    -- including between an "update end" line and its "time taken".
+    for cut = 0, #lines do
+        local log = SpeedTest.new_log()
+        SpeedTest.read_log(log, table.concat(lines, "\n", 1, cut))
+        SpeedTest.read_log(log, table.concat(lines, "\n", cut + 1, #lines))
+        T.eq(log.taken[1], 220, "cut " .. cut)
+        T.eq(log.taken[2], 120, "cut " .. cut)
+        T.eq(log.taken[3], 300, "cut " .. cut)
+        T.eq(log.lines, #lines)
+        T.eq(log.reads, 2)
+    end
+    local log = SpeedTest.parse_driver_log(table.concat(lines, "\n"))
+    T.same(log.order, { 1, 2, 3 })
+    T.same(log.user[1].region, { top = 400, left = 300, w = 64, h = 32 })
+    T.eq(log.start[2], 1500)
+    T.eq(log.ended[2], 1620)
+    T.eq(log.submit[3], "auto")
+    T.eq(log.driver[3], "gc16")
+    -- The waveform used: the driver's choice, else SUBMIT, else the user
+    -- update's target.
+    T.eq(SpeedTest.waveform_of(log, 3), "gc16")
+    T.eq(SpeedTest.waveform_of(log, 1), "du")
+    log.submit[1] = nil
+    T.eq(SpeedTest.waveform_of(log, 1), "du")
+    log.user[1] = nil
+    T.eq(SpeedTest.waveform_of(log, 1), nil)
+    T.eq(SpeedTest.waveform_of(log, 99), nil)
+    T.eq(select(1, SpeedTest.change_summary(log)), 1)
+end)
+
+T.case("a read returns only lines after the previous read's mark", function()
+    local a = "[1] one\n[2] two\n[3] three\n"
+    local text, mark = SpeedTest.lines_after(a, nil)
+    T.eq(text, a)
+    T.eq(mark, "[1] one\n[2] two\n[3] three")
+    local b = a .. "[4] four\n[5] five\n"
+    text, mark = SpeedTest.lines_after(b, mark)
+    T.eq(text, "[4] four\n[5] five\n")
+    T.eq(mark, "[3] three\n[4] four\n[5] five")
+    -- Nothing new: nothing returned, the mark stays.
+    text, mark = SpeedTest.lines_after(b, mark)
+    T.eq(text, "")
+    T.eq(mark, "[3] three\n[4] four\n[5] five")
+    -- The ring dropped the mark: everything is new.
+    text = SpeedTest.lines_after("[9] nine\n[10] ten\n", mark)
+    T.eq(text, "[9] nine\n[10] ten\n")
+    -- A line repeated word for word does not pass for the mark.
+    local c = "x\ny\nz\nz\n"
+    local _, m2 = SpeedTest.lines_after("w\nx\nz\n", nil)
+    T.eq(SpeedTest.lines_after(c, m2), c)
+    T.eq(SpeedTest.lines_after(nil, "m"), nil)
+end)
+
+T.case("updates per waveform with median and max, and the three slowest with area", function()
+    local lines = {}
+    local function add(m, wfm, ms, chosen)
+        for _, l in ipairs(update_lines(m, wfm, ms, chosen)) do lines[#lines + 1] = l end
+    end
+    add(1, "du", 220)
+    add(2, "du", 240)
+    add(3, "du", 10)
+    add(4, "a2", 120, "gc16")
+    add(5, "a2", 130)
+    -- Submitted but not finished in the log.
+    lines[#lines + 1] = "[ 6.1] [HWTCON LOG 2]SUBMIT:task:0x6 marker:6 wf_mode:2(a2)"
+    local log = SpeedTest.parse_driver_log(table.concat(lines, "\n"))
+    local rows = SpeedTest.waveform_table(log)
+    T.eq(#rows, 3)
+    T.eq(rows[1].name, "a2")
+    T.eq(rows[1].n, 2)
+    T.eq(rows[1].s.median, 130)
+    T.eq(rows[2].name, "du")
+    T.eq(rows[2].n, 3)
+    T.eq(rows[2].s.median, 220)
+    T.eq(rows[2].s.max, 240)
+    T.eq(rows[3].name, "gc16")
+    T.eq(rows[3].s.max, 120)
+    -- Only the markers asked about; markers the log never saw are left out.
+    rows = SpeedTest.waveform_table(log, { 1, 2, 77 })
+    T.eq(#rows, 1)
+    T.eq(rows[1].n, 2)
+    local slow = SpeedTest.slowest(log, nil, 3)
+    T.eq(#slow, 3)
+    T.same({ slow[1].marker, slow[1].ms, slow[1].waveform }, { 2, 240, "du" })
+    T.same({ slow[2].marker, slow[3].marker }, { 1, 5 })
+    T.eq(SpeedTest.region_text(slow[1].region), "64x32 at left 300 top 400")
+    T.eq(SpeedTest.region_text(nil), "area unknown")
+    T.eq(#SpeedTest.slowest(log, { 3 }, 3), 1)
+end)
+
+T.case("the driver's median per live update reads as A2, DU or nothing drawn", function()
+    T.truthy(SpeedTest.driver_reading(10):find("nothing to draw", 1, true))
+    T.truthy(SpeedTest.driver_reading(119):find("A2", 1, true))
+    T.truthy(SpeedTest.driver_reading(217):find("DU", 1, true))
+    T.truthy(SpeedTest.driver_reading(613):find("another waveform", 1, true))
+    T.eq(SpeedTest.driver_reading(nil), "no driver times")
+end)
+
 -- Analysis.
 
 T.case("pen samples give rate from gaps inside strokes, input age, handler and lag", function()
@@ -105,6 +227,31 @@ T.case("finger reports and drag frames give rates without the pauses", function(
     T.same(f.draw, { 20, 20, 20, 30 })
     T.same(f.interval, { 200, 200 })
     T.eq(f.fps, 5)
+    T.same(f.render, {})
+end)
+
+T.case("a frame's time splits into render and copy and the send call when its send start is known", function()
+    local f = SpeedTest.analyse_frames({ { 0, 90000, 85000 }, { 300000, 395000, false }, { 600000, 700000, 680000 } })
+    T.same(f.draw, { 90, 95, 100 })
+    T.same(f.render, { 85, 80 })
+    T.same(f.send, { 5, 20 })
+end)
+
+T.case("the longest gaps between frames come with the input reports inside them", function()
+    local frames = { { 0, 100000 }, { 150000, 350000 }, { 400000, 1400000 }, { 1450000, 1700000 } }
+    -- Reports every 50 ms up to 600 ms, then none: the finger stopped.
+    local times = {}
+    for t = 0, 600000, 50000 do
+        times[#times + 1] = t
+    end
+    local gaps = SpeedTest.frame_gaps(frames, times, 3)
+    T.eq(#gaps, 3)
+    T.same(gaps[1], { ms = 1050, reports = 5, frame = 3 })
+    T.same(gaps[2], { ms = 300, reports = 0, frame = 4 })
+    T.same(gaps[3], { ms = 250, reports = 4, frame = 2 })
+    T.eq(#SpeedTest.frame_gaps(frames, nil, 5), 3)
+    T.eq(SpeedTest.frame_gaps(frames, nil, 1)[1].reports, 0)
+    T.same(SpeedTest.frame_gaps({ { 0, 1 } }, times, 3), {})
 end)
 
 T.case("time_runs prepares untimed, divides per item and always tears down", function()
@@ -137,9 +284,9 @@ local function fake_ui(answers)
     local ui = { said = {}, asked = {}, slept = 0, held = {} }
     function ui.say(text) ui.said[#ui.said + 1] = text end
     function ui.sleep(sec) ui.slept = ui.slept + sec end
-    function ui.ask(q)
+    function ui.ask(q, choices)
         ui.asked[#ui.asked + 1] = q
-        return answers and answers.ask or "yes"
+        return answers and answers.ask or (choices and choices[1]) or "yes"
     end
     function ui.start(text)
         if answers and answers.skip and text:find(answers.skip, 1, true) then
@@ -151,8 +298,8 @@ local function fake_ui(answers)
     return ui
 end
 
--- A display driver that takes 1 ms to accept an update and `wfm` ms to
--- show it, on a clock the fake moves.
+-- A display driver that takes 1 ms to accept an update and `ms` ms to
+-- show it, on a clock the fake moves. `wfm` is the waveform it logs.
 local function fake_hw(clock, opts)
     opts = opts or {}
     local marker = 0
@@ -160,8 +307,10 @@ local function fake_hw(clock, opts)
     local hw = {
         sent = {}, delay = 500, delays = {}, wakes = 0, resets = 0,
         modes = {
-            { name = "DU partial", ms = 200 },
-            { name = "GC16 full", ms = 600 },
+            { name = "DU partial", ms = 200, wfm = "du" },
+            { name = "GC16 full", ms = 600, wfm = "gc16" },
+            { name = "GLR16 full", ms = 300, wfm = "glr16" },
+            { name = "AUTO partial", ms = 200, wfm = "auto" },
             { name = "REFUSED", refuse = true },
         },
         rects = {
@@ -181,6 +330,9 @@ local function fake_hw(clock, opts)
         marker = marker + 1
         done_at[marker] = clock.t + (m.ms or 100) / 1000
         hw.sent[#hw.sent + 1] = { rect = rect.name, mode = m.name, marker = marker }
+        if hw.on_send then
+            hw.on_send(marker, m)
+        end
         return marker
     end
     function hw.wait_submission()
@@ -231,36 +383,78 @@ local function fake_sys(opts)
             { label = "broken", run = function() error("no buffer") end },
         }
     end
+    -- The kernel log: lines written while the level is 2. Each read gives
+    -- the lines since the previous one, and every other read leaves its
+    -- last line for the next, so reads split an update's end lines.
+    local klog, read_to, reads = {}, 0, 0
+    local level = 0
+    local function update(m, wfm, ms, chosen)
+        if level < 2 then
+            return
+        end
+        local start = math.floor(clock.t * 1000)
+        klog[#klog + 1] = string.format("[HWTCON LOG 1]user update %d [10 20 64 64] wfm=1(%s)->1(%s), partial", m, wfm, wfm)
+        klog[#klog + 1] = string.format("[HWTCON LOG 2][%d] update start marker=%d, start time=%d", m, m, start)
+        if chosen then
+            klog[#klog + 1] = string.format("[HWTCON LOG 2]driver update %d [10 20 64 64] wfm=1(%s)->2(%s)", m, wfm, chosen)
+        end
+        klog[#klog + 1] = string.format("[HWTCON LOG 2][%d] update end marker=%d,", m, m)
+        klog[#klog + 1] = string.format("[HWTCON LOG 2]end time=%d, time taken=%d ms", start + ms, ms)
+    end
+    sys.klog = klog
+    if sys.hw then
+        sys.hw.on_send = function(m, mode)
+            update(m, mode.wfm or "du", mode.wfm == "gc16" and 610 or 210, mode.wfm == "auto" and "du" or nil)
+        end
+    end
     function sys.hwtcon_cmd(text)
         sys.cmds[#sys.cmds + 1] = text
-        return not opts.no_cmd
+        if opts.no_cmd then
+            return false
+        end
+        if text == "log 2" then
+            read_to = #klog
+        end
+        level = tonumber(text:match("^log (%d+)$")) or level
+        return true
     end
     function sys.dmesg()
-        local lines = {}
-        for _, s in ipairs(sys.hw and sys.hw.sent or {}) do
-            lines[#lines + 1] = "[HWTCON LOG 2]update end marker=" .. s.marker
-            lines[#lines + 1] = "[HWTCON LOG 2]end time=1, time taken=" .. (s.mode == "GC16 full" and 610 or 210) .. " ms"
+        reads = reads + 1
+        local to = #klog
+        if reads % 2 == 1 and to > read_to + 1 then
+            to = to - 1
         end
-        lines[#lines + 1] = "[HWTCON LOG 2]driver update 9 [0 0 1 1] wfm=1(DU)->10(GCC16)"
-        return table.concat(lines, "\n")
+        local text = table.concat(klog, "\n", read_to + 1, to)
+        read_to = to
+        return text
     end
+    local next_marker = 10000
     function sys.phase(o)
         sys.phases[#sys.phases + 1] = o
         if opts.no_touch then
             return nil, "no touch in 40 s"
         end
+        -- The phase's own updates: A2 live ink for a2 and a2_pen, DU else.
+        for _ = 1, 3 do
+            next_marker = next_marker + 1
+            local a2 = o.refresh_mode == "a2" or o.refresh_mode == "a2_pen"
+            update(next_marker, a2 and "a2" or "du", a2 and 120 or 220)
+        end
         return {
             rec = {
                 samples = { { 1000, 2000, 2100, true }, { 6000, 7000, 7100, true } },
                 updates = { { 8000, 1000, 6000 } },
-                frames = { { 0, 20000 }, { 200000, 220000 } },
+                frames = { { 0, 20000, 15000 }, { 200000, 220000, 212000 }, { 1200000, 1220000, 1210000 } },
             },
-            reports = { 0, 8000, 16000 },
+            reports = { 0, 8000, 16000, 400000, 800000 },
+            report_times = { 0, 8000, 16000, 400000, 800000 },
+            report_clock = "kernel event time (monotonic clock)",
             estimate = 0.21,
             event_clock = "monotonic",
         }
     end
-    sys.drag_modes = { "du", "a2_pen" }
+    sys.scribble_modes = { "du", "a2", "a2_pen" }
+    sys.drag_modes = { "fast", "a2_fast", "du" }
     return sys
 end
 
@@ -269,6 +463,7 @@ T.case("the plan measures every part and puts the driver back", function()
     local ui = fake_ui()
     local text = SpeedTest.run(sys, ui):text()
     for _, want in ipairs({
+        "kobo-draw speed test, version 3",
         "== Device and settings ==", "device model: Fake",
         "work: median 2.02 ms per item",
         "broken: skipped, error:",
@@ -278,27 +473,63 @@ T.case("the plan measures every part and puts the driver back", function()
         "REFUSED, pen box (64x64): skipped, errno 22",
         "DU partial same rect, both complete",
         "DU partial two rects apart, both complete",
-        "handwriting burst, 40 overlapping pen box DU updates",
+        "handwriting burst, 40 overlapping pen box DU updates 16 ms apart, until the last completed",
+        "handwriting burst, 100 overlapping pen box DU updates 8 ms apart, time between sends: median",
+        "handwriting burst, 100 overlapping pen box DU updates 4 ms apart, until the last completed",
         "pen box DU complete, delay 500 ms, after a 1.5 s pause",
         "writing fiti_power 1 to /proc/hwtcon/cmd",
         "WAIT_FOR_UPDATE_COMPLETE on a marker never sent",
-        "driver time, DU partial, pen box (64x64): median 210 ms",
-        "driver time, GC16 full, full screen (600x800): median 610 ms",
-        "all waveform changes the driver logged: 1",
+        -- Every mode is in the log: the reads split end lines, and none
+        -- is lost.
+        "driver time, DU partial, pen box (64x64): median 210 ms, p95 210, max 210, min 210, n 5",
+        "driver time, GC16 full, full screen (600x800): median 610 ms, p95 610, max 610, min 610, n 5",
+        "driver time, AUTO partial, quarter screen (300x400): median 210 ms, p95 210, max 210, min 210, n 5",
+        "matrix: waveform du, 30 updates, time taken median 210 ms, max 210",
+        "matrix: waveform gc16, 15 updates, time taken median 610 ms, max 610",
+        "matrix: slowest 1: marker ",
+        ", gc16, 610 ms, 64x64 at left 20 top 10",
+        "burst 4 ms: updates the driver redrew with another waveform (collisions): 0",
+        "burst 4 ms: driver time: median 210 ms, p95 210, max 210, min 210, n 100",
+        "burst 8 ms: waveform du, 100 updates",
+        "unpaced drag: waveform du, 6 updates",
+        "X1, the old Delete path: answer yes  (question: X1: Is the square gone, the screen all white?)",
+        "  X1 step 1, square painted black, DU partial: marker ",
+        "  X1 step 3, square painted white, AUTO partial: marker ",
+        "; driver used du, log start +",
+        "  X1 waveform changes by the driver: 1 (auto->du 1)",
+        "X2, the 0.4.1 Delete path: answer yes",
+        "  X2 step 4, GLR16 full over it again: marker ",
+        "X3, control, nothing overlaps: answer yes",
+        "X4, ink over a running clean refresh: answer yes",
+        "  X4 last update complete 201 ms after its send (wait)",
+        "experiments: waveform glr16, 5 updates, time taken median 210 ms",
         "A2, no flags: answer yes",
-        "event clock: monotonic",
-        "scribble: pen sample rate while touching: 200 per s",
-        "scribble: newest sample to refresh sent: median 2.00 ms",
-        "finger: report rate while moving: 125 per s",
-        "finger: drag frames per second (fast): 5.00 fps",
-        "drag du: frames per second: 5.00 fps",
-        "drag a2_pen: pacer frame time at the end: 210 ms",
-        "scribble: driver time per update: median",
-        "scribble: updates the driver redrew with another waveform (collisions): 1 (DU->GCC16 1)",
-        "drag du: updates the driver redrew with another waveform (collisions): 1",
+        "scribble du: did ink appear under the pen? answer: yes, sharp; driver median per update 220 ms, near 220 ms, which means pixels were driven with DU",
+        "scribble a2_pen: did ink appear under the pen? answer: yes, sharp; driver median per update 120 ms, near 120 ms, which means pixels were driven with A2",
+        "scribble a2: waveform a2, 3 updates, time taken median 120 ms, max 120",
+        "scribble du: event clock: monotonic",
+        "scribble du: pen sample rate while touching: 200 per s",
+        "scribble du: newest sample to refresh sent: median 2.00 ms",
+        "scribble du: driver time per update: median 220 ms",
+        "scribble du: updates the driver redrew with another waveform (collisions): 0",
+        "drag fast: did the page follow your finger? answer: yes, and it looked right",
+        "drag a2_fast: frames per second: 1.67 fps  (3 frames)",
+        "drag du: render and copy per frame: median 12.0 ms, p95 15.0, max 15.0, min 10.0, n 3",
+        "drag du: send call per frame: median 8.00 ms, p95 10.0, max 10.0, min 5.00, n 3",
+        "drag du: report rate while moving: 125 per s",
+        "drag fast: input reports: 5",
+        "drag fast: longest gap 1 between frames: 1000 ms before frame 3, 2 input reports inside it (reports by kernel event time (monotonic clock))",
+        "drag fast: longest gap 2 between frames: 200 ms before frame 2, 0 input reports inside it",
+        "drag a2_fast: pacer frame time at the end: 210 ms",
+        "drag du: waveform du, 3 updates",
+        "drag du: slowest 1: marker ",
     }) do
         T.truthy(text:find(want, 1, true), "missing: " .. want .. "\n" .. text)
     end
+    T.falsy(text:find("not in the log", 1, true), text)
+    -- The display part reads the log after every mode and every burst.
+    local reads = tonumber(text:match("driver lines read: %d+ in (%d+) reads"))
+    T.eq(reads, #sys.hw.modes + #SpeedTest.BURSTS + 1)
     -- The log level goes back to 0 and the delay to what it was; the
     -- screen is held for the display part only and given back.
     T.eq(sys.cmds[1], "log 2")
@@ -315,30 +546,66 @@ T.case("the plan measures every part and puts the driver back", function()
     end
     T.eq(sys.hw.delay, 500)
     T.same(ui.held, { true, false })
-    T.eq(#ui.asked, 1)
+    -- Four experiments, one visible square, three scribbles, three drags.
+    T.eq(#ui.asked, 4 + 1 + 3 + 3)
     T.truthy(sys.hw.resets >= 2)
-    T.same(sys.phases[1], { kind = "pen", seconds = 5 })
-    T.eq(sys.phases[2].drag_mode, "fast")
-    T.eq(#sys.phases, 4)
+    T.same(sys.phases[1], { kind = "pen", seconds = 5, refresh_mode = "du" })
+    T.eq(sys.phases[3].refresh_mode, "a2_pen")
+    T.eq(sys.phases[4].drag_mode, "fast")
+    T.eq(sys.phases[5].drag_mode, "a2_fast")
+    T.eq(#sys.phases, 6)
+end)
+
+T.case("the matrix settles each mode and area untimed before five runs that alternate the content", function()
+    local sys = fake_sys()
+    local painted = {}
+    sys.hw.paint = function(rect, k) painted[#painted + 1] = rect.name .. " " .. k end
+    SpeedTest.run(sys, fake_ui())
+    -- After the first reset: white settle, then black, white, black, white,
+    -- black; the settle update is sent with the same mode.
+    T.same({ painted[1], painted[2], painted[3], painted[4], painted[5], painted[6] },
+        { "pen box 0", "pen box 1", "pen box 0", "pen box 1", "pen box 0", "pen box 1" })
+    T.eq(sys.hw.sent[1].mode, "DU partial")
+    T.eq(sys.hw.sent[2].mode, "DU partial")
+    -- Each burst starts on its area painted white.
+    local areas = 0
+    for _, p in ipairs(painted) do
+        if p == "burst area 0" then
+            areas = areas + 1
+        end
+    end
+    T.eq(areas, #SpeedTest.BURSTS)
 end)
 
 T.case("missing driver pieces, skipped parts and no touch are reported as skipped", function()
     local sys = fake_sys{ no_cmd = true, no_submission = true, no_touch = true }
-    local ui = fake_ui{ skip = "Drag refresh du" }
+    local ui = fake_ui{ skip = "drag refresh du" }
     local text = SpeedTest.run(sys, ui):text()
     for _, want in ipairs({
         "  submitted: n/a, not defined in this KOReader",
         "driver log: skipped, /proc/hwtcon/cmd cannot be written",
-        "pen input: skipped, no touch in 40 s",
-        "finger input: skipped, no touch in 40 s",
+        "X1, the old Delete path: answer yes",
+        "scribble du: skipped, no touch in 40 s",
+        "scribble a2_pen: skipped, no touch in 40 s",
+        "drag fast: skipped, no touch in 40 s",
         "drag du: skipped, skipped by the owner",
-        "drag a2_pen: skipped, no touch in 40 s",
     }) do
         T.truthy(text:find(want, 1, true), "missing: " .. want .. "\n" .. text)
     end
+    T.falsy(text:find("driver used", 1, true), text)
     local none = SpeedTest.run(fake_sys{ no_hw = true }, fake_ui()):text()
     T.truthy(none:find("display driver tests: skipped, no direct access", 1, true))
+    T.truthy(none:find("scribble du: did ink appear under the pen? answer: yes, sharp; no driver log", 1, true), none)
 end)
+
+T.case("an experiment whose mode the driver lacks is skipped and the others run", function()
+    local sys = fake_sys()
+    table.remove(sys.hw.modes, 4)
+    local text = SpeedTest.run(sys, fake_ui()):text()
+    T.truthy(text:find("X1, the old Delete path: skipped, this driver has no AUTO partial", 1, true), text)
+    T.truthy(text:find("X2, the 0.4.1 Delete path: answer yes", 1, true), text)
+end)
+
 
 T.case("an error inside the display part still gives the screen and the log level back", function()
     local sys = fake_sys()
