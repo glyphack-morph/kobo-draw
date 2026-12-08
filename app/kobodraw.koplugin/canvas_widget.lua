@@ -3517,8 +3517,9 @@ function Canvas:clear_note()
 end
 
 -- Shows the result of an undo or redo: sends its effects to the hub and
--- re-renders only the area they touched.
-function Canvas:show_effects(effects)
+-- re-renders only the area they touched, and the screen rect x, y, w, h
+-- the selection frame covered before, when given.
+function Canvas:show_effects(effects, x, y, w, h)
     if not effects then
         return
     end
@@ -3526,11 +3527,14 @@ function Canvas:show_effects(effects)
     local box = self.note:effects_box(effects)
     self:after_change()
     self:show_box(box)
+    self:show_rect(x, y, w, h)
     self:check_selection()
 end
 
 function Canvas:undo()
-    self:show_effects(self.note:undo())
+    -- Where the frame was: the selected elements may move or go.
+    local x, y, w, h = self:selection_area()
+    self:show_effects(self.note:undo(), x, y, w, h)
 end
 
 -- Re-renders the screen area of a canvas box and refreshes it.
@@ -3566,6 +3570,9 @@ function Canvas:on_remote(msg)
     if msg.note ~= note.id then
         return
     end
+    -- Where the selection frame is before the change moves or removes a
+    -- selected element.
+    local fx, fy, fw, fh = self:selection_area()
     local box
     if msg.t == "delete" then
         for __, el in ipairs(note:delete_remote(msg.ids)) do
@@ -3586,11 +3593,13 @@ function Canvas:on_remote(msg)
     end
     self.autosaver:mark_dirty()
     self:show_box(box)
+    self:show_rect(fx, fy, fw, fh)
     self:check_selection()
 end
 
 function Canvas:redo()
-    self:show_effects(self.note:redo())
+    local x, y, w, h = self:selection_area()
+    self:show_effects(self.note:redo(), x, y, w, h)
 end
 
 local function toast(text, timeout)
