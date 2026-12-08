@@ -176,3 +176,54 @@ func TestParseHoverShapes(t *testing.T) {
 		t.Errorf("welcome without hover: %#v", w)
 	}
 }
+
+func TestReportRoundTrip(t *testing.T) {
+	cases := []struct {
+		msg  Message
+		want string
+	}{
+		{Report{ReportKind: "speed", Text: "line 1\nline \"2\""}, `{"t":"report","kind":"speed","text":"line 1\nline \"2\""}`},
+		{ReportSaved{ReportKind: "speed", File: "speed-20261208-150405-Kobo.txt", Path: "/data/reports/speed-20261208-150405-Kobo.txt"},
+			`{"t":"report_saved","kind":"speed","file":"speed-20261208-150405-Kobo.txt","path":"/data/reports/speed-20261208-150405-Kobo.txt"}`},
+		{ReportSaved{ReportKind: "speed", Error: "report too large"}, `{"t":"report_saved","kind":"speed","error":"report too large"}`},
+		{Welcome{Proto: 3, Known: []Known{}, Files: true, Reports: true}, `{"t":"welcome","proto":3,"known":[],"hover":false,"files":true,"reports":true}`},
+	}
+	for _, c := range cases {
+		b, err := Encode(c.msg)
+		if err != nil {
+			t.Fatalf("%s: %v", c.msg.Kind(), err)
+		}
+		if string(b) != c.want {
+			t.Errorf("encode %s:\n got %s\nwant %s", c.msg.Kind(), b, c.want)
+		}
+		back, err := Parse(b)
+		if err != nil {
+			t.Fatalf("parse %s: %v", b, err)
+		}
+		again, _ := Encode(back)
+		if string(again) != c.want {
+			t.Errorf("round trip %s: %s", c.msg.Kind(), again)
+		}
+	}
+	m, _ := Parse([]byte(`{"t":"report","kind":"speed","text":"caf\u00e9"}`))
+	if r := m.(Report); r.ReportKind != "speed" || r.Text != "café" {
+		t.Errorf("report: %#v", r)
+	}
+	m, _ = Parse([]byte(`{"t":"welcome","proto":3,"known":[]}`))
+	if w := m.(Welcome); w.Reports {
+		t.Errorf("welcome without reports: %#v", w)
+	}
+}
+
+func TestValidReportKind(t *testing.T) {
+	for _, kind := range []string{"speed", "a", "Speed_test-2", strings.Repeat("x", 32)} {
+		if !ValidReportKind(kind) {
+			t.Errorf("%q refused", kind)
+		}
+	}
+	for _, kind := range []string{"", strings.Repeat("x", 33), "speed test", "../x", "a/b", "a.txt", "café"} {
+		if ValidReportKind(kind) {
+			t.Errorf("%q accepted", kind)
+		}
+	}
+}

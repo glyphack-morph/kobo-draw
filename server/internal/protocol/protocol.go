@@ -60,6 +60,9 @@ type Welcome struct {
 	// Files says the hub keeps pictures and answers get_file and
 	// put_file, so a tablet never sends those to an older hub.
 	Files bool `json:"files,omitempty"`
+	// Reports says the hub saves reports sent with report, so a tablet
+	// never sends one to an older hub.
+	Reports bool `json:"reports,omitempty"`
 }
 
 // Ack confirms that a note snapshot was stored.
@@ -277,6 +280,41 @@ type FileReady struct {
 	URL  string `json:"url,omitempty"`
 }
 
+// MaxReportText is the largest report text the hub saves, in bytes.
+const MaxReportText = 1 << 20
+
+// Report is a plain text report from the tablet, for example the result of
+// a speed test, sent on a stroke connection after hello. Kind names what
+// the report is about; ValidReportKind says which kinds are allowed. The
+// hub saves Text as a file and answers with ReportSaved.
+type Report struct {
+	ReportKind string `json:"kind"`
+	Text       string `json:"text"`
+}
+
+// ReportSaved answers Report with the name and full path of the saved file
+// on the Mac. With Error set nothing was saved.
+type ReportSaved struct {
+	ReportKind string `json:"kind"`
+	File       string `json:"file,omitempty"`
+	Path       string `json:"path,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// ValidReportKind says whether kind is 1 to 32 letters, digits, dashes and
+// underscores.
+func ValidReportKind(kind string) bool {
+	if len(kind) == 0 || len(kind) > 32 {
+		return false
+	}
+	for _, c := range kind {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 // Denied tells a tablet the hub does not accept its token. The hub closes
 // the connection after it.
 type Denied struct {
@@ -378,6 +416,8 @@ func (PutFile) Kind() string       { return "put_file" }
 func (FileStored) Kind() string    { return "file_stored" }
 func (NeedFile) Kind() string      { return "need_file" }
 func (FileReady) Kind() string     { return "file" }
+func (Report) Kind() string        { return "report" }
+func (ReportSaved) Kind() string   { return "report_saved" }
 func (Denied) Kind() string        { return "denied" }
 func (Pair) Kind() string          { return "pair" }
 func (PairWait) Kind() string      { return "pair_wait" }
@@ -547,6 +587,8 @@ var decoders = byKind(
 	decoderOf[FileStored](),
 	decoderOf[NeedFile](),
 	decoderOf[FileReady](),
+	decoderOf[Report](),
+	decoderOf[ReportSaved](),
 	decoderOf[Denied](),
 	decoderOf[Pair](),
 	decoderOf[PairWait](),

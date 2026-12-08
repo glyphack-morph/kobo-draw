@@ -300,6 +300,7 @@ Other options, passed after the task name like mise run server:fake -loop, or to
 - -hover draws the page, then sends pen hover positions moving around a circle, 30 per second for about 8 seconds, and then one hover off. It prints the hover state from the welcome and any hover_on the hub sends.
 - -screenshot draws the page, then asks for a screenshot. It waits up to 15 seconds for the background answer and prints it. When an image is ready it downloads it on its own connection with get_background and prints its type, size and byte count. When the answer names a file it also places the picture in the note as the screen picture element below everything and answers taken, like the tablet. Without a viewer connected the answer is the error form, {"t":"background","note":"...","error":"no overlay connected"}.
 - -picture draws the page, then places a generated PNG in the note as an image element and sends its bytes with put_file on a files connection, then fetches it back with get_file. Watch it appear on the live page.
+- -report speed.txt connects with the saved pairing, sends the text of the file as a speed report like the tablet's Speed test, waits up to 10 seconds for the report_saved answer, prints it and exits without drawing. It prints the saved file's path, or says the hub does not take reports when its welcome lacks reports:true. It cannot be combined with -pair or the drawing options.
 - -book "Dune Messiah" -author "Frank Herbert" sends the note as written in a book: every snapshot carries a kobodraw.book block with the title, the authors (repeat -author for more), a made up path on the Kobo and an id, and the first text of each page gets a book position in its customData. With -obsidian on the hub, the file gets the book and author properties and the book link.
 
 -hover, -screenshot and -picture can be used together. They cannot be combined with -loop.
@@ -364,6 +365,17 @@ A note's pictures are Excalidraw image elements. The note document holds only th
 - The hub appends added elements at the end. A tablet that puts a picture below the others sends a snapshot right after, which sets the order.
 - Merging two copies of a note joins their files maps.
 - Exports: .excalidraw files carry each picture as a data URL, so excalidraw.com shows them. Obsidian files link to copies in the kobodraw-files folder (see Obsidian).
+
+### Reports
+
+The tablet's Speed test makes a plain text report. When a hub is reachable the tablet sends it to the hub, which saves it as a file on the Mac, so you can copy the text from there.
+
+- On a stroke connection after hello, live or a short session, the tablet sends {"t":"report","kind":"speed","text":"..."}. Only a connection whose hello carried a known token may send it, like every other line; a report as first line, or after a hello with an unknown token, is never saved, and a forgotten tablet's report is not applied.
+- kind is 1 to 32 letters, digits, dashes and underscores. text is UTF-8, at most 1 MiB (1048576 bytes). A larger text or a bad kind is refused and nothing is written. The 64 MiB line limit leaves ample room for a 1 MiB text with its JSON escapes.
+- The hub saves the text as <data-dir>/reports/KIND-YYYYMMDD-HHMMSS-TABLET.txt, with the time in UTC and TABLET the tablet's name with every character other than letters, digits, dash and underscore made a dash, at most 32 characters (its id when nothing is left). A name that exists gets -2, -3 and so on before .txt. The file is written atomically with mode 0600 in a folder of mode 0700. The hub keeps the 50 newest reports and deletes older ones when it saves a new one. It logs "speed report from tablet NAME saved to PATH (N bytes)".
+- The hub answers on the same connection with {"t":"report_saved","kind":"speed","file":"<file name>","path":"<absolute path on the Mac>"}, or with {"t":"report_saved","kind":"speed","error":"<why>"} when the report was too large, its kind was bad or the file could not be written.
+- welcome carries "reports":true. A tablet never sends a report to a hub without it.
+- A report is not a note change. It is not sent to viewers and does not touch notes, kobodraw.updated or the active note.
 
 ### Books
 
