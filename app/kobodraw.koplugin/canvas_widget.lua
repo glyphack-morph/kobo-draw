@@ -1575,6 +1575,11 @@ function Canvas:flush_changes(now)
                     self:gentle_refresh(x, y, w, h, now)
                 else
                     self:send_fast_refresh(x, y, w, h, now, true)
+                    if not self.pen.down then
+                        -- A clean refresh that ran while this waited found
+                        -- nothing to clean.
+                        self:schedule_cleanup()
+                    end
                 end
             end
         end
