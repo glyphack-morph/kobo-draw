@@ -618,6 +618,39 @@ T.case("holding the sync cell with two paired Macs asks which one, above the not
     Env.check_errors()
 end)
 
+T.case("suspend in the middle of a finger drag and of a stroke", function()
+    local c = canvas()
+    c:onTouch()
+    for i = 1, 5 do
+        Env.advance(0.03)
+        c:onPan(nil, { relative = { x = i * 6, y = i * 4 } })
+    end
+    c:onSuspend()
+    Env.advance(5)
+    c:onResume()
+    Env.advance(1)
+    -- The release came after the wake.
+    c:onPanRelease()
+    Env.advance(1)
+    T.falsy(c.gesture.frame_view, "the drag ended")
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "after a drag over a suspend")
+    local n = #c.note.elements
+    Env.pen_down(200, 500)
+    Env.pen_move(240, 520)
+    Env.pen_move(280, 530)
+    c:onSuspend()
+    T.eq(#c.note.elements, n + 1, "the stroke was kept")
+    T.falsy(c.pen.down, "the pen was lifted")
+    Env.advance(5)
+    c:onResume()
+    -- The pen comes back already up.
+    Env.pen_up(280, 530)
+    Env.advance(1)
+    T.eq(#c.note.elements, n + 1)
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "after a stroke over a suspend")
+    Env.check_errors()
+end)
+
 T.case("turn the screen and back, with drags", function()
     local c = canvas()
     c:on_button("rotate")

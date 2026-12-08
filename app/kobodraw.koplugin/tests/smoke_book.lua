@@ -550,4 +550,29 @@ T.case("an EPUB reader: xpointer stamps and going back", function()
     Env.check_errors()
 end)
 
+T.case("the file manager's instance: no book, the Draw menu and actions", function()
+    if canvas() then
+        canvas():onClose()
+        Env.tick()
+    end
+    local fm = { menu = { registerToMainMenu = function() end, onShowMenu = function() end } }
+    local p = KoboDraw:new{ ui = fm }
+    T.falsy(p:open_book())
+    T.eq(p:onKoboDrawBookNote(), false)
+    T.eq(p:onKoboDrawPagePicture(), false)
+    local texts = {}
+    for _, it in ipairs(p:draw_menu()) do texts[#texts + 1] = it.text end
+    T.falsy(table.concat(texts, "|"):find("this book", 1, true), "no book entries")
+    p:onKoboDrawOpen()
+    Env.tick()
+    local c = canvas()
+    T.truthy(c, "the last note opened")
+    c:on_button("close")
+    Env.tick()
+    -- Closing a note from the file manager shows the Draw dialog.
+    T.eq(Env.top().title, "Draw")
+    Env.press("Close")
+    Env.check_errors()
+end)
+
 os.exit(T.report() and 0 or 1)
