@@ -100,20 +100,19 @@ T.case("the open side bar stacks the controls under its toggle", function()
     T.eq(#tb.side_cells, 16)
 end)
 
-T.case("Light, Wi-Fi and Menu show when offered and the side bar still fits sideways", function()
-    local tb, s = new_toolbar(), state{ side_open = true, has_frontlight = true, has_wifi = true,
-        has_menu = true, has_background = true }
+T.case("Menu shows when offered, there is no Light or Wi-Fi button, and the side bar still fits sideways", function()
+    local tb, s = new_toolbar(), state{ side_open = true, has_menu = true, has_background = true }
     tb:layout(s)
-    T.eq(#tb.side_cells, 19)
+    T.eq(#tb.side_cells, 17)
     T.eq(tb.side_cells[1].h, 76)
     local ids = {}
     for i, cell in ipairs(tb.side_cells) do ids[i] = cell.def.id end
     local list = "," .. table.concat(ids, ",") .. ","
-    T.truthy(list:find(",clean,light,wifi,menu,screenshot,", 1, true), list)
-    local y = tb:side_cell_rect("light")[2]
-    T.eq(tb:hit(10, y + 5, s), "light")
-    s.wifi_on = true
-    T.eq(tb:hit(10, tb:side_cell_rect("wifi")[2] + 5, s), "wifi")
+    T.truthy(list:find(",clean,menu,screenshot,", 1, true), list)
+    T.falsy(list:find(",light,", 1, true) or list:find(",wifi,", 1, true), list)
+    T.falsy(tb:side_cell_rect("light") or tb:side_cell_rect("wifi"))
+    local y = tb:side_cell_rect("menu")[2]
+    T.eq(tb:hit(10, y + 5, s), "menu")
     local wide = Toolbar.new{ width = 1680, screen_height = 1264 }
     wide:layout(s)
     local last = wide.side_cells[#wide.side_cells]

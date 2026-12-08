@@ -93,9 +93,9 @@ Toolbar.TOP_BUTTONS = {
 -- Buttons of the side bar under its toggle, top to bottom. `toggle` buttons
 -- show as pressed while that state field is true and `only_if` buttons
 -- show only while that state field is true: has_background while the
--- note holds a Mac screen picture, has_frontlight, has_wifi and has_menu
--- when the device and KOReader offer them. Light, Wi-Fi and Menu open
--- KOReader's own frontlight dialog, Wi-Fi toggle and top menu.
+-- note holds a Mac screen picture, has_menu when KOReader's top menu can
+-- be opened. Menu opens that menu, which also holds the frontlight and
+-- Wi-Fi controls, so the bar has no buttons of its own for those.
 Toolbar.SIDE_BUTTONS = {
     { id = "sync", label = "" },
     { id = "lock", label = "Lock", icon = "lock", toggle = "pan_lock" },
@@ -108,8 +108,6 @@ Toolbar.SIDE_BUTTONS = {
     { id = "page_down", label = "Down", icon = "down" },
     { id = "rotate", label = "Turn", icon = "turn" },
     { id = "clean", label = "Clean", icon = "refresh" },
-    { id = "light", label = "Light", icon = "light", only_if = "has_frontlight" },
-    { id = "wifi", label = "Wi-Fi", icon = "wifi", toggle = "wifi_on", only_if = "has_wifi" },
     { id = "menu", label = "Menu", icon = "menu", only_if = "has_menu" },
     { id = "screenshot", label = "Mac", icon = "screen" },
     { id = "background_off", label = "Hide", icon = "screen-off", only_if = "has_background" },

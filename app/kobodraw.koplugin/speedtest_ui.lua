@@ -62,6 +62,13 @@ local PRIVATE_SETTINGS = { hub_host = true, hub_history = true, pairings = true,
 -- How long an input phase waits for the first touch, in seconds.
 SpeedTestUI.PHASE_TIMEOUT = 40
 
+-- Seconds the run waits after a Start or Skip, after an answer, and after
+-- the cover of the display test goes up or comes down, so that KOReader's
+-- own painting and refresh are over before the run touches the screen.
+SpeedTestUI.START_PAUSE = 0.5
+SpeedTestUI.ANSWER_PAUSE = 1
+SpeedTestUI.COVER_PAUSE = 1.5
+
 -- The size of the synthetic note of the CPU tests (the desktop tests use
 -- a smaller one).
 SpeedTestUI.SYNTHETIC = { strokes = 2000, points = 60, shapes = 120 }
@@ -499,7 +506,7 @@ local function cpu_tests(ctx)
     return tests
 end
 
--- The display driver.
+-- The display driver. SpeedTestUI.new_hw can be replaced by a test.
 
 local function new_hw(ctx)
     if not (Device:isKobo() and Device.isMTK and Device:isMTK() and Screen.fd) then
@@ -643,11 +650,14 @@ local function new_hw(ctx)
     return hw
 end
 
+SpeedTestUI.new_hw = new_hw
+
 -- A full screen widget that shows white and swallows touches, under which
--- the display tests own the framebuffer.
+-- the display tests own the framebuffer. It is not modal: KOReader keeps
+-- modal widgets above all others, so a question shown while a modal cover
+-- is up would open underneath it, unseen and out of reach.
 local Blank = Widget:extend{
     covers_fullscreen = true,
-    modal = true,
 }
 
 function Blank:init()
@@ -755,20 +765,29 @@ function Run:ui()
         end
         return coroutine.yield()
     end
+    -- Resumes the run from a task of its own, after the dialog that was
+    -- answered has closed and the screen under it was painted again. A
+    -- ConfirmBox closes only after its callback returns, and the run paints
+    -- and blocks for a long time once it goes on.
+    local function later(sec, cb, answer)
+        UIManager:scheduleIn(sec, function() cb(answer) end)
+    end
     function ui.ask(question)
         local cb = self:waiter()
         local dialog
         local function button(text, answer)
             return { text = text, callback = function()
                 UIManager:close(dialog)
-                cb(answer)
+                later(SpeedTestUI.ANSWER_PAUSE, cb, answer)
             end }
         end
         dialog = ButtonDialog:new{
             title = question,
             title_align = "center",
             buttons = { { button(_("Yes"), "yes"), button(_("No"), "no"), button(_("Not sure"), "skip") } },
-            tap_close_callback = function() cb("skip") end,
+            tap_close_callback = function() later(SpeedTestUI.ANSWER_PAUSE, cb, "skip") end,
+            -- Above the cover of the display test whatever else is shown.
+            modal = true,
         }
         UIManager:show(dialog)
         return coroutine.yield()
@@ -780,19 +799,24 @@ function Run:ui()
             text = text,
             ok_text = _("Start"),
             cancel_text = _("Skip"),
-            ok_callback = function() cb(true) end,
-            cancel_callback = function() cb(false) end,
+            ok_callback = function() later(SpeedTestUI.START_PAUSE, cb, true) end,
+            cancel_callback = function() later(SpeedTestUI.START_PAUSE, cb, false) end,
         })
         return coroutine.yield()
     end
+    -- Puts the white cover up or takes it away, and waits until KOReader
+    -- has painted that and the panel has shown it: its paint would wipe
+    -- what a test drew, and its refresh would collide with a test's own.
     function ui.hold(on)
         if on and not self.held then
             self:close_status()
             self.held = Blank:new{}
             UIManager:show(self.held, "full")
+            ui.sleep(SpeedTestUI.COVER_PAUSE)
         elseif not on and self.held then
             UIManager:close(self.held, "full")
             self.held = nil
+            ui.sleep(SpeedTestUI.COVER_PAUSE)
         end
     end
     return ui
@@ -919,7 +943,7 @@ end
 function Run:sys(ui)
     local sys = { clock = clock, plugin_delay = self.settings:get("display_pwrdown_delay") }
     self.hwtcon_cmd = function(text) return Run.hwtcon_cmd(self, text) end
-    self.hw = new_hw(self)
+    self.hw = SpeedTestUI.new_hw(self)
     self.hwtcon = self.hw ~= nil
     sys.hw = self.hw
     sys.facts = function() return facts(self) end
@@ -977,9 +1001,12 @@ function Run:finish(text, failure)
     else
         UIManager:setDirty("all", "full")
     end
+    -- Modal, or it would open underneath the note that was opened again:
+    -- the canvas is modal and KOReader keeps modal widgets on top.
     UIManager:show(TextViewer:new{
         title = _("Speed test"),
         text = table.concat(lines, "\n") .. "\n\n" .. text,
+        modal = true,
     })
 end
 

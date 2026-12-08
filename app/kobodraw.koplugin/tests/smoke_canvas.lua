@@ -234,6 +234,126 @@ T.case("select tool: lasso, delete button, undo", function()
     Env.check_errors()
 end)
 
+-- What the panel shows: a copy of the framebuffer that only takes the
+-- areas a refresh was sent for, at the moment it was sent, the way e-ink
+-- keeps whatever no update touched. Returns the copy and a function that
+-- puts the screen's refresh calls back.
+local function watch_panel(c)
+    local Screen, UI = Env.Screen, Env.UIManager
+    local sw, sh = c.sw, c.sh
+    local panel = Env.Blitbuffer.new(sw, sh, Screen.bb:getType())
+    panel:blitFrom(Screen.bb, 0, 0, 0, 0, sw, sh)
+    local function take(x, y, w, h)
+        x, y, w, h = x or 0, y or 0, w or sw, h or sh
+        panel:blitFrom(Screen.bb, x, y, x, y, w, h)
+    end
+    local kinds = { "Fast", "A2", "UI", "Partial", "Full", "FlashUI", "FlashPartial" }
+    local saved = {}
+    for _, kind in ipairs(kinds) do
+        local name = "refresh" .. kind
+        local real = Screen[name]
+        saved[name] = real
+        Screen[name] = function(self, x, y, w, h, ...)
+            take(x, y, w, h)
+            return real(self, x, y, w, h, ...)
+        end
+    end
+    -- A region marked dirty is refreshed after the repaint.
+    local real_dirty, real_paint = UI.setDirty, UI.forceRePaint
+    local pending = {}
+    UI.setDirty = function(self, widget, mode, area)
+        if type(mode) == "function" then
+            mode, area = mode()
+        end
+        pending[#pending + 1] = area or false
+        return real_dirty(self, widget, mode, area)
+    end
+    UI.forceRePaint = function(self)
+        real_paint(self)
+        for _, r in ipairs(pending) do
+            if r then take(r.x, r.y, r.w, r.h) else take() end
+        end
+        pending = {}
+    end
+    return panel, function()
+        for name, fn in pairs(saved) do
+            Screen[name] = fn
+        end
+        UI.setDirty, UI.forceRePaint = real_dirty, real_paint
+    end
+end
+
+T.case("a selection deleted with the button on the open top bar leaves the panel at once", function()
+    local c = canvas()
+    if not c.state.top_open then
+        c:on_button("top")
+    end
+    c:on_button("pen")
+    Env.advance(3)
+    Env.stroke({ 300, 560, 340, 580, 380, 560, 420, 590 })
+    Env.advance(3)
+    local n = #c.note.elements
+    local panel, restore = watch_panel(c)
+    local ok, err = pcall(function()
+        -- Hold on the stroke with the pen, then tap Delete with the pen
+        -- while the clean refresh of the frame is still waiting.
+        Env.pen_down(340, 580, 1000)
+        Env.advance(0.7)
+        Env.pen_up(340, 580)
+        T.truthy(c.selection, "the hold selected")
+        local ax, ay, aw, ah = c:selection_area()
+        local bx
+        for x = 5, c.sw - 5, 5 do
+            if c.toolbar:hit(x, 30, c.state) == "delete" then
+                bx = x
+                break
+            end
+        end
+        T.truthy(bx, "the Delete button is on the top bar")
+        Env.advance(0.2)
+        local first = #Env.Screen.refreshes + 1
+        Env.pen_down(bx, 30, 1000)
+        Env.advance(0.05)
+        Env.pen_up(bx, 30)
+        Env.tick()
+        T.falsy(c.selection)
+        T.eq(#c.note.elements, n - 1)
+        Env.advance(0.6)
+        -- The frame and the ink went out with a fast refresh that covers
+        -- them, not only with the slow refresh UIManager sends.
+        local covered = false
+        for i = first, #Env.Screen.refreshes do
+            local r = Env.Screen.refreshes[i]
+            if r.kind == "Fast" and r.x <= ax and r.y <= ay and r.x + r.w >= ax + aw and r.y + r.h >= ay + ah then
+                covered = true
+            end
+        end
+        T.truthy(covered, "no fast refresh covered the deleted selection")
+        T.eq(differing(full_render(c, false), panel, 0, 0, c.sw, c.sh), 0, "the panel right after Delete")
+        Env.advance(6)
+        T.eq(differing(full_render(c, false), panel, 0, 0, c.sw, c.sh), 0, "the panel after the clean refresh")
+        -- Undo brings the stroke back onto the panel the same way.
+        first = #Env.Screen.refreshes + 1
+        c:on_button("undo")
+        Env.advance(0.6)
+        T.eq(#c.note.elements, n)
+        local fast = false
+        for i = first, #Env.Screen.refreshes do
+            fast = fast or Env.Screen.refreshes[i].kind == "Fast"
+        end
+        T.truthy(fast, "undo was not shown with a fast refresh")
+        Env.advance(6)
+        T.eq(differing(full_render(c, false), panel, 0, 0, c.sw, c.sh), 0, "the panel after the undo")
+    end)
+    restore()
+    c:on_button("top")
+    Env.advance(1)
+    if not ok then
+        error(err, 0)
+    end
+    Env.check_errors()
+end)
+
 T.case("hold the pen at the end of a stroke to snap it to a shape", function()
     local c = canvas()
     shared.settings:set("snap_shapes", true)
@@ -438,7 +558,7 @@ T.case("every toolbar button by finger tap, popups and their values", function()
     T.truthy(c.state.top_open, "top bar open")
     tap(c, 10, 100)
     T.truthy(c.state.side_open, "side bar open")
-    local skip = { close = true, notes = true, clear = true, rotate = true, menu = true, wifi = true, light = true }
+    local skip = { close = true, notes = true, clear = true, rotate = true, menu = true }
     for _, b in ipairs(c.toolbar.buttons) do
         local id = b.def.id
         if not skip[id] then

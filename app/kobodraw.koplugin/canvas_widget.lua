@@ -1034,7 +1034,6 @@ function Canvas:onResume()
 end
 
 function Canvas:onNetworkConnected()
-    self:wifi_changed()
     if not (self.active and self.sync) then
         return
     end
@@ -1072,7 +1071,6 @@ function Canvas:run_lookup()
 end
 
 function Canvas:onNetworkDisconnected()
-    self:wifi_changed()
     if self.active and self.sync then
         self.sync:mark_offline()
     end
@@ -1156,10 +1154,6 @@ function Canvas:toolbar_state()
     s.can_undo = self.note:can_undo()
     s.can_redo = self.note:can_redo()
     s.has_background = self:has_screen_picture()
-    s.has_frontlight = Device:hasFrontlight() and true or false
-    s.has_wifi = Device:hasWifiToggle() and true or false
-    -- A file check, so only while the side bar shows the button.
-    s.wifi_on = s.side_open and s.has_wifi and require("ui/network/manager"):isWifiOn() and true or false
     s.has_menu = self.on_menu ~= nil
     s.has_selection = self.selection ~= nil
     s.paper = Paper.of(self.note)
@@ -2455,8 +2449,27 @@ end
 
 -- Selection.
 
--- Re-renders a screen rect and refreshes it: with a fast refresh while the
--- pen touches, otherwise through UIManager.
+-- Refreshes a screen rect whose new pixels are in the framebuffer. While
+-- the canvas is on top it goes out the way ink and erasing do: a fast
+-- update once nothing runs over the rect, then the clean refresh that
+-- follows the pen. A slow update through UIManager was used here before
+-- when the pen was up, and on the Kobo it left a deleted selection on the
+-- panel. Under a dialog or toast UIManager repaints the rect instead, so
+-- what lies on top stays intact.
+function Canvas:refresh_changed(rx, ry, rw, rh)
+    if self.pen.down then
+        self:send_fast_refresh(rx, ry, rw, rh)
+        return
+    end
+    if self:on_top() then
+        self:send_fast_refresh(rx, ry, rw, rh)
+        self:schedule_cleanup()
+        return
+    end
+    UIManager:setDirty(self, "ui", region(rx, ry, rw, rh))
+end
+
+-- Re-renders a screen rect and refreshes it.
 function Canvas:show_rect(x, y, w, h)
     if not x then
         return
@@ -2465,11 +2478,7 @@ function Canvas:show_rect(x, y, w, h)
     if not rx then
         return
     end
-    if self.pen.down then
-        self:send_fast_refresh(rx, ry, rw, rh)
-        return
-    end
-    UIManager:setDirty(self, "ui", region(rx, ry, rw, rh))
+    self:refresh_changed(rx, ry, rw, rh)
 end
 
 -- Screen rect of the selection frame, its handles and the ink of the
@@ -3491,8 +3500,6 @@ local ACTION_BUTTONS = {
     close = function(self) self:close_note() end,
     done = function(self) self:leave_write_mode(true) end,
     delete = function(self) self:delete_selection() end,
-    light = function(self) self:open_koreader_ui(function() Device:showLightDialog() end) end,
-    wifi = function(self) self:toggle_wifi() end,
     menu = function(self)
         if self.on_menu then
             self:open_koreader_ui(self.on_menu)
@@ -3514,14 +3521,12 @@ function Canvas:on_button(id)
     end
 end
 
--- KOReader's own UI over the canvas: the frontlight dialog, the Wi-Fi
--- toggle and the top menu.
+-- KOReader's own UI over the canvas: the top menu and what it opens.
 
 -- Runs `open`, which shows KOReader widgets, so that they and whatever
 -- they open appear above the canvas. UIManager:show puts a widget that is
 -- not modal below the modal ones, and the canvas is modal, so the
--- frontlight dialog, the menu and most of what the menu opens would end up
--- hidden under it. The canvas stops being modal until it is the topmost
+-- menu and most of what it opens would end up hidden under it. The canvas stops being modal until it is the topmost
 -- widget again and the pen or a finger comes back to it (route_lifted_pen,
 -- onTouch). Being modal changes nothing else in UIManager.
 function Canvas:open_koreader_ui(open)
@@ -3576,36 +3581,6 @@ function Canvas:check_buried()
         return
     end
     UIManager:scheduleIn(BURIED_CHECK, self.buried_fn)
-end
-
--- KOReader's Wi-Fi toggle, the same as its menu entry: off when connected,
--- a question when on but not connected, otherwise on (which may ask for a
--- network). The sync client follows the network events.
-function Canvas:toggle_wifi()
-    local NetworkMgr = require("ui/network/manager")
-    self:open_koreader_ui(function()
-        NetworkMgr:queryNetworkState()
-        local done = function() self:wifi_changed() end
-        if NetworkMgr.is_wifi_on and NetworkMgr.is_connected then
-            NetworkMgr:toggleWifiOff(done, true)
-        elseif NetworkMgr.is_wifi_on then
-            NetworkMgr:promptWifi(done, false, true)
-        else
-            NetworkMgr:toggleWifiOn(done, false, true)
-        end
-    end)
-end
-
--- Repaints the Wi-Fi button after the network changed.
-function Canvas:wifi_changed()
-    if not (self.active and self.state.side_open) then
-        return
-    end
-    if self.pen.down then
-        self.toolbar_dirty = true
-        return
-    end
-    self:repaint_toolbar()
 end
 
 -- Closes the note and shows the notes list.
@@ -3710,7 +3685,7 @@ function Canvas:show_box(box)
     end
     local x, y, w, h = self:redraw_rect(self:box_rect(box))
     if x then
-        UIManager:setDirty(self, "ui", region(x, y, w, h))
+        self:refresh_changed(x, y, w, h)
     end
 end
 

@@ -32,7 +32,7 @@ and the reason goes into the report.
 
 local SpeedTest = {}
 
-SpeedTest.VERSION = 1
+SpeedTest.VERSION = 2
 
 -- Statistics.
 
@@ -451,6 +451,11 @@ end
 -- ui.hold(false) gives it back.
 SpeedTest.REPEATS = 5
 
+-- An update that takes longer than this many ms is not repeated. The
+-- driver's waits give up after 20 s and still report success, so a mode
+-- the panel never finishes would otherwise hold the test for minutes.
+SpeedTest.SLOW_MS = 5000
+
 local function time_update(sys, hw, rect, mode, k)
     hw.paint(rect, k)
     local t0 = sys.clock()
@@ -461,7 +466,13 @@ local function time_update(sys, hw, rect, mode, k)
     end
     local sub_ok, sub_err = hw.wait_submission(marker)
     local t2 = sys.clock()
-    local ok, cerr = hw.wait_complete(marker)
+    local ok, cerr
+    if (t2 - t0) * 1000 > SpeedTest.SLOW_MS then
+        -- Not worth a second wait of the same length.
+        ok = true
+    else
+        ok, cerr = hw.wait_complete(marker)
+    end
     local t3 = sys.clock()
     if not ok then
         return nil, "waiting for completion failed: " .. tostring(cerr)
@@ -472,6 +483,7 @@ local function time_update(sys, hw, rect, mode, k)
         submission = sub_ok and (t2 - t0) * 1000 or nil,
         submission_err = not sub_ok and sub_err or nil,
         complete = (t3 - t0) * 1000,
+        slow = (t3 - t0) * 1000 > SpeedTest.SLOW_MS,
     }
 end
 
@@ -481,12 +493,16 @@ local function part_display_matrix(sys, report, ui, hw, markers_of)
     report:note("complete = until WAIT_FOR_UPDATE_COMPLETE returned; all from the start of the send, in ms.")
     report:note("driver = the driver's own time taken from its kernel log, when it could be read.")
     for _, mode in ipairs(hw.modes) do
+        local too_slow = false
         for _, rect in ipairs(hw.rects) do
             local label = string.format("%s, %s (%dx%d)", mode.name, rect.name, rect.w, rect.h)
             ui.say("Display: " .. label)
             local ioctl, sub, comp, list = {}, {}, {}, {}
             local failure, sub_failure
-            for k = 1, SpeedTest.REPEATS do
+            if too_slow then
+                failure = "not run: this mode took too long on a smaller area"
+            end
+            for k = 1, too_slow and 0 or SpeedTest.REPEATS do
                 local r, err = time_update(sys, hw, rect, mode, k % 2)
                 if not r then
                     failure = err
@@ -499,6 +515,12 @@ local function part_display_matrix(sys, report, ui, hw, markers_of)
                     sub_failure = r.submission_err
                 end
                 list[#list + 1] = r.marker
+                if r.slow then
+                    failure = string.format("an update took more than %d ms, the driver's wait may have given up",
+                        SpeedTest.SLOW_MS)
+                    too_slow = true
+                    break
+                end
             end
             if failure and #comp == 0 then
                 report:skip(label, failure)
@@ -723,7 +745,7 @@ local function part_display(sys, report, ui)
         report:skip("display driver tests", "no direct access to the display driver (not an MTK Kobo)")
         return
     end
-    if not ui.start("The display test flashes the screen for one or two minutes and asks a few yes or no questions. Do not touch the screen until it asks.") then
+    if not ui.start(string.format("The display test shows flashing boxes for two to three minutes, then asks %d yes or no questions about a black square near the top. Do not touch the screen until a question shows.", #(hw.visible or {}))) then
         report:heading("2. Display driver")
         report:skip("display driver tests", "skipped by the owner")
         return

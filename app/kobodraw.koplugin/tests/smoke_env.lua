@@ -448,7 +448,10 @@ function Env.pen_sample(sx, sy, pressure)
     raw_event(C.ABS_MT_TOOL_TYPE, 1)
     raw_event(C.ABS_MT_PRESSURE, pressure or 0)
     local x, y = screen_to_touch(sx, sy)
-    local slot = { slot = Env.pen_slot, id = (pressure or 0) > 0 and Env.pen_id or -1, x = x, y = y, tool = 1 }
+    -- timev: the event's time as KOReader's input gives it, in the units of
+    -- the ui/time stand-in.
+    local slot = { slot = Env.pen_slot, id = (pressure or 0) > 0 and Env.pen_id or -1, x = x, y = y, tool = 1,
+        timev = Env.clock }
     if input.stylus_callback then
         return input.stylus_callback(input, slot)
     end
@@ -527,7 +530,6 @@ local function setup_modules(opts)
         hasDPad = function() return false end,
         hasBGRFrameBuffer = function() return false end,
         hasClipboard = function() return false end,
-        showLightDialog = function() Env.light_dialogs = (Env.light_dialogs or 0) + 1 end,
         enableCPUCores = function() end,
         performanceCPUGovernor = function() end,
         defaultCPUGovernor = function() end,
@@ -801,20 +803,21 @@ function Env.new_reader(o)
 end
 
 -- Finds the newest recorded widget with a button labelled `text`, and
--- that button. A ConfirmBox's ok and cancel count as buttons.
+-- that button. A ConfirmBox's ok and cancel count as buttons; as in
+-- KOReader, the box closes only after its callback has returned.
 function Env.find_button(text)
     for i = #Env.widgets, 1, -1 do
         local w = Env.widgets[i]
         if w.kind == "confirm" then
             if (w.ok_text or "OK") == text then
                 return { text = text, callback = function()
-                    Env.UIManager:close(w)
                     if w.ok_callback then w.ok_callback() end
+                    Env.UIManager:close(w)
                 end }, w
             elseif (w.cancel_text or "Cancel") == text then
                 return { text = text, callback = function()
-                    Env.UIManager:close(w)
                     if w.cancel_callback then w.cancel_callback() end
+                    Env.UIManager:close(w)
                 end }, w
             end
         end
