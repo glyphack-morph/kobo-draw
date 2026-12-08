@@ -45,6 +45,10 @@ Settings.DEFAULTS = {
     -- ink looks as heavy on the tablet as on the computer.
     pen_multiplier = 4.25,
     cpu_boost = false,
+    -- Send every screen update through KOReader instead of straight to the
+    -- MTK display driver: slower and without the waits for running
+    -- updates, a way out if the direct updates misbehave on a device.
+    koreader_updates = false,
     -- Paint only through KOReader's own BlitBuffer calls, never straight
     -- into buffer memory: slower, a way out if the fast painter misbehaves
     -- on a device (raster.lua, scroll.lua).

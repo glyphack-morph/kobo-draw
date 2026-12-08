@@ -195,6 +195,11 @@ Turns on the second processor core and runs the processor at full speed while a 
 Off, the normal choice: strokes are painted by writing straight into the screen memory, which is the fastest way, and a page drag moves the picture already drawn. On: everything is painted through KOReader's own drawing calls, one small square at a time, as older versions did, and every drag frame is drawn in full. Drawing and dragging get slower. Turn it on only if KOReader crashes while you draw or ink shows up in wrong places, and tell the developer. It applies from the next drawing on, also with a note open.]],
     },
     {
+        "Screen updates through KOReader",
+        [[
+Off, the normal choice: on this Kobo the app sends its screen updates straight to the display driver and holds each one back until the screen is done with the update before it on the same spot, because the driver redraws overlapping updates with a much slower one. On: every update goes through KOReader instead, as on other devices and in older versions; pages and menus still work, but drags and the clean-up after writing get slower, and live ink in A2 pen mode becomes DU. Turn it on only if the screen does not show what you did (a button that does not change, a page that stays rough after a drag, ink that does not get cleaned), and tell the developer. It applies to the next note you open.]],
+    },
+    {
         "Open notes with the toolbar shown",
         [[
 Off: a note opens with only the two arrows in the corner, leaving the whole page free. On: the top bar is open from the start.]],

@@ -557,6 +557,10 @@ function Canvas:bind_tasks()
     end
 end
 
+-- Opens the display driver for direct updates, or returns nil where
+-- there is none. A test may replace it.
+Canvas.new_hwtcon = Hwtcon.new
+
 function Canvas:init()
     local settings = self.settings
     self.debug_log = settings:get("debug_log") and true or false
@@ -590,7 +594,10 @@ function Canvas:init()
         can_undo = false,
         can_redo = false,
     }
-    self.hwtcon = Hwtcon.new()
+    -- Direct access to the display driver, unless the owner asked for
+    -- every update to go through KOReader: the way out if the direct
+    -- updates misbehave on a device.
+    self.hwtcon = not settings:get("koreader_updates") and Canvas.new_hwtcon() or nil
     self.refresh = self:new_refresh_state()
     self.pacer = self:new_pacer()
     self.inflight = self:new_inflight()

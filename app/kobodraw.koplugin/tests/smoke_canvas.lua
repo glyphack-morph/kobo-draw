@@ -1024,5 +1024,55 @@ T.case("a picture whose bytes are missing, then arrive", function()
     Env.check_errors()
 end)
 
+T.case("Screen updates through KOReader: the canvas leaves the display driver alone", function()
+    local made = {}
+    local saved = Canvas.new_hwtcon
+    Canvas.new_hwtcon = function()
+        local hw = fake_hwtcon()
+        hw.send_a2 = hw.send_du
+        made[#made + 1] = hw
+        return hw
+    end
+    shared.settings:set("pan_lock", false)
+    shared.settings:set("drag_refresh", "fast")
+    shared.settings:set("refresh_mode", "du")
+    shared.settings:set("koreader_updates", false)
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    T.truthy(c.hwtcon == made[1], "direct updates by default")
+    Env.stroke({ 150, 300, 200, 350, 260, 330 })
+    Env.advance(2)
+    T.truthy(#made[1].sent > 0, "the clean refresh went to the driver")
+    c:onClose()
+    Env.tick()
+
+    shared.settings:set("koreader_updates", true)
+    plugin:new_note()
+    Env.tick()
+    c = canvas()
+    T.eq(c.hwtcon, nil, "no driver access with the setting on")
+    T.eq(#made, 1, "the driver was not even opened")
+    Env.stroke({ 150, 300, 200, 350, 260, 330 })
+    Env.advance(2)
+    screen_equals_canvas(c, "ink through KOReader")
+    tap(c, 10, 100)
+    T.truthy(c.state.side_open)
+    Env.advance(1)
+    screen_equals_canvas(c, "the side bar through KOReader")
+    tap(c, 10, 100)
+    pan_and_check(c, MOVES, "drag through KOReader")
+    Env.advance(1)
+    screen_equals_canvas(c, "after the drag through KOReader")
+    c:on_button("clean")
+    Env.advance(1)
+    screen_equals_canvas(c, "Refresh through KOReader")
+    c:onClose()
+    Env.tick()
+    shared.settings:set("koreader_updates", false)
+    Canvas.new_hwtcon = saved
+    Env.check_errors()
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)

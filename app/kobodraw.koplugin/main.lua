@@ -1240,6 +1240,9 @@ function KoboDraw:settings_menu()
             changed = apply_painting,
             help = _("Paints strokes only through KOReader's own drawing calls instead of writing into screen memory. Slower; turn it on only if drawing crashes KOReader or paints wrong pixels."),
         }),
+        self:toggle_item(_("Screen updates through KOReader (slower)"), "koreader_updates", {
+            help = _("Sends every screen update through KOReader instead of straight to the display driver. Slower; turn it on only if the screen does not show what you did, and tell the developer. It applies to the next note you open."),
+        }),
         self:toggle_item(_("Open notes with the toolbar shown"), "show_toolbar"),
         self:toggle_item(_("Send pen hover to the Mac"), "hover_cursor"),
         self:input_item(_("Export folder"), "export_dir", {
