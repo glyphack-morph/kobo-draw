@@ -25,6 +25,8 @@ To write into a rectangle, diamond or ellipse, select it by resting the pen on i
 
 Style opens a panel under the top bar with the other Excalidraw settings: Fill (none or a colour), Fill style, Stroke (solid, dashed, dotted), Sloppiness, Edges (sharp or round), Opacity, and the arrowhead at the start and at the end of an arrow: none, arrow, triangle, outlined triangle, bar, dot, outlined dot, diamond or outlined diamond. Tap a value to pick it; the panel stays open until you tap Style again or tap below it. A value applies to what you draw next and to the selected item. Each setting only touches the items it means something for: fills go on rectangles, diamonds and ellipses; stroke, sloppiness and edges also on lines and arrows; arrowheads only on arrows, as in Excalidraw; opacity on everything. Excalidraw has no size setting for arrowheads: each kind has its own size, a short last segment makes it smaller, and a thicker width only makes a dot a little bigger. For a bigger arrowhead pick a bigger kind (arrow is the largest) and keep the last stretch of the arrow at least twice as long as the head. The tablet shows fills as a flat colour, dashes, dots and opacity. Fill style, sloppiness and round edges are stored and show on the computer, but look plain on the tablet.
 
+The last row of the Style panel, Page, gives the note a pattern to write on: None, Lined (lines about 8 mm apart), Grid or Dots (about 5 mm apart). The pattern belongs to the note and comes back when you open it again; it moves and zooms with the ink, is drawn in light grey under it, and is never part of the drawing itself, so the computer does not show it. Zoomed far out the pattern is left out. While you write and while the page moves, the fast screen update can hide the grey pattern for a moment; it comes back with the clean refresh.
+
 Lock stops fingers from moving the page: drags, pinches and two finger taps do nothing until you tap Lock again, so a resting hand cannot shift the note. The button shows black while the lock is on, and the corner dot becomes a ring. The toolbar still answers taps, and the pen key that pans still pans. The lock stays on for the next note.
 
 Turn switches the screen between upright and sideways. Tilting the tablet does not turn a note; only this button does. The page itself is not rotated: your writing stays the right way up and the screen shows a wider part of the same page. The next note opens the same way, and the rest of KOReader goes back to its own rotation when you leave the note. While the screen is sideways the Mac maps it onto its whole screen instead of the frame, so you can draw anywhere on the Mac. The Mac screen is usually wider than the tablet, so a strip at the bottom of the tablet falls below the Mac screen; tap Mac screen on the side bar to see where it ends. Turning removes a Mac screen picture, so ask for a new one.
@@ -90,6 +92,11 @@ Size of the eraser, in screen pixels at normal zoom. A bigger radius erases more
         "Default color, Default width, Text size",
         [[
 The colour, the stroke width and the text size the toolbar starts with. Picking another one in the toolbar changes these too.]],
+    },
+    {
+        "Page pattern of new notes",
+        [[
+The pattern a new note starts with: None, Lined, Grid or Dots. Each note keeps its own pattern; change it inside a note with Page at the bottom of the Style panel. The pattern stays on the tablet: the computer and the exported file do not show it.]],
     },
     {
         "Pen key that pans",

@@ -42,6 +42,7 @@ local Geometry = require("kobodraw.geometry")
 local Groups = require("kobodraw.groups")
 local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
+local Paper = require("kobodraw.paper")
 local Protocol = require("kobodraw.protocol")
 local Renderer = require("kobodraw.render")
 local Selection = require("kobodraw.selection")
@@ -446,6 +447,8 @@ function Canvas:init()
     self.renderer = Renderer.new{ width_multiplier = settings:get("width_multiplier"),
         pen_multiplier = settings:get("pen_multiplier") }
     self.note.measure_text = function(el) return self.renderer:measure_text(el) end
+    -- The note's page pattern, painted under the ink by the renderer.
+    self.renderer.paper = Paper.new(self.renderer, Paper.of(self.note))
     self.pan_button = settings:get("pan_button")
     self.eraser_radius = settings:get("eraser_radius")
     self.use_slot_id = settings:get("pen_no_pressure") or Device:isEmulator()
@@ -1036,6 +1039,7 @@ function Canvas:toolbar_state()
     s.wifi_on = s.side_open and s.has_wifi and require("ui/network/manager"):isWifiOn() and true or false
     s.has_menu = self.on_menu ~= nil
     s.has_selection = self.selection ~= nil
+    s.paper = Paper.of(self.note)
     local first = self.selection and self.selection:elements()[1]
     s.style_shown = first and Style.of(first) or nil
     return s
@@ -3026,9 +3030,12 @@ function Canvas:handle_tap(x, y)
 end
 
 -- Takes a value picked in a popup: it becomes the value new elements get
--- and the selected elements change to it.
+-- and the selected elements change to it. The page pattern changes the
+-- note instead.
 function Canvas:pick_popup_value(kind, value)
-    if kind == "style" then
+    if kind == "style" and value.key == "paper" then
+        self:set_paper(value.value)
+    elseif kind == "style" then
         self.state.style[value.key] = value.value
         self.settings:set("style", self.state.style)
         self:restyle_selection(value.key, value.value)

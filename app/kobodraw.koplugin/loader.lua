@@ -21,6 +21,7 @@ local MODULES = {
     "notes_browser",
     "paired_macs",
     "pairing",
+    "paper",
     "protocol",
     "render",
     "selection",

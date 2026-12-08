@@ -1,5 +1,6 @@
 --[[
-Canvas methods of the Select tool and the Delete button, kept apart from
+Canvas methods of the Select tool, the Delete button and the page pattern
+picked in the style panel, kept apart from
 canvas_widget.lua, which calls them from its pen handling. install(Canvas)
 adds them to the canvas class.
 
@@ -13,6 +14,7 @@ local time = require("ui/time")
 
 local Ink = require("kobodraw.ink")
 local Lasso = require("kobodraw.lasso")
+local Paper = require("kobodraw.paper")
 local Selection = require("kobodraw.selection")
 
 local Screen = Device.screen
@@ -133,6 +135,16 @@ function Tools:delete_selection()
     end
     self:show_rect(x, y, w, h)
     self:selection_changed()
+end
+
+-- Gives the note another page pattern and repaints the whole screen.
+function Tools:set_paper(kind)
+    if not Paper.set(self.note, kind) then
+        return
+    end
+    self.renderer.paper.kind = kind
+    self.autosaver:mark_dirty()
+    self:full_repaint("partial")
 end
 
 function Tools.install(Canvas)

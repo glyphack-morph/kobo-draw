@@ -33,6 +33,9 @@ Settings.DEFAULTS = {
     color = "#1e1e1e",
     width = 1,
     text_size = 28,
+    -- Page pattern new notes get: "none", "lined", "grid" or "dotted".
+    -- Each note keeps its own (paper.lua).
+    paper = "none",
     -- Device pixels drawn per unit of strokeWidth at zoom 1.
     width_multiplier = 2,
     -- The same for pen strokes. 4.25 is what Excalidraw draws them with, so

@@ -139,8 +139,10 @@ T.case("the style panel has a row per attribute and gives the picked value", fun
     local Style = require("kobodraw.style")
     local tb, s = new_toolbar(), state{ top_open = true }
     tb:open_popup("style")
-    T.eq(tb:popup_height(), #Style.ROWS * Toolbar.STYLE_ROW)
-    T.eq(tb:top_inset(s), 76 + #Style.ROWS * Toolbar.STYLE_ROW)
+    T.eq(#Toolbar.STYLE_ROWS, #Style.ROWS + 1)
+    T.eq(Toolbar.STYLE_ROWS[#Toolbar.STYLE_ROWS].key, "paper", "the page pattern is the last row")
+    T.eq(tb:popup_height(), #Toolbar.STYLE_ROWS * Toolbar.STYLE_ROW)
+    T.eq(tb:top_inset(s), 76 + #Toolbar.STYLE_ROWS * Toolbar.STYLE_ROW)
     tb:open_popup("style")
     T.eq(tb.popup, nil)
     T.eq(tb:top_inset(s), 76)

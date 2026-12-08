@@ -22,6 +22,7 @@ local RenderImage = require("ui/renderimage")
 local RenderText = require("ui/rendertext")
 
 local Ink = require("kobodraw.ink")
+local Paper = require("kobodraw.paper")
 local Style = require("kobodraw.style")
 
 local floor, max, min = math.floor, math.max, math.min
@@ -38,6 +39,16 @@ Toolbar.TOGGLE_BACKING = 56
 -- Height of one row of the style panel and width of its label column.
 Toolbar.STYLE_ROW = 64
 Toolbar.STYLE_LABEL = 170
+
+-- The rows of the style panel: one per element style attribute, then the
+-- page pattern of the note. A `from_state` row shows the value of that
+-- state field (state.paper) instead of a style value.
+Toolbar.STYLE_ROWS = {}
+for i, row in ipairs(Style.ROWS) do
+    Toolbar.STYLE_ROWS[i] = row
+end
+Toolbar.STYLE_ROWS[#Toolbar.STYLE_ROWS + 1] = { key = "paper", label = "Page", values = Paper.KINDS,
+    names = Paper.NAMES, from_state = true }
 
 -- The Done button shown in write in box mode (state.writing): its size, and
 -- the gap between it and the top right corner of the area under the top
@@ -196,7 +207,7 @@ function Toolbar:popup_height()
         return 0
     end
     if self.popup == "style" then
-        return #Style.ROWS * Toolbar.STYLE_ROW
+        return #Toolbar.STYLE_ROWS * Toolbar.STYLE_ROW
     end
     return self.height
 end
@@ -566,9 +577,10 @@ end
 
 -- Paints the style panel: one row per attribute with its name on the left
 -- and its values in cells. The picked value of each row is framed; the
--- values come from `state.style_shown` when set, otherwise `state.style`.
+-- values come from `state.style_shown` when set, otherwise `state.style`,
+-- and for the page pattern from `state.paper`.
 function Toolbar:paint_style(bb, state)
-    local rows = Style.ROWS
+    local rows = Toolbar.STYLE_ROWS
     local row_h = Toolbar.STYLE_ROW
     local y0 = self.height
     local left = Toolbar.CELL
@@ -582,13 +594,14 @@ function Toolbar:paint_style(bb, state)
         self:draw_label(bb, row.label, left, label_w, y, row_h - 2, BLACK)
         local x0 = left + label_w
         local cell = floor((self.width - x0) / #row.values)
+        local current = row.from_state and state[row.key] or picked[row.key]
         for j, v in ipairs(row.values) do
             local x = x0 + (j - 1) * cell
             self.popup_cells[#self.popup_cells + 1] = {
                 x = x, y = y, w = cell, h = row_h, value = { key = row.key, value = v },
             }
             r:set_clip(x, y, cell, row_h)
-            if picked[row.key] == v then
+            if current == v then
                 draw_picked(bb, x, y, cell, row_h)
             end
             if row.arrowhead then

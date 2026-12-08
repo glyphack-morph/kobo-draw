@@ -34,6 +34,7 @@ local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
 local NotesBrowser = require("kobodraw.notes_browser")
 local Pairing = require("kobodraw.pairing")
+local Paper = require("kobodraw.paper")
 local Protocol = require("kobodraw.protocol")
 local Settings = require("kobodraw.settings")
 local Store = require("kobodraw.store")
@@ -192,7 +193,12 @@ function KoboDraw:menu_opener()
 end
 
 function KoboDraw:new_note()
-    local note = self.shared.store:create(os.time())
+    local s = self.shared
+    local note = s.store:create(os.time())
+    -- A new note gets the page pattern chosen in the settings.
+    if Paper.set(note, s.settings:get("paper")) then
+        s.store:save(note)
+    end
     self:open_note(note.id)
 end
 
@@ -723,6 +729,12 @@ function KoboDraw:settings_menu()
         self:choice_item(_("Default color"), "color", colors),
         self:choice_item(_("Default width"), "width", widths),
         self:choice_item(_("Text size"), "text_size", sizes),
+        self:choice_item(_("Page pattern of new notes"), "paper", {
+            { "none", _("None") },
+            { "lined", _("Lined") },
+            { "grid", _("Grid") },
+            { "dotted", _("Dots") },
+        }),
         self:choice_item(_("Pen key that pans"), "pan_button", {
             { "btn331", _("Key 331 (BTN_STYLUS)") },
             { "btn332", _("Key 332 (BTN_STYLUS2)") },
