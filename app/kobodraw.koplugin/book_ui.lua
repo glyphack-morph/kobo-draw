@@ -7,6 +7,8 @@ Everything here needs KOReader's reader (ReaderUI). The pure parts live in
 book.lua.
 ]]
 
+local Blitbuffer = require("ffi/blitbuffer")
+local Device = require("device")
 local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
 local UIManager = require("ui/uimanager")
@@ -140,6 +142,41 @@ end
 -- True when an annotation is marked as having a drawing.
 function BookUI.is_marked(item)
     return type(item) == "table" and type(item.note) == "string" and item.note:find(BookUI.MARK, 1, true) ~= nil
+end
+
+-- Pictures of the page.
+
+-- A copy of what the screen shows now, the size of the screen. Copying
+-- through blitFrom undoes the software night mode inversion, so the
+-- copy holds the page as it is by day. The caller frees it.
+function BookUI.page_picture()
+    local screen = Device.screen
+    local w, h = screen:getWidth(), screen:getHeight()
+    local bb = Blitbuffer.new(w, h, screen.bb:getType())
+    bb:blitFrom(screen.bb, 0, 0, 0, 0, w, h)
+    return bb
+end
+
+-- The PNG bytes of the part `r` ({ x, y, w, h }) of a picture made by
+-- page_picture, written through a file in `dir`. Returns the bytes, or
+-- nil and why not.
+function BookUI.png_of(bb, r, dir)
+    local part = Blitbuffer.new(r.w, r.h, bb:getType())
+    part:blitFrom(bb, 0, 0, r.x, r.y, r.w, r.h)
+    local path = dir .. "/.page-" .. tostring(os.time()) .. ".png"
+    -- A copy of the screen has its colours in the screen's own order.
+    local ok, err = pcall(part.writePNG, part, path, Device:hasBGRFrameBuffer())
+    part:free()
+    local f = ok and io.open(path, "rb")
+    local data = f and f:read("*a")
+    if f then
+        f:close()
+    end
+    os.remove(path)
+    if not data or data == "" then
+        return nil, tostring(err or "could not write the picture")
+    end
+    return data
 end
 
 -- True when the reader shows the book a reference points into.

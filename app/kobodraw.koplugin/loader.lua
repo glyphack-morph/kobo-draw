@@ -11,6 +11,8 @@ local MODULES = {
     "boundtext",
     "canvas_book",
     "cards",
+    "crop",
+    "crop_ui",
     "canvas_pictures",
     "canvas_tools",
     "canvas_widget",

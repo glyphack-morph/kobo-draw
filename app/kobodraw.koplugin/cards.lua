@@ -343,6 +343,24 @@ function Cards.text_width(text, size, measure)
     return w
 end
 
+-- The highest a header picture may be, in canvas units, for a card of
+-- width w on a screen of sw by sh pixels: what the card screen gives the
+-- header for a picture, less the label above it.
+function Cards.picture_max(w, sw, sh)
+    local hscale = (sw - Cards.HEADER_LEFT - 2 * Cards.HEADER_PAD) / w
+    local label = Cards.PAD + Cards.LABEL_SIZE * 1.25 + Cards.LABEL_GAP + Cards.PAD / 2
+    local room = math.floor(Cards.PICTURE_SHARE * sh) - Cards.HEADER_PAD - 1
+    return math.max(1, math.floor(room / hscale - label))
+end
+
+-- Where a picture of pw by ph pixels goes at the top of a card's drawing
+-- area, as wide as the column inside its padding: { x, y, w, h }.
+function Cards.picture_box(card, pw, ph)
+    local inner = card.w - 2 * Cards.PAD
+    local h = inner * ph / pw
+    return { x = card.x + Cards.PAD, y = card.top, w = inner, h = h }
+end
+
 -- The card screen.
 
 -- Where everything goes on the card screen of `card`, for a screen of sw

@@ -68,6 +68,14 @@ Every book can have one note of its own. All of this works only while a book is 
 - Scanned PDFs: a selection without text gets a card with the label only.
 - Stamps are not added inside a card's column, and not on the card screen.
 
+### Picture cards
+
+- Open it: Draw, Picture of this page (while a book is open), or the Dispatcher action "Draw: picture of this page" (kobodraw_page_picture) on a tap or gesture.
+- After the menu or gesture is gone the plugin copies the screen into a BlitBuffer of the screen's type (blitFrom, which also undoes KOReader's software night mode inversion) and shows it full screen with a bar: a hint, Whole page and Cancel. Drag a rectangle with the pen or a finger (touch, pan and pan_release, or a fast swipe); a rectangle under 40 pixels on a side is ignored. On release the plugin asks Draw under it, Draw on it or Cancel (drag again).
+- The chosen part is written as a PNG (with the BGR flag on screens that have one) into the book note's pictures, as any picture (see Pictures).
+- Draw under it: the card's header is the label and the picture (part "picture" of kobodraw_card), scaled to the column width and to at most what fits in 45 percent of the screen on the card screen.
+- Draw on it: the header is the label only, and the picture is a locked Excalidraw image at the top of the card's drawing area, as wide as the column inside its padding.
+
 ## Mac screen picture
 
 Open the side bar and tap Mac screen. The Mac takes a picture of the screen area the overlay covers and the tablet puts it in the note, so you can draw on top of what the Mac shows. It needs the hub connected, the Hammerspoon overlay running on the Mac and Allow screen pictures turned on in the KoboDraw chooser there (it is off until you turn it on); otherwise a message says what is missing.
@@ -181,7 +189,7 @@ All of these are in the Draw menu, below New note, Open last note and Notes. Hel
 
 ## Run the tests on a Mac
 
-The pure modules (geometry, note model and its spatial index, Excalidraw elements, groups, selection, lasso, shape snapping, page patterns, toolbar layout, write in box, JSON codec, protocol, store, sync client, TLS connector, pairing, the pixel painter, buffer scrolling, drag frame pacing, book notes and cards) have tests that run under plain LuaJIT. They do not need KOReader. TLS and sockets are faked. The pairing proofs are also checked against HMAC values computed with openssl, using KOReader's own sha2.lua. That check needs a KOReader clone in vendor/koreader (not included: git clone https://github.com/koreader/koreader vendor/koreader from the project folder); without it, that one test fails with a clear message.
+The pure modules (geometry, note model and its spatial index, Excalidraw elements, groups, selection, lasso, shape snapping, page patterns, toolbar layout, write in box, JSON codec, protocol, store, sync client, TLS connector, pairing, the pixel painter, buffer scrolling, drag frame pacing, book notes, cards and the crop rectangle) have tests that run under plain LuaJIT. They do not need KOReader. TLS and sockets are faked. The pairing proofs are also checked against HMAC values computed with openssl, using KOReader's own sha2.lua. That check needs a KOReader clone in vendor/koreader (not included: git clone https://github.com/koreader/koreader vendor/koreader from the project folder); without it, that one test fails with a clear message.
 
 1. Install LuaJIT: brew install luajit
 2. From the project folder run: mise run app:test. Or from the plugin folder: luajit tests/run.lua

@@ -169,3 +169,26 @@ T.case("a long quote is cut at its share of the screen", function()
     T.truthy(L.cut)
     T.eq(L.header[4], math.floor(1600 * Cards.HEADER_SHARE))
 end)
+
+T.case("picture cards: the header picture fits its share and a drawn on picture fills the column", function()
+    local max = Cards.picture_max(600, 1264, 1680)
+    -- At the header scale the picture and the label take the picture share.
+    local hscale = (1264 - Cards.HEADER_LEFT - 2 * Cards.HEADER_PAD) / 600
+    local label = Cards.PAD + Cards.LABEL_SIZE * 1.25 + Cards.LABEL_GAP + Cards.PAD / 2
+    T.truthy((max + label) * hscale <= Cards.PICTURE_SHARE * 1680 + hscale)
+    T.truthy(Cards.picture_max(600, 1264, 10) >= 1)
+
+    local note = new_note()
+    local id = add_card(note, { picture = { file_id = "f1", w = 1000, h = 2000 }, picture_max = max })
+    local card = Cards.get(note, id)
+    T.truthy(card.picture)
+    T.truthy(card.picture.height <= max + 0.001)
+    T.eq(Cards.layout(card, 1264, 1680, 0, 0).cut, false)
+
+    local plain = Cards.get(note, add_card(note, {}))
+    local box = Cards.picture_box(plain, 800, 400)
+    T.eq(box.x, plain.x + Cards.PAD)
+    T.eq(box.y, plain.top)
+    T.eq(box.w, plain.w - 2 * Cards.PAD)
+    T.near(box.h, box.w / 2, 0.001)
+end)

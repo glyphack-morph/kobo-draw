@@ -59,6 +59,16 @@ To get back to a drawing: tap the highlight in the book and pick Open drawing (H
 All drawings of a book live in the book's note, side by side from y = 0 down, one column each. Opened as a whole (Note for this book), tap the top of a column with a finger: Open drawing shows it on its own, Go to turns the book to its page. On the drawing screen, tap the quote for Go to, Show the whole quote and Whole note. A highlight in a scanned PDF has no text, so its drawing shows only the chapter and page.]],
     },
     {
+        "Picture of this page",
+        [[
+Makes a drawing from a picture of the page, for a figure, a map or a scanned page. In the book, open the top menu, tools, Draw, Picture of this page, or put "Draw: picture of this page" on a corner tap or gesture in the gesture manager (Reader).
+
+The page shows with a bar at the bottom. Drag over the part to keep, with the pen or a finger; Whole page keeps all of it, Cancel goes back to the book. Then pick:
+- Draw under it: the picture stays at the top of the screen, with the chapter and page, and you draw under it, as with a highlight.
+- Draw on it: the picture goes at the top of the drawing space, as wide as the screen, and you draw over it. It is locked, so the eraser leaves it alone.
+Cancel drags again. The drawing is kept in the book's note and listed under Drawings in this book.]],
+    },
+    {
         "Hub address, Hub port, Pair with Mac, Forget this Mac, Test connection",
         [[
 The address of the computer that runs the hub. Tap Hub address to type a new one or pick one you used before; the last 8 are kept. Use the IP address, not a name: a name is looked up every time a note opens and the screen waits for it. The port is 8788 unless you started the hub with another one.

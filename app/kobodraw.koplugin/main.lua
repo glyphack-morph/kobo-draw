@@ -33,8 +33,11 @@ local Book = require("kobodraw.book")
 local BookUI = require("kobodraw.book_ui")
 local Canvas = require("kobodraw.canvas_widget")
 local Cards = require("kobodraw.cards")
+local CropScreen = require("kobodraw.crop_ui")
+local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
 local Help = require("kobodraw.help")
+local ImageFiles = require("kobodraw.image_files")
 local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
 local NotesBrowser = require("kobodraw.notes_browser")
@@ -152,6 +155,20 @@ function KoboDraw:onDispatcherRegisterActions()
         title = _("Draw: note for this book"),
         reader = true,
     })
+    Dispatcher:registerAction("kobodraw_page_picture", {
+        category = "none",
+        event = "KoboDrawPagePicture",
+        title = _("Draw: picture of this page"),
+        reader = true,
+    })
+end
+
+function KoboDraw:onKoboDrawPagePicture()
+    if not self:open_book() then
+        return false
+    end
+    self:picture_of_page()
+    return true
 end
 
 function KoboDraw:onKoboDrawOpen()
@@ -364,6 +381,9 @@ function KoboDraw:add_card(note, cards, args)
     args.next_seed = function() return note:next_seed() end
     args.now_ms = note:now_ms()
     args.measure = function(line, size) return renderer:measure_line(line, size) end
+    if args.picture and not args.picture_max then
+        args.picture_max = Cards.picture_max(args.w, screen:getWidth(), screen:getHeight())
+    end
     local elements = Cards.header(args)
     note:apply(Ink.change(nil, elements))
     self.shared.store:save(note)
@@ -379,6 +399,114 @@ function KoboDraw:open_card(note_id, card_id)
         from_book = book ~= nil,
         stamp_ref = book and BookUI.here(self.ui, book),
     })
+end
+
+-- Picture cards.
+
+-- "Draw: picture of this page": takes a picture of the page as the screen
+-- shows it, lets the reader keep a part of it and makes a card of it.
+function KoboDraw:picture_of_page()
+    local book = self:open_book()
+    if not book then
+        return
+    end
+    local ref = BookUI.here(self.ui, book)
+    -- Wait for the menu or gesture that started this to be gone from the
+    -- screen, then copy it.
+    UIManager:nextTick(function()
+        UIManager:forceRePaint()
+        local ok, shot = pcall(BookUI.page_picture)
+        if not ok then
+            logger.warn("kobodraw: cannot copy the screen:", shot)
+            tell(_("The page could not be copied."))
+            return
+        end
+        local crop
+        crop = CropScreen:new{
+            picture = shot,
+            on_rect = function(r) self:ask_picture_use(crop, shot, r, ref) end,
+            on_cancel = function() shot:free() end,
+        }
+        UIManager:show(crop)
+    end)
+end
+
+-- Asks what to do with the part `r` of the page picture: put it at the
+-- top of the card (Draw under it) or into the drawing area (Draw on it).
+function KoboDraw:ask_picture_use(crop, shot, r, ref)
+    local dialog
+    local function use(on_it)
+        UIManager:close(dialog)
+        local data, err = BookUI.png_of(shot, r, self.shared.store.dir)
+        UIManager:close(crop)
+        shot:free()
+        if not data then
+            logger.warn("kobodraw: cannot write the page picture:", err)
+            tell(_("The picture could not be made."))
+            return
+        end
+        self:add_picture_card(data, ref, on_it)
+    end
+    dialog = ButtonDialog:new{
+        title = _("Draw with this picture"),
+        title_align = "center",
+        buttons = {
+            {
+                { text = _("Draw under it"), callback = function() use(false) end },
+                { text = _("Draw on it"), callback = function() use(true) end },
+            },
+            {
+                {
+                    text = _("Cancel"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        crop:clear()
+                    end,
+                },
+            },
+        },
+        tap_close_callback = function() crop:clear() end,
+    }
+    UIManager:show(dialog)
+end
+
+-- Makes a card from PNG bytes and opens it. With `on_it` the header has
+-- only the label and the picture is a locked image at the top of the
+-- drawing area; otherwise the picture is the header.
+function KoboDraw:add_picture_card(data, ref, on_it)
+    local note, cards = self:book_cards(true)
+    if not note then
+        tell(_("The note of this book cannot be opened."))
+        return
+    end
+    local mime, ext_or_err, w, h = ImageFiles.check(data)
+    if not mime then
+        tell(T(_("The picture could not be made: %1"), tostring(ext_or_err)))
+        return
+    end
+    local store = self.shared.store
+    local file_id = ImageFiles.new_id(Pairing.random_bytes)
+    local ok, err = store:write_file(note.id, file_id, data)
+    if not ok then
+        tell(T(_("The picture could not be saved: %1"), tostring(err)))
+        return
+    end
+    note.files[file_id] = ImageFiles.meta(file_id, mime, note.clock())
+    local card
+    if on_it then
+        card = self:add_card(note, cards, { ref = ref })
+        local box = Cards.picture_box(card, w, h)
+        note:apply(Ink.change(nil, {
+            Excalidraw.image(note:next_id("image"), file_id, box.x, box.y, box.w, box.h,
+                note:next_seed(), note.clock()),
+        }))
+        store:save(note)
+    else
+        card = self:add_card(note, cards, { ref = ref, picture = { file_id = file_id, w = w, h = h } })
+    end
+    if card then
+        self:open_card(note.id, card.id)
+    end
 end
 
 -- The "Drawings in this book" list: one entry per card, left to right.
@@ -611,6 +739,10 @@ function KoboDraw:book_menu_items()
         {
             text = _("Drawings in this book"),
             sub_item_table_func = function() return self:cards_menu() end,
+        },
+        {
+            text = _("Picture of this page"),
+            callback = function() self:picture_of_page() end,
             separator = true,
         },
     }
