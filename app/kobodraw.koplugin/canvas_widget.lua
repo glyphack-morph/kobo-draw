@@ -472,7 +472,13 @@ end
 -- Functions handed to UIManager and the input layer. Each is created once,
 -- so it can be scheduled and unscheduled by identity.
 function Canvas:bind_tasks()
-    self.stylus_fn = function(input, slot) return self:onStylus(input, slot) end
+    self.stylus_fn = function(input, slot)
+        local ok, handled = xpcall(self.onStylus, debug.traceback, self, input, slot)
+        if ok then
+            return handled
+        end
+        return self:pen_failed(handled)
+    end
     self.cleanup_fn = function() self:cleanup_refresh() end
     self.zoom_end_fn = function() self:finish_zoom() end
     self.settle_fn = function() self:settle() end
@@ -578,6 +584,26 @@ function Canvas:init()
 end
 
 -- Screen rotation. Even modes are upright, odd modes lie on their side.
+
+-- KOReader calls the pen callback unprotected, so an error in it would end
+-- KOReader. It is logged instead, the stroke in progress is dropped and the
+-- owner is told once per note. The pen stays the canvas's own.
+function Canvas:pen_failed(err)
+    logger.err("kobodraw: the pen handler failed:", err)
+    local pen = self.pen
+    pen.down, pen.mode = false, nil
+    pcall(self.points.clear, self.points)
+    if not self.pen_failure_told then
+        self.pen_failure_told = true
+        UIManager:nextTick(function()
+            UIManager:show(InfoMessage:new{
+                text = _("The pen hit an error and the stroke was dropped. The details are in KOReader's log (crash.log)."),
+                timeout = 6,
+            })
+        end)
+    end
+    return true
+end
 
 local function is_wide(mode)
     return bit.band(mode, 1) == 1
