@@ -39,6 +39,9 @@ type Config struct {
 	DataDir   string
 	ExportDir string
 	Obsidian  bool
+	// NoDailyLink leaves out the link to the daily note that a new
+	// Obsidian file gets as the first line of its back of the note.
+	NoDailyLink bool
 	// Quiet is how long a note must stay unchanged before it is saved and
 	// exported. Zero means one second.
 	Quiet time.Duration
@@ -126,6 +129,7 @@ func New(cfg Config) (*Hub, error) {
 		cancel()
 		return nil, err
 	}
+	h.exporter.dailyLink = !cfg.NoDailyLink
 	h.exporter.Reserve(h.allNotes())
 	return h, nil
 }

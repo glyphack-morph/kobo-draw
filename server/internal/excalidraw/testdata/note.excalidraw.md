@@ -1,11 +1,15 @@
 ---
-
 excalidraw-plugin: parsed
-tags: [excalidraw]
-
+tags:
+  - excalidraw
+created: 2025-11-09T14:53
+updated: 2025-11-09T15:01
+source: kobo-draw
+kobodraw-id: 20261109-143012-k7x2
 ---
 ==⚠  Switch to EXCALIDRAW VIEW in the MORE OPTIONS menu of this document. ⚠==
 
+[[2025-11-09]]
 
 # Excalidraw Data
 

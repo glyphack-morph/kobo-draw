@@ -17,6 +17,13 @@ import (
 // tablet to it.
 func startPaired(t *testing.T) (*hub.Hub, *device) {
 	t.Helper()
+	return startPairedWith(t, hub.Config{}, nil)
+}
+
+// startPairedWith is startPaired with the export settings of cfg and the
+// fake tablet naming book.
+func startPairedWith(t *testing.T, cfg hub.Config, book *note.Book) (*hub.Hub, *device) {
+	t.Helper()
 	data := t.TempDir()
 	tablets, err := auth.OpenTablets(data)
 	if err != nil {
@@ -26,7 +33,8 @@ func startPaired(t *testing.T) (*hub.Hub, *device) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := hub.New(hub.Config{HTTPAddr: "127.0.0.1:0", TCPAddr: "127.0.0.1:0", DataDir: data})
+	cfg.HTTPAddr, cfg.TCPAddr, cfg.DataDir = "127.0.0.1:0", "127.0.0.1:0", data
+	h, err := hub.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +47,7 @@ func startPaired(t *testing.T) (*hub.Hub, *device) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Close() })
-	d := &device{t: c, rate: defaultRate}
+	d := &device{t: c, rate: defaultRate, book: book}
 	if err := d.connect(); err != nil {
 		t.Fatal(err)
 	}

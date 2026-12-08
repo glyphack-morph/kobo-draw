@@ -27,12 +27,12 @@ func TestImageOwnedAndSVG(t *testing.T) {
 }
 
 func TestObsidianEmbeddedFiles(t *testing.T) {
-	md := string(ObsidianMarkdown([]byte("{}"), []TextBlock{{ID: "abcdefgh", Text: "hi"}},
-		[]EmbeddedFile{{ID: "f1", Link: "f1.png"}}))
+	md := string(ObsidianMarkdown(ObsidianPage{Scene: []byte("{}"), Texts: []TextBlock{{ID: "abcdefgh", Text: "hi"}},
+		Files: []EmbeddedFile{{ID: "f1", Link: "f1.png"}}}, nil))
 	if !strings.Contains(md, "## Text Elements\nhi ^abcdefgh\n\n## Embedded Files\nf1: [[f1.png]]\n\n%%\n## Drawing\n") {
 		t.Errorf("markdown:\n%s", md)
 	}
-	if md := string(ObsidianMarkdown([]byte("{}"), nil, nil)); strings.Contains(md, "Embedded") {
+	if md := string(ObsidianMarkdown(ObsidianPage{Scene: []byte("{}")}, nil)); strings.Contains(md, "Embedded") {
 		t.Errorf("empty Embedded Files section:\n%s", md)
 	}
 }

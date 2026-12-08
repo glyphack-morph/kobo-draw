@@ -78,6 +78,7 @@ func parseServeFlags(args []string) (hub.Config, bool) {
 	fs.StringVar(&cfg.DataDir, "data", defaultDataDir(), "folder holding the notes, the certificate, the tokens and the paired tablets")
 	fs.StringVar(&cfg.ExportDir, "export", "", "folder for exported files; empty turns export off")
 	fs.BoolVar(&cfg.Obsidian, "obsidian", false, "export name.excalidraw.md for the Obsidian Excalidraw plugin")
+	fs.BoolVar(&cfg.NoDailyLink, "no-daily-link", false, "with -obsidian, do not link a new note's file to the daily note of its creation day")
 	open := fs.Bool("open", false, "open the live page in the default browser")
 	fs.Parse(args)
 	return cfg, *open
