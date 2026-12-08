@@ -9,6 +9,7 @@ are passed in, so this module runs both inside KOReader and under plain
 luajit.
 ]]
 
+local Book = require("kobodraw.book")
 local ImageFiles = require("kobodraw.image_files")
 local Ink = require("kobodraw.ink")
 local codec = require("kobodraw.jsoncodec")
@@ -325,6 +326,9 @@ function Store:_load_index()
         -- read again once to fill it.
         if type(s) == "table" and type(id) == "string" and type(s.files) == "table" then
             s.id = id
+            if type(s.book) ~= "table" then
+                s.book = nil
+            end
             self.summaries[id] = s
         end
     end
@@ -334,7 +338,8 @@ function Store:_save_index()
     local t = {}
     for id, s in pairs(self.summaries) do
         t[id] = { name = s.name, created = s.created, updated = s.updated, size = s.size,
-            files = codec.array(s.files or {}) }
+            files = codec.array(s.files or {}),
+            book = s.book and codec.object({ id = s.book.id, file = s.book.file }) or nil }
     end
     if Store.write_atomic(self.dir .. "/" .. Store.INDEX, codec.encode(codec.object(t))) then
         self.index_dirty = false
@@ -361,8 +366,9 @@ function Store:_summary(id)
     return s
 end
 
--- Summaries {id, name, created, updated, files} of every note, newest
--- first; files lists the file ids its pictures show. A
+-- Summaries {id, name, created, updated, files, book} of every note, newest
+-- first; files lists the file ids its pictures show, book is { id, file }
+-- for the note of a book. A
 -- note file is only decoded when the index has no entry for it or its size
 -- changed, so listing many notes stays quick.
 function Store:list()
@@ -375,7 +381,7 @@ function Store:list()
             local s = self:_summary(id)
             if s then
                 out[#out + 1] = { id = id, name = s.name, created = s.created, updated = s.updated,
-                    files = s.files or {} }
+                    files = s.files or {}, book = s.book }
             end
         end
     end
@@ -410,6 +416,21 @@ function Store:create(now, random)
         updated = now,
         clock = self.clock,
     }
+    self:save(note)
+    return note
+end
+
+-- The id of the note of a book (book.lua), found by the book's id first
+-- and then by its file, or nil.
+function Store:find_book(book)
+    return Book.find_note(self:list(), book)
+end
+
+-- Creates, saves and returns the note of a book, named after its title.
+function Store:create_book(now, book, random)
+    local note = self:create(now, random)
+    note.name = Book.note_name(book)
+    note.book = book
     self:save(note)
     return note
 end

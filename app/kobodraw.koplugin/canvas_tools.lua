@@ -80,7 +80,7 @@ function Tools:lasso_begin(sx, sy)
         sx = sx, sy = sy,
         -- The screen box the lasso covers.
         x1 = sx, y1 = sy, x2 = sx, y2 = sy,
-        top = self:drawable_top(), left = self:drawable_left(),
+        top = self:ink_top(), left = self:drawable_left(),
         color = self.renderer:color("#000000"),
     }
 end

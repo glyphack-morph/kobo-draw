@@ -29,13 +29,16 @@ end
 
 -- Moves the picture in bb by (dx, dy) pixels: the pixel at (x, y) goes to
 -- (x + dx, y + dy). What moves out is lost; the uncovered strips keep
--- stale pixels (see Scroll.exposed). Returns false, changing nothing, when
--- the buffer cannot be moved in place.
-function Scroll.shift(bb, dx, dy)
+-- stale pixels (see Scroll.exposed). With `top` and `height` only the band
+-- of rows from top to top + height - 1 moves, within itself, and the rows
+-- outside it stay as they are. Returns false, changing nothing, when the
+-- buffer cannot be moved in place.
+function Scroll.shift(bb, dx, dy, top, height)
     if not Scroll.can_shift(bb) then
         return false
     end
-    local w, h = bb:getWidth(), bb:getHeight()
+    top = top or 0
+    local w, h = bb:getWidth(), height or (bb:getHeight() - top)
     if abs(dx) >= w or abs(dy) >= h then
         return true
     end
@@ -44,7 +47,7 @@ function Scroll.shift(bb, dx, dy)
     end
     local bytes = bb:getBpp() / 8
     local stride = tonumber(bb.stride)
-    local data = ffi.cast(uint8pt, bb.data)
+    local data = ffi.cast(uint8pt, bb.data) + top * stride
     -- Bytes of a row that survive, where they are read and where written.
     local n = (w - abs(dx)) * bytes
     local src_x = (dx < 0 and -dx or 0) * bytes
@@ -73,20 +76,23 @@ end
 -- uncovered into out as x, y, w, h, ... and returns how many: none for no
 -- move, the whole buffer when the move is as large as the buffer, else a
 -- full width strip at the top or bottom and a strip at the left or right
--- of the rows between.
-function Scroll.exposed(w, h, dx, dy, out)
+-- of the rows between. With `top` the buffer is a band of rows that starts
+-- there, as for Scroll.shift, and the rects are given in the whole
+-- buffer.
+function Scroll.exposed(w, h, dx, dy, out, top)
+    top = top or 0
     if abs(dx) >= w or abs(dy) >= h then
-        out[1], out[2], out[3], out[4] = 0, 0, w, h
+        out[1], out[2], out[3], out[4] = 0, top, w, h
         return 1
     end
     local n = 0
-    local y0, y1 = 0, h
+    local y0, y1 = top, top + h
     if dy > 0 then
-        out[1], out[2], out[3], out[4] = 0, 0, w, dy
-        n, y0 = 1, dy
+        out[1], out[2], out[3], out[4] = 0, top, w, dy
+        n, y0 = 1, top + dy
     elseif dy < 0 then
-        out[1], out[2], out[3], out[4] = 0, h + dy, w, -dy
-        n, y1 = 1, h + dy
+        out[1], out[2], out[3], out[4] = 0, top + h + dy, w, -dy
+        n, y1 = 1, top + h + dy
     end
     if dx ~= 0 then
         local k = 4 * n

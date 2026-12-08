@@ -1,0 +1,230 @@
+--[[
+The reader side of book notes: what the open book is, where the reader is
+in it, and going back to a place in a book, in the open reader or by
+opening the book.
+
+Everything here needs KOReader's reader (ReaderUI). The pure parts live in
+book.lua.
+]]
+
+local Blitbuffer = require("ffi/blitbuffer")
+local Device = require("device")
+local Event = require("ui/event")
+local InfoMessage = require("ui/widget/infomessage")
+local UIManager = require("ui/uimanager")
+local lfs = require("libs/libkoreader-lfs")
+local logger = require("logger")
+local T = require("ffi/util").template
+local _ = require("gettext")
+
+local Book = require("kobodraw.book")
+local Cards = require("kobodraw.cards")
+
+local BookUI = {}
+
+-- The note KOReader shows on a highlight that has a drawing, so the reader
+-- can see it has one. A tap on such a highlight offers the drawing.
+BookUI.MARK = _("Drawing in Draw")
+
+local function tell(text)
+    UIManager:show(InfoMessage:new{ text = text })
+end
+
+-- The file name of a path without folder and extension.
+local function base_name(path)
+    local name = tostring(path or ""):match("([^/]+)$") or ""
+    return name:gsub("%.[^.]*$", "")
+end
+
+-- The book a reader shows as a book block (book.lua), or nil when the
+-- reader has no document. Reads doc_props, so call it once the reader is
+-- ready (ReaderReady) or later.
+function BookUI.book_of(ui)
+    local doc = ui and ui.document
+    if not (doc and doc.file) then
+        return nil
+    end
+    local props = ui.doc_props or {}
+    local title = props.title
+    if type(title) ~= "string" or title == "" then
+        title = props.display_title
+    end
+    if type(title) ~= "string" or title == "" then
+        title = base_name(doc.file)
+    end
+    local id = ui.doc_settings and ui.doc_settings:readSetting("partial_md5_checksum")
+    return Book.block{ title = title, authors = props.authors, file = doc.file, id = id }
+end
+
+-- The place in the book the reader shows: page number, chapter title and,
+-- for a reflowable book, the xpointer of the top of the page.
+function BookUI.here(ui, book)
+    local xp
+    if ui.rolling then
+        xp = ui.document:getXPointer()
+    end
+    local page = ui:getCurrentPage()
+    local chapter = ""
+    if ui.toc then
+        local ok, title = pcall(ui.toc.getTocTitleByPage, ui.toc, xp or page)
+        chapter = ok and type(title) == "string" and title or ""
+    end
+    return Book.ref{ file = book.file, id = book.id, title = book.title, page = page, xp = xp, chapter = chapter }
+end
+
+-- Highlights.
+
+local function xy(p)
+    if type(p) == "table" then
+        return { x = p.x, y = p.y }
+    end
+    return p
+end
+
+-- The link of a card to a KOReader annotation (cards.lua).
+function BookUI.item_link(ui, item)
+    if ui.paging then
+        return Cards.link{ datetime = item.datetime, page = item.page, pos0 = xy(item.pos0), pos1 = xy(item.pos1) }
+    end
+    return Cards.link{ datetime = item.datetime, page = item.page, pos0 = item.pos0, pos1 = item.pos1 }
+end
+
+-- The links a text selection can have to a card: its own positions and,
+-- in a reflowable book, the positions KOReader's Highlight would save
+-- (extended to the sentence segment).
+function BookUI.selection_links(ui, sel)
+    if ui.paging then
+        local page = type(sel.pos0) == "table" and sel.pos0.page or nil
+        return { Cards.link{ page = page, pos0 = xy(sel.pos0), pos1 = xy(sel.pos1) } }
+    end
+    local out = { Cards.link{ pos0 = sel.pos0, pos1 = sel.pos1 } }
+    local ok, ext = pcall(ui.document.extendXPointersToSentenceSegment, ui.document, sel.pos0, sel.pos1)
+    if ok and type(ext) == "table" and ext.pos0 and ext.pos1 then
+        out[2] = Cards.link{ pos0 = ext.pos0, pos1 = ext.pos1 }
+    end
+    return out
+end
+
+-- The card of a text selection among `cards`, or nil.
+function BookUI.card_for_selection(ui, cards, sel)
+    for _, link in ipairs(BookUI.selection_links(ui, sel)) do
+        local card = Cards.find_link(cards, link)
+        if card then
+            return card
+        end
+    end
+    return nil
+end
+
+-- The place of an annotation in the book.
+function BookUI.item_ref(ui, book, item)
+    local xp = not ui.paging and type(item.pos0) == "string" and item.pos0 or nil
+    local page = tonumber(item.pageno) or (type(item.page) == "number" and item.page) or nil
+    return Book.ref{ file = book.file, id = book.id, title = book.title, page = page, xp = xp,
+        chapter = type(item.chapter) == "string" and item.chapter or "" }
+end
+
+-- Gives a highlight the note that says it has a drawing, the way
+-- KOReader's own note editor does: the counts of highlights and notes
+-- follow, and a PDF gets the note written into it when KOReader writes
+-- highlights there. A highlight that has a note already keeps it.
+function BookUI.mark_drawing(ui, item)
+    if item.note then
+        return
+    end
+    item.note = BookUI.MARK
+    ui:handleEvent(Event:new("AnnotationsModified", { item, nb_highlights_added = -1, nb_notes_added = 1 }))
+    if ui.highlight and ui.highlight.writePdfAnnotation then
+        ui.highlight:writePdfAnnotation("content", item, BookUI.MARK)
+    end
+end
+
+-- True when an annotation is marked as having a drawing.
+function BookUI.is_marked(item)
+    return type(item) == "table" and type(item.note) == "string" and item.note:find(BookUI.MARK, 1, true) ~= nil
+end
+
+-- Pictures of the page.
+
+-- A copy of what the screen shows now, the size of the screen. Copying
+-- through blitFrom undoes the software night mode inversion, so the
+-- copy holds the page as it is by day. The caller frees it.
+function BookUI.page_picture()
+    local screen = Device.screen
+    local w, h = screen:getWidth(), screen:getHeight()
+    local bb = Blitbuffer.new(w, h, screen.bb:getType())
+    bb:blitFrom(screen.bb, 0, 0, 0, 0, w, h)
+    return bb
+end
+
+-- The PNG bytes of the part `r` ({ x, y, w, h }) of a picture made by
+-- page_picture, written through a file in `dir`. Returns the bytes, or
+-- nil and why not.
+function BookUI.png_of(bb, r, dir)
+    local part = Blitbuffer.new(r.w, r.h, bb:getType())
+    part:blitFrom(bb, 0, 0, r.x, r.y, r.w, r.h)
+    local path = dir .. "/.page-" .. tostring(os.time()) .. ".png"
+    -- A copy of the screen has its colours in the screen's own order.
+    local ok, err = pcall(part.writePNG, part, path, Device:hasBGRFrameBuffer())
+    part:free()
+    local f = ok and io.open(path, "rb")
+    local data = f and f:read("*a")
+    if f then
+        f:close()
+    end
+    os.remove(path)
+    if not data or data == "" then
+        return nil, tostring(err or "could not write the picture")
+    end
+    return data
+end
+
+-- True when the reader shows the book a reference points into.
+local function shows(reader, ref)
+    local doc = reader and reader.document
+    if not doc then
+        return false
+    end
+    if doc.file == ref.file then
+        return true
+    end
+    local md5 = ref.id and reader.doc_settings and reader.doc_settings:readSetting("partial_md5_checksum")
+    return md5 ~= nil and md5 == ref.id
+end
+
+-- Moves a reader to a reference. The place left is put on KOReader's
+-- location stack first, so its Back goes there again.
+local function move(reader, ref)
+    if reader.link and reader.link.addCurrentLocationToStack then
+        reader.link:addCurrentLocationToStack()
+    end
+    if reader.rolling and ref.xp then
+        reader:handleEvent(Event:new("GotoXPointer", ref.xp, ref.xp))
+    elseif ref.page then
+        reader:handleEvent(Event:new("GotoPage", ref.page))
+    end
+end
+
+-- Goes to a place in a book: in the reader when it shows that book,
+-- otherwise by opening the book there. Says so when the file is gone.
+function BookUI.go_to(ref)
+    local ReaderUI = require("apps/reader/readerui")
+    local reader = ReaderUI.instance
+    if shows(reader, ref) then
+        move(reader, ref)
+        return
+    end
+    if not (ref.file and lfs.attributes(ref.file, "mode") == "file") then
+        tell(T(_("The book is not on the tablet at its old place any more:\n%1"), ref.file or ref.title or "?"))
+        return
+    end
+    logger.info("kobodraw: opening", ref.file, "to go to page", ref.page)
+    local after = function(opened) move(opened, ref) end
+    if reader then
+        reader:switchDocument(ref.file, false, after)
+        return
+    end
+    ReaderUI:showReader(ref.file, nil, nil, nil, after)
+end
+
+return BookUI

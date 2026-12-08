@@ -51,6 +51,34 @@ T.case("shift moves the picture and exposed lists exactly the uncovered pixels",
     end
 end)
 
+T.case("shift and exposed work on a band of rows and leave the rest alone", function()
+    local W, H, TOP, BAND = 13, 20, 6, 9
+    local rects = {}
+    for dy = -BAND, BAND, 2 do
+        for dx = -W, W, 3 do
+            local bb = numbered(W, H)
+            T.truthy(Scroll.shift(bb, dx, dy, TOP, BAND))
+            local n = Scroll.exposed(W, BAND, dx, dy, rects, TOP)
+            for y = 0, H - 1 do
+                for x = 0, W - 1 do
+                    local v = bb.data[y * W + x]
+                    if y < TOP or y >= TOP + BAND then
+                        T.eq(v, y * 1000 + x, string.format("outside %d,%d by %d,%d", x, y, dx, dy))
+                        T.falsy(inside(rects, n, x, y))
+                    else
+                        local sx, sy = x - dx, y - dy
+                        local covered = sx >= 0 and sx < W and sy >= TOP and sy < TOP + BAND
+                        T.eq(inside(rects, n, x, y), not covered, string.format("exposed %d,%d by %d,%d", x, y, dx, dy))
+                        if covered then
+                            T.eq(v, sy * 1000 + sx, string.format("pixel %d,%d by %d,%d", x, y, dx, dy))
+                        end
+                    end
+                end
+            end
+        end
+    end
+end)
+
 T.case("shift leaves rotated buffers alone", function()
     local bb = FakeBB.new(10, 6, 1)
     T.falsy(Scroll.can_shift(bb))

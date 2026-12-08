@@ -36,6 +36,7 @@ local Font = require("ui/font")
 local RenderText = require("ui/rendertext")
 local Version = require("version")
 
+local Book = require("kobodraw.book")
 local BoundText = require("kobodraw.boundtext")
 local CanvasPictures = require("kobodraw.canvas_pictures")
 local Excalidraw = require("kobodraw.excalidraw")
@@ -354,6 +355,16 @@ local Canvas = InputContainer:extend{
     -- calls after() once picked and returns true; false otherwise. A long
     -- press on the sync cell uses it.
     pick_mac = nil,
+    -- The place in the book the note was opened from (book.lua), when it
+    -- was opened from a book: the first element drawn gets a page stamp
+    -- with it. nil otherwise.
+    stamp_ref = nil,
+    -- on_goto(ref): called after the note closed to go to a place in a
+    -- book; nil when that is not offered.
+    on_goto = nil,
+    -- The id of a card (cards.lua) to show on the card screen at once, or
+    -- nil for the whole note.
+    card_id = nil,
 }
 
 -- Writes a line to KOReader's log only when the debug logging setting is on.
@@ -559,6 +570,10 @@ function Canvas:init()
     self:turn_to_saved()
     self:build_buffers()
     self:setup_pictures()
+    -- The card screen (canvas_book.lua): nil while the whole note shows.
+    if self.card_id then
+        self:enter_card(self.card_id, { quiet = true })
+    end
 end
 
 -- Screen rotation. Even modes are upright, odd modes lie on their side.
@@ -653,6 +668,10 @@ function Canvas:build_buffers()
         icon_dir = require("kobodraw.plugin_dir") .. "/icons" }
     if self.diag.enabled then
         self.toolbar.extra_height = DIAG_HEIGHT
+    end
+    if self.card then
+        self:card_relayout()
+        self:constrain_view()
     end
     self:redraw_all()
 end
@@ -927,6 +946,8 @@ end
 function Canvas:onCloseWidget()
     self:lift_pen()
     self:leave_write_mode(false)
+    -- The note keeps the view of the whole note.
+    self:leave_card(false)
     self:deactivate()
     self:save_now()
     self.settings:set("last_note", self.note.id)
@@ -1014,6 +1035,9 @@ end
 function Canvas:onClose()
     if self:leave_write_mode(true) then
         return true
+    end
+    if self.card and self.card.back_to_note then
+        return self:leave_card(true)
     end
     return self:close_note()
 end
@@ -1114,6 +1138,10 @@ end
 -- or got smaller.
 function Canvas:chrome_changed(old)
     local now = self:chrome_insets()
+    if self.card and (old.top ~= now.top or old.left ~= now.left) then
+        self:card_chrome_changed()
+        return
+    end
     local sw, sh = self.sw, self.sh
     local top, left = max(old.top, now.top), max(old.left, now.left)
     if old.top > now.top then
@@ -1147,6 +1175,9 @@ end
 -- buffer shows (see shown_view). Returns true when any painted element is
 -- not black.
 function Canvas:render(x, y, w, h)
+    if self.card then
+        return self:render_card(x, y, w, h)
+    end
     local view = self:shown_view()
     local colored = self.renderer:draw(self.canvas_bb, self.note, view, x, y, w, h)
     if self:paint_selection(self.canvas_bb, view) then
@@ -1758,8 +1789,8 @@ function Canvas:pen_down(sx, sy, p, wanted, now)
 end
 
 -- What a pen that touches down at a screen point does: "pan", "scroll",
--- "erase", "toolbar", "move", "resize", "deselect", "lasso", "draw",
--- "text" or "shape". `wanted` is what the pen keys and the eraser end ask for. The
+-- "erase", "toolbar", "none", "move", "resize", "deselect", "lasso",
+-- "draw", "text" or "shape". `wanted` is what the pen keys and the eraser end ask for. The
 -- key that pans scrolls the computer instead while mouse mode is on. The
 -- eraser end erases anywhere; the eraser tool leaves the toolbar and its
 -- dot alone so they can still be tapped. In write in box mode the pen
@@ -1776,6 +1807,10 @@ function Canvas:pen_mode_at(sx, sy, wanted)
     end
     if self:on_chrome(sx, sy) then
         return "toolbar"
+    end
+    -- The pinned header of the card screen takes no ink.
+    if self.card and sy < self.card.layout.pane[2] then
+        return "none"
     end
     if self.writing then
         return "draw"
@@ -1844,7 +1879,7 @@ function Canvas:start_stroke(sx, sy, p, now)
         pen.stroke_width = WriteBox.stroke_width(self.state.width, self.view.scale)
     end
     pen.pixel_w = self.renderer:pen_width(pen.stroke_width, self.view.scale)
-    pen.top = self:drawable_top()
+    pen.top = self:ink_top()
     pen.left = self:drawable_left()
     local cx, cy = self.view:to_canvas(sx, sy)
     self.points:clear()
@@ -2050,7 +2085,11 @@ function Canvas:finish_stroke()
         note:apply(Ink.change({}, { el }))
         note:end_group()
     else
+        local stamped = self:place_stamp(note:bbox(el))
         note:apply(Ink.change({}, { el }))
+        if stamped then
+            note:end_group()
+        end
     end
     if pen.color_hex ~= Ink.BLACK or self:box_has_color(note:bbox(el)) then
         self.refresh.color = true
@@ -2186,7 +2225,7 @@ function Canvas:preview_element(el)
         self:redraw_rect(ox, oy, ow, oh)
     end
     local x, y, w, h = self:box_rect(Ink.element_bbox(el))
-    local top, left = self:drawable_top(), self:drawable_left()
+    local top, left = self:ink_top(), self:drawable_left()
     self.renderer:set_clip(left, top, self.sw - left, self.sh - top)
     self.renderer:draw_element(self.canvas_bb, el, self.view)
     local cx, cy, cw, ch = Geometry.rect_clip(x, y, w, h, left, top, self.sw - left, self.sh - top)
@@ -2232,7 +2271,11 @@ end
 -- Adds a new shape to the note as one undo step and shows it in place of
 -- the preview that was at the screen rect ox, oy, ow, oh.
 function Canvas:add_shape(el, ox, oy, ow, oh)
+    local stamped = self:place_stamp(self.note:bbox(el))
     self:sync_effects({ self.note:apply(Ink.change({}, { el })) })
+    if stamped then
+        self.note:end_group()
+    end
     if Style.has_color(el) then
         self.refresh.color = true
     end
@@ -2416,7 +2459,9 @@ end
 -- rectangle, diamond or ellipse, once the stylus callback has returned.
 function Canvas:count_frame_tap(now)
     local pen, sel = self.pen, self.selection
-    if not (sel and sel:frame_contains(self.view, pen.start_sx, pen.start_sy)) then
+    -- The card screen keeps its own zoom, so a box is not written into
+    -- there.
+    if self.card or not (sel and sel:frame_contains(self.view, pen.start_sx, pen.start_sy)) then
         self.taps:reset()
         return
     end
@@ -2562,7 +2607,11 @@ function Canvas:add_text(cx, cy, text)
     local note = self.note
     local el = Style.apply(Excalidraw.text(note:next_id("text"), self.state.color, cx, cy, text,
         self.state.text_size, note:next_seed(), note:now_ms()), self.state.style)
+    local stamped = self:place_stamp(note:bbox(el))
     self:sync_effects({ note:apply(Ink.change({}, { el })) })
+    if stamped then
+        note:end_group()
+    end
     local x, y, w, h = self:redraw_rect(self:box_rect(note:bbox(el)))
     if x then
         UIManager:setDirty(self, "ui", region(x, y, w, h), true)
@@ -2754,6 +2803,7 @@ end
 -- when the panel should be done with the frame before, otherwise as soon
 -- as it should be; moves in between only change what that frame shows.
 function Canvas:request_frame()
+    self:constrain_view()
     local g = self.gesture
     if g.frame_due or self:skip_rough_frame() then
         return
@@ -2806,29 +2856,33 @@ function Canvas:drag_frame()
         end
     else
         g.frame_view = view:copy()
-        self:render(0, 0, self.sw, self.sh)
+        local top, band = self:drag_band()
+        self:render(0, top, self.sw, band)
         self:paint_chrome(self.canvas_bb)
         self:paint_diag()
     end
     renderer.rough = false
     if changed then
-        Screen.bb:blitFrom(self.canvas_bb, 0, 0, 0, 0, self.sw, self.sh)
+        local top, band = self:drag_band()
+        Screen.bb:blitFrom(self.canvas_bb, 0, top, 0, top, self.sw, band)
         self:send_rough_frame()
     end
 end
 
 -- Moves the canvas picture by (dx, dy) pixels and renders what that
 -- uncovered: the strips at the edges and the places the moved copy of the
--- toolbar landed. The toolbar is then painted again where it belongs.
+-- toolbar landed. The toolbar is then painted again where it belongs. On
+-- the card screen only the drawing pane's band of rows moves.
 function Canvas:scroll_canvas(dx, dy)
-    local bb, sw, sh = self.canvas_bb, self.sw, self.sh
-    Scroll.shift(bb, dx, dy)
+    local bb, sw = self.canvas_bb, self.sw
+    local top, band = self:drag_band()
+    Scroll.shift(bb, dx, dy, top, band)
     local rects = self.exposed
-    for i = 0, Scroll.exposed(sw, sh, dx, dy, rects) - 1 do
+    for i = 0, Scroll.exposed(sw, band, dx, dy, rects, top) - 1 do
         self:render(rects[4 * i + 1], rects[4 * i + 2], rects[4 * i + 3], rects[4 * i + 4])
     end
     for __, r in ipairs(self.toolbar:rects(self.state)) do
-        local x, y, w, h = Geometry.rect_clip(r[1] + dx, r[2] + dy, r[3], r[4], 0, 0, sw, sh)
+        local x, y, w, h = Geometry.rect_clip(r[1] + dx, r[2] + dy, r[3], r[4], 0, top, sw, band)
         if x then
             self:render(x, y, w, h)
         end
@@ -2850,13 +2904,14 @@ function Canvas:send_rough_frame()
     local now = self.pacer:ready(now_s())
     local marker = nil
     local hw = self.hwtcon
+    local top, band = self:drag_band()
     if hw and (r.drag_mode == "fast" or r.drag_mode == "a2_pen") then
         self:wake_display(now, 0)
         local sent
         if r.drag_mode == "a2_pen" then
-            sent = hw:send_pen(0, 0, self.sw, self.sh)
+            sent = hw:send_pen(0, top, self.sw, band)
         else
-            sent = hw:send_du(0, 0, self.sw, self.sh)
+            sent = hw:send_du(0, top, self.sw, band)
         end
         if sent then
             marker = Screen.marker
@@ -2867,7 +2922,7 @@ function Canvas:send_rough_frame()
         end
     end
     if not marker then
-        Screen:refreshFast(0, 0, self.sw, self.sh)
+        Screen:refreshFast(0, top, self.sw, band)
         marker = Screen.marker
     end
     r.last_update = now
@@ -2898,6 +2953,7 @@ end
 -- The refresh flashes unless the setting asks for a partial one or the
 -- note holds a picture.
 function Canvas:gesture_end()
+    self:constrain_view()
     UIManager:unschedule(self.settle_fn)
     UIManager:unschedule(self.drag_clean_fn)
     UIManager:unschedule(self.frame_fn)
@@ -3095,7 +3151,7 @@ end
 -- Live zoom while two fingers move apart or together. The canvas point
 -- under the first midpoint follows the current midpoint.
 function Canvas:zoom_to(ges)
-    if self:finger_blocked(false, false) or self.state.pan_lock then
+    if self:finger_blocked(false, false) or self.state.pan_lock or self.card then
         return true
     end
     if not ges.span or not ges.start_span or ges.start_span <= 0 then
@@ -3184,6 +3240,10 @@ function Canvas:handle_tap(x, y)
     end
     if self.selection and not self:on_chrome(x, y) and not self.selection:part_at(self.view, x, y) then
         self:deselect()
+        return
+    end
+    if not self.selection and not self:on_chrome(x, y) then
+        self:tap_place(x, y)
     end
 end
 
@@ -3386,16 +3446,20 @@ function Canvas:leave_for_notes()
     self.on_notes()
 end
 
--- Zooms around the middle of the screen.
+-- Zooms around the middle of the screen. The card screen keeps its zoom.
 function Canvas:zoom_by(factor)
+    if self.card then
+        return
+    end
     self.view:zoom_at(self.sw / 2, self.sh / 2, factor)
     self:gesture_end()
 end
 
--- Zooms out to show everything in the note.
+-- Zooms out to show everything in the note; on the card screen it goes to
+-- the start of the drawing area, like Home.
 function Canvas:fit()
     local box = self.note:content_box()
-    if not box then
+    if not box or self.card then
         return self:home()
     end
     local top, left = self:drawable_top(), self:drawable_left()
@@ -3407,13 +3471,19 @@ end
 -- refresh, so moving on while writing needs no drag. A strip of the old
 -- view stays visible to keep the place.
 function Canvas:page(direction)
-    local step = floor((self.sh - self:drawable_top()) * PAGE_STEP)
+    local step = floor((self.sh - self:ink_top()) * PAGE_STEP)
     self.view:pan_screen(0, -direction * step)
     self:gesture_end()
 end
 
--- Shows the canvas origin at the top left at zoom 1, the view a new note opens with.
+-- Shows the canvas origin at the top left at zoom 1, the view a new note
+-- opens with. On the card screen it goes to the start of the drawing area.
 function Canvas:home()
+    if self.card then
+        self.view.y = self.card.layout.min_y
+        self:gesture_end()
+        return
+    end
     self.view.x, self.view.y, self.view.scale = 0, 0, 1
     self:gesture_end()
 end
@@ -3637,5 +3707,6 @@ function Canvas.current()
 end
 
 require("kobodraw.canvas_tools").install(Canvas)
+require("kobodraw.canvas_book").install(Canvas)
 
 return Canvas

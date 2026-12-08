@@ -1,0 +1,229 @@
+--[[
+Pure helpers for the note of a book: the book block a note carries in its
+kobodraw block, references to a place in the book, and the page stamps.
+
+A book note's kobodraw block has
+  book = { title = string, authors = { strings }, file = path of the book
+           on the tablet, id = KOReader's partial MD5 of the file }
+Only title is required; the others are left out when unknown.
+
+A reference to a place in the book (customData.kobodraw_ref of a stamp or
+a card header) is
+  { file, id, title, page, xp, chapter }
+with page the page number shown when it was made, xp the xpointer of a
+reflowable book (nil for PDF and other page based books) and chapter the
+title of the chapter from the table of contents (may be empty).
+
+No KOReader requires.
+]]
+
+local Excalidraw = require("kobodraw.excalidraw")
+local codec = require("kobodraw.jsoncodec")
+
+local Book = {}
+
+-- Look of a page stamp: a small grey text just above the element it
+-- belongs to.
+Book.STAMP_SIZE = 16
+Book.STAMP_COLOR = "#868e96"
+Book.STAMP_GAP = 6
+-- The longest chapter title a label shows before it is shortened.
+Book.CHAPTER_CHARS = 32
+-- The longest book title a new note's name takes.
+Book.TITLE_CHARS = 80
+
+local function str(v)
+    return type(v) == "string" and v ~= "" and v or nil
+end
+
+-- Number of UTF-8 characters in s.
+local function utf8_len(s)
+    local n = 0
+    for i = 1, #s do
+        local b = s:byte(i)
+        if b < 0x80 or b >= 0xC0 then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+-- The first n UTF-8 characters of s.
+local function utf8_head(s, n)
+    local count = 0
+    for i = 1, #s do
+        local b = s:byte(i)
+        if b < 0x80 or b >= 0xC0 then
+            count = count + 1
+            if count > n then
+                return s:sub(1, i - 1)
+            end
+        end
+    end
+    return s
+end
+
+-- s on one line with runs of white space as one space, at most n
+-- characters; a cut string ends in "...".
+function Book.short(s, n)
+    s = tostring(s or ""):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+    if utf8_len(s) <= n then
+        return s
+    end
+    return utf8_head(s, math.max(1, n - 3)):gsub(" $", "") .. "..."
+end
+
+-- KOReader keeps several authors in one string, one per line.
+function Book.authors(s)
+    local out = {}
+    if type(s) == "table" then
+        for _, a in ipairs(s) do
+            if str(a) then
+                out[#out + 1] = a
+            end
+        end
+        return out
+    end
+    for line in (tostring(s or "") .. "\n"):gmatch("(.-)\n") do
+        line = line:gsub("^%s+", ""):gsub("%s+$", "")
+        if line ~= "" then
+            out[#out + 1] = line
+        end
+    end
+    return out
+end
+
+-- The book block of a decoded kobodraw block as a plain table, or nil when
+-- it is missing or has no title. Unknown fields are dropped.
+function Book.block(t)
+    if type(t) ~= "table" or not str(t.title) then
+        return nil
+    end
+    return {
+        title = t.title,
+        authors = Book.authors(t.authors),
+        file = str(t.file),
+        id = str(t.id),
+    }
+end
+
+-- The book block ready to encode.
+function Book.encode(b)
+    return codec.object({
+        title = b.title,
+        authors = codec.array(b.authors or {}),
+        file = b.file,
+        id = b.id,
+    })
+end
+
+-- True when two book blocks (or a block and a summary) name the same
+-- book: the same id when both have one, otherwise the same file.
+function Book.same(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then
+        return false
+    end
+    if a.id and b.id then
+        return a.id == b.id
+    end
+    return a.file ~= nil and a.file == b.file
+end
+
+-- The id of the note of a book among note summaries ({ id, book }), found
+-- by the book's id first and then by its file, so a moved or renamed file
+-- still finds its note. nil when none.
+function Book.find_note(summaries, book)
+    if book.id then
+        for _, s in ipairs(summaries) do
+            if type(s.book) == "table" and s.book.id == book.id then
+                return s.id
+            end
+        end
+    end
+    if book.file then
+        for _, s in ipairs(summaries) do
+            if type(s.book) == "table" and s.book.file == book.file then
+                return s.id
+            end
+        end
+    end
+    return nil
+end
+
+-- The name a new note of a book gets.
+function Book.note_name(book)
+    return Book.short(book.title, Book.TITLE_CHARS)
+end
+
+-- References to a place in the book.
+
+-- A reference as a plain table from its fields, or nil without a page or
+-- xpointer to go to.
+function Book.ref(t)
+    if type(t) ~= "table" then
+        return nil
+    end
+    local page = tonumber(t.page)
+    local xp = str(t.xp)
+    if not page and not xp then
+        return nil
+    end
+    return {
+        file = str(t.file),
+        id = str(t.id),
+        title = str(t.title),
+        page = page and math.floor(page) or nil,
+        xp = xp,
+        chapter = type(t.chapter) == "string" and t.chapter or "",
+    }
+end
+
+-- The reference an element carries, or nil.
+function Book.ref_of(el)
+    local data = type(el) == "table" and el.customData
+    if type(data) ~= "table" then
+        return nil
+    end
+    return Book.ref(data.kobodraw_ref)
+end
+
+-- The reference ready to go into customData.
+function Book.encode_ref(ref)
+    return codec.object({
+        file = ref.file, id = ref.id, title = ref.title, page = ref.page, xp = ref.xp,
+        chapter = ref.chapter or "",
+    })
+end
+
+-- "Ch. title, p. 41", or "p. 41" without a chapter, with long chapter
+-- titles shortened.
+function Book.label(ref)
+    local page = ref.page and ("p. " .. ref.page) or ""
+    local chapter = Book.short(ref.chapter, Book.CHAPTER_CHARS)
+    if chapter == "" then
+        return page
+    end
+    if page == "" then
+        return "Ch. " .. chapter
+    end
+    return "Ch. " .. chapter .. ", " .. page
+end
+
+-- The text of the button that goes to a reference.
+function Book.goto_text(ref)
+    if ref.page then
+        return "Go to p. " .. ref.page
+    end
+    return "Go to this place"
+end
+
+-- The page stamp for an element that starts at the canvas box `box`
+-- { x1, y1, x2, y2 }: a small grey text element just above it.
+function Book.stamp(id, ref, box, seed, now_ms)
+    local el = Excalidraw.text(id, Book.STAMP_COLOR, box[1], 0, Book.label(ref), Book.STAMP_SIZE, seed, now_ms)
+    el.y = box[2] - el.height - Book.STAMP_GAP
+    el.customData = codec.object({ kobodraw = true, kobodraw_ref = Book.encode_ref(ref) })
+    return el
+end
+
+return Book
