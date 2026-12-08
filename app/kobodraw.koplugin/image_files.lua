@@ -122,6 +122,41 @@ function ImageFiles.new_id(random_bytes)
     return table.concat(out)
 end
 
+local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+-- Base64 of a string, as in a data URL.
+function ImageFiles.base64(data)
+    local chars = {}
+    for i = 1, 64 do
+        chars[i - 1] = B64:sub(i, i)
+    end
+    local out, n = {}, 0
+    local len = #data
+    for i = 1, len - 2, 3 do
+        local a, b, c = data:byte(i, i + 2)
+        local v = a * 65536 + b * 256 + c
+        n = n + 1
+        out[n] = chars[math.floor(v / 262144)] .. chars[math.floor(v / 4096) % 64]
+            .. chars[math.floor(v / 64) % 64] .. chars[v % 64]
+    end
+    local rest = len % 3
+    if rest == 1 then
+        local v = data:byte(len) * 65536
+        out[n + 1] = chars[math.floor(v / 262144)] .. chars[math.floor(v / 4096) % 64] .. "=="
+    elseif rest == 2 then
+        local a, b = data:byte(len - 1, len)
+        local v = a * 65536 + b * 256
+        out[n + 1] = chars[math.floor(v / 262144)] .. chars[math.floor(v / 4096) % 64]
+            .. chars[math.floor(v / 64) % 64] .. "="
+    end
+    return table.concat(out)
+end
+
+-- The data URL of picture bytes of a MIME type.
+function ImageFiles.data_url(mime, data)
+    return "data:" .. mime .. ";base64," .. ImageFiles.base64(data)
+end
+
 -- The role a picture was placed for (customData.kobodraw_role), or nil.
 function ImageFiles.role(el)
     local data = el.type == "image" and el.customData

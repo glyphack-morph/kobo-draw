@@ -1,0 +1,391 @@
+--[[
+Pictures on the canvas: the painter the renderer calls for image elements,
+adding a picture from PNG or JPEG bytes or from a BlitBuffer, the Mac
+screen picture, and redrawing when the bytes of a picture arrive.
+
+install(Canvas, helpers) adds the methods below to the canvas widget class.
+helpers: toast(text, timeout), close_if_shown(widget), pen_wait (seconds
+to wait while the pen is near).
+
+The Mac screen picture is an ordinary locked image element with
+customData.kobodraw_role = "screen", placed below everything over the
+canvas area the screen showed when it was asked for. A new one replaces
+the earlier one in the same undoable step.
+]]
+
+local InfoMessage = require("ui/widget/infomessage")
+local UIManager = require("ui/uimanager")
+local logger = require("logger")
+local _ = require("gettext")
+
+local Excalidraw = require("kobodraw.excalidraw")
+local ImageFiles = require("kobodraw.image_files")
+local Images = require("kobodraw.images")
+local Ink = require("kobodraw.ink")
+local Messages = require("kobodraw.messages")
+local Pairing = require("kobodraw.pairing")
+local Protocol = require("kobodraw.protocol")
+
+local CanvasPictures = {}
+
+-- How much of the view a picture added without a box may fill.
+CanvasPictures.FIT = 0.8
+
+-- The canvas box a picture of w by h pixels gets without one asked for:
+-- centred in the view, at its pixel size unless that is larger than FIT
+-- of the view.
+function CanvasPictures.default_box(view, sw, sh, w, h)
+    local vx, vy, vw, vh = ImageFiles.view_box(view, sw, sh)
+    local f = math.min(1, CanvasPictures.FIT * vw / w, CanvasPictures.FIT * vh / h)
+    local bw, bh = w * f, h * f
+    local x, y = vx + (vw - bw) / 2, vy + (vh - bh) / 2
+    return { x, y, x + bw, y + bh }
+end
+
+function CanvasPictures.install(Canvas, helpers)
+    local toast, close_if_shown = helpers.toast, helpers.close_if_shown
+    local PEN_WAIT = helpers.pen_wait or 1
+
+    -- Sets up the painter and drops stored pictures the note no longer
+    -- shows. Called once the note is open and before any change to it.
+    function Canvas:setup_pictures()
+        if self.store and self.store.list_dir then
+            self.store:prune_files(self.note)
+        end
+        self.images = Images.new{
+            file_path = function(file_id)
+                return self.store and self.store:file_path(self.note.id, file_id)
+            end,
+            screen_w = self.sw,
+            screen_h = self.sh,
+            on_missing = function(file_id)
+                if self.sync then
+                    self.sync.files:download(self.note.id, file_id)
+                end
+            end,
+        }
+        self.renderer.images = self.images
+    end
+
+    -- The screen size changed.
+    function Canvas:pictures_resized()
+        if self.images then
+            self.images.screen_w, self.images.screen_h = self.sw, self.sh
+            self.images:free()
+        end
+    end
+
+    function Canvas:free_pictures()
+        if self.images then
+            self.images:free()
+        end
+    end
+
+    -- True while the note holds any picture: refreshes then show colour
+    -- and gestures end without a flash.
+    function Canvas:shows_pictures()
+        return ImageFiles.has_pictures(self.note)
+    end
+
+    function Canvas:has_screen_picture()
+        return #ImageFiles.with_role(self.note, ImageFiles.SCREEN) > 0
+    end
+
+    -- Adds a picture from PNG or JPEG bytes as one undoable change that
+    -- syncs. opts (all optional):
+    --   box           canvas box { x1, y1, x2, y2 } it is stretched over;
+    --                 default: its pixel size, centred in the view
+    --   at            "bottom" (below everything) or "top" (the default)
+    --   role          customData.kobodraw_role of the new element
+    --   replace_role  pictures of this role are removed in the same change
+    --   file_id       the file id to use, such as the hub's for bytes it
+    --                 holds already; default a new random one
+    --   custom        more customData fields
+    -- Returns the new element, or nil and why not.
+    function Canvas:add_image(data, opts)
+        opts = opts or {}
+        local mime, ext_or_err, w, h = ImageFiles.check(data)
+        if not mime then
+            return nil, ext_or_err
+        end
+        local note = self.note
+        local file_id = opts.file_id
+        if not Ink.valid_file_id(file_id) then
+            file_id = ImageFiles.new_id(Pairing.random_bytes)
+        end
+        local ok, err = self.store:write_file(note.id, file_id, data)
+        if not ok then
+            return nil, err
+        end
+        local box = opts.box or CanvasPictures.default_box(self.view, self.sw, self.sh, w, h)
+        local now_ms = note.clock()
+        local custom = {}
+        for k, v in pairs(opts.custom or {}) do
+            custom[k] = v
+        end
+        custom.kobodraw_role = opts.role
+        local el = Excalidraw.image(note:next_id("image"), file_id, box[1], box[2],
+            box[3] - box[1], box[4] - box[2], note:next_seed(), now_ms, custom)
+        local removed = opts.replace_role and ImageFiles.with_role(note, opts.replace_role) or {}
+        note.files[file_id] = note.files[file_id] or ImageFiles.meta(file_id, mime, now_ms)
+        self:end_pictures_change({ note:apply(Ink.change(removed, { el }, false,
+            opts.at == "bottom" and 1 or nil)) })
+        return el
+    end
+
+    -- Adds a picture from a BlitBuffer, written as PNG. opts as for
+    -- add_image. Returns the new element, or nil and why not.
+    function Canvas:add_image_bb(bb, opts)
+        local path = self.store.dir .. "/.picture-" .. tostring(os.time()) .. ".png"
+        local ok, err = pcall(bb.writePNG, bb, path)
+        local f = ok and io.open(path, "rb")
+        local data = f and f:read("*a")
+        if f then
+            f:close()
+        end
+        os.remove(path)
+        if not data then
+            return nil, tostring(err or "could not write the picture")
+        end
+        return self:add_image(data, opts)
+    end
+
+    -- Removes the pictures of a role as one undoable change. Returns true
+    -- when there was any.
+    function Canvas:remove_pictures(role)
+        local found = ImageFiles.with_role(self.note, role)
+        if #found == 0 then
+            return false
+        end
+        self:end_pictures_change({ self.note:apply(Ink.change(found, {})) })
+        return true
+    end
+
+    -- Syncs, saves and shows a change to the note's pictures.
+    function Canvas:end_pictures_change(effects)
+        self:sync_effects(effects)
+        self:after_change()
+        self:check_selection()
+        self:redraw_all()
+        self:show_canvas(false, true, "full")
+    end
+
+    -- The hub adds new elements on top; a snapshot tells it a picture went
+    -- below the others. Called for every change sent.
+    function Canvas:sync_picture_order(effects)
+        if not (self.sync and self.sync:is_ready()) then
+            return
+        end
+        for _, effect in ipairs(effects) do
+            for _, el in ipairs(effect.added or {}) do
+                if el.type == "image" and self.note.elements[#self.note.elements] ~= el then
+                    self.sync:send_snapshot(self.note)
+                    return
+                end
+            end
+        end
+    end
+
+    -- The bytes of a picture arrived: redraw when this note shows it.
+    function Canvas:on_picture_file(note_id, file_id)
+        if not (self.active and note_id == self.note.id and self.images) then
+            return
+        end
+        self.images:forget(file_id)
+        local note = self.note
+        local shown = false
+        for _, el in ipairs(note.elements) do
+            if el.type == "image" and el.fileId == file_id then
+                shown = true
+                break
+            end
+        end
+        if not shown then
+            return
+        end
+        if not note.files[file_id] then
+            local path, ext = self.store:file_path(note.id, file_id)
+            if path then
+                note.files[file_id] = ImageFiles.meta(file_id,
+                    ext == "png" and ImageFiles.PNG or ImageFiles.JPEG, note.clock())
+                self.autosaver:mark_dirty()
+            end
+        end
+        if self:pen_near() then
+            UIManager:scheduleIn(PEN_WAIT, function() self:on_picture_file(note_id, file_id) end)
+            return
+        end
+        self:redraw_all()
+        self:show_canvas(false, true, "ui")
+    end
+
+    -- Mac screen picture.
+
+    -- Asks the hub for a picture of the Mac screen under the overlay. The
+    -- canvas area shown now is where the picture goes.
+    function Canvas:request_screenshot()
+        local reason = self.sync and self.sync:blocked_reason()
+        if reason then
+            self:toast_block(reason)
+            return
+        end
+        if not (self.sync and self.sync:is_ready()) then
+            toast(_("Connect to the hub first."), 3)
+            return
+        end
+        local x, y, w, h = ImageFiles.view_box(self.view, self.sw, self.sh)
+        self.screen_request = { note = self.note.id, box = { x, y, x + w, y + h } }
+        self.sync:send({ t = "screenshot", note = self.note.id })
+        self.asking_toast = toast(_("Asking the Mac for its screen..."), 2)
+    end
+
+    -- Handles a background line from the hub: an error, or a new screen
+    -- picture ({ note, rev, file, w, h }) to fetch and place. rev is
+    -- compared as a whole number and may be large, such as Unix
+    -- milliseconds. A cleared line needs nothing: the hub deletes the
+    -- screen picture elements itself.
+    function Canvas:on_background(msg)
+        if not self.active or msg.note ~= self.note.id then
+            return
+        end
+        close_if_shown(self.asking_toast)
+        self.asking_toast = nil
+        if type(msg.error) == "string" and msg.error ~= "" then
+            toast(msg.error, 3)
+            return
+        end
+        if msg.cleared == true then
+            return
+        end
+        local rev = tonumber(msg.rev)
+        if not rev then
+            return
+        end
+        -- Placed already: the hub tells it again when the note opens, and
+        -- a hub from before pictures does so until the background is hidden.
+        local placed = Protocol.whole_number(rev)
+        for _, el in ipairs(ImageFiles.with_role(self.note, ImageFiles.SCREEN)) do
+            local data = el.customData
+            if (msg.file ~= nil and el.fileId == msg.file)
+                    or (placed and type(data) == "table" and data.kobodraw_rev == placed) then
+                self:send_taken(rev)
+                return
+            end
+        end
+        self:load_screen(rev, msg.file)
+    end
+
+    -- Tells the hub the screen picture of rev is in the note, so it does
+    -- not offer it again.
+    function Canvas:send_taken(rev)
+        local line = Protocol.background_taken_line(self.note.id, rev)
+        if line and self.sync then
+            self.sync:send_raw(line)
+        end
+    end
+
+    -- Downloads the screen picture of rev once the pen is away, since the
+    -- download holds the screen until it ends, and places it.
+    function Canvas:load_screen(rev, file_id)
+        if not self.active then
+            return
+        end
+        if self.screen_loading == rev then
+            return
+        end
+        if self:pen_near() then
+            UIManager:scheduleIn(PEN_WAIT, function() self:load_screen(rev, file_id) end)
+            return
+        end
+        self.screen_loading = rev
+        local loading = InfoMessage:new{ text = _("Loading the Mac screen...") }
+        UIManager:show(loading)
+        UIManager:scheduleIn(0.05, function()
+            self.screen_loading = nil
+            if not self.active then
+                close_if_shown(loading)
+                return
+            end
+            if self:pen_near() then
+                close_if_shown(loading)
+                UIManager:scheduleIn(PEN_WAIT, function() self:load_screen(rev, file_id) end)
+                return
+            end
+            UIManager:forceRePaint()
+            local image, err = self:fetch_screen(rev)
+            if image then
+                image.rev = image.rev or rev
+            end
+            close_if_shown(loading)
+            if not image then
+                if err then
+                    toast(err, 3)
+                end
+                return
+            end
+            if not (self.active and self.canvas_bb) then
+                return
+            end
+            self:place_screen(image, file_id)
+        end)
+    end
+
+    -- Downloads the note's screen picture from the hub on a TLS connection
+    -- of its own. Blocks the UI thread until the download ends or times
+    -- out. Returns { data, rev, w, h }, or nil and an error text. The text
+    -- is nil when the sync client stopped connecting, since that is told
+    -- on its own.
+    function Canvas:fetch_screen(rev)
+        local sync = self.sync
+        local ok, image, failure = pcall(sync.fetch_background, sync, self.note.id, rev)
+        if not ok then
+            logger.warn("kobodraw: fetching the screen picture failed:", image)
+            return nil, _("Could not load the Mac screen.")
+        end
+        if not image then
+            logger.warn("kobodraw: fetching the screen picture failed:", failure.kind, failure.error)
+            if Messages.is_block(failure.kind) then
+                return nil, nil
+            end
+            return nil, Messages.background_failure(failure)
+        end
+        return image
+    end
+
+    -- Places a downloaded screen picture below everything, over the canvas
+    -- area shown when it was asked for (or shown now), in place of the
+    -- earlier one.
+    function Canvas:place_screen(image, file_id)
+        local req = self.screen_request
+        local box
+        if req and req.note == self.note.id then
+            box = req.box
+        else
+            local x, y, w, h = ImageFiles.view_box(self.view, self.sw, self.sh)
+            box = { x, y, x + w, y + h }
+        end
+        self.screen_request = nil
+        local el, err = self:add_image(image.data, { box = box, at = "bottom", role = ImageFiles.SCREEN,
+            replace_role = ImageFiles.SCREEN, file_id = file_id,
+            custom = { kobodraw_rev = Protocol.whole_number(image.rev) } })
+        if not el then
+            logger.warn("kobodraw: the screen picture was not placed:", err)
+            toast(_("The Mac screen image could not be read."), 3)
+            return
+        end
+        if image.rev then
+            self:send_taken(image.rev)
+        end
+    end
+
+    -- Removes the screen picture (undoable) and tells the hub, so an old
+    -- hub does not offer it again.
+    function Canvas:hide_background()
+        if self.sync and self.sync:is_ready() then
+            self.sync:send({ t = "background", note = self.note.id, cleared = true })
+        end
+        self:remove_pictures(ImageFiles.SCREEN)
+    end
+end
+
+return CanvasPictures

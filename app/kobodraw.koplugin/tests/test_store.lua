@@ -189,6 +189,10 @@ T.case("pictures are stored next to their note and deleted with it", function()
     end
     T.eq(listed.files[1], file_id)
 
+    local exported = codec.decode(store:export_document(note.id))
+    T.eq(exported.files[file_id].dataURL, ImageFiles.data_url("image/png", png))
+    T.eq(exported.files[file_id].mimeType, "image/png")
+
     -- A picture no element shows is pruned when the note is opened.
     local other = string.rep("cd", 20)
     store:write_file(note.id, other, png)

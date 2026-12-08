@@ -203,6 +203,34 @@ function Store:missing_files(id, file_ids)
     return out
 end
 
+-- The note as a stand-alone Excalidraw document: its pictures' bytes go
+-- into the files map as data URLs, so excalidraw.com shows them. Pictures
+-- whose bytes the tablet lacks are left out of the map. Returns the JSON
+-- text, or nil and an error.
+function Store:export_document(id)
+    local note, err = self:load(id)
+    if not note then
+        return nil, err
+    end
+    local t = note:to_table()
+    local files = {}
+    for _, file_id in ipairs(note:file_ids()) do
+        local data, mime = self:read_file(id, file_id)
+        if data then
+            local meta = note.files[file_id] or ImageFiles.meta(file_id, mime, note.clock())
+            files[file_id] = codec.object({
+                mimeType = mime,
+                id = file_id,
+                dataURL = ImageFiles.data_url(mime, data),
+                created = meta.created,
+                lastRetrieved = meta.lastRetrieved or meta.created,
+            })
+        end
+    end
+    t.files = codec.object(files)
+    return codec.encode(t)
+end
+
 -- Loads a note by id. Returns the note or nil and an error.
 function Store:load(id)
     local data = read_file(self:path(id))

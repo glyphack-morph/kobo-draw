@@ -288,6 +288,20 @@ function SyncClient:send(msg)
     return true
 end
 
+-- Queues a line encoded already, newline included, such as one holding a
+-- large whole number the JSON encoder would round.
+function SyncClient:send_raw(line)
+    return self:send({ raw = line })
+end
+
+-- Queues a snapshot of the open note now, for a change the single element
+-- lines cannot tell the hub, such as an element placed below the others.
+function SyncClient:send_snapshot(note)
+    if self.state == "ready" then
+        self:_queue_snapshot(note)
+    end
+end
+
 function SyncClient:send_all(msgs)
     for _, m in ipairs(msgs) do
         self:send(m)
@@ -713,7 +727,10 @@ function SyncClient:_encode_queue()
     end
     local parts = {}
     for _, msg in ipairs(self.queue) do
-        local ok, line = pcall(Protocol.encode_line, msg)
+        local ok, line = true, msg.raw
+        if not line then
+            ok, line = pcall(Protocol.encode_line, msg)
+        end
         if ok then
             parts[#parts + 1] = line
         else

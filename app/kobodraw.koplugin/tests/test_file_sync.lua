@@ -161,6 +161,10 @@ T.case("the sync client queues uploads from the welcome and need_file lines", fu
     conn.inbox = '{"t":"need_file","note":"n1","file":"' .. B .. '"}\n'
     t = t + 0.01; c:waitEvent()
     T.eq(c.files:pending(), 2)
+    conn.sent = ""
+    T.truthy(c:send_raw('{"t":"background","note":"n1","taken":true,"rev":1794390000123}\n'))
+    t = t + 0.01; c:waitEvent()
+    T.truthy(conn.sent:find('"rev":1794390000123}', 1, true))
     c:stop()
     T.eq(c.files:pending(), 0)
 end)

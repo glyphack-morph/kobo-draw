@@ -206,10 +206,11 @@ function NotesBrowser:export_dir()
     return (home or "/mnt/onboard") .. "/kobodraw"
 end
 
--- Copies the note file to the export folder as <name>.excalidraw.
+-- Writes the note to the export folder as <name>.excalidraw, with its
+-- pictures inside, so it opens on its own.
 function NotesBrowser:export(id)
     local note = self.store:load(id)
-    local raw = self.store:read_raw(id)
+    local raw = self.store:export_document(id)
     if not note or not raw then
         return
     end
