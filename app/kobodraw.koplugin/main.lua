@@ -46,7 +46,6 @@ local Paper = require("kobodraw.paper")
 local Protocol = require("kobodraw.protocol")
 local Renderer = require("kobodraw.render")
 local Settings = require("kobodraw.settings")
-local SpeedTestUI = require("kobodraw.speedtest_ui")
 local Store = require("kobodraw.store")
 local SyncClient = require("kobodraw.sync")
 local SyncNow = require("kobodraw.sync_now")
@@ -660,7 +659,8 @@ end
 -- it and opens again at the end.
 function KoboDraw:speed_test()
     local s = self.shared
-    SpeedTestUI.start{
+    -- Loaded on first use, so plugin start does not pay for it.
+    require("kobodraw.speedtest_ui").start{
         shared = s,
         hub_target = function()
             local host = s.settings:get("hub_host")
