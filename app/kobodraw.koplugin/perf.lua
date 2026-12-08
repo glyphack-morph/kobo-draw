@@ -59,7 +59,8 @@ end
 
 -- Keeps every value from now on, for the speed test: lists of samples
 -- (event time, handler start, handler end, touching), updates (sent at,
--- oldest and newest event) and frames (start, sent at).
+-- oldest and newest event) and frames (start, sent at, send call start or
+-- false).
 function Perf:record()
     self.rec = {
         samples = {}, updates = {}, frames = {},
@@ -165,8 +166,10 @@ function Perf:update_sent()
 end
 
 -- Called when a drag frame went to the display. `start` is when the frame
--- began to be drawn.
-function Perf:frame_sent(start)
+-- began to be drawn, `send` (optional) when the display update was asked
+-- for, after the frame was rendered and copied: the frame's time splits
+-- into render and copy (start to send) and the send call (send to now).
+function Perf:frame_sent(start, send)
     local now = self.clock()
     local cpu = now - start
     if self.frames == 0 then
@@ -181,7 +184,7 @@ function Perf:frame_sent(start)
     local rec = self.rec
     if rec then
         local f = rec.frames
-        f[#f + 1] = { start, now }
+        f[#f + 1] = { start, now, send or false }
     end
 end
 

@@ -3044,7 +3044,7 @@ function Canvas:drag_frame()
         Screen.bb:blitFrom(self.canvas_bb, 0, top, 0, top, self.sw, band)
         self:send_rough_frame()
         if perf then
-            perf:frame_sent(start)
+            perf:frame_sent(start, self.frame_send_start)
         end
     end
 end
@@ -3082,6 +3082,11 @@ end
 function Canvas:send_rough_frame()
     local r = self.refresh
     local now = self.pacer:ready(now_s())
+    if self.perf then
+        -- Where the frame's time splits: rendered and copied before this,
+        -- the send call after it.
+        self.frame_send_start = self.perf.clock()
+    end
     local marker = nil
     local hw = self.hwtcon
     local top, band = self:drag_band()

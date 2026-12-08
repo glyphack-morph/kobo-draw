@@ -395,8 +395,10 @@ T.case("perf counts handler time, input age, ink lag and frames, and records the
     T.eq(p.lag_n, 1)
     p:frame_sent(clock.t - 20000)
     clock.t = clock.t + 200000
-    p:frame_sent(clock.t - 30000)
+    p:frame_sent(clock.t - 30000, clock.t - 10000)
     T.eq(#rec.frames, 2)
+    T.eq(rec.frames[1][3], false, "no send time given")
+    T.eq(rec.frames[2][3], clock.t - 10000, "the send call's start")
     local line = p:text(0.25)
     T.truthy(line:find("pen 0.10 ms max 0.2  input 2 ms max 3  ink 2 ms max 2", 1, true), line)
     T.truthy(line:find("drag 5.0 fps draw 25 ms max 30 pacer 250 ms", 1, true), line)
