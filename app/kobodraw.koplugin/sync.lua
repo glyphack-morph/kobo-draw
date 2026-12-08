@@ -17,6 +17,7 @@ Dependencies are passed in (LuaSocket, LuaSec, clock, Wi-Fi check, store),
 so the client also runs under plain luajit for protocol tests.
 ]]
 
+local FileSync = require("kobodraw.file_sync")
 local PairedMacs = require("kobodraw.paired_macs")
 local Protocol = require("kobodraw.protocol")
 local Tls = require("kobodraw.tls")
@@ -55,7 +56,7 @@ SyncClient.RETRYABLE = { cert_changed = true, unknown_mac = true }
 -- that were made on the computer: add, update and delete lines, and a note
 -- line holding the hub's merged copy.
 function SyncClient.new(opts)
-    return setmetatable({
+    local self = setmetatable({
         net = { socket = opts.socket, ssl = opts.ssl },
         macs = opts.macs or PairedMacs.new({}),
         -- The paired Mac of the open connection.
@@ -109,6 +110,9 @@ function SyncClient.new(opts)
         -- True while the hub wants pen hover positions.
         hover_wanted = false,
     }, SyncClient)
+    -- Moves the bytes of pictures (file_sync.lua).
+    self.files = FileSync.new(self)
+    return self
 end
 
 function SyncClient:set_address(host, port)
@@ -414,6 +418,7 @@ function SyncClient:waitEvent()
         self:_encode_queue()
         self:_flush()
     end
+    self.files:step(now)
     self:_notify()
     return nil
 end
@@ -528,6 +533,7 @@ function SyncClient:_drop()
     self.resend = {}
     self.inbox = {}
     self.hover_wanted = false
+    self.files:reset()
 end
 
 function SyncClient:_disconnect(reason)
@@ -618,10 +624,14 @@ function SyncClient:_on_note_change(msg)
         if self.on_remote then
             self.on_remote(msg)
         end
-        return
-    end
-    if msg.t == "note" and self.store then
+    elseif msg.t == "note" and self.store then
         self.store:merge_document(msg.note)
+    end
+    -- Fetch the bytes of pictures the change brought that the tablet lacks.
+    if msg.t == "note" then
+        self.files:want(id, FileSync.document_files(msg.note))
+    elseif type(msg.el) == "table" and msg.el.type == "image" then
+        self.files:want(id, { msg.el.fileId })
     end
 end
 
@@ -642,6 +652,8 @@ function SyncClient:_apply_line(line)
         end
     elseif NOTE_CHANGES[msg.t] then
         self:_on_note_change(msg)
+    elseif msg.t == "need_file" or msg.t == "file" then
+        self.files:on_line(msg)
     end
 end
 
@@ -678,6 +690,10 @@ function SyncClient:_on_welcome(msg)
     end
     self.hover_wanted = msg.hover == true
     self:_set_state("ready")
+    self.files:on_welcome(msg.need, locals)
+    if live then
+        self.files:want(live.id, live:file_ids())
+    end
     if self.screen then
         self.queue[#self.queue + 1] = self.screen
     end

@@ -10,6 +10,7 @@ local MODULES = {
     "canvas_pictures",
     "canvas_widget",
     "excalidraw",
+    "file_sync",
     "geometry",
     "groups",
     "help",

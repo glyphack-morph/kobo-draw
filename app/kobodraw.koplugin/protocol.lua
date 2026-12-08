@@ -56,6 +56,30 @@ function Protocol.get_background_line(note_id, rev, token)
     return head:sub(1, -2) .. ',"rev":' .. digits .. "}\n"
 end
 
+-- Line telling the hub the tablet placed the screen picture of background
+-- rev `rev` in the note, so the hub can forget it. nil when rev is not a
+-- whole number.
+function Protocol.background_taken_line(note_id, rev)
+    local digits = Protocol.whole_number(rev)
+    if not digits then
+        return nil
+    end
+    local head = codec.encode({ t = "background", note = note_id, taken = true })
+    return head:sub(1, -2) .. ',"rev":' .. digits .. "}\n"
+end
+
+-- Request line on the files connection for the bytes of one picture.
+function Protocol.get_file_line(note_id, file_id, token)
+    return codec.encode({ t = "get_file", note = note_id, file = file_id, token = token }) .. "\n"
+end
+
+-- Header line on the files connection before the `size` bytes of one
+-- picture sent to the hub.
+function Protocol.put_file_line(note_id, file_id, mime, size, token)
+    return codec.encode({ t = "put_file", note = note_id, file = file_id, type = mime, size = size,
+        token = token }) .. "\n"
+end
+
 -- One message as a single NDJSON line, newline included.
 function Protocol.encode_line(msg)
     return codec.encode(msg) .. "\n"
