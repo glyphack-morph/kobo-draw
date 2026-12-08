@@ -29,7 +29,8 @@ Ink.HISTORY_LIMIT = 100
 Ink.ARROW_HEAD = 16
 -- How long the id of a deleted element is remembered, in milliseconds.
 Ink.DELETED_LIFE_MS = 30 * 24 * 3600 * 1000
-Ink.ID_PREFIX = { freedraw = "s", rectangle = "r", ellipse = "e", diamond = "d", line = "l", arrow = "a", text = "t" }
+Ink.ID_PREFIX = { freedraw = "s", rectangle = "r", ellipse = "e", diamond = "d", line = "l", arrow = "a", text = "t",
+    image = "i" }
 
 local ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -90,7 +91,41 @@ function Ink.validate_element(el)
         if type(el.text) ~= "string" or not is_num(el.fontSize) then return false, "bad text" end
         return true
     end
+    if t == "image" then
+        if not Ink.valid_file_id(el.fileId) then return false, "bad file id" end
+        if not (is_num(el.width) and is_num(el.height) and el.width > 0 and el.height > 0) then
+            return false, "bad size"
+        end
+        return true
+    end
     return true
+end
+
+-- True for a file id that can name a picture and its file on disk:
+-- letters, digits, dash and underscore, at most 128 of them.
+function Ink.valid_file_id(id)
+    return type(id) == "string" and #id <= 128 and id:match("^[%w_%-]+$") ~= nil
+end
+
+-- The files map of a document as a plain table of file id to metadata
+-- { mimeType, id, created, lastRetrieved }. Data URLs and entries that are
+-- not well formed are left out, so the bytes never live in the note.
+function Ink.file_metas(t)
+    local out = {}
+    if type(t) ~= "table" then
+        return out
+    end
+    for id, f in pairs(t) do
+        if Ink.valid_file_id(id) and type(f) == "table" and type(f.mimeType) == "string" then
+            out[id] = {
+                mimeType = f.mimeType,
+                id = id,
+                created = is_num(f.created) and f.created or 0,
+                lastRetrieved = is_num(f.lastRetrieved) and f.lastRetrieved or nil,
+            }
+        end
+    end
+    return out
 end
 
 -- Canvas box {x1, y1, x2, y2} of an element's geometry: its points, its
@@ -168,6 +203,9 @@ function Ink.new_note(fields)
         elements = fields.elements or {},
         deleted = fields.deleted or {},
         app_state = fields.app_state or {},
+        -- Metadata of the note's pictures by file id, without their bytes,
+        -- which the store keeps in files of their own.
+        files = fields.files or {},
         clock = fields.clock or function() return os.time() * 1000 end,
         by_id = {},
         boxes = {},
@@ -219,6 +257,7 @@ function Ink.note_from_table(t, clock)
         view = Geometry.Viewport.from_scroll(app.scrollX, app.scrollY, zoom),
         elements = elements,
         app_state = app,
+        files = Ink.file_metas(t.files),
         clock = clock,
     }
     return note, dropped
@@ -285,14 +324,36 @@ function Note:to_table()
         source = Excalidraw.SOURCE,
         elements = codec.array(self.elements),
         appState = codec.object(app),
-        files = codec.object({}),
+        files = codec.object(self:files_table()),
         kobodraw = codec.object(meta),
     }
 end
 
--- Short summary used for listings and the welcome comparison.
+-- The files map to encode: a copy of each entry.
+function Note:files_table()
+    local out = {}
+    for id, f in pairs(self.files) do
+        out[id] = codec.object({ mimeType = f.mimeType, id = id, created = f.created, lastRetrieved = f.lastRetrieved })
+    end
+    return out
+end
+
+-- The file ids the note's pictures show, each once, in drawing order.
+function Note:file_ids()
+    local out, seen = {}, {}
+    for _, el in ipairs(self.elements) do
+        if el.type == "image" and not seen[el.fileId] then
+            seen[el.fileId] = true
+            out[#out + 1] = el.fileId
+        end
+    end
+    return out
+end
+
+-- Short summary used for listings and the welcome comparison. files lists
+-- the file ids the note's pictures show.
 function Note:summary()
-    return { id = self.id, name = self.name, created = self.created, updated = self.updated }
+    return { id = self.id, name = self.name, created = self.created, updated = self.updated, files = self:file_ids() }
 end
 
 function Note:reindex()
@@ -444,7 +505,9 @@ local function run_forward(self, change)
     if first_run then
         change.added_pos = {}
         local base = #self.elements + 1
-        if change.replace and change.removed_pos[1] then
+        if change.at then
+            base = change.at
+        elseif change.replace and change.removed_pos[1] then
             base = change.removed_pos[1]
         end
         for i, el in ipairs(change.added) do
@@ -476,9 +539,11 @@ local function push_limited(stack, entry)
     end
 end
 
--- Creates a change. `removed` and `added` are lists of elements.
-function Ink.change(removed, added, replace)
-    return { removed = removed or {}, added = added or {}, replace = replace or false }
+-- Creates a change. `removed` and `added` are lists of elements. With
+-- `at`, added elements go to that place in the drawing order (1 is below
+-- everything).
+function Ink.change(removed, added, replace, at)
+    return { removed = removed or {}, added = added or {}, replace = replace or false, at = at }
 end
 
 -- Applies a change and records it for undo. Inside a group, the change joins
@@ -612,6 +677,10 @@ function Note:merge_document(t)
     for id, at in pairs(Ink.deleted_times(meta.deleted)) do
         self.deleted[id] = math.max(self.deleted[id] or 0, at)
     end
+    -- A picture's bytes never change, so the files maps simply join.
+    for id, f in pairs(Ink.file_metas(t.files)) do
+        self.files[id] = self.files[id] or f
+    end
     local function gone(el)
         local at = self.deleted[el.id]
         return at ~= nil and at >= updated_of(el)
@@ -737,7 +806,11 @@ end
 
 -- True when the eraser circle (cx, cy, r) touches the element's geometry:
 -- its outline, or its inside when it has a fill.
+-- A locked element, such as a picture, is never hit.
 function Ink.element_hit(el, cx, cy, r, measure_text)
+    if el.locked == true then
+        return false
+    end
     local t = el.type
     if in_fill(el, cx, cy) then
         return true

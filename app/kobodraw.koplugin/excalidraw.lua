@@ -70,6 +70,14 @@ local function type_defaults(t)
     if t == "diamond" then
         return { roundness = codec.object({ type = 2 }), roughness = 1 }
     end
+    if t == "image" then
+        return {
+            strokeColor = "transparent",
+            status = "saved",
+            scale = codec.array({ 1, 1 }),
+            crop = codec.null,
+        }
+    end
     if t == "text" then
         return {
             fontFamily = Excalidraw.FONT_FAMILY,
@@ -204,6 +212,22 @@ function Excalidraw.text(id, color, x, y, text, font_size, seed, now_ms)
     el.originalText = text
     el.fontSize = font_size
     el.width, el.height = Excalidraw.text_size(text, font_size)
+    return Excalidraw.complete(el)
+end
+
+-- Picture of the file `file_id` stretched over the canvas box (x, y, w, h).
+-- It is locked, so the erasers and selection leave it alone. `custom`
+-- holds extra customData fields, such as kobodraw_role.
+function Excalidraw.image(id, file_id, x, y, w, h, seed, now_ms, custom)
+    local el = owned(id, "image", x, y, "transparent", 2, seed, now_ms)
+    el.width, el.height = w, h
+    el.fileId = file_id
+    el.locked = true
+    local data = { kobodraw = true }
+    for k, v in pairs(custom or {}) do
+        data[k] = v
+    end
+    el.customData = codec.object(data)
     return Excalidraw.complete(el)
 end
 

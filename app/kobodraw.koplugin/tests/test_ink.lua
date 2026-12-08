@@ -331,3 +331,40 @@ T.case("loading drops deleted and broken elements and completes the rest", funct
     T.eq(note.elements[1].roughness, 1)
     T.eq(Ink.note_from_table({ type = "excalidraw", elements = {} }), nil)
 end)
+
+T.case("pictures: validated, locked against the eraser, placed below, files kept", function()
+    local X = require("kobodraw.excalidraw")
+    local codec = require("kobodraw.jsoncodec")
+    local file_id = string.rep("0f", 20)
+    local pic = X.image("i1", file_id, 0, 0, 100, 50, 1, 1, { kobodraw_role = "screen" })
+    T.truthy(Ink.validate_element(pic))
+    T.eq(pic.locked, true)
+    T.eq(pic.status, "saved")
+    T.falsy(Ink.validate_element(X.image("i2", "../etc", 0, 0, 1, 1, 1, 1)))
+    T.falsy(Ink.validate_element(X.image("i3", file_id, 0, 0, 0, 1, 1, 1)))
+    T.falsy(Ink.element_hit(pic, 50, 25, 10))
+
+    local note = Ink.new_note{ id = "n", name = "n", created = 1, updated = 1 }
+    note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 1) }))
+    note:apply(Ink.change({}, { pic }, false, 1))
+    T.eq(note.elements[1].id, "i1")
+    note:undo()
+    T.eq(#note.elements, 1)
+    note:redo()
+    T.eq(note.elements[1].id, "i1")
+    note.files[file_id] = { mimeType = "image/png", id = file_id, created = 5 }
+
+    local t = codec.decode(codec.encode(note:to_table()))
+    T.eq(t.files[file_id].mimeType, "image/png")
+    t.files[file_id].dataURL = "data:image/png;base64,AAAA"
+    local back = Ink.note_from_table(t)
+    T.eq(back.files[file_id].dataURL, nil)
+    T.eq(back:file_ids()[1], file_id)
+    T.eq(back:summary().files[1], file_id)
+
+    local other = string.rep("1e", 20)
+    local fresh = Ink.new_note{ id = "n", name = "n", created = 1, updated = 1 }
+    fresh:merge_document({ elements = {}, files = { [other] = { mimeType = "image/jpeg", id = other } },
+        kobodraw = { id = "n" } })
+    T.eq(fresh.files[other].mimeType, "image/jpeg")
+end)

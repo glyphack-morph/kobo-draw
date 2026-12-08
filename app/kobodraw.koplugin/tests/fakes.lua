@@ -171,4 +171,14 @@ function Fakes.ssl(opts)
     return mod
 end
 
+-- The start of a PNG file of w by h pixels: enough for the size checks,
+-- not for decoding.
+function Fakes.png(w, h, tail)
+    local function u32(v)
+        return string.char(math.floor(v / 16777216) % 256, math.floor(v / 65536) % 256,
+            math.floor(v / 256) % 256, v % 256)
+    end
+    return "\137PNG\r\n\26\n" .. u32(13) .. "IHDR" .. u32(w) .. u32(h) .. "\8\6\0\0\0" .. (tail or "")
+end
+
 return Fakes
