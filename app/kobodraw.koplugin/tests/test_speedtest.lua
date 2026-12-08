@@ -1,7 +1,6 @@
 local T = require("helper")
 local SpeedTest = require("kobodraw.speedtest")
 local Perf = require("kobodraw.perf")
-local Inflight = require("kobodraw.inflight")
 
 local Stats = SpeedTest.Stats
 
@@ -404,50 +403,4 @@ T.case("perf counts handler time, input age, ink lag and frames, and records the
     T.truthy(line:find("drag 5.0 fps draw 25 ms max 30 pacer 250 ms", 1, true), line)
     p:reset()
     T.eq(p:text(), nil)
-end)
-
--- Inflight.
-
-T.case("inflight says when an area is free and waits only on overlapping updates", function()
-    local waited = {}
-    local clock = { t = 0 }
-    local f = Inflight.new{ estimate = 0.2, low = 0.05, high = 1, clock = function() return clock.t end,
-        wait = function(m) waited[#waited + 1] = m return true end }
-    f:sent_update(0, 0, 100, 100, 0, 1)
-    f:sent_update(500, 500, 100, 100, 0.1, 2)
-    T.eq(f:free_at(50, 50, 10, 10, 0.05), 0.2)
-    T.eq(f:free_at(200, 200, 10, 10, 0.05), 0.05)
-    T.near(f:free_at(550, 550, 10, 10, 0.15), 0.3, 1e-9)
-    clock.t = 0.25
-    f:settle(50, 50, 10, 10, 0.25)
-    T.same(waited, { 1 })
-    -- Done before asked, asked about on time: the estimate shrinks.
-    T.near(f.estimate, 0.19, 1e-9)
-    T.eq(f:free_at(50, 50, 10, 10, 0.26), 0.26)
-    f:clear()
-    T.eq(f:free_at(550, 550, 10, 10, 0.15), 0.15)
-end)
-
-T.case("inflight grows the estimate when a wait blocks and stops waiting when the call fails", function()
-    local clock = { t = 0 }
-    local block = 0.3
-    local ok = true
-    local f = Inflight.new{ estimate = 0.2, low = 0.05, high = 1, clock = function() return clock.t end,
-        wait = function()
-            clock.t = clock.t + block
-            return ok
-        end }
-    f:sent_update(0, 0, 10, 10, 0, 1)
-    clock.t = 0.2
-    f:settle(0, 0, 10, 10, 0.2)
-    T.near(f.estimate, 0.55, 1e-9)
-    T.eq(f.blocked, 1)
-    ok = false
-    f:sent_update(0, 0, 10, 10, 1, 2)
-    f:settle(0, 0, 10, 10, 2)
-    T.eq(f.broken, "the wait call failed")
-    f:sent_update(0, 0, 10, 10, 3, 3)
-    local waits = f.waits
-    f:settle(0, 0, 10, 10, 4)
-    T.eq(f.waits, waits)
 end)

@@ -105,7 +105,9 @@ function Env.advance(sec)
         end
         Env.run_due()
     end
-    Env.clock = target
+    -- A stand-in that blocks (a driver wait) may have moved the clock
+    -- past the target already.
+    Env.clock = math.max(Env.clock, target)
     Env.UIManager:repaint_dirty()
 end
 

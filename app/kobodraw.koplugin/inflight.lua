@@ -1,27 +1,34 @@
 --[[
-Remembers the display updates that may still be running, by screen rect,
-so an update that changes pixels is not sent over an area whose last
-update the panel is still driving.
+Remembers the display updates that may still be running, by screen rect
+and kind, so that no update is sent over an area whose last update the
+panel is still driving, and keeps the rects that wait for that.
 
 Why: the MTK display driver (hwtcon) holds back the pixels of a new update
 that a running update is still driving and redraws them when that one
 ends, with the waveform chosen again by the driver: on the colour screen a
-DU or A2 update then becomes GCC16, the slow colour waveform. Live ink
-only adds black pixels to white ones the update before did not touch, so
-it rarely collides, but a preview, an eraser step or a repair repaints
-pixels the update before just changed.
+DU or A2 update then becomes GCC16, the slow colour waveform. On the Libra
+Colour six full screen DU frames sent 50 ms apart took 1.4 to 1.7 s
+instead of 0.3. Updates over separate areas run in parallel.
 
-Each update is kept with its marker and the time it went out. An update
-counts as running until its expected end (sent + estimate). Before an
+Each update is kept with its kind, marker and the time its send call
+returned. An update counts as running until its expected end: sent plus
+the estimate of its kind. The kinds and their first guesses, in seconds
+after the send call returned, are the times measured on a Libra Colour at
+22 C plus a small margin (see Inflight.GUESS). Waveform times change with
+the temperature, so nothing may depend on a guess being right: before an
 update is sent over an area, Inflight:free_at says when the updates over
-that area should be done; once that time has come, Inflight:settle asks
-the driver to wait for them (the wait returns at once for a finished
-update) and adapts the estimate the way pacing.lua does: it grows to what
-an update really took when the wait blocked and shrinks a little when it
-did not.
+it should be done; once that time has come, Inflight:settle asks the
+driver to wait for them (the wait returns at once for a finished update)
+and adapts the estimate of each kind the way pacing.lua does: it grows to
+what an update really took when the wait blocked and shrinks a little when
+it did not.
 
-A fixed ring of the last SLOTS updates; nothing is allocated per update.
-No KOReader requires: time comes from the caller, in seconds.
+Inflight.Waiting is a few rects that wait for their area to be free, each
+with the kind of update it will be sent with. A new rect that overlaps one
+already waiting joins it, so one update shows both.
+
+Fixed arrays, nothing is allocated per update. No KOReader requires: time
+comes from the caller, in seconds.
 ]]
 
 local max, min = math.max, math.min
@@ -29,34 +36,70 @@ local max, min = math.max, math.min
 local Inflight = {}
 Inflight.__index = Inflight
 
--- Updates remembered. Live ink sends one about every 16 ms, so this
--- covers about half a second of ink.
-Inflight.SLOTS = 32
+-- Update kinds and their first guesses in seconds from the moment the
+-- send call returned until the driver says the update is complete. The
+-- driver's own times on the Libra Colour: A2 120 to 127 ms, DU and AUTO
+-- on black and white 212 to 223 (AUTO picks GL16, 307 to 322, when grey
+-- levels changed), GLR16 314 to 322, GC16 full 401 to 410, GCC16 612 to
+-- 621, GLRC16 632 to 642, each plus about 10 ms. Measured from the send
+-- call's return these do not grow with the area: the send call itself
+-- does the colour processing, up to 66 ms for the full screen.
+Inflight.GUESS = {
+    -- DU partial: live ink, changed areas and drag frames, also through
+    -- KOReader's fast refresh, with or without CFA_SKIP.
+    du = 0.24,
+    -- A2 partial.
+    a2 = 0.14,
+    -- AUTO partial: the gentle clean refresh, toolbar repaints, KOReader's
+    -- "ui" refresh.
+    gentle = 0.33,
+    -- GLR16 full: the clean refresh of black ink.
+    clean = 0.34,
+    -- GLRC16 full with colour processing: the clean refresh of colour.
+    clean_color = 0.66,
+    -- GC16 full: the flashing refresh after a drag or the Refresh button.
+    flash = 0.43,
+    -- GCC16 full: the same with colour.
+    flash_color = 0.64,
+}
+
+-- Updates remembered. Live ink sends one about every 17 ms, so this
+-- covers about a second of ink; a slot whose update still runs is only
+-- reused when every slot holds a running update.
+Inflight.SLOTS = 64
 -- A wait shorter than this did not block.
 Inflight.BLOCK = 0.004
--- Share the estimate shrinks by after a wait that did not block.
+-- Share an estimate shrinks by after a wait that did not block.
 Inflight.SHRINK = 0.05
--- Margin added to a measured update time when the estimate grows.
+-- Margin added to a measured update time when an estimate grows.
 Inflight.GROW = 1.1
 -- A wait longer than this means the driver call misbehaves: stop using it.
 Inflight.STUCK = 1.5
 
--- opts: estimate (seconds a fast update takes, first guess), low and high
--- (bounds for the estimate), wait (function(marker) returning true once
--- the update with that marker completed, false when the call failed;
--- optional), clock (function returning seconds; needed with wait).
+-- opts: guesses (kind to seconds, Inflight.GUESS when nil; a kind missing
+-- there falls back to du), low and high (bounds for every estimate), wait
+-- (function(marker) returning true once the update with that marker
+-- completed, false when the call failed; optional), clock (function
+-- returning seconds; needed with wait).
 function Inflight.new(opts)
     local n = Inflight.SLOTS
+    local guesses = opts.guesses or Inflight.GUESS
+    local estimate = {}
+    for kind, guess in pairs(Inflight.GUESS) do
+        estimate[kind] = guesses[kind] or guesses.du or guess
+    end
     local self = setmetatable({
-        estimate = opts.estimate or 0.25,
+        -- Seconds each kind takes, adapted as the driver answers.
+        estimate = estimate,
         low = opts.low or 0.05,
-        high = opts.high or 1,
+        high = opts.high or 1.5,
         wait = opts.wait,
         clock = opts.clock,
         broken = nil,
-        -- Ring of updates: rect, marker (0 when none), when sent, and
-        -- whether it is known to be done. `next` is the slot written next.
-        x = {}, y = {}, w = {}, h = {}, marker = {}, sent = {}, done = {},
+        -- The updates: rect, kind, marker (0 when none), when the send
+        -- call returned, and whether it is known to be done. `next` is
+        -- where the search for a free slot starts.
+        x = {}, y = {}, w = {}, h = {}, kind = {}, marker = {}, sent = {}, done = {},
         next = 1,
         -- Waits asked of the driver and how many blocked, for the speed
         -- counters.
@@ -64,18 +107,45 @@ function Inflight.new(opts)
     }, Inflight)
     for i = 1, n do
         self.x[i], self.y[i], self.w[i], self.h[i] = 0, 0, 0, 0
-        self.marker[i], self.sent[i], self.done[i] = 0, 0, true
+        self.kind[i], self.marker[i], self.sent[i], self.done[i] = "du", 0, 0, true
     end
     return self
 end
 
--- Remembers an update over the rect (x, y, w, h) sent at `now`, with its
+-- When the update in slot i should be done.
+local function ends(self, i)
+    return self.sent[i] + self.estimate[self.kind[i]]
+end
+
+-- Remembers an update of `kind` (a key of Inflight.GUESS, "du" when nil)
+-- over the rect (x, y, w, h) whose send call returned at `now`, with its
 -- marker or nil.
-function Inflight:sent_update(x, y, w, h, now, marker)
-    local i = self.next
+function Inflight:sent_update(x, y, w, h, now, marker, kind)
+    kind = kind or "du"
+    if not self.estimate[kind] then
+        error("unknown update kind " .. tostring(kind), 2)
+    end
+    local n = Inflight.SLOTS
+    local done = self.done
+    -- A slot that is done or should be, from `next` on; otherwise the one
+    -- that ends first.
+    local i, first, first_end = nil, nil, math.huge
+    local s = self.next
+    for _ = 1, n do
+        if done[s] or ends(self, s) <= now then
+            i = s
+            break
+        end
+        local e = ends(self, s)
+        if e < first_end then
+            first, first_end = s, e
+        end
+        s = s % n + 1
+    end
+    i = i or first
     self.x[i], self.y[i], self.w[i], self.h[i] = x, y, w, h
-    self.marker[i], self.sent[i], self.done[i] = marker or 0, now, false
-    self.next = i % Inflight.SLOTS + 1
+    self.kind[i], self.marker[i], self.sent[i], done[i] = kind, marker or 0, now, false
+    self.next = i % n + 1
 end
 
 local function overlaps(self, i, x, y, w, h)
@@ -87,16 +157,15 @@ end
 -- earlier when none is running there.
 function Inflight:free_at(x, y, w, h, now)
     local at = now
-    local est = self.estimate
-    local sent, done = self.sent, self.done
+    local done = self.done
     for i = 1, Inflight.SLOTS do
         if not done[i] then
-            local ends = sent[i] + est
-            if ends <= now - 2 * est then
+            local e = ends(self, i)
+            if e <= now - 2 * self.estimate[self.kind[i]] then
                 -- Long over, whatever the driver says.
                 done[i] = true
-            elseif ends > at and overlaps(self, i, x, y, w, h) then
-                at = ends
+            elseif e > at and overlaps(self, i, x, y, w, h) then
+                at = e
             end
         end
     end
@@ -104,15 +173,18 @@ function Inflight:free_at(x, y, w, h, now)
 end
 
 -- Waits until the updates over the rect are done, when the driver can
--- tell, and adapts the estimate. Call once free_at says the time has
--- come. Returns the time after the waits.
+-- tell, and adapts the estimates. Call once free_at says the time has
+-- come, so the waits return at once or nearly. Returns the time after the
+-- waits.
 function Inflight:settle(x, y, w, h, now)
     local wait = self.wait
-    local sent, done, marker = self.sent, self.done, self.marker
+    local sent, done, marker, kind = self.sent, self.done, self.marker, self.kind
     for i = 1, Inflight.SLOTS do
         if not done[i] and overlaps(self, i, x, y, w, h) then
             done[i] = true
             if wait and marker[i] ~= 0 and not self.broken then
+                local k = kind[i]
+                local est = self.estimate[k]
                 local before = self.clock()
                 local ok = wait(marker[i])
                 local after = self.clock()
@@ -124,9 +196,9 @@ function Inflight:settle(x, y, w, h, now)
                     self.broken = string.format("the wait call blocked %.2f s", blocked)
                 elseif blocked > Inflight.BLOCK then
                     self.blocked = self.blocked + 1
-                    self.estimate = min(self.high, max(self.estimate, (after - sent[i]) * Inflight.GROW))
-                elseif before - sent[i] < self.estimate * 1.5 then
-                    self.estimate = max(self.low, self.estimate * (1 - Inflight.SHRINK))
+                    self.estimate[k] = min(self.high, max(est, (after - sent[i]) * Inflight.GROW))
+                elseif before - sent[i] < est * 1.5 then
+                    self.estimate[k] = max(self.low, est * (1 - Inflight.SHRINK))
                 end
                 now = after
             end
@@ -135,11 +207,120 @@ function Inflight:settle(x, y, w, h, now)
     return now
 end
 
--- Forgets every update, for example after a full refresh that waited.
+-- Forgets every update.
 function Inflight:clear()
     for i = 1, Inflight.SLOTS do
         self.done[i] = true
     end
+end
+
+-- Rects that wait for their area to be free.
+
+local Waiting = {}
+Waiting.__index = Waiting
+Inflight.Waiting = Waiting
+
+Waiting.SLOTS = 6
+
+-- `ranks` maps each kind a rect may wait with to a number: when rects of
+-- two kinds join, the kind with the higher number is kept (it must show
+-- what the other would have).
+function Waiting.new(ranks)
+    local self = setmetatable({ ranks = ranks, x = {}, y = {}, w = {}, h = {}, kind = {}, count = 0 }, Waiting)
+    for i = 1, Waiting.SLOTS do
+        self.x[i], self.y[i], self.w[i], self.h[i], self.kind[i] = 0, 0, 0, 0, false
+    end
+    return self
+end
+
+local function union(ax, ay, aw, ah, bx, by, bw, bh)
+    local x, y = min(ax, bx), min(ay, by)
+    return x, y, max(ax + aw, bx + bw) - x, max(ay + ah, by + bh) - y
+end
+
+-- Adds a rect that waits to be sent with an update of `kind`. It joins
+-- every waiting rect it overlaps, and those its union then overlaps; when
+-- all slots are taken it joins the one it grows least.
+function Waiting:add(kind, x, y, w, h)
+    if w <= 0 or h <= 0 then
+        return
+    end
+    local ranks = self.ranks
+    local xs, ys, ws, hs, kinds = self.x, self.y, self.w, self.h, self.kind
+    local n = Waiting.SLOTS
+    local joined = true
+    while joined do
+        joined = false
+        for i = 1, n do
+            local k = kinds[i]
+            if k and xs[i] < x + w and x < xs[i] + ws[i] and ys[i] < y + h and y < ys[i] + hs[i] then
+                x, y, w, h = union(x, y, w, h, xs[i], ys[i], ws[i], hs[i])
+                if ranks[k] > ranks[kind] then
+                    kind = k
+                end
+                kinds[i] = false
+                self.count = self.count - 1
+                joined = true
+            end
+        end
+    end
+    local best, best_growth = nil, math.huge
+    for i = 1, n do
+        if not kinds[i] then
+            best = i
+            break
+        end
+        local _, _, uw, uh = union(x, y, w, h, xs[i], ys[i], ws[i], hs[i])
+        local growth = uw * uh - ws[i] * hs[i]
+        if growth < best_growth then
+            best, best_growth = i, growth
+        end
+    end
+    if kinds[best] then
+        x, y, w, h = union(x, y, w, h, xs[best], ys[best], ws[best], hs[best])
+        if ranks[kinds[best]] > ranks[kind] then
+            kind = kinds[best]
+        end
+    else
+        self.count = self.count + 1
+    end
+    xs[best], ys[best], ws[best], hs[best], kinds[best] = x, y, w, h, kind
+end
+
+-- The kind and rect waiting in slot i, or false when the slot is empty.
+function Waiting:get(i)
+    local k = self.kind[i]
+    if not k then
+        return false
+    end
+    return k, self.x[i], self.y[i], self.w[i], self.h[i]
+end
+
+-- Empties slot i.
+function Waiting:remove(i)
+    if self.kind[i] then
+        self.kind[i] = false
+        self.count = self.count - 1
+    end
+end
+
+-- Empties every slot.
+function Waiting:clear()
+    for i = 1, Waiting.SLOTS do
+        self.kind[i] = false
+    end
+    self.count = 0
+end
+
+-- True when a waiting rect overlaps the rect.
+function Waiting:overlaps(x, y, w, h)
+    for i = 1, Waiting.SLOTS do
+        if self.kind[i] and self.x[i] < x + w and x < self.x[i] + self.w[i]
+            and self.y[i] < y + h and y < self.y[i] + self.h[i] then
+            return true
+        end
+    end
+    return false
 end
 
 return Inflight

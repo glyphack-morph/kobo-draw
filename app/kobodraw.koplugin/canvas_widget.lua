@@ -94,18 +94,21 @@ local DIAG_HEIGHT = 20
 -- Samples with a contact id but no pressure ever reported before contact
 -- detection switches to the id.
 local NO_PRESSURE_SAMPLES = 40
--- First guesses, in seconds, of how long a full screen frame takes on the
--- panel while the page is dragged or zoomed, by drag refresh: DU ("fast"
--- and "du") and A2 ("a2_pen"). The pacer (pacing.lua) adapts them to the
+-- First guesses, in seconds, of the time between two full screen frames
+-- while the page is dragged or zoomed, by drag refresh: from the start of
+-- one send call until the panel is done, as measured on a Libra Colour.
+-- "fast" is DU with CFA_SKIP (232 ms, the send call returns in 3 ms),
+-- "du" KOReader's DU (291 ms, of which 66 ms colour processing inside the
+-- send call), "a2_fast" A2 with CFA_SKIP after a first DU frame (A2 took
+-- 197 ms with the colour processing; without it about 135 to 140 ms are
+-- expected, never measured). The pacer (pacing.lua) adapts them to the
 -- panel; a frame sent while the one before is still being shown mixes the
 -- two on screen.
-local FRAME_TIME = { fast = 0.25, du = 0.25, a2_pen = 0.15 }
+local FRAME_TIME = { fast = 0.235, du = 0.29, a2_fast = 0.14 }
 -- Bounds for the adapted frame time.
 local FRAME_TIME_LOW, FRAME_TIME_HIGH = 0.06, 0.8
--- Margin after the last rough frame should be done before the clean
--- refresh that ends a drag, so it never lands in the middle of a fast
--- update.
-local ROUGH_SETTLE = 0.05
+-- Bounds for the adapted time of every kind of update (inflight.lua).
+local UPDATE_TIME_LOW, UPDATE_TIME_HIGH = 0.06, 1.5
 -- A drag or zoom with no frame for this long is treated as ended.
 local SETTLE_DELAY = 0.6
 local PREVIEW_INTERVAL = 0.04
@@ -159,11 +162,23 @@ function Hwtcon.new()
         return nil
     end
     pcall(require, "ffi/posix_h")
+    local has_skip, skip = pcall(function() return C.HWTCON_FLAG_CFA_SKIP end)
     return setmetatable({
         upd = ffi.new("struct hwtcon_update_data"),
         delay = ffi.new("int32_t[1]"),
         original_delay = nil,
+        -- The flag that skips the colour processing of the send call.
+        cfa_skip = has_skip and skip or 0x8000,
+        -- Set once the driver refused an update with that flag: it is not
+        -- used again while this note is open.
+        no_skip = false,
     }, Hwtcon)
+end
+
+-- True when the screen shows colour with the Kaleido waveforms, so a clean
+-- or flashing refresh of coloured content uses GLRC16 or GCC16.
+local function colour_waveforms()
+    return Device:hasKaleidoWfm() and Screen.isColorEnabled and Screen:isColorEnabled() and true or false
 end
 
 -- Sends one update for a logical rect (aligned, on screen) without waiting
@@ -184,9 +199,22 @@ end
 
 -- A drag frame: DU as a PARTIAL update, the update KOReader's fast refresh
 -- sends on MTK Kobos (refresh_kobo_mtk) and the one live ink is known to
--- show with, but sent without KOReader's waits on earlier updates.
-function Hwtcon:send_du(x, y, w, h)
-    return self:send(x, y, w, h, C.HWTCON_WAVEFORM_MODE_DU, C.UPDATE_MODE_PARTIAL, 0, 0)
+-- show with, but sent without KOReader's waits on earlier updates. With
+-- `skip` the driver skips its colour processing, which the send call does
+-- on the CPU: 66 ms of a full screen DU frame, 3 ms with the flag. Rough
+-- frames are black and white, and the Libra Colour drew a DU square with
+-- the flag correctly.
+function Hwtcon:send_du(x, y, w, h, skip)
+    return self:send(x, y, w, h, C.HWTCON_WAVEFORM_MODE_DU, C.UPDATE_MODE_PARTIAL, skip and self.cfa_skip or 0, 0)
+end
+
+-- A later frame of the "a2_fast" drag: A2 as a PARTIAL update without the
+-- colour processing, no other flag and no dithering. A2 only moves pixels
+-- between black and white, so it follows a first DU frame that turned the
+-- page's greys to black or white. The Libra Colour drew a still A2 square
+-- with this flag; a moving page was never tried.
+function Hwtcon:send_a2(x, y, w, h)
+    return self:send(x, y, w, h, C.HWTCON_WAVEFORM_MODE_A2, C.UPDATE_MODE_PARTIAL, self.cfa_skip, 0)
 end
 
 -- Live ink: A2 with the handwriting flag, or dithered to black and white
@@ -208,7 +236,7 @@ end
 -- the rect and the screen shows colour, GLR16 otherwise, both as FULL
 -- updates.
 function Hwtcon:send_clean(x, y, w, h, colored)
-    if colored and Device:hasKaleidoWfm() and Screen.isColorEnabled and Screen:isColorEnabled() then
+    if colored and colour_waveforms() then
         return self:send(x, y, w, h, C.HWTCON_WAVEFORM_MODE_GLRC16, C.UPDATE_MODE_FULL,
             bit.bor(C.HWTCON_FLAG_USE_DITHERING, Screen.CFA_PROCESSING_FLAG or 0),
             C.HWTCON_FLAG_USE_DITHERING_Y8_Y4_S)
@@ -230,8 +258,14 @@ function Hwtcon:send_gentle(x, y, w, h)
 end
 
 -- A flashing GC16 refresh, the strongest clean the panel offers; it wipes
--- what the fast waveforms left behind during a drag.
-function Hwtcon:send_full(x, y, w, h)
+-- what the fast waveforms left behind during a drag. With coloured content
+-- on a screen that shows colour it is GCC16 with colour processing, what
+-- KOReader's full refresh of a dithered widget sends there.
+function Hwtcon:send_full(x, y, w, h, colored)
+    if colored and colour_waveforms() then
+        return self:send(x, y, w, h, C.HWTCON_WAVEFORM_MODE_GCC16, C.UPDATE_MODE_FULL,
+            Screen.CFA_PROCESSING_FLAG or 0, 0)
+    end
     return self:send(x, y, w, h, C.HWTCON_WAVEFORM_MODE_GC16, C.UPDATE_MODE_FULL, 0, 0)
 end
 
@@ -419,11 +453,23 @@ local function new_gesture_state()
         frame_view = nil,
         -- True while a drag frame is scheduled.
         frame_due = false,
+        -- Drag frames sent since the drag began.
+        frames = 0,
     }
 end
 
--- Drag refresh settings to modes; "a2" was the A2 of older versions.
-local DRAG_MODES = { fast = "fast", du = "du", a2_pen = "a2_pen", off = "off", a2 = "fast" }
+-- Drag refresh settings to modes; "a2" was the A2 of older versions and
+-- "a2_pen" the A2 pen mode drag of 0.4.1 (A2 with the handwriting flag,
+-- measured slower than A2 without it), which the fastest mode replaces.
+local DRAG_MODES = { fast = "fast", du = "du", a2_fast = "a2_fast", off = "off", a2 = "fast", a2_pen = "a2_fast" }
+
+-- Rects that wait for the panel are sent with DU (pixels that changed, then
+-- the clean refresh) or AUTO (the toolbar); a rect where both wait gets
+-- AUTO, which also shows grey.
+local WAIT_RANKS = { du = 1, gentle = 2 }
+
+-- The kind of update (inflight.lua) a live ink refresh mode sends.
+local LIVE_KINDS = { du = "du", a2 = "a2", a2_pen = "a2", ui = "gentle" }
 
 -- Live refresh settings, the pending live refresh rect, and the area that
 -- waits for a clean refresh.
@@ -447,9 +493,14 @@ function Canvas:new_refresh_state()
         -- Area to clean once the pen has been away a while, and whether
         -- coloured ink is in it.
         cx = 0, cy = 0, cw = 0, ch = 0, color = false,
-        -- Area whose pixels changed (not only gained ink) and that waits
-        -- until the updates running over it are done (see inflight.lua).
-        qx = 0, qy = 0, qw = 0, qh = 0,
+        -- Rects whose pixels are in the framebuffer and that wait until
+        -- the updates running over them are done (see inflight.lua): areas
+        -- whose pixels changed (not only gained ink), to go out with DU,
+        -- and toolbar repaints, to go out with AUTO.
+        waiting = Inflight.Waiting.new(WAIT_RANKS),
+        -- A refresh of the whole screen that waits likewise, and how it
+        -- goes out (see show_canvas).
+        show = false, show_flash = false, show_colored = false, show_fallback = nil,
     }
     if r.mode == "a2_pen" and not self.hwtcon then
         r.mode = "du"
@@ -490,7 +541,6 @@ function Canvas:bind_tasks()
     self.changes_fn = function() self:flush_changes() end
     self.zoom_end_fn = function() self:finish_zoom() end
     self.settle_fn = function() self:settle() end
-    self.drag_clean_fn = function() self:clean_after_drag() end
     self.frame_fn = function() self:due_frame() end
     self.lookup_fn = function() self:run_lookup() end
     self.block_fn = function() self:tell_block() end
@@ -662,6 +712,14 @@ function Canvas:rotate()
     end
     self:paint_chrome(self.canvas_bb)
     self:send_screen_size()
+    -- Rects that wait and remembered updates are in the old coordinates;
+    -- the flashing repaint below shows everything.
+    local r = self.refresh
+    r.waiting:clear()
+    r.show = false
+    UIManager:unschedule(self.changes_fn)
+    self:take_cleanup_area()
+    self.inflight:clear()
     UIManager:setDirty(self, "full")
 end
 
@@ -1195,21 +1253,21 @@ function Canvas:chrome_changed(old)
     local done = old.done
     if done and not (now.done and now.done[2] == done[2]) then
         self:render(done[1], done[2], done[3], done[4])
-        UIManager:setDirty(self, "ui", region(done[1], done[2], done[3], done[4]))
+        self:refresh_chrome(done[1], done[2], done[3], done[4])
     end
     self:paint_chrome(self.canvas_bb)
     self:paint_diag()
     if now.done then
-        UIManager:setDirty(self, "ui", region(now.done[1], now.done[2], now.done[3], now.done[4]))
+        self:refresh_chrome(now.done[1], now.done[2], now.done[3], now.done[4])
     end
     if top > 0 then
-        UIManager:setDirty(self, "ui", region(0, 0, sw, top))
+        self:refresh_chrome(0, 0, sw, top)
     end
     if left > 0 then
-        UIManager:setDirty(self, "ui", region(0, 0, left, sh))
+        self:refresh_chrome(0, 0, left, sh)
         return
     end
-    UIManager:setDirty(self, "ui", region(0, 0, Toolbar.CELL, 2 * Toolbar.CELL))
+    self:refresh_chrome(0, 0, Toolbar.CELL, 2 * Toolbar.CELL)
 end
 
 -- Renders a screen rect of the note into the canvas buffer, with the
@@ -1278,7 +1336,7 @@ function Canvas:draw_diag(force)
     end
     local x, y, w, h = self:paint_diag()
     if x then
-        UIManager:setDirty(self, "fast", region(x, y, w, h))
+        self:refresh_chrome(x, y, w, h)
     end
 end
 
@@ -1376,10 +1434,10 @@ function Canvas:repaint_toolbar()
     end
     self.toolbar:paint(self.canvas_bb, self:toolbar_state())
     if top > 0 then
-        UIManager:setDirty(self, "ui", region(0, 0, self.sw, top))
+        self:refresh_chrome(0, 0, self.sw, top)
     end
     if left > 0 then
-        UIManager:setDirty(self, "ui", region(0, 0, left, self.sh))
+        self:refresh_chrome(0, 0, left, self.sh)
     end
 end
 
@@ -1391,16 +1449,37 @@ function Canvas:repaint_sync()
     self.toolbar:paint(self.canvas_bb, self:toolbar_state())
     local r = self.toolbar:side_cell_rect("sync")
     if r then
-        UIManager:setDirty(self, "ui", region(r[1], r[2], r[3], r[4]))
+        self:refresh_chrome(r[1], r[2], r[3], r[4])
     end
 end
 
+-- Draws the whole canvas again and shows it with a flashing ("full") or
+-- clean ("partial") refresh of the whole screen.
 function Canvas:full_repaint(mode)
-    self:redraw_all()
-    UIManager:setDirty(self, mode)
+    local colored = self:redraw_all()
+    self:show_canvas(mode == "full", colored or self:shows_pictures(), mode)
 end
 
 -- Refresh.
+--
+-- The one rule for every update the canvas sends itself: never over an
+-- area the panel is still driving. The MTK driver would hold back the
+-- colliding pixels and redraw them later with the slow colour waveform
+-- (inflight.lua). Every update is remembered with its kind (note_sent),
+-- and everything but live ink waits until its area is free: changed areas
+-- and toolbar repaints in refresh.waiting, the whole screen in
+-- refresh.show, the clean refresh and drag frames on their own timers.
+-- Live ink only adds black pixels to white ones and goes out at once:
+-- latency comes first there.
+
+-- Remembers an update of `kind` (inflight.lua) over a rect whose send call
+-- just returned, with the marker it got.
+function Canvas:note_sent(kind, x, y, w, h)
+    local now = now_s()
+    self.refresh.last_update = now
+    self.inflight:sent_update(x, y, w, h, now, Screen.marker, kind)
+    return now
+end
 
 -- Sends the fast refresh chosen in the settings for a rect and adds the
 -- rect to the area that waits for a clean refresh. With `adds` the rect
@@ -1414,12 +1493,14 @@ function Canvas:send_fast_refresh(x, y, w, h, now, adds)
         return
     end
     if not adds then
-        r.qx, r.qy, r.qw, r.qh = Geometry.rect_union(r.qx, r.qy, r.qw, r.qh, ax, ay, aw, ah)
-        self:flush_changes(now)
+        -- A refresh of the whole screen that waits shows these pixels too.
+        if not r.show then
+            r.waiting:add("du", ax, ay, aw, ah)
+            self:flush_changes(now)
+        end
         return
     end
     r.cx, r.cy, r.cw, r.ch = Geometry.rect_union(r.cx, r.cy, r.cw, r.ch, ax, ay, aw, ah)
-    r.last_update = now or now_s()
     local mode = r.mode
     local result = "sent"
     if mode == "a2_pen" and not self.hwtcon:send_pen(ax, ay, aw, ah, r.dither) then
@@ -1436,7 +1517,7 @@ function Canvas:send_fast_refresh(x, y, w, h, now, adds)
     elseif mode ~= "a2_pen" then
         Screen:refreshFast(ax, ay, aw, ah, r.dither)
     end
-    self.inflight:sent_update(ax, ay, aw, ah, r.last_update, Screen.marker)
+    self:note_sent(LIVE_KINDS[mode] or "du", ax, ay, aw, ah)
     if self.perf then
         self.perf:update_sent()
     end
@@ -1445,40 +1526,62 @@ function Canvas:send_fast_refresh(x, y, w, h, now, adds)
     end
 end
 
--- The display updates still running, by area (inflight.lua). On MTK Kobos
--- the driver says when one is done.
+-- The display updates still running, by area and kind (inflight.lua). On
+-- MTK Kobos the driver says when one is done.
 function Canvas:new_inflight()
     local hw = self.hwtcon
     return Inflight.new{
-        estimate = FRAME_TIME.du,
-        low = FRAME_TIME_LOW,
-        high = FRAME_TIME_HIGH,
+        low = UPDATE_TIME_LOW,
+        high = UPDATE_TIME_HIGH,
         wait = hw and function(marker) return hw:wait_complete(marker) end or nil,
         clock = now_s,
     }
 end
 
--- Sends the refresh of the area whose pixels changed once no update is
--- running over it any more, or schedules itself for when that should be.
--- Sending it earlier would make the driver redraw the colliding pixels
--- with a slow waveform after the running update.
+-- Sends what waits for the panel once no update runs over it any more, or
+-- schedules itself for when that should be: the refresh of the whole
+-- screen, otherwise each waiting rect on its own. Sending earlier would
+-- make the driver redraw the colliding pixels with a slow waveform after
+-- the running update.
 function Canvas:flush_changes(now)
     local r = self.refresh
-    if r.qw <= 0 or r.qh <= 0 then
+    local waiting = r.waiting
+    if not r.show and waiting.count == 0 then
         return
     end
-    now = now or now_s()
-    local x, y, w, h = r.qx, r.qy, r.qw, r.qh
-    local inflight = self.inflight
-    local at = inflight:free_at(x, y, w, h, now)
     UIManager:unschedule(self.changes_fn)
-    if at > now then
-        UIManager:scheduleIn(at - now, self.changes_fn)
+    now = now or now_s()
+    local inflight = self.inflight
+    if r.show then
+        local at = inflight:free_at(0, 0, self.sw, self.sh, now)
+        if at > now then
+            UIManager:scheduleIn(at - now, self.changes_fn)
+            return
+        end
+        self:send_show(inflight:settle(0, 0, self.sw, self.sh, now))
         return
     end
-    now = inflight:settle(x, y, w, h, now)
-    r.qx, r.qy, r.qw, r.qh = 0, 0, 0, 0
-    self:send_fast_refresh(x, y, w, h, now, true)
+    local next_at
+    for i = 1, Inflight.Waiting.SLOTS do
+        local kind, x, y, w, h = waiting:get(i)
+        if kind then
+            local at = inflight:free_at(x, y, w, h, now)
+            if at > now then
+                next_at = min(next_at or at, at)
+            else
+                now = inflight:settle(x, y, w, h, now)
+                waiting:remove(i)
+                if kind == "gentle" then
+                    self:gentle_refresh(x, y, w, h, now)
+                else
+                    self:send_fast_refresh(x, y, w, h, now, true)
+                end
+            end
+        end
+    end
+    if next_at then
+        UIManager:scheduleIn(next_at - now, self.changes_fn)
+    end
 end
 
 -- Logs live refreshes: every one of the first ten in a stroke, then one
@@ -1537,16 +1640,19 @@ end
 
 -- Clean refresh of everything updated fast since the last one. It waits
 -- until the pen has been away for the cleanup delay, counting hover, and
--- never blocks: on MTK Kobos it goes straight to the driver. While a
--- dialog or toast covers the canvas, UIManager repaints the area instead,
--- so what lies on top stays intact.
+-- then until no update runs over the area any more: with a short delay it
+-- would otherwise land on the last live ink update, which runs for about a
+-- quarter of a second. It never blocks: on MTK Kobos it goes straight to
+-- the driver. While a dialog or toast covers the canvas, UIManager repaints
+-- the area instead, so what lies on top stays intact.
 function Canvas:cleanup_refresh()
     local r = self.refresh
-    if r.cw <= 0 or r.ch <= 0 or not self.active then
+    if r.cw <= 0 or r.ch <= 0 or not self.active or r.show then
+        -- A refresh of the whole screen that waits takes the area along.
         return
     end
     local now = now_s()
-    if r.qw > 0 then
+    if r.waiting:overlaps(r.cx, r.cy, r.cw, r.ch) then
         -- A changed area still waits for the panel; clean after it.
         self:flush_changes(now)
         UIManager:scheduleIn(FRAME_TIME_LOW, self.cleanup_fn)
@@ -1557,6 +1663,20 @@ function Canvas:cleanup_refresh()
         UIManager:scheduleIn(r.cleanup_delay - idle, self.cleanup_fn)
         return
     end
+    if not self:on_top() then
+        local x, y, w, h, colored = self:take_cleanup_area()
+        local mode = (colored or self:shows_pictures()) and "full" or r.cleanup_mode
+        if mode ~= "off" then
+            UIManager:setDirty(self, mode == "gentle" and "ui" or "partial", region(x, y, w, h))
+        end
+        return
+    end
+    local at = self.inflight:free_at(r.cx, r.cy, r.cw, r.ch, now)
+    if at > now then
+        UIManager:scheduleIn(at - now, self.cleanup_fn)
+        return
+    end
+    now = self.inflight:settle(r.cx, r.cy, r.cw, r.ch, now)
     local x, y, w, h, colored = self:take_cleanup_area()
     colored = colored or self:shows_pictures()
     -- Colour only shows with the full refresh. With "off", plain black ink
@@ -1566,10 +1686,6 @@ function Canvas:cleanup_refresh()
     if mode == "off" then
         return
     end
-    if not self:on_top() then
-        UIManager:setDirty(self, mode == "gentle" and "ui" or "partial", region(x, y, w, h))
-        return
-    end
     if r.live_black and self.canvas_bb then
         Screen.bb:blitFrom(self.canvas_bb, x, y, x, y, w, h)
     end
@@ -1577,10 +1693,11 @@ function Canvas:cleanup_refresh()
         self:gentle_refresh(x, y, w, h, now)
         return
     end
+    local kind = colored and colour_waveforms() and "clean_color" or "clean"
     if self.hwtcon then
         self:wake_display(now, 0)
-        r.last_update = now
         if self.hwtcon:send_clean(x, y, w, h, colored) then
+            self:note_sent(kind, x, y, w, h)
             self:dbgf("kobodraw: cleanup refresh direct %s rect %d,%d %dx%d",
                 colored and "GLRC16" or "GLR16", x, y, w, h)
             return
@@ -1589,55 +1706,112 @@ function Canvas:cleanup_refresh()
     end
     self:dbgf("kobodraw: cleanup refresh refreshPartial rect %d,%d %dx%d", x, y, w, h)
     Screen:refreshPartial(x, y, w, h, true)
+    self:note_sent(kind, x, y, w, h)
 end
 
--- The gentle clean refresh of a rect whose pixels are already in the
--- framebuffer: straight to the driver when possible, otherwise KOReader's
--- "ui" refresh, which is the same update on MTK Kobos.
+-- The gentle refresh (AUTO partial) of a rect whose pixels are already in
+-- the framebuffer: straight to the driver when possible, otherwise
+-- KOReader's "ui" refresh, which is the same update on MTK Kobos. The
+-- clean refresh of black ink with the Gentle setting and the toolbar use
+-- it.
 function Canvas:gentle_refresh(x, y, w, h, now)
     if self.hwtcon then
         self:wake_display(now, 0)
-        self.refresh.last_update = now
         if self.hwtcon:send_gentle(x, y, w, h) then
-            self:dbgf("kobodraw: cleanup refresh direct AUTO partial rect %d,%d %dx%d", x, y, w, h)
+            self:note_sent("gentle", x, y, w, h)
+            self:dbgf("kobodraw: gentle refresh direct AUTO partial rect %d,%d %dx%d", x, y, w, h)
             return
         end
-        logger.warn("kobodraw: direct gentle cleanup update rejected, using refreshUI")
+        logger.warn("kobodraw: direct gentle update rejected, using refreshUI")
     end
-    self:dbgf("kobodraw: cleanup refresh refreshUI rect %d,%d %dx%d", x, y, w, h)
+    self:dbgf("kobodraw: gentle refresh refreshUI rect %d,%d %dx%d", x, y, w, h)
     Screen:refreshUI(x, y, w, h)
+    self:note_sent("gentle", x, y, w, h)
 end
 
--- Copies the whole canvas buffer to the screen and refreshes all of it
--- without waiting for the panel: a flashing update when `flash` is set,
--- otherwise a clean one, in colour when `colored`. When something covers
--- the canvas or the driver cannot be reached directly, UIManager repaints
--- with the `fallback` refresh type instead.
-function Canvas:show_canvas(flash, colored, fallback)
-    local sw, sh = self.sw, self.sh
-    self:take_cleanup_area()
-    -- The whole screen is refreshed: no changed area waits any more.
+-- Shows a rect of the canvas buffer where the toolbar, the Done button or
+-- the diagnostics line were painted again: copied to the framebuffer and
+-- sent with the gentle refresh once no update runs over it, joined with
+-- other rects that wait. While something covers the canvas, or there is no
+-- direct driver access, UIManager repaints it with its "ui" refresh as
+-- before. During a drag the next frame and the refresh that ends the drag
+-- show it, and a refresh of the whole screen that waits does too.
+function Canvas:refresh_chrome(x, y, w, h)
+    if not (self.hwtcon and self.canvas_bb and self:on_top()) then
+        UIManager:setDirty(self, "ui", region(x, y, w, h))
+        return
+    end
     local r = self.refresh
-    r.qx, r.qy, r.qw, r.qh = 0, 0, 0, 0
-    UIManager:unschedule(self.changes_fn)
-    local hw = self.hwtcon
-    if not hw or not self:on_top() then
+    if self.gesture.rough or r.show then
+        return
+    end
+    local ax, ay, aw, ah = Geometry.align_rect(x, y, w, h, ALIGN, self.sw, self.sh)
+    if not ax then
+        return
+    end
+    Screen.bb:blitFrom(self.canvas_bb, ax, ay, ax, ay, aw, ah)
+    r.waiting:add("gentle", ax, ay, aw, ah)
+    self:flush_changes()
+end
+
+-- Refreshes the whole screen with what the canvas buffer holds, once no
+-- update runs anywhere on it: a flashing update when `flash` is set,
+-- otherwise a clean one, in colour when `colored` and the screen shows
+-- colour. Changed areas, toolbar repaints and the clean refresh that wait
+-- go out with it. When something covers the canvas or the driver cannot
+-- be reached directly, UIManager repaints at once with the `fallback`
+-- refresh type instead. Requests that come while one waits join it.
+function Canvas:show_canvas(flash, colored, fallback)
+    local r = self.refresh
+    self:take_cleanup_area()
+    r.waiting:clear()
+    if not self.hwtcon or not self:on_top() then
+        r.show = false
+        UIManager:unschedule(self.changes_fn)
         UIManager:setDirty(self, fallback)
         return
     end
-    Screen.bb:blitFrom(self.canvas_bb, 0, 0, 0, 0, sw, sh)
-    local now = now_s()
-    self:wake_display(now, 0)
-    self.refresh.last_update = now
-    local sent
-    if flash then
-        sent = hw:send_full(0, 0, sw, sh)
-    else
-        sent = hw:send_clean(0, 0, sw, sh, colored)
+    if not r.show then
+        r.show, r.show_flash, r.show_colored, r.show_fallback = true, false, false, fallback
     end
-    if not sent then
+    r.show_flash = r.show_flash or flash and true or false
+    r.show_colored = r.show_colored or colored and true or false
+    if fallback == "full" then
+        r.show_fallback = "full"
+    end
+    self:flush_changes()
+end
+
+-- Sends the refresh of the whole screen that show_canvas asked for.
+function Canvas:send_show(now)
+    local r = self.refresh
+    local flash, colored, fallback = r.show_flash, r.show_colored, r.show_fallback
+    r.show = false
+    self:take_cleanup_area()
+    r.waiting:clear()
+    if not (self.active and self.canvas_bb) then
+        return
+    end
+    if not self:on_top() then
         UIManager:setDirty(self, fallback)
+        return
     end
+    local sw, sh = self.sw, self.sh
+    Screen.bb:blitFrom(self.canvas_bb, 0, 0, 0, 0, sw, sh)
+    local hw = self.hwtcon
+    self:wake_display(now, 0)
+    local sent, kind
+    local colour = colored and colour_waveforms()
+    if flash then
+        sent, kind = hw:send_full(0, 0, sw, sh, colored), colour and "flash_color" or "flash"
+    else
+        sent, kind = hw:send_clean(0, 0, sw, sh, colored), colour and "clean_color" or "clean"
+    end
+    if sent then
+        self:note_sent(kind, 0, 0, sw, sh)
+        return
+    end
+    UIManager:setDirty(self, fallback)
 end
 
 -- Wakes the e-ink power chip when no update went out for a while, so the
@@ -2789,7 +2963,7 @@ function Canvas:add_text(cx, cy, text)
     end
     local x, y, w, h = self:redraw_rect(self:box_rect(note:bbox(el)))
     if x then
-        UIManager:setDirty(self, "ui", region(x, y, w, h), true)
+        self:refresh_changed(x, y, w, h)
     end
     self:after_change()
 end
@@ -2930,7 +3104,6 @@ end
 -- Marks the screen as showing a fast drag frame and arms the settle timer.
 function Canvas:mark_rough()
     self.gesture.rough = true
-    UIManager:unschedule(self.drag_clean_fn)
     UIManager:unschedule(self.settle_fn)
     UIManager:scheduleIn(SETTLE_DELAY, self.settle_fn)
 end
@@ -2975,15 +3148,19 @@ function Canvas:shown_view()
 end
 
 -- Asks for a drag or zoom frame of the current view. It is drawn at once
--- when the panel should be done with the frame before, otherwise as soon
--- as it should be; moves in between only change what that frame shows.
+-- when the panel should be done with the frame before and with every other
+-- update over the drag band (the first frame often follows ink, a clean
+-- refresh or a toolbar repaint), otherwise as soon as it should be; moves
+-- in between only change what that frame shows.
 function Canvas:request_frame()
     self:constrain_view()
     local g = self.gesture
     if g.frame_due or self:skip_rough_frame() then
         return
     end
-    local delay = self.pacer:delay(now_s())
+    local now = now_s()
+    local top, band = self:drag_band()
+    local delay = max(self.pacer:delay(now), self.inflight:free_at(0, top, self.sw, band, now) - now)
     if delay <= 0 then
         self:drag_frame()
         return
@@ -3071,47 +3248,71 @@ function Canvas:scroll_canvas(dx, dy)
     self:paint_diag()
 end
 
--- Refreshes the whole screen with the drag refresh after a frame was
--- copied to the framebuffer, and tells the hub the view. "fast" sends DU
--- straight to the driver on MTK Kobos, so nothing waits on earlier updates;
--- "a2_pen" sends A2 with the handwriting flag the same way (an experiment:
--- the Libra Colour accepted that update for live ink but showed nothing);
+-- Refreshes the drag band with the drag refresh after a frame was copied
+-- to the framebuffer, and tells the hub the view. On MTK Kobos "fast"
+-- sends DU straight to the driver without its colour processing
+-- (CFA_SKIP), so the send call returns at once and nothing waits on
+-- earlier updates; a driver that refuses the flag gets the same DU without
+-- it. "a2_fast" sends a first DU frame like "fast", which turns the page's
+-- greys to black or white, then A2 frames, also without the colour
+-- processing; a driver that refuses A2 gets "fast" frames from then on.
 -- "du", other devices and a driver that refused the direct update send DU
--- through KOReader. The panel's previous frame is waited for first (see
--- Pacing).
+-- through KOReader. The panel's previous frame and the other updates over
+-- the band are waited for first (see Pacing and Inflight). The first frame
+-- of a drag drops what waited for the panel: the frames and the refresh
+-- that ends the drag show the whole band anyway.
 function Canvas:send_rough_frame()
     local r = self.refresh
+    local g = self.gesture
+    local top, band = self:drag_band()
     local now = self.pacer:ready(now_s())
+    now = self.inflight:settle(0, top, self.sw, band, now)
+    if g.frames == 0 then
+        r.waiting:clear()
+        r.show = false
+        UIManager:unschedule(self.changes_fn)
+        self:take_cleanup_area()
+    end
     if self.perf then
         -- Where the frame's time splits: rendered and copied before this,
         -- the send call after it.
         self.frame_send_start = self.perf.clock()
     end
-    local marker = nil
     local hw = self.hwtcon
-    local top, band = self:drag_band()
-    if hw and (r.drag_mode == "fast" or r.drag_mode == "a2_pen") then
+    local sent, kind = false, "du"
+    if hw and (r.drag_mode == "fast" or r.drag_mode == "a2_fast") then
         self:wake_display(now, 0)
-        local sent
-        if r.drag_mode == "a2_pen" then
-            sent = hw:send_pen(0, top, self.sw, band)
-        else
-            sent = hw:send_du(0, top, self.sw, band)
+        if r.drag_mode == "a2_fast" and g.frames > 0 then
+            sent, kind = hw:send_a2(0, top, self.sw, band), "a2"
+            if not sent then
+                logger.warn("kobodraw: direct A2 drag frame rejected, using fast drag frames from now on")
+                r.drag_mode = "fast"
+                self.pacer.estimate = max(self.pacer.estimate, FRAME_TIME.fast)
+                kind = "du"
+            end
         end
-        if sent then
-            marker = Screen.marker
-        else
+        if not sent and not hw.no_skip then
+            sent = hw:send_du(0, top, self.sw, band, true)
+            if not sent then
+                logger.warn("kobodraw: drag frame without colour processing rejected, sending the processing from now on")
+                hw.no_skip = true
+            end
+        end
+        if not sent then
+            sent = hw:send_du(0, top, self.sw, band, false)
+        end
+        if not sent then
             logger.warn("kobodraw: direct drag frame rejected, using KOReader's DU for drags from now on")
             r.drag_mode = "du"
             self.pacer.estimate = max(self.pacer.estimate, FRAME_TIME.du)
         end
     end
-    if not marker then
+    if not sent then
         Screen:refreshFast(0, top, self.sw, band)
-        marker = Screen.marker
     end
-    r.last_update = now
-    self.gesture.last_rough = now
+    local marker = Screen.marker
+    now = self:note_sent(kind, 0, top, self.sw, band)
+    g.frames = g.frames + 1
     self.pacer:sent(now, marker)
     self:mark_rough()
     if self.sync then
@@ -3134,49 +3335,30 @@ function Canvas:skip_rough_frame()
 end
 
 -- Ends a drag or zoom: renders the note at the new view and refreshes the
--- whole screen without waiting for the panel, so the pen can go on at once.
--- The refresh flashes unless the setting asks for a partial one or the
--- note holds a picture.
+-- whole screen once the last drag frame is done (show_canvas), without
+-- blocking, so the pen can go on at once. The refresh flashes unless the
+-- setting asks for a partial one or the note holds a picture. Both drive
+-- every pixel: the driver sends REAGL and Kaleido waveforms as FULL
+-- updates, so the clean one also wipes what the fast frames left.
 function Canvas:gesture_end()
     self:constrain_view()
     UIManager:unschedule(self.settle_fn)
-    UIManager:unschedule(self.drag_clean_fn)
     UIManager:unschedule(self.frame_fn)
     local g = self.gesture
     g.rough = false
     g.frame_due = false
     g.frame_view = nil
+    g.frames = 0
     self.renderer.rough = false
     local colored = self:redraw_all()
     local partial = self.refresh.gesture_end_mode == "partial"
     local has_background = self:shows_pictures()
-    local last_rough = g.last_rough
-    g.last_rough = nil
-    if last_rough then
-        -- Rough frames were shown: the clean refresh goes through UIManager,
-        -- like the Refresh button, once the last fast update should have
-        -- finished. Sent on top of a running fast update it can leave the
-        -- page smeared.
-        g.clean_mode = (partial or has_background) and "partial" or "full"
-        local done = self.pacer:done_at() or last_rough
-        self.pacer:reset()
-        UIManager:scheduleIn(max(0, done + ROUGH_SETTLE - now_s()), self.drag_clean_fn)
-    else
-        self:show_canvas(not partial and not has_background, colored or has_background, partial and "partial" or "full")
-    end
+    self.pacer:reset()
+    self:show_canvas(not partial and not has_background, colored or has_background, partial and "partial" or "full")
     if self.sync then
         self.sync:send_view(self.note, true)
     end
     self.autosaver:mark_dirty()
-end
-
--- The clean refresh after a drag that showed rough frames.
-function Canvas:clean_after_drag()
-    if not self.active then
-        return
-    end
-    self:take_cleanup_area()
-    UIManager:setDirty(self, self.gesture.clean_mode or "full")
 end
 
 -- Finger gestures are judged once per gesture: a contact that starts while

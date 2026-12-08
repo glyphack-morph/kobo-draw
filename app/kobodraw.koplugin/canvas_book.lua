@@ -259,7 +259,7 @@ function CanvasBook.install(Canvas)
         self.view.y = cy - c.layout.pane[2] / c.layout.scale
         self:constrain_view()
         self:redraw_all()
-        UIManager:setDirty(self, "ui")
+        self:refresh_chrome(0, 0, self.sw, self.sh)
         if self.sync then
             self.sync:send_view(self.note, true)
         end
