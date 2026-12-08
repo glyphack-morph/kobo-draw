@@ -21,6 +21,7 @@ local PluginShare = require("pluginshare")
 local TextViewer = require("ui/widget/textviewer")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local Device = require("device")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local time = require("ui/time")
@@ -28,7 +29,10 @@ local util = require("util")
 local T = require("ffi/util").template
 local _ = require("gettext")
 
+local Book = require("kobodraw.book")
+local BookUI = require("kobodraw.book_ui")
 local Canvas = require("kobodraw.canvas_widget")
+local Geometry = require("kobodraw.geometry")
 local Help = require("kobodraw.help")
 local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
@@ -137,6 +141,12 @@ function KoboDraw:onDispatcherRegisterActions()
         title = _("Draw: open last note"),
         general = true,
     })
+    Dispatcher:registerAction("kobodraw_book_note", {
+        category = "none",
+        event = "KoboDrawBookNote",
+        title = _("Draw: note for this book"),
+        reader = true,
+    })
 end
 
 function KoboDraw:onKoboDrawOpen()
@@ -144,9 +154,67 @@ function KoboDraw:onKoboDrawOpen()
     return true
 end
 
+-- The reader and the file manager each have their own instance of the
+-- plugin; only the reader's has a document. doc_props is filled after
+-- plugins start, so the book is read here.
+function KoboDraw:onReaderReady()
+    self.book = BookUI.book_of(self.ui)
+end
+
+-- The book open in this instance's reader, or nil.
+function KoboDraw:open_book()
+    if not (self.ui and self.ui.document) then
+        return nil
+    end
+    self.book = self.book or BookUI.book_of(self.ui)
+    return self.book
+end
+
+function KoboDraw:onKoboDrawBookNote()
+    if not self:open_book() then
+        return false
+    end
+    self:open_book_note()
+    return true
+end
+
+-- Opens the note of the book in the reader, created on first use and
+-- named after the title, with the reader's place for the page stamp.
+-- Closing it shows the reader again at the same page.
+function KoboDraw:open_book_note()
+    local book = self:open_book()
+    if not book then
+        return
+    end
+    local ref = BookUI.here(self.ui, book)
+    self:open_note(self:book_note_id(book), { stamp_ref = ref, book = book })
+end
+
+-- The id of the note of a book, which is created when there is none yet.
+-- A new one first shows the area above y = 0, which the drawings of
+-- highlights (cards) below it leave free.
+function KoboDraw:book_note_id(book)
+    local store = self.shared.store
+    local id = store:find_book(book)
+    if id then
+        return id
+    end
+    local note = store:create_book(os.time(), book)
+    note.view = Geometry.Viewport.new(0, -Device.screen:getHeight(), 1)
+    Paper.set(note, self.shared.settings:get("paper"))
+    store:save(note)
+    return note.id
+end
+
 -- Notes and canvas.
 
-function KoboDraw:open_note(id)
+-- Opens a note on the canvas. opts (optional): book (the book block of
+-- the book open in the reader, which a book note's own is brought up to
+-- date with, for a moved file), stamp_ref (the reader's place, for the
+-- page stamp). A note opened from a book closes straight back to the
+-- reader.
+function KoboDraw:open_note(id, opts)
+    opts = opts or {}
     local s = self.shared
     -- A note picked from KOReader's menu over an open note: that one closes
     -- (and saves) first, so two canvases never share the pen and the sync.
@@ -160,17 +228,24 @@ function KoboDraw:open_note(id)
         self:show_browser()
         return
     end
+    if opts.book and note.book and not util.tableEquals(opts.book, note.book) then
+        note.book = opts.book
+        s.store:save(note)
+    end
     s.sync:set_address(s.settings:get("hub_host"), s.settings:get("hub_port"))
     s.settings:set("last_note", note.id)
+    local from_book = opts.stamp_ref ~= nil
     UIManager:show(Canvas:new{
         note = note,
         store = s.store,
         sync = s.sync,
         settings = s.settings,
         on_notes = function() self:show_browser() end,
-        on_exit = function() self:show_home() end,
+        on_exit = not from_book and function() self:show_home() end or nil,
         on_menu = self:menu_opener(),
         pick_mac = function(after) return self:sync_now_runner():pick_mac(_("Sync with which Mac?"), after) end,
+        stamp_ref = opts.stamp_ref,
+        on_goto = function(ref) BookUI.go_to(ref) end,
     }, "full")
 end
 
@@ -275,7 +350,8 @@ end
 -- The Draw submenu, built each time it opens. A failure while building the
 -- settings part is logged and shown, and never removes the entry itself.
 function KoboDraw:draw_menu()
-    local items = {
+    local items = self:book_menu_items()
+    local first = {
         {
             text = _("New note"),
             callback = function() self:new_note() end,
@@ -295,6 +371,9 @@ function KoboDraw:draw_menu()
             separator = true,
         },
     }
+    for __, item in ipairs(first) do
+        items[#items + 1] = item
+    end
     local ok, settings_items = pcall(self.settings_menu, self)
     if ok then
         for __, item in ipairs(settings_items) do
@@ -321,6 +400,20 @@ function KoboDraw:draw_menu()
         end,
     }
     return items
+end
+
+-- The entries of the Draw menu that only show while a book is open.
+function KoboDraw:book_menu_items()
+    if not self:open_book() then
+        return {}
+    end
+    return {
+        {
+            text = _("Note for this book"),
+            callback = function() self:open_book_note() end,
+            separator = true,
+        },
+    }
 end
 
 -- Menu item that edits a setting through an InputDialog. opts: numeric

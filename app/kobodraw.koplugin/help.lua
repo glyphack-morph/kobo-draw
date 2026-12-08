@@ -41,6 +41,15 @@ You can also change a note on the computer: the page the hub shows is a drawing 
 Hub address and Hub port apply at once. The other settings apply the next time you open a note.]],
     },
     {
+        "Note for this book",
+        [[
+Every book can have a note of its own. While a book is open, tap the top of the screen, go to the tools tab, then Draw, and pick Note for this book at the top. The first time this makes a note named after the book's title; after that it opens the same note, also when the book file was moved or renamed. The note also shows in the notes list like any other. Close (or the back key) brings you straight back to the page you were reading. The book's title and author go to the Mac with the note.
+
+To open it with a tap in a corner or a gesture instead: in the book, open the top menu, Settings, Taps and gestures, Gesture manager, pick a corner tap or a gesture, then Reader and choose "Draw: note for this book".
+
+A new book note starts with an empty page above the place where drawings for highlights go (below). Draw as in any note. The first thing you draw after opening the note from the book gets a small grey label just above it, such as "Ch. The Abbey, p. 41": the chapter and page you were reading. Only one label is added each time you open the note, and none when you draw nothing. Tap a label with a finger later: a small window offers "Go to p. 41". That saves and closes the note and turns the book to that place; when another book is open, or none, the book is opened there. KOReader's own Back (the back key, or the Go back action in the gesture manager) then returns to where you were before. If the book file is gone, a message says so.]],
+    },
+    {
         "Hub address, Hub port, Pair with Mac, Forget this Mac, Test connection",
         [[
 The address of the computer that runs the hub. Tap Hub address to type a new one or pick one you used before; the last 8 are kept. Use the IP address, not a name: a name is looked up every time a note opens and the screen waits for it. The port is 8788 unless you started the hub with another one.

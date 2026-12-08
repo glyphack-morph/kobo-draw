@@ -36,6 +36,7 @@ local Font = require("ui/font")
 local RenderText = require("ui/rendertext")
 local Version = require("version")
 
+local Book = require("kobodraw.book")
 local BoundText = require("kobodraw.boundtext")
 local CanvasPictures = require("kobodraw.canvas_pictures")
 local Excalidraw = require("kobodraw.excalidraw")
@@ -354,6 +355,13 @@ local Canvas = InputContainer:extend{
     -- calls after() once picked and returns true; false otherwise. A long
     -- press on the sync cell uses it.
     pick_mac = nil,
+    -- The place in the book the note was opened from (book.lua), when it
+    -- was opened from a book: the first element drawn gets a page stamp
+    -- with it. nil otherwise.
+    stamp_ref = nil,
+    -- on_goto(ref): called after the note closed to go to a place in a
+    -- book; nil when that is not offered.
+    on_goto = nil,
 }
 
 -- Writes a line to KOReader's log only when the debug logging setting is on.
@@ -2050,7 +2058,11 @@ function Canvas:finish_stroke()
         note:apply(Ink.change({}, { el }))
         note:end_group()
     else
+        local stamped = self:place_stamp(note:bbox(el))
         note:apply(Ink.change({}, { el }))
+        if stamped then
+            note:end_group()
+        end
     end
     if pen.color_hex ~= Ink.BLACK or self:box_has_color(note:bbox(el)) then
         self.refresh.color = true
@@ -2232,7 +2244,11 @@ end
 -- Adds a new shape to the note as one undo step and shows it in place of
 -- the preview that was at the screen rect ox, oy, ow, oh.
 function Canvas:add_shape(el, ox, oy, ow, oh)
+    local stamped = self:place_stamp(self.note:bbox(el))
     self:sync_effects({ self.note:apply(Ink.change({}, { el })) })
+    if stamped then
+        self.note:end_group()
+    end
     if Style.has_color(el) then
         self.refresh.color = true
     end
@@ -2562,7 +2578,11 @@ function Canvas:add_text(cx, cy, text)
     local note = self.note
     local el = Style.apply(Excalidraw.text(note:next_id("text"), self.state.color, cx, cy, text,
         self.state.text_size, note:next_seed(), note:now_ms()), self.state.style)
+    local stamped = self:place_stamp(note:bbox(el))
     self:sync_effects({ note:apply(Ink.change({}, { el })) })
+    if stamped then
+        note:end_group()
+    end
     local x, y, w, h = self:redraw_rect(self:box_rect(note:bbox(el)))
     if x then
         UIManager:setDirty(self, "ui", region(x, y, w, h), true)
@@ -3184,6 +3204,10 @@ function Canvas:handle_tap(x, y)
     end
     if self.selection and not self:on_chrome(x, y) and not self.selection:part_at(self.view, x, y) then
         self:deselect()
+        return
+    end
+    if not self.selection and not self:on_chrome(x, y) then
+        self:tap_place(x, y)
     end
 end
 
@@ -3637,5 +3661,6 @@ function Canvas.current()
 end
 
 require("kobodraw.canvas_tools").install(Canvas)
+require("kobodraw.canvas_book").install(Canvas)
 
 return Canvas

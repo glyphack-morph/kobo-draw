@@ -9,6 +9,7 @@ into protocol messages.
 No KOReader requires. Element fields and defaults come from excalidraw.lua.
 ]]
 
+local Book = require("kobodraw.book")
 local BoundText = require("kobodraw.boundtext")
 local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
@@ -208,6 +209,8 @@ function Ink.new_note(fields)
         -- Metadata of the note's pictures by file id, without their bytes,
         -- which the store keeps in files of their own.
         files = fields.files or {},
+        -- The book this note belongs to (book.lua), or nil for a free note.
+        book = fields.book,
         clock = fields.clock or function() return os.time() * 1000 end,
         by_id = {},
         -- Bounding boxes by element (elements are never changed in place,
@@ -273,6 +276,7 @@ function Ink.note_from_table(t, clock)
         elements = elements,
         app_state = app,
         files = Ink.file_metas(t.files),
+        book = Book.block(meta.book),
         clock = clock,
     }
     return note, dropped
@@ -325,6 +329,9 @@ function Note:to_table()
         updated = self.updated,
         device = self.device,
     }
+    if self.book then
+        meta.book = Book.encode(self.book)
+    end
     self:forget_old_deleted()
     if next(self.deleted) then
         local deleted = {}
@@ -366,9 +373,12 @@ function Note:file_ids()
 end
 
 -- Short summary used for listings and the welcome comparison. files lists
--- the file ids the note's pictures show.
+-- the file ids the note's pictures show; book is { id, file } of the book
+-- of a book note.
 function Note:summary()
-    return { id = self.id, name = self.name, created = self.created, updated = self.updated, files = self:file_ids() }
+    local book = self.book and { id = self.book.id, file = self.book.file } or nil
+    return { id = self.id, name = self.name, created = self.created, updated = self.updated, files = self:file_ids(),
+        book = book }
 end
 
 local function weak_keys()
@@ -813,6 +823,11 @@ function Note:merge_document(t)
     end
     for id, at in pairs(Ink.deleted_times(meta.deleted)) do
         self.deleted[id] = math.max(self.deleted[id] or 0, at)
+    end
+    -- The tablet knows the book best; a copy from elsewhere only fills in a
+    -- book block this note lacks.
+    if not self.book then
+        self.book = Book.block(meta.book)
     end
     -- A picture's bytes never change, so the files maps simply join.
     for id, f in pairs(Ink.file_metas(t.files)) do
