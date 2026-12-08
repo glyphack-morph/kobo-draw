@@ -219,8 +219,10 @@ local function run_test(answer)
                     c:onPan(nil, { relative = { x = x, y = y } })
                     if i == 15 then
                         -- The finger goes on moving but no pan arrives:
-                        -- a long gap between frames with reports in it.
-                        for _ = 1, 10 do
+                        -- a long gap between frames with reports in it,
+                        -- long enough that a frame put off until the
+                        -- panel is free cannot split it into short ones.
+                        for _ = 1, 20 do
                             Env.advance(0.05)
                             input_report()
                         end
@@ -342,7 +344,7 @@ T.case("the display part, experiments and phases run on stand-ins, read the driv
         "drag du: frames per second",
         "drag fast: driver time per update: median",
         "drag fast: waveform ",
-        "drag fast: input reports: 40",
+        "drag fast: input reports: 50",
         "drag a2_fast: longest gap 1 between frames: ",
     }) do
         T.truthy(text:find(line, 1, true), "missing line " .. line .. "\n" .. text)
