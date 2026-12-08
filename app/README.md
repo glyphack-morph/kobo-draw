@@ -132,11 +132,12 @@ All of these are in the Draw menu, below New note, Open last note and Notes. Hel
 
 ## Run the tests on a Mac
 
-The pure modules (geometry, note model, Excalidraw elements, groups, selection, toolbar layout, write in box, JSON codec, protocol, store, sync client, TLS connector and pairing) have tests that run under plain LuaJIT. They do not need KOReader. TLS and sockets are faked. The pairing proofs are also checked against HMAC values computed with openssl, using KOReader's own sha2.lua. That check needs a KOReader clone in vendor/koreader (not included: git clone https://github.com/koreader/koreader vendor/koreader from the project folder); without it, that one test fails with a clear message.
+The pure modules (geometry, note model and its spatial index, Excalidraw elements, groups, selection, toolbar layout, write in box, JSON codec, protocol, store, sync client, TLS connector, pairing, the pixel painter, buffer scrolling and drag frame pacing) have tests that run under plain LuaJIT. They do not need KOReader. TLS and sockets are faked. The pairing proofs are also checked against HMAC values computed with openssl, using KOReader's own sha2.lua. That check needs a KOReader clone in vendor/koreader (not included: git clone https://github.com/koreader/koreader vendor/koreader from the project folder); without it, that one test fails with a clear message.
 
 1. Install LuaJIT: brew install luajit
 2. From the project folder run: mise run app:test. Or from the plugin folder: luajit tests/run.lua
 3. It prints one line per test and exits with a non zero status when any test fails. Pass a word to run only matching files, for example luajit tests/run.lua sync
+4. luajit tests/bench_render.lua times rendering a dense note (full screens at three zooms, drag strips, the spatial index). It is not part of the test run. With vendor/koreader it uses KOReader's real BlitBuffer; set KOBODRAW_LIBBLITBUFFER to a libblitbuffer.so built from vendor/koreader/base/blitbuffer.c to use the C blitter as the device does.
 
 The tests use the pure Lua JSON file that ships with the plugin. If lua-rapidjson is installed for LuaJIT, the JSON tests also run against it, and the plugin uses it, as it does inside KOReader.
 
