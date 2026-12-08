@@ -25,6 +25,7 @@ local MODULES = {
     "protocol",
     "render",
     "selection",
+    "snap",
     "settings",
     "store",
     "style",

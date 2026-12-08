@@ -432,6 +432,7 @@ function Canvas:bind_tasks()
     self.covered_fn = function() self.autosaver:flush() end
     self.hover_end_fn = function() self:check_hover_end() end
     self.hold_fn = function() self:on_hold() end
+    self.snap_fn = function() self:snap_fire() end
     self.diag_fn = function() self:diag_tick() end
     self.diag_draw_fn = function() self:draw_diag(true) end
     self.diag_fallback_fn = function()
@@ -813,6 +814,7 @@ function Canvas:deactivate()
     self:release_power()
     UIManager:unschedule(self.cleanup_fn)
     UIManager:unschedule(self.hold_fn)
+    UIManager:unschedule(self.snap_fn)
     UIManager:unschedule(self.zoom_end_fn)
     UIManager:unschedule(self.settle_fn)
     UIManager:unschedule(self.lookup_fn)
@@ -1808,6 +1810,7 @@ function Canvas:start_stroke(sx, sy, p, now)
     self.points:clear()
     self.points:push(cx, cy, p)
     self:ink_segment(sx, sy, sx, sy, now)
+    self:snap_arm(sx, sy, now)
     if self.sync then
         self.sync:stroke_begin(note.id, {
             id = pen.stroke_id,
@@ -1842,6 +1845,9 @@ function Canvas:pen_move(sx, sy, p, now)
         local cx, cy = self.view:to_canvas(sx, sy)
         self.points:push(cx, cy, p)
         self:ink_segment(pen.last_sx, pen.last_sy, sx, sy, now, true)
+        self:snap_watch(sx, sy, now)
+    elseif mode == "snap" then
+        self:snap_move(sx, sy, now)
     elseif mode == "erase" then
         if still then
             return
@@ -1937,6 +1943,7 @@ function Canvas:pen_up(now)
     pen.down = false
     pen.mode = nil
     UIManager:unschedule(self.hold_fn)
+    UIManager:unschedule(self.snap_fn)
     if self:is_click(mode, now) then
         self:click(mode)
     elseif mode == "scroll" then
@@ -1955,6 +1962,9 @@ function Canvas:pen_up(now)
         self:gesture_end()
     elseif mode == "shape" then
         self:commit_shape(pen.last_sx, pen.last_sy)
+        self:schedule_cleanup()
+    elseif mode == "snap" then
+        self:snap_commit()
         self:schedule_cleanup()
     elseif mode == "text" then
         if not pen.moved then
@@ -2107,12 +2117,17 @@ end
 
 -- Draws the shape being dragged after wiping the previous preview.
 function Canvas:preview_shape(sx, sy)
+    self:preview_element(self:shape_element(sx, sy, nil))
+end
+
+-- Draws a shape preview element after wiping the previous preview, the
+-- screen rect in pen.preview_x, y, w, h, and refreshes both fast.
+function Canvas:preview_element(el)
     local pen = self.pen
     local ox, oy, ow, oh = pen.preview_x, pen.preview_y, pen.preview_w, pen.preview_h
     if ow > 0 then
         self:redraw_rect(ox, oy, ow, oh)
     end
-    local el = self:shape_element(sx, sy, nil)
     local x, y, w, h = self:box_rect(Ink.element_bbox(el))
     local top, left = self:drawable_top(), self:drawable_left()
     self.renderer:set_clip(left, top, self.sw - left, self.sh - top)
@@ -2154,7 +2169,12 @@ function Canvas:commit_shape(sx, sy)
         end
         return
     end
-    local el = self:shape_element(sx, sy, self.note:next_id(self.state.tool))
+    self:add_shape(self:shape_element(sx, sy, self.note:next_id(self.state.tool)), ox, oy, ow, oh)
+end
+
+-- Adds a new shape to the note as one undo step and shows it in place of
+-- the preview that was at the screen rect ox, oy, ow, oh.
+function Canvas:add_shape(el, ox, oy, ow, oh)
     self:sync_effects({ self.note:apply(Ink.change({}, { el })) })
     if Style.has_color(el) then
         self.refresh.color = true

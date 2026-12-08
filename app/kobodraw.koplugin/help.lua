@@ -15,6 +15,8 @@ Two small arrows sit in the top left corner. The arrow that points right opens t
 
 The top bar, left to right: pen, Select, eraser (a second button next to it switches between stroke and pixel mode), rectangle, diamond, ellipse, line, arrow, text, colour, width, Style, Delete, undo, redo. For a shape, drag with the pen from one corner to the other. For text, tap a spot with the pen and type.
 
+You can also draw a shape by hand with the pen: draw a line, a rectangle, an ellipse or a diamond, and at the end keep the pen down and still for about half a second. If the stroke looks enough like one of them, it turns into a clean shape in the colour and width of the pen and the current Style. A line then keeps following the pen with its far end, so you can aim it before you lift; a closed shape stays as it is. Lift the pen to keep it; one undo removes it. A shape must be closed (the ends close together) and drawn once round; a stroke that does not fit well stays as you drew it. Short strokes and strokes in a box (write in box mode) never turn into shapes, and holding the pen still without drawing still selects. Turn it off with Snap shapes when the pen rests in the Draw menu.
+
 To move or resize something, rest the pen on it for half a second without moving. For a shape without a fill, rest the pen on its outline. A dashed frame with a square on each corner appears around it. Drag inside the frame to move it, or drag a corner square to resize it; you can keep the pen down after the frame appears and drag right away, and that first drag always moves. Touch anywhere outside the frame, with the pen or a finger, to drop the selection; that touch draws nothing, and resting the pen there selects what lies under it instead. Nothing can be drawn inside the frame while it shows. A move or resize is one undo step. While something is selected, colour, width and Style change it as well, and Delete on the top bar removes it (one undo step brings it back); Delete looks grey while nothing is selected. Locked items, such as pictures placed from the computer, are never selected.
 
 To select several things at once, pick Select on the top bar and draw a loop around them with the pen. A thin line follows the pen; when you lift it, everything inside the loop is selected, with one frame around all of it. The loop does not need to be closed: its ends are joined with a straight line. A pen stroke, line or arrow counts as inside when at least half of it is; a rectangle, diamond, ellipse or text when its middle is. Selecting part of a group selects the whole group. A tap with Select selects the item under the pen, and a tap or a tiny loop on empty space drops the selection. Dragging inside the frame or on a corner square still moves or resizes, and a loop drawn outside the frame starts a new selection. Resting the pen on an item selects it with Select too.
@@ -102,6 +104,11 @@ The pattern a new note starts with: None, Lined, Grid or Dots. Each note keeps i
         "Pen key that pans",
         [[
 The stylus has two keys. One pans while held, the other erases. If your pen erases when you expect it to pan, pick the other key here.]],
+    },
+    {
+        "Snap shapes when the pen rests",
+        [[
+On by default. Draw a line, rectangle, ellipse or diamond with the pen and keep the pen down and still at the end for about half a second: the stroke turns into that shape. Turn this off if strokes turn into shapes when you do not want them to. It applies to the next stroke.]],
     },
     {
         "Pen reports no pressure",

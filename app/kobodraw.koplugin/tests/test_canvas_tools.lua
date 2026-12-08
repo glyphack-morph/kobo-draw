@@ -1,0 +1,253 @@
+local T = require("helper")
+
+-- Stand-ins for the KOReader modules canvas_tools.lua uses: a clock the
+-- test sets, a scheduler that only records, and a screen buffer.
+local clock = { now = 0 }
+local scheduled = {}
+package.preload["ui/time"] = function()
+    return { now = function() return clock.now end, to_s = function(t) return t end }
+end
+package.preload["ui/uimanager"] = function()
+    return {
+        scheduleIn = function(__, sec, fn) scheduled[#scheduled + 1] = { at = clock.now + sec, fn = fn } end,
+        unschedule = function(__, fn)
+            for i = #scheduled, 1, -1 do
+                if scheduled[i].fn == fn then table.remove(scheduled, i) end
+            end
+        end,
+    }
+end
+package.preload["device"] = function() return { screen = { bb = {} } } end
+
+local G = require("kobodraw.geometry")
+local Ink = require("kobodraw.ink")
+local P = require("kobodraw.protocol")
+local Paper = require("kobodraw.paper")
+local Tools = require("kobodraw.canvas_tools")
+local X = require("kobodraw.excalidraw")
+
+-- Runs the tasks that are due by the clock.
+local function run_due()
+    local due = {}
+    for i = #scheduled, 1, -1 do
+        if scheduled[i].at <= clock.now + 1e-9 then
+            due[#due + 1] = table.remove(scheduled, i).fn
+        end
+    end
+    for __, fn in ipairs(due) do fn() end
+end
+
+-- A canvas with just what the tools touch; calls are recorded in `log`.
+local function fake_canvas(fields)
+    local c = {
+        log = {}, active = true, writing = nil, sw = 1000, sh = 1000,
+        view = G.Viewport.new(0, 0, 1),
+        note = Ink.new_note{ id = "n", clock = function() return 1762700500123 end },
+        points = P.PointBuffer.new(64),
+        pen = { down = true, mode = "draw", last_sx = 0, last_sy = 0, pixel_w = 4, color_hex = "#1e1e1e",
+            stroke_width = 1, preview_x = 0, preview_y = 0, preview_w = 0, preview_h = 0 },
+        refresh = { x = 0, y = 0, w = 0, h = 0, pending = 0 },
+        state = { style = {} },
+        settings = { get = function(__, key) return key == "snap_shapes" end },
+        taps = { reset = function() end },
+        renderer = { color = function() return 0 end, set_clip = function() end, segment = function() end,
+            hide = function() end },
+    }
+    setmetatable(c, { __index = Tools })
+    c.snap_fn = function() c:snap_fire() end
+    local function rec(name)
+        return function(self, ...) self.log[#self.log + 1] = { name, ... } end
+    end
+    for __, name in ipairs({ "preview_element", "add_shape", "redraw_rect", "send_fast_refresh", "deselect",
+        "select", "show_rect", "queue_refresh", "flush_refresh", "dbgf", "full_repaint", "selection_changed",
+        "sync_effects", "after_change" }) do
+        c[name] = rec(name)
+    end
+    function c:drawable_top() return 0 end
+    function c:drawable_left() return 0 end
+    function c:take_shape_preview() return 10, 10, 100, 100 end
+    function c:selection_area() return 0, 0, 10, 10 end
+    c.autosaver = { mark_dirty = function() c.log[#c.log + 1] = { "mark_dirty" } end }
+    for k, v in pairs(fields or {}) do c[k] = v end
+    return c
+end
+
+local function called(c, name)
+    for __, entry in ipairs(c.log) do
+        if entry[1] == name then return entry end
+    end
+    return nil
+end
+
+-- Draws points through snap_watch as pen samples at 100 per second.
+local function draw(c, pts)
+    for __, p in ipairs(pts) do
+        clock.now = clock.now + 0.01
+        c.points:push(p[1], p[2], 0.5)
+        c:snap_watch(p[1], p[2], clock.now)
+        c.pen.last_sx, c.pen.last_sy = p[1], p[2]
+    end
+end
+
+local function line_points(x1, y1, x2, y2, n)
+    local out = {}
+    for i = 0, n do out[#out + 1] = { x1 + (x2 - x1) * i / n, y1 + (y2 - y1) * i / n } end
+    return out
+end
+
+T.case("a stroke that rests at its end snaps to a line that then follows the pen", function()
+    scheduled = {}
+    clock.now = 100
+    local c = fake_canvas()
+    c.points:push(100, 100, 0.5)
+    c:snap_arm(100, 100, clock.now)
+    c.pen.last_sx, c.pen.last_sy = 100, 100
+    draw(c, line_points(100, 100, 400, 100, 30))
+    T.eq(#scheduled, 1, "one timer for the whole stroke")
+    -- The pen rests, jittering a little, for the snap time.
+    for i = 1, 60 do
+        clock.now = clock.now + 0.01
+        local x, y = 400 + (i % 3) - 1, 100 + (i % 2)
+        c.points:push(x, y, 0.5)
+        c:snap_watch(x, y, clock.now)
+        c.pen.last_sx, c.pen.last_sy = x, y
+        run_due()
+    end
+    T.eq(c.pen.mode, "snap")
+    T.eq(c.pen.snap.kind, "line")
+    T.eq(c.points.count, 0, "the freehand stroke is dropped")
+    local preview = called(c, "preview_element")
+    T.eq(preview[2].type, "line")
+    T.truthy(c.pen.preview_w > 300, "the preview wipes the stroke's area")
+    -- The far end follows the pen.
+    clock.now = clock.now + 0.1
+    c:snap_move(420, 180, clock.now)
+    T.near(c.pen.snap.x2, 420)
+    T.near(c.pen.snap.y2, 180)
+    c:snap_commit()
+    local added = called(c, "add_shape")
+    T.eq(added[2].type, "line")
+    T.eq(added[2].points[2][1], 320)
+    T.eq(added[2].points[2][2], 80)
+    T.eq(c.pen.snap, nil)
+end)
+
+T.case("a pen still moving keeps the timer waiting, a scribble never snaps", function()
+    scheduled = {}
+    clock.now = 200
+    local c = fake_canvas()
+    c.points:push(0, 0, 0.5)
+    c:snap_arm(0, 0, clock.now)
+    -- A zigzag that keeps moving for two seconds.
+    local pts = {}
+    for i = 1, 200 do pts[i] = { (i % 20) * 15, i * 2 } end
+    for __, p in ipairs(pts) do
+        draw(c, { p })
+        run_due()
+    end
+    T.eq(c.pen.mode, "draw")
+    T.eq(#scheduled, 1, "the timer waits on, once")
+    -- It rests now, but a zigzag is no shape.
+    clock.now = clock.now + 1
+    run_due()
+    T.eq(c.pen.mode, "draw")
+    T.eq(called(c, "preview_element"), nil)
+end)
+
+T.case("a short stroke, write in box mode or the setting off never snaps", function()
+    for __, case in ipairs({
+        { name = "short", pts = line_points(0, 0, 30, 0, 10) },
+        { name = "writing", writing = {}, pts = line_points(0, 0, 300, 0, 30) },
+        { name = "off", off = true, pts = line_points(0, 0, 300, 0, 30) },
+    }) do
+        scheduled = {}
+        clock.now = 300
+        local c = fake_canvas{ writing = case.writing }
+        if case.off then
+            c.settings = { get = function() return false end }
+        end
+        c.points:push(0, 0, 0.5)
+        c:snap_arm(0, 0, clock.now)
+        draw(c, case.pts)
+        clock.now = clock.now + 2
+        run_due()
+        T.eq(c.pen.mode, "draw", case.name)
+    end
+end)
+
+T.case("a closed stroke snaps to an ellipse that stays put", function()
+    scheduled = {}
+    clock.now = 400
+    local c = fake_canvas()
+    local pts = {}
+    for i = 0, 60 do
+        local a = 2 * math.pi * i / 58
+        pts[#pts + 1] = { 300 + 150 * math.cos(a), 300 + 90 * math.sin(a) }
+    end
+    c.points:push(pts[1][1], pts[1][2], 0.5)
+    c:snap_arm(pts[1][1], pts[1][2], clock.now)
+    draw(c, pts)
+    clock.now = clock.now + 0.7
+    run_due()
+    T.eq(c.pen.mode, "snap")
+    T.eq(c.pen.snap.kind, "ellipse")
+    c:snap_move(900, 900, clock.now + 1)
+    T.near(c.pen.snap.x2, 450, 1)
+    c:snap_commit()
+    local el = called(c, "add_shape")[2]
+    T.eq(el.type, "ellipse")
+    T.near(el.width, 300, 2)
+    T.near(el.height, 180, 2)
+end)
+
+T.case("a lasso selects what it goes around and a tap selects what is under it", function()
+    local c = fake_canvas()
+    local note = c.note
+    local el = X.box(note:next_id("rectangle"), "rectangle", "#1e1e1e", 2, 100, 100, 200, 200, 1, 1)
+    note:apply(Ink.change({}, { el }))
+    c:lasso_begin(50, 50)
+    for __, p in ipairs({ { 250, 50 }, { 250, 250 }, { 50, 250 } }) do
+        c:lasso_move(p[1], p[2], 1)
+    end
+    c:lasso_end(24)
+    T.same(called(c, "select")[2], { el.id })
+    T.eq(c.pen.lasso, nil)
+    T.truthy(called(c, "show_rect"), "the lasso is wiped")
+    c.log = {}
+    c:lasso_begin(102, 150)
+    c:lasso_move(104, 152, 1)
+    c:lasso_end(24)
+    T.same(called(c, "select")[2], { el.id }, "a tap on the outline")
+    c.log = {}
+    c:lasso_begin(600, 600)
+    c:lasso_end(24)
+    T.eq(called(c, "select"), nil, "a tap on empty space")
+end)
+
+T.case("Delete removes the selection and its texts as one undo step", function()
+    local Selection = require("kobodraw.selection")
+    local c = fake_canvas{ pen = { down = false } }
+    local note = c.note
+    local a = X.box(note:next_id("rectangle"), "rectangle", "#1e1e1e", 2, 0, 0, 10, 10, 1, 1)
+    local b = X.box(note:next_id("rectangle"), "rectangle", "#1e1e1e", 2, 20, 0, 30, 10, 1, 1)
+    note:apply(Ink.change({}, { a, b }))
+    c.selection = Selection.new(note, { a.id, b.id })
+    c:delete_selection()
+    T.eq(#note.elements, 0)
+    T.eq(c.selection, nil)
+    note:undo()
+    T.eq(#note.elements, 2)
+end)
+
+T.case("picking a page pattern changes the note and repaints once", function()
+    local c = fake_canvas()
+    c.renderer.paper = Paper.new(c.renderer, "none")
+    c:set_paper("grid")
+    T.eq(Paper.of(c.note), "grid")
+    T.eq(c.renderer.paper.kind, "grid")
+    T.truthy(called(c, "full_repaint"))
+    T.truthy(called(c, "mark_dirty"))
+    c.log = {}
+    c:set_paper("grid")
+    T.eq(called(c, "full_repaint"), nil)
+end)

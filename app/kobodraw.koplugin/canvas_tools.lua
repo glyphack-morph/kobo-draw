@@ -1,24 +1,36 @@
 --[[
-Canvas methods of the Select tool, the Delete button and the page pattern
-picked in the style panel, kept apart from
-canvas_widget.lua, which calls them from its pen handling. install(Canvas)
-adds them to the canvas class.
+Canvas methods of the Select tool, the Delete button, the page pattern
+picked in the style panel and the snapping of a stroke to a shape, kept
+apart from canvas_widget.lua, which calls them from its pen handling.
+install(Canvas) adds them to the canvas class.
 
 The lasso is drawn like live ink, but only into the framebuffer: the
 canvas buffer never holds it, so re-rendering the area it covered when the
 pen lifts wipes it.
+
+Snapping: while a pen stroke is drawn, the canvas notes where the pen last
+came to rest (the first sample more than SNAP_SLOP from the spot before)
+and when. One timer runs at a time; when it finds the pen has rested there
+for SNAP_TIME, the stroke is handed to snap.lua. A recognised shape takes
+the stroke's place on screen as a shape preview, a line keeps following
+the pen with its far end, and lifting the pen adds the shape as one
+element in one undo step. The freehand stroke is dropped, also on the hub.
 ]]
 
 local Device = require("device")
+local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 
+local Excalidraw = require("kobodraw.excalidraw")
 local Ink = require("kobodraw.ink")
 local Lasso = require("kobodraw.lasso")
 local Paper = require("kobodraw.paper")
 local Selection = require("kobodraw.selection")
+local Snap = require("kobodraw.snap")
+local Style = require("kobodraw.style")
 
 local Screen = Device.screen
-local max, min = math.max, math.min
+local max, min, sqrt = math.max, math.min, math.sqrt
 
 -- Width of the lasso line in screen pixels.
 local LASSO_WIDTH = 3
@@ -27,6 +39,22 @@ local LASSO_STEP = 6
 -- A lasso whose box is smaller than this both ways, in screen pixels, is a
 -- tap: it selects what lies under the pen, or nothing.
 local LASSO_TINY = 24
+
+-- Seconds the pen must rest at the end of a stroke before it snaps.
+local SNAP_TIME = 0.6
+-- How far, in screen pixels, a resting pen may wander and still rest.
+local SNAP_SLOP = 10
+-- How far, in screen pixels, a stroke must have run before it may snap:
+-- three times the hold slop, so a pen held still to select never snaps.
+local SNAP_TRAVEL = 60
+-- Lines and shapes shorter than this, in screen pixels, never snap.
+local SNAP_MIN_SIZE = 40
+-- Seconds between redraws of a snapped line that follows the pen.
+local SNAP_PREVIEW_INTERVAL = 0.04
+
+local function now_s()
+    return time.to_s(time.now())
+end
 
 local Tools = {}
 
@@ -100,7 +128,7 @@ end
 -- around. A tap or a tiny loop selects the element under the pen, within
 -- `reach` screen pixels, or nothing.
 function Tools:lasso_end(reach)
-    self:flush_refresh(time.to_s(time.now()))
+    self:flush_refresh(now_s())
     local l = self:lasso_cancel()
     if not l then
         return
@@ -145,6 +173,141 @@ function Tools:set_paper(kind)
     self.renderer.paper.kind = kind
     self.autosaver:mark_dirty()
     self:full_repaint("partial")
+end
+
+-- Snapping.
+
+-- Gets a new pen stroke ready to snap, unless snapping is turned off or
+-- write in box mode is on.
+function Tools:snap_arm(sx, sy, now)
+    local pen = self.pen
+    UIManager:unschedule(self.snap_fn)
+    pen.snap_pending = false
+    pen.snap = nil
+    pen.snap_armed = not self.writing and self.settings:get("snap_shapes") == true
+    pen.travel = 0
+    pen.rest_sx, pen.rest_sy, pen.rest_at = sx, sy, now
+end
+
+-- Follows a pen stroke to a new screen point: counts how far it ran and
+-- notes where and when the pen last came to rest. Runs for every sample
+-- that moved, so it only does arithmetic, and schedules the snap timer
+-- once the stroke ran far enough and no timer is waiting yet.
+function Tools:snap_watch(sx, sy, now)
+    local pen = self.pen
+    if not pen.snap_armed then
+        return
+    end
+    local dx, dy = sx - pen.last_sx, sy - pen.last_sy
+    pen.travel = pen.travel + sqrt(dx * dx + dy * dy)
+    dx, dy = sx - pen.rest_sx, sy - pen.rest_sy
+    if dx * dx + dy * dy <= SNAP_SLOP * SNAP_SLOP then
+        return
+    end
+    pen.rest_sx, pen.rest_sy, pen.rest_at = sx, sy, now
+    if not pen.snap_pending and pen.travel >= SNAP_TRAVEL then
+        pen.snap_pending = true
+        UIManager:scheduleIn(SNAP_TIME, self.snap_fn)
+    end
+end
+
+-- The snap timer: waits on while the pen has not rested long enough,
+-- otherwise turns the stroke into the shape it stands for, if any.
+function Tools:snap_fire()
+    local pen = self.pen
+    pen.snap_pending = false
+    if not (self.active and pen.down and pen.mode == "draw" and pen.snap_armed) then
+        return
+    end
+    local wait = pen.rest_at + SNAP_TIME - now_s()
+    if wait > 0.02 then
+        pen.snap_pending = true
+        UIManager:scheduleIn(wait, self.snap_fn)
+        return
+    end
+    local pts, scale = self.points, self.view.scale
+    local shape = Snap.recognize(pts.xs, pts.ys, pts.count, SNAP_MIN_SIZE / scale, SNAP_SLOP / scale)
+    if shape then
+        self:snap_to(shape)
+    end
+end
+
+-- Replaces the stroke being drawn by a shape: the freehand ink leaves the
+-- screen and the hub, and the shape shows as a preview until the pen lifts.
+function Tools:snap_to(shape)
+    local pen, pts = self.pen, self.points
+    local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
+    for i = 1, pts.count do
+        local x, y = pts.xs[i], pts.ys[i]
+        x1, x2 = min(x1, x), max(x2, x)
+        y1, y2 = min(y1, y), max(y2, y)
+    end
+    local x, y, w, h = self.view:box_to_screen_rect({ x1, y1, x2, y2 })
+    local pad = pen.pixel_w + 2
+    if self.sync then
+        self.sync:stroke_cancel()
+    end
+    pts:clear()
+    local r = self.refresh
+    r.x, r.y, r.w, r.h, r.pending = 0, 0, 0, 0, 0
+    self:dbgf("kobodraw: stroke snapped to %s", shape.kind)
+    pen.mode = "snap"
+    pen.snap = shape
+    pen.last_redraw = now_s()
+    -- The preview wipes the stroke's area as if it were an earlier preview.
+    pen.preview_x, pen.preview_y, pen.preview_w, pen.preview_h = x - pad, y - pad, w + 2 * pad, h + 2 * pad
+    self:preview_element(self:snap_element(shape, nil))
+end
+
+-- A snapped shape as an element in the pen's colour and width and the
+-- current style; a preview when `id` is nil.
+function Tools:snap_element(s, id)
+    local pen, note = self.pen, self.note
+    local seed = id and note:next_seed() or 1
+    local el
+    if s.kind == "line" then
+        el = Excalidraw.linear(id or "preview", "line", pen.color_hex, pen.stroke_width,
+            s.x1, s.y1, s.x2, s.y2, seed, note:now_ms())
+    else
+        el = Excalidraw.box(id or "preview", s.kind, pen.color_hex, pen.stroke_width,
+            s.x1, s.y1, s.x2, s.y2, seed, note:now_ms())
+    end
+    return Style.apply(el, self.state.style)
+end
+
+-- While the pen stays down after a line snapped, its far end follows the
+-- pen. Closed shapes stay as they were recognised.
+function Tools:snap_move(sx, sy, now)
+    local pen = self.pen
+    local s = pen.snap
+    if not s or s.kind ~= "line" or (sx == pen.last_sx and sy == pen.last_sy)
+        or now - pen.last_redraw < SNAP_PREVIEW_INTERVAL then
+        return
+    end
+    pen.last_redraw = now
+    s.x2, s.y2 = self.view:to_canvas(sx, sy)
+    self:preview_element(self:snap_element(s, nil))
+end
+
+-- Adds the snapped shape when the pen lifts. A line pulled back onto its
+-- start is dropped.
+function Tools:snap_commit()
+    local pen = self.pen
+    local s = pen.snap
+    pen.snap = nil
+    if not s then
+        return
+    end
+    local ox, oy, ow, oh = self:take_shape_preview()
+    local dx, dy = (s.x2 - s.x1) * self.view.scale, (s.y2 - s.y1) * self.view.scale
+    if s.kind == "line" and dx * dx + dy * dy < 9 then
+        if ow > 0 then
+            self:redraw_rect(ox, oy, ow, oh)
+            self:send_fast_refresh(ox, oy, ow, oh)
+        end
+        return
+    end
+    self:add_shape(self:snap_element(s, self.note:next_id(s.kind)), ox, oy, ow, oh)
 end
 
 function Tools.install(Canvas)

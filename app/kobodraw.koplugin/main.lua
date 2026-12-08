@@ -739,6 +739,7 @@ function KoboDraw:settings_menu()
             { "btn331", _("Key 331 (BTN_STYLUS)") },
             { "btn332", _("Key 332 (BTN_STYLUS2)") },
         }),
+        self:toggle_item(_("Snap shapes when the pen rests"), "snap_shapes"),
         self:toggle_item(_("Pen reports no pressure"), "pen_no_pressure"),
         self:toggle_item(_("Live ink in pure black"), "live_black"),
         self:toggle_item(_("Dither live refresh"), "live_dither"),

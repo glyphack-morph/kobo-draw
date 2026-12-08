@@ -33,6 +33,9 @@ Settings.DEFAULTS = {
     color = "#1e1e1e",
     width = 1,
     text_size = 28,
+    -- Turn a pen stroke into a line, rectangle, ellipse or diamond when the
+    -- pen rests still at its end (snap.lua).
+    snap_shapes = true,
     -- Page pattern new notes get: "none", "lined", "grid" or "dotted".
     -- Each note keeps its own (paper.lua).
     paper = "none",
