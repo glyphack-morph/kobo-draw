@@ -26,7 +26,7 @@ end)
 T.case("older drag refresh values read as their replacements", function()
     local file = fake_file()
     local s = Settings.new(file)
-    T.eq(s:get("drag_refresh"), "fast")
+    T.eq(s:get("drag_refresh"), "a2_fast")
     file.values.drag_refresh = "a2"
     T.eq(s:get("drag_refresh"), "fast")
     file.values.drag_refresh = "a2_pen"

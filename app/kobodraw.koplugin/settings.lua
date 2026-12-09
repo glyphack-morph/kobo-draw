@@ -77,14 +77,16 @@ Settings.DEFAULTS = {
     -- but can leave faint traces.
     gesture_end_refresh = "full",
     -- Refresh of the rough frames shown while the canvas is dragged or
-    -- zoomed: "fast" (DU without the colour processing straight to the
-    -- driver on MTK Kobos, KOReader's DU elsewhere), "du" (KOReader's DU),
-    -- "a2_fast" (a first DU frame, then A2 without the colour processing,
-    -- straight to the driver; never tried on a moving page), or "off" to
-    -- leave the page still until the drag ends. Frames follow the panel:
-    -- each goes out once the one before is shown. Older values are read
-    -- as their replacements (Settings.RENAMED).
-    drag_refresh = "fast",
+    -- zoomed: "a2_fast" (a first DU frame, then A2 without the colour
+    -- processing, straight to the driver on MTK Kobos; the default since
+    -- 0.5.3, after it felt faster than "fast" on a Libra Colour), "fast"
+    -- (DU without the colour processing straight to the driver), "du"
+    -- (KOReader's DU), or "off" to leave the page still until the drag
+    -- ends. Without the direct driver access every mode but "off" sends
+    -- KOReader's DU. Frames follow the panel: each goes out once the one
+    -- before is shown. Older values are read as their replacements
+    -- (Settings.RENAMED).
+    drag_refresh = "a2_fast",
     -- Draw a status line of pen samples, contacts, pressure, tool type, pen
     -- keys, refresh mode and sync under the toolbar, and log it.
     pen_diagnostics = false,

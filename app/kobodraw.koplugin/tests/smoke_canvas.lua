@@ -794,7 +794,7 @@ local function fake_hwtcon()
         end
     end
     hw.send_du, hw.send_pen, hw.send_clean = rec("du"), rec("pen"), rec("clean")
-    hw.send_gentle, hw.send_full = rec("gentle"), rec("full")
+    hw.send_gentle, hw.send_full, hw.send_a2 = rec("gentle"), rec("full"), rec("a2")
     function hw:wait_complete() return true end
     function hw:get_powerdown_delay() return 500 end
     function hw:set_powerdown_delay() return true end
@@ -816,7 +816,8 @@ T.case("direct driver path: live ink, clean refresh and drag frames", function()
     pan_and_check(c, MOVES, "pan with direct DU frames")
     kinds = {}
     for _, s in ipairs(c.hwtcon.sent) do kinds[s[1]] = (kinds[s[1]] or 0) + 1 end
-    T.truthy(kinds.du, "drag frames went to the driver")
+    T.truthy(kinds.du, "the first drag frame went to the driver as DU")
+    T.truthy(kinds.a2, "the later drag frames went to the driver as A2, the default")
     screen_equals_canvas(c, "screen after the drag")
     shared.settings:set("cleanup_mode", "gentle")
     c.refresh = c:new_refresh_state()

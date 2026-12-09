@@ -1243,9 +1243,9 @@ function KoboDraw:settings_menu()
             { "partial", _("Partial (no flash)") },
         }),
         self:choice_item(_("Refresh while dragging the page"), "drag_refresh", {
-            { "fast", _("Fast (default)") },
+            { "a2_fast", _("A2, fastest (default)") },
+            { "fast", _("Fast (DU)") },
             { "du", _("DU through KOReader") },
-            { "a2_fast", _("A2, fastest (untested while dragging)") },
             { "off", _("Off (page jumps when you let go)") },
         }),
         self:toggle_item(_("Show pen diagnostics"), "pen_diagnostics"),

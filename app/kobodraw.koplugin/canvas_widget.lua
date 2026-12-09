@@ -101,7 +101,8 @@ local NO_PRESSURE_SAMPLES = 40
 -- "du" KOReader's DU (291 ms, of which 66 ms colour processing inside the
 -- send call), "a2_fast" A2 with CFA_SKIP after a first DU frame (A2 took
 -- 197 ms with the colour processing; without it about 135 to 140 ms are
--- expected, never measured). The pacer (pacing.lua) adapts them to the
+-- expected, never measured, but on the device the mode felt faster than
+-- "fast"). The pacer (pacing.lua) adapts them to the
 -- panel; a frame sent while the one before is still being shown mixes the
 -- two on screen.
 local FRAME_TIME = { fast = 0.235, du = 0.29, a2_fast = 0.14 }
@@ -482,7 +483,7 @@ local REFRESH_SETTINGS = {
     display_pwrdown_delay = function(r, s) r.pwrdown_delay = s:get("display_pwrdown_delay") end,
     live_black = function(r, s) r.live_black = s:get("live_black") and true or false end,
     gesture_end_refresh = function(r, s) r.gesture_end_mode = s:get("gesture_end_refresh") or "full" end,
-    drag_refresh = function(r, s) r.drag_mode = DRAG_MODES[s:get("drag_refresh")] or "fast" end,
+    drag_refresh = function(r, s) r.drag_mode = DRAG_MODES[s:get("drag_refresh")] or "a2_fast" end,
     live_dither = function(r, s) r.dither = s:get("live_dither") and true or nil end,
 }
 
