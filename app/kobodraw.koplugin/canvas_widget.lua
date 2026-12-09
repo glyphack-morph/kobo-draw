@@ -2368,6 +2368,10 @@ function Canvas:begin_pen_mode(sx, sy, p, now)
     elseif mode == "scroll" then
         pen.scroll_dx, pen.scroll_dy, pen.scroll_sent = 0, 0, now
     elseif mode == "erase" then
+        -- The eraser end and the eraser key erase even while elements are
+        -- selected. The selection goes first: erasing redraws only what it
+        -- removed, so the frame of an erased element would stay on screen.
+        self:deselect()
         self.note:begin_group()
         local cx, cy = self.view:to_canvas(sx, sy)
         pen.erase_cx, pen.erase_cy = cx, cy
@@ -2826,10 +2830,9 @@ end
 -- Refreshes a screen rect whose new pixels are in the framebuffer. While
 -- the canvas is on top it goes out the way ink and erasing do: a fast
 -- update once nothing runs over the rect, then the clean refresh that
--- follows the pen. A slow update through UIManager was used here before
--- when the pen was up, and on the Kobo it left a deleted selection on the
--- panel. Under a dialog or toast UIManager repaints the rect instead, so
--- what lies on top stays intact.
+-- follows the pen, so the canvas knows of every update over its area.
+-- Under a dialog or toast UIManager repaints the rect instead, so what
+-- lies on top stays intact.
 function Canvas:refresh_changed(rx, ry, rw, rh)
     if self.pen.down then
         self:send_fast_refresh(rx, ry, rw, rh)

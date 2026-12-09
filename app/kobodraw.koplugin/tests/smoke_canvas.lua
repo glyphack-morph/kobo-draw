@@ -354,6 +354,55 @@ T.case("a selection deleted with the button on the open top bar leaves the panel
     Env.check_errors()
 end)
 
+-- The eraser end and the eraser key erase while elements are selected.
+-- Erasing redraws only what it removed, so the frame must go on its own.
+local function erase_selected(label, start_erasing, stop_erasing)
+    local c = canvas()
+    c:on_button("pen")
+    Env.advance(3)
+    Env.stroke({ 300, 660, 340, 680, 380, 660, 420, 690 })
+    Env.advance(3)
+    local n = #c.note.elements
+    local panel, restore = watch_panel(c)
+    local ok, err = pcall(function()
+        Env.pen_down(340, 680, 1000)
+        Env.advance(0.7)
+        Env.pen_up(340, 680)
+        T.truthy(c.selection, label .. ": the hold selected")
+        Env.advance(3)
+        T.eq(differing(full_render(c, false), panel, 0, 0, c.sw, c.sh), 0, label .. ": the panel with the frame")
+        start_erasing()
+        Env.pen_down(300, 660)
+        T.falsy(c.selection, label .. ": the selection is dropped when the eraser touches")
+        Env.pen_move(340, 680)
+        Env.pen_move(380, 660)
+        Env.pen_move(420, 690)
+        Env.pen_up(420, 690)
+        stop_erasing()
+        T.truthy(#c.note.elements < n, label .. ": the stroke is erased")
+        Env.advance(0.6)
+        T.eq(differing(full_render(c, false), Env.Screen.bb, 0, 0, c.sw, c.sh), 0, label .. ": the screen")
+        T.eq(differing(full_render(c, false), panel, 0, 0, c.sw, c.sh), 0, label .. ": the panel right after erasing")
+        Env.advance(6)
+        T.eq(differing(full_render(c, false), panel, 0, 0, c.sw, c.sh), 0, label .. ": the panel after the clean refresh")
+    end)
+    restore()
+    stop_erasing()
+    if not ok then
+        error(err, 0)
+    end
+    Env.check_errors()
+end
+
+T.case("erasing a selected stroke with the eraser end wipes the selection frame too", function()
+    erase_selected("eraser end", function() Env.pen_tool = 2 end, function() Env.pen_tool = 1 end)
+end)
+
+T.case("erasing a selected stroke with the eraser key wipes the selection frame too", function()
+    local key = shared.settings:get("pan_button") == "btn332" and "stylus_eraser_active" or "stylus_highlighter_active"
+    erase_selected("eraser key", function() Env.input[key] = true end, function() Env.input[key] = false end)
+end)
+
 T.case("hold the pen at the end of a stroke to snap it to a shape", function()
     local c = canvas()
     shared.settings:set("snap_shapes", true)

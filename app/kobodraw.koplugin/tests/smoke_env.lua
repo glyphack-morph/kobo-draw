@@ -427,6 +427,8 @@ end
 
 Env.pen_slot = 1
 Env.pen_id = 10
+-- The tool type the pen reports: 1 for the tip, 2 for the eraser end.
+Env.pen_tool = 1
 
 -- The raw touch position of a screen point: the inverse of the rotation
 -- KOReader's gesture detector (and Geometry.rotate_touch) applies.
@@ -447,13 +449,13 @@ end
 function Env.pen_sample(sx, sy, pressure)
     local input = Env.input
     raw_event(C.ABS_MT_SLOT, Env.pen_slot)
-    raw_event(C.ABS_MT_TOOL_TYPE, 1)
+    raw_event(C.ABS_MT_TOOL_TYPE, Env.pen_tool)
     raw_event(C.ABS_MT_PRESSURE, pressure or 0)
     local x, y = screen_to_touch(sx, sy)
     -- timev: the event's time as KOReader's input gives it, in the units of
     -- the ui/time stand-in.
-    local slot = { slot = Env.pen_slot, id = (pressure or 0) > 0 and Env.pen_id or -1, x = x, y = y, tool = 1,
-        timev = Env.clock }
+    local slot = { slot = Env.pen_slot, id = (pressure or 0) > 0 and Env.pen_id or -1, x = x, y = y,
+        tool = Env.pen_tool, timev = Env.clock }
     if input.stylus_callback then
         return input.stylus_callback(input, slot)
     end

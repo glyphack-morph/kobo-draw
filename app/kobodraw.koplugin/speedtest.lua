@@ -1129,7 +1129,8 @@ end
 
 -- Overlapping updates on the square of a white screen, each ending in a
 -- question about the final picture. They ask whether updates that overlap
--- leave something on the panel, as a deleted selection seemed to stay.
+-- leave something on the panel. X1 and X2 are named after the updates the
+-- Delete button sent before and since 0.4.1.
 -- Steps: paint (pattern for the rect first, or none: the same content
 -- again), mode (by name, from hw.modes), box (the small box inside the
 -- square instead of the square), wait (wait for this update before the
