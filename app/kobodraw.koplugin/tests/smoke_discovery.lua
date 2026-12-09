@@ -193,6 +193,44 @@ T.case("an address that does not answer: the network is asked and the Mac there 
     Env.check_errors()
 end)
 
+T.case("a second tap on Pair with Mac while it looks for a Mac shows one list, not two", function()
+    reset("")
+    network = {
+        { ip = "192.168.1.20", name = "Desk Mac", fp = FP, pair = true },
+        { ip = "192.168.1.21", name = "Laptop", fp = THIRD, pair = true },
+    }
+    local from = #Env.widgets + 1
+    plugin:pair_with_mac()
+    Env.advance(1)
+    plugin:pair_with_mac()
+    Env.advance(2)
+    T.eq(#Env.widgets_of("buttons", from), 1)
+    T.eq(shared.pair_search, false, "the search is over")
+    Env.press("Cancel")
+    Env.check_errors()
+end)
+
+T.case("a Mac that answers at the address set but is not ready to pair asks no network", function()
+    reset("192.168.1.5")
+    network = { { ip = "192.168.1.20", name = "Desk Mac", fp = FP, pair = true } }
+    local udps = #socket.udps
+    local from = #Env.widgets + 1
+    plugin:pair_with_mac()
+    local run = shared.pair_run
+    T.truthy(run)
+    run.session.on_done({ ok = false, reason = "not_armed" })
+    Env.tick()
+    Env.advance(2.5)
+    T.eq(shared.pair_run, nil)
+    T.eq(#socket.udps, udps, "no search")
+    T.eq(#Env.widgets_of("buttons", from), 0)
+    local text = last_info(from)
+    T.truthy(text:find("The Mac is not ready to pair", 1, true), text)
+    T.eq(shared.settings:get("hub_host"), "192.168.1.5")
+    Env.dismiss("info")
+    Env.check_errors()
+end)
+
 -- The item of the Hub address menu whose text starts with `label`.
 local function hub_menu_item(label)
     local items = plugin:fill_hub_items({})
@@ -262,6 +300,8 @@ end)
 
 T.case("an open note finds its Mac at a new address and saves it once connected there", function()
     reset("192.168.1.5")
+    -- The Mac in use: the one paired at the hub address.
+    shared.macs:add({ fingerprint = FP, token = string.rep("5", 64), hub = "Desk Mac", host = "192.168.1.5" })
     refused["192.168.1.5"] = true
     network = { { ip = "192.168.1.40", name = "Desk Mac", fp = FP, pair = false } }
     plugin:new_note()

@@ -189,7 +189,8 @@ end
 -- Adds UDP to a socket module `mod` (a new one when nil): udp4() makes a
 -- fake UDP socket that records what is sent and hands back what the test
 -- queues. opts: send_error (every sendto fails with it), option_error
--- (setoption raises it), no_udp (udp4 fails). mod.udps lists the sockets
+-- (setoption raises it), timeout_error (settimeout raises it), no_udp
+-- (udp4 fails). mod.udps lists the sockets
 -- made. A socket's `sent` holds { data, ip, port } per datagram; push
 -- datagrams with udp:answer(data, ip, port).
 function Fakes.udp(mod, opts)
@@ -201,7 +202,13 @@ function Fakes.udp(mod, opts)
             return nil, opts.no_udp
         end
         local udp = { sent = {}, inbox = {}, options = {}, closed = false }
-        function udp:settimeout(t) self.timeout = t end
+        function udp:settimeout(t)
+            if opts.timeout_error then
+                error(opts.timeout_error)
+            end
+            self.timeout = t
+            return 1
+        end
         function udp:setoption(name, value)
             if opts.option_error then
                 error(opts.option_error)

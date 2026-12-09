@@ -132,19 +132,17 @@ local function shared()
         finder = finder,
         -- The Mac answered with its pinned certificate at an address the
         -- network suggested: that address becomes the hub address.
-        on_address = function(host, port)
+        on_address = function(host)
             settings:use_hub(host)
-            if port ~= tonumber(settings:get("hub_port")) then
-                settings:set("hub_port", port)
-            end
         end,
     }
     -- net is { socket, ssl } for every connection to the hub. macs are the
     -- paired Macs, shared with the sync client. pair_run is the pairing in
     -- progress: { session, dialog, dialog_open, host, port, fallback,
-    -- discovered }. finder searches the network for hubs.
+    -- discovered }. pair_search is true while pairing asks the network
+    -- for a Mac. finder searches the network for hubs.
     s = { settings = settings, store = store, sync = sync, net = sync.net, macs = macs, pair_run = nil,
-        finder = finder }
+        pair_search = false, finder = finder }
     PluginShare.kobodraw = s
     return s
 end
@@ -935,13 +933,9 @@ end
 
 -- Switches to a hub address and remembers it in the history. Picking the
 -- address in use again tries once more after an unknown certificate.
--- port, when given, becomes the hub port too.
-function KoboDraw:use_hub(host, port)
+function KoboDraw:use_hub(host)
     local settings = self.shared.settings
     settings:use_hub(host)
-    if port and port ~= tonumber(settings:get("hub_port")) then
-        settings:set("hub_port", port)
-    end
     self.shared.sync:set_address(host, settings:get("hub_port"))
     self.shared.sync:retry()
 end
@@ -1004,7 +998,7 @@ function KoboDraw:find_mac(after)
                 return
             end
             self:pick_hub(_("Macs on this network"), result.hubs, function(hub)
-                self:use_hub(hub.ip, hub.port)
+                self:use_hub(hub.ip)
                 if after then
                     after()
                 end
@@ -1142,7 +1136,9 @@ end
 -- pairing open.
 function KoboDraw:pair_with_mac()
     local s = self.shared
-    if s.pair_run then
+    -- A second tap while pairing runs or looks for a Mac does nothing, so
+    -- two code dialogs or two lists never stack.
+    if s.pair_run or s.pair_search then
         return
     end
     if not s.net.ssl then
@@ -1163,7 +1159,10 @@ end
 -- answers, or lets the user pick when several do. `failure` says why the
 -- address set could not be used; it is shown when none answers.
 function KoboDraw:pair_by_search(failure)
-    self:search_network(_("Looking for a Mac with pairing open..."), function(result)
+    local s = self.shared
+    s.pair_search = true
+    local asked = self:search_network(_("Looking for a Mac with pairing open..."), function(result)
+        s.pair_search = false
         local open = {}
         for __, hub in ipairs(result.hubs) do
             if hub.pairing then
@@ -1171,7 +1170,7 @@ function KoboDraw:pair_by_search(failure)
             end
         end
         local function pair(hub)
-            self:start_pairing({ host = hub.ip, port = hub.port }, { discovered = true })
+            self:start_pairing({ host = hub.ip, port = self:hub_port() }, { discovered = true })
         end
         if #open == 0 then
             tell(Messages.pair_none(failure, result))
@@ -1181,6 +1180,9 @@ function KoboDraw:pair_by_search(failure)
             self:pick_hub(_("Pair with which Mac?"), open, pair)
         end
     end)
+    if not asked then
+        s.pair_search = false
+    end
 end
 
 -- Opens the pairing connection and shows the code with a Cancel button.
@@ -1261,7 +1263,7 @@ function KoboDraw:finish_pairing(run, result)
         s.macs:add({ fingerprint = p.fingerprint, token = p.token, hub = p.hub, host = run.host })
         s.sync:pairings_changed()
         if run.discovered then
-            self:use_hub(run.host, run.port)
+            self:use_hub(run.host)
         end
     end
     s.sync:release()

@@ -18,14 +18,32 @@ T.case("the request is one small JSON object with the version and a nonce", func
     T.truthy(fallback:match("^%x+$") and #fallback == 16)
 end)
 
-T.case("an answer gives fingerprint, name, port and whether pairing is open", function()
+T.case("an answer gives fingerprint, name and whether pairing is open; its port is not read", function()
     local hub = Discovery.parse_answer(Fakes.hub_answer(NONCE, { fp = string.rep("AB", 32), pair = true }), NONCE)
-    T.same(hub, { fingerprint = FP, name = "Test Mac", port = 8788, pairing = true })
+    T.same(hub, { fingerprint = FP, name = "Test Mac", pairing = true })
     local plain = Discovery.parse_answer(Fakes.hub_answer(NONCE, { name = "Desk\7 Mac\n" }), NONCE)
     T.eq(plain.name, "Desk Mac")
     T.eq(plain.pairing, false)
     local long = Discovery.parse_answer(Fakes.hub_answer(NONCE, { name = string.rep("é", 100) }), NONCE)
     T.eq(long.name, string.rep("é", 64))
+    T.truthy(Discovery.parse_answer(Fakes.hub_answer(NONCE, { port = "anything" }), NONCE))
+end)
+
+T.case("a name keeps only valid UTF-8 without control, format or odd space characters", function()
+    local clean = Discovery.clean_name
+    T.eq(clean("Desk\0 Mac\31\127"), "Desk Mac", "C0 and DEL")
+    T.eq(clean("Desk\194\133 Mac\194\159"), "Desk Mac", "C1 (U+0085, U+009F)")
+    -- Right-to-left override, isolates, marks and the Arabic letter mark.
+    T.eq(clean("Desk \226\128\174caM\226\128\172 \226\129\166x\226\129\169\226\128\143\216\156"), "Desk caM x")
+    T.eq(clean("A\226\128\139B\239\187\191C\194\173D"), "ABCD", "zero width space, BOM, soft hyphen")
+    T.eq(clean("A\194\160B\227\128\128C\226\128\168D"), "ABCD", "no-break and wide spaces, line separator")
+    T.eq(clean("A\128B\255C\192\175D"), "ABCD", "stray bytes and an overlong slash")
+    T.eq(clean("A\237\160\128B"), "AB", "a surrogate")
+    T.eq(clean("A\226\130"), "A", "a cut sequence")
+    T.eq(clean("Café 🍎 Mac"), "Café 🍎 Mac", "printable characters stay")
+    T.eq(clean("  \226\128\174  "), nil, "nothing left")
+    T.eq(clean(string.rep("\226\128\174a", 100)), string.rep("a", 64), "the cap counts kept characters")
+    T.eq(clean(42), nil)
 end)
 
 T.case("garbage, other kinds, versions and nonces, and oversized answers are ignored", function()
@@ -36,30 +54,12 @@ T.case("garbage, other kinds, versions and nonces, and oversized answers are ign
         Fakes.hub_answer("ffffffffffffffff"),
         Fakes.hub_answer(NONCE, { fp = "abcd" }),
         Fakes.hub_answer(NONCE, { fp = string.rep("zz", 32) }),
-        Fakes.hub_answer(NONCE, { port = 0 }),
-        Fakes.hub_answer(NONCE, { port = 70000 }),
-        Fakes.hub_answer(NONCE, { port = 87.5 }),
-        Fakes.hub_answer(NONCE, { port = "8788" }),
         Fakes.hub_answer(NONCE, { pad = string.rep("x", 600) }),
     }
     for i, data in ipairs(bad) do
         T.eq(Discovery.parse_answer(data, NONCE), nil, "answer " .. i)
     end
     T.eq(Discovery.parse_answer(nil, NONCE), nil)
-end)
-
-T.case("the directed broadcast address sets every host bit", function()
-    T.eq(Discovery.directed_broadcast("192.168.1.37", "255.255.255.0"), "192.168.1.255")
-    T.eq(Discovery.directed_broadcast("10.1.2.3", "255.255.240.0"), "10.1.15.255")
-    T.eq(Discovery.directed_broadcast("172.16.5.4", "255.240.0.0"), "172.31.255.255")
-    T.eq(Discovery.directed_broadcast("10.0.0.2", "255.255.255.255"), nil)
-    T.eq(Discovery.directed_broadcast("10.0.0.2", "0.0.0.0"), nil)
-    T.eq(Discovery.directed_broadcast("not an ip", "255.255.255.0"), nil)
-    T.eq(Discovery.directed_broadcast("10.0.0.300", "255.255.255.0"), nil)
-end)
-
-T.case("local broadcasts are an empty list where the FFI definitions are missing", function()
-    T.eq(type(Discovery.local_broadcasts()), "table")
 end)
 
 -- A search on a fake UDP socket and a fake scheduler. answer(udp, data,
@@ -76,7 +76,6 @@ local function new_search(opts)
         schedule = sched.schedule,
         unschedule = sched.unschedule,
         busy = opts.busy,
-        broadcasts = opts.broadcasts or function() return { "192.168.1.255" } end,
         random = function(n) return string.rep("\1", n) end,
         on_done = function(r) result = r end,
     }
@@ -86,13 +85,11 @@ local function new_search(opts)
     return search, sock, sched, function() return result end
 end
 
-T.case("a search sends to the limited and the directed broadcast three times, then reports the hubs", function()
+T.case("a search sends to the limited broadcast three times, then reports the hubs", function()
     local search, sock, sched, result = new_search{
-        answer = function(udp, data, ip)
+        answer = function(udp, data)
             -- One hub answers every copy of the request it hears.
-            if ip == "255.255.255.255" then
-                udp:answer(Fakes.hub_answer(Fakes.nonce_of(data), { ip = "6.6.6.6" }), "192.168.1.20")
-            end
+            udp:answer(Fakes.hub_answer(Fakes.nonce_of(data), { ip = "6.6.6.6" }), "192.168.1.20")
         end,
     }
     search:start()
@@ -101,15 +98,14 @@ T.case("a search sends to the limited and the directed broadcast three times, th
     local udp = sock.udps[1]
     T.eq(udp.timeout, 0)
     T.eq(udp.options.broadcast, true)
-    T.eq(#udp.sent, 2)
+    T.eq(#udp.sent, 1)
     T.eq(udp.sent[1].ip, "255.255.255.255")
-    T.eq(udp.sent[2].ip, "192.168.1.255")
     T.eq(udp.sent[1].port, 8788)
     T.eq(udp.sent[1].data, '{"t":"kobodraw_find","v":1,"n":"0101010101010101"}')
     sched.advance(0.6)
-    T.eq(#udp.sent, 4)
+    T.eq(#udp.sent, 2)
     sched.advance(0.5)
-    T.eq(#udp.sent, 6)
+    T.eq(#udp.sent, 3)
     T.eq(result(), nil, "still listening")
     sched.advance(1)
     local r = result()
@@ -119,17 +115,30 @@ T.case("a search sends to the limited and the directed broadcast three times, th
     -- The address is where the answer came from, not what it claims.
     T.eq(r.hubs[1].ip, "192.168.1.20")
     T.eq(r.hubs[1].fingerprint, FP)
-    T.eq(#udp.sent, 6)
+    T.eq(r.hubs[1].port, nil)
+    T.eq(#udp.sent, 3)
     T.truthy(udp.closed)
     T.eq(#sched.tasks, 0)
 end)
 
+T.case("an answer from another port than the one searched is dropped", function()
+    local search, _, sched, result = new_search{
+        answer = function(udp, data)
+            local n = Fakes.nonce_of(data)
+            udp:answer(Fakes.hub_answer(n, { fp = OTHER }), "192.168.1.30", 9999)
+            udp:answer(Fakes.hub_answer(n, { port = 9000 }), "192.168.1.20", 8788)
+        end,
+    }
+    search:start()
+    sched.advance(2.1)
+    local hubs = result().hubs
+    T.eq(#hubs, 1)
+    T.eq(hubs[1].ip, "192.168.1.20", "the port field in an answer changes nothing")
+end)
+
 T.case("garbage and oversized datagrams are skipped and the rest still count", function()
     local search, sock, sched, result = new_search{
-        answer = function(udp, data, ip)
-            if ip ~= "255.255.255.255" then
-                return
-            end
+        answer = function(udp, data)
             local n = Fakes.nonce_of(data)
             udp:answer("not json", "192.168.1.9")
             udp:answer(Fakes.hub_answer(n, { pad = string.rep("x", 2000) }), "192.168.1.10")
@@ -144,6 +153,21 @@ T.case("garbage and oversized datagrams are skipped and the rest still count", f
     T.eq(hubs[1].ip, "192.168.1.12")
     T.eq(hubs[1].name, "Other Mac")
     T.truthy(sock.udps[1].closed)
+end)
+
+T.case("a poll reads at most MAX_READS datagrams and a search keeps at most MAX_HUBS hubs", function()
+    local search, sock, sched, result = new_search{
+        answer = function(udp, data)
+            for i = 1, 20 do
+                udp:answer(Fakes.hub_answer(Fakes.nonce_of(data)), "192.168.1." .. (100 + i))
+            end
+        end,
+    }
+    search:start()
+    sched.run()
+    T.eq(#sock.udps[1].inbox, 20 - Discovery.MAX_READS, "the rest waits for the next tick")
+    sched.advance(2.1)
+    T.eq(#result().hubs, Discovery.MAX_HUBS)
 end)
 
 T.case("no answer ends with no hubs and no error", function()
@@ -165,19 +189,28 @@ T.case("a send error (Wi-Fi off) ends the search at once with the error", functi
     T.eq(#sched.tasks, 0)
 end)
 
-T.case("no UDP socket, or socket options that fail, never raise", function()
+T.case("no UDP socket, or a broadcast option that fails, never raise", function()
     local search, _, sched, result = new_search{ udp = { no_udp = "no sockets" } }
     search:start()
     sched.run()
     T.eq(result().error, "no sockets")
     local s2, sock2, sched2, result2 = new_search{ udp = { option_error = "not supported" },
-        answer = function(udp, data, ip)
-            if ip == "255.255.255.255" then udp:answer(Fakes.hub_answer(Fakes.nonce_of(data)), "192.168.1.20") end
-        end }
+        answer = function(udp, data) udp:answer(Fakes.hub_answer(Fakes.nonce_of(data)), "192.168.1.20") end }
     s2:start()
     sched2.advance(2.1)
     T.eq(#result2().hubs, 1)
-    T.eq(#sock2.udps[1].sent, 6)
+    T.eq(#sock2.udps[1].sent, 3)
+end)
+
+T.case("a socket whose timeout cannot be set is closed and the search ends with an error", function()
+    local search, sock, sched, result = new_search{ udp = { timeout_error = "bad timeout" } }
+    search:start()
+    sched.run()
+    T.truthy(result().error:find("bad timeout", 1, true))
+    T.eq(#result().hubs, 0)
+    T.eq(#sock.udps[1].sent, 0, "nothing is sent")
+    T.truthy(sock.udps[1].closed)
+    T.eq(#sched.tasks, 0)
 end)
 
 T.case("nothing runs while the pen is near", function()
@@ -189,14 +222,31 @@ T.case("nothing runs while the pen is near", function()
     T.eq(result(), nil)
     near = false
     sched.advance(0.15)
-    T.eq(#sock.udps[1].sent, 2)
+    T.eq(#sock.udps[1].sent, 1)
     near = true
-    sched.advance(5)
-    T.eq(#sock.udps[1].sent, 2, "no repeat while the pen is near")
+    sched.advance(0.5)
+    T.eq(#sock.udps[1].sent, 1, "no repeat while the pen is near")
     T.eq(result(), nil, "no result handed out while the pen is near")
     near = false
     sched.advance(0.15)
+    T.eq(#sock.udps[1].sent, 2, "the send that came due goes out")
+    sched.advance(2)
     T.truthy(result())
+end)
+
+T.case("after a pen hold longer than the listening time no more requests go out", function()
+    local near = false
+    local search, sock, sched, result = new_search{ busy = function() return near end }
+    search:start()
+    sched.run()
+    T.eq(#sock.udps[1].sent, 1)
+    near = true
+    sched.advance(5)
+    near = false
+    sched.advance(0.15)
+    T.eq(#sock.udps[1].sent, 1, "sends 2 and 3 would close unanswered in the same tick")
+    T.truthy(result())
+    T.truthy(sock.udps[1].closed)
 end)
 
 T.case("a cancelled search closes its socket and reports nothing", function()
@@ -216,13 +266,12 @@ local function new_finder(sock_opts, busy)
     local sched = Fakes.scheduler()
     local sock = Fakes.udp(nil, sock_opts)
     local finder = Discovery.Finder.new{
-        socket = sock, now = sched.now, schedule = sched.schedule, unschedule = sched.unschedule,
-        busy = busy, broadcasts = function() return {} end,
+        socket = sock, now = sched.now, schedule = sched.schedule, unschedule = sched.unschedule, busy = busy,
     }
     return finder, sock, sched
 end
 
-T.case("a second caller joins the search in progress; another port waits its turn", function()
+T.case("a second caller joins the search in progress; a search for another port is refused meanwhile", function()
     local finder, sock, sched = new_finder()
     local got = {}
     T.truthy(finder:find(8788, function(r) got[#got + 1] = r end))
@@ -232,8 +281,9 @@ T.case("a second caller joins the search in progress; another port waits its tur
     sched.advance(2)
     T.eq(#sock.udps, 1, "one search at a time")
     T.eq(#got, 2)
-    T.falsy(finder:running())
-    T.truthy(finder:find(9000, function() end))
+    T.truthy(finder:find(9000, function() end), "once it ended another port can be searched")
+    sched.run()
+    T.eq(sock.udps[2].sent[1].port, 9000)
 end)
 
 T.case("the search stops when every caller cancelled", function()
@@ -243,12 +293,12 @@ T.case("the search stops when every caller cancelled", function()
     local b = finder:find(8788, function() called = true end)
     sched.run()
     a.cancel()
-    T.truthy(finder:running())
+    T.falsy(sock.udps[1].closed, "one caller still waits")
     b.cancel()
-    T.falsy(finder:running())
     T.truthy(sock.udps[1].closed)
     sched.advance(3)
     T.falsy(called)
+    T.truthy(finder:find(9000, function() end), "nothing runs any more")
 end)
 
 -- Choosing the hub to reconnect to.
@@ -256,31 +306,29 @@ end)
 local function hubs(...)
     local out = {}
     for i, h in ipairs({ ... }) do
-        out[i] = { ip = h[1], fingerprint = h[2], port = h[3] or 8788, name = "Mac" }
+        out[i] = { ip = h[1], fingerprint = h[2], name = "Mac" }
     end
     return out
 end
 
 T.case("the Mac in use is found at another address; other hubs do not count", function()
     local macs = Fakes.macs()
-    local hub, mac = Discovery.pick_reconnect(hubs({ "10.0.0.7", OTHER }, { "10.0.0.8", FP }), macs, "10.0.0.2", "10.0.0.2", 8788)
+    local hub, mac = Discovery.pick_reconnect(hubs({ "10.0.0.7", OTHER }, { "10.0.0.8", FP }), macs, "10.0.0.2", "10.0.0.2")
     T.eq(hub.ip, "10.0.0.8")
     T.eq(mac.fingerprint, FP)
-    T.eq(Discovery.pick_reconnect(hubs({ "10.0.0.7", OTHER }), macs, "10.0.0.2", "10.0.0.2", 8788), nil)
-    T.eq(Discovery.pick_reconnect(hubs({ "10.0.0.2", FP }, { "10.0.0.8", FP }), macs, "10.0.0.2", "10.0.0.2", 8788),
+    T.eq(Discovery.pick_reconnect(hubs({ "10.0.0.7", OTHER }), macs, "10.0.0.2", "10.0.0.2"), nil)
+    T.eq(Discovery.pick_reconnect(hubs({ "10.0.0.2", FP }, { "10.0.0.8", FP }), macs, "10.0.0.2", "10.0.0.2"),
         nil, "the Mac still answers at the saved address")
-    T.eq(Discovery.pick_reconnect(hubs({ "10.0.0.2", FP, 9000 }), macs, "10.0.0.2", "10.0.0.2", 8788).port, 9000)
 end)
 
-T.case("with no Mac in use exactly one paired Mac must answer", function()
+T.case("with no Mac in use no answer is used, not even from the one paired Mac", function()
     local other = { token = string.rep("8", 64), fingerprint = OTHER, hub = "Other", host = "10.0.0.3" }
     local macs = Fakes.macs({ Fakes.pairing(), other })
-    T.eq(Discovery.pick_reconnect(hubs({ "10.0.0.8", FP }), macs, "10.0.0.50", "10.0.0.50", 8788).ip, "10.0.0.8")
-    T.eq(Discovery.pick_reconnect(hubs({ "10.0.0.8", FP }, { "10.0.0.9", OTHER }), macs, "10.0.0.50", "10.0.0.50", 8788),
-        nil)
+    T.eq(Discovery.pick_reconnect(hubs({ "10.0.0.8", FP }), macs, "10.0.0.50", "10.0.0.50"), nil)
+    T.eq(Discovery.pick_reconnect(hubs({ "10.0.0.8", FP }), Fakes.macs(), "10.0.0.50", "10.0.0.50"), nil)
     -- The Mac in use is the one at the address; the other paired Mac's
     -- answer does not count.
-    T.eq(Discovery.pick_reconnect(hubs({ "10.0.0.9", OTHER }), macs, "10.0.0.2", "10.0.0.2", 8788), nil)
+    T.eq(Discovery.pick_reconnect(hubs({ "10.0.0.9", OTHER }), macs, "10.0.0.2", "10.0.0.2"), nil)
 end)
 
 -- The sync client asks the network.
@@ -289,8 +337,9 @@ end)
 -- finder on a fake UDP socket where `hubs` answer every request sent to
 -- 255.255.255.255: a list of { ip, fp }. extra: refuse(ip) (default: only
 -- 10.0.0.2 refuses), fingerprint(ip) (the certificate at each address,
--- default the paired one), handshake (soft errors before the handshake
--- ends), macs, host, busy, udp (fake UDP options).
+-- default the paired one), handshake (soft errors before each handshake
+-- ends, read when the connection is opened), macs, host, busy, udp (fake
+-- UDP options).
 local function lost_mac(hub_list, extra)
     extra = extra or {}
     local sched = Fakes.scheduler()
@@ -308,8 +357,7 @@ local function lost_mac(hub_list, extra)
     end
     local busy = extra.busy or function() return false end
     local finder = Discovery.Finder.new{
-        socket = sock, now = sched.now, schedule = sched.schedule, unschedule = sched.unschedule,
-        busy = busy, broadcasts = function() return {} end,
+        socket = sock, now = sched.now, schedule = sched.schedule, unschedule = sched.unschedule, busy = busy,
     }
     local saved = {}
     local macs = extra.macs or Fakes.macs()
@@ -320,7 +368,7 @@ local function lost_mac(hub_list, extra)
         now = sched.now,
         busy = busy,
         finder = finder,
-        on_address = function(host, port) saved[#saved + 1] = { host = host, port = port } end,
+        on_address = function(host) saved[#saved + 1] = host end,
     }
     c:set_address(extra.host or "10.0.0.2", 8788)
     c:resolve_host()
@@ -337,8 +385,17 @@ local function lost_mac(hub_list, extra)
     return c, { sock = sock, conn = conn, sched = sched, saved = saved, macs = macs, run = run }
 end
 
+-- Soft errors that keep a handshake going for about n main loop passes.
+local function slow(n)
+    local list = {}
+    for i = 1, n do
+        list[i] = "wantread"
+    end
+    return list
+end
+
 T.case("the Mac in use found at a new address is used, and saved only after the handshake there", function()
-    local c, env = lost_mac({ { "10.0.0.7", FP } }, { handshake = { "wantread", "wantread", "wantread" } })
+    local c, env = lost_mac({ { "10.0.0.7", FP } }, { handshake = slow(3) })
     c:start()
     c:waitEvent()
     T.eq(env.conn.peer_ip, "10.0.0.2", "the saved address is tried first")
@@ -354,15 +411,65 @@ T.case("the Mac in use found at a new address is used, and saved only after the 
     T.eq(env.macs.saves, 0)
     for _ = 1, 5 do c:waitEvent() end
     T.eq(c.state, "waiting")
-    T.same(env.saved, { { host = "10.0.0.7", port = 8788 } })
+    T.same(env.saved, { "10.0.0.7" })
     T.eq(c.host, "10.0.0.7")
     T.eq(c.ip, "10.0.0.7")
-    local mac = env.macs:find(FP)
-    T.eq(mac.host, "10.0.0.7")
-    T.eq(mac.seen, "10.0.0.7")
-    T.eq(env.macs:at_host("10.0.0.2"), nil, "the old address is no longer this Mac's")
+    T.eq(c.port, 8788, "the port searched on, never one from the answer")
+    T.eq(env.macs:find(FP).seen, "10.0.0.7")
     T.eq(codec.decode(env.conn.sent:match("^(.-)\n")).token, Fakes.TOKEN)
     T.eq(c.block, nil)
+end)
+
+T.case("after the move the next reconnect goes straight to the new address, the Mac in use there", function()
+    local c, env = lost_mac({ { "10.0.0.7", FP } })
+    c:start()
+    env.run(2.5)
+    T.eq(c.state, "waiting")
+    T.same(env.saved, { "10.0.0.7" })
+    T.eq(env.macs:at_host("10.0.0.7").fingerprint, FP, "the Mac in use at the new address")
+    local connects = #env.conn.connects
+    c:reconnect()
+    c:waitEvent()
+    T.eq(env.conn.connects[connects + 1], "10.0.0.7", "no search needed to get there")
+    for _ = 1, 3 do c:waitEvent() end
+    T.eq(c.state, "waiting")
+    T.eq(c.hint, nil)
+    T.eq(#env.saved, 1, "nothing new to save")
+end)
+
+T.case("a move found while the pen is down is used at once but saved once the pen lifts", function()
+    local near = false
+    local c, env = lost_mac({ { "10.0.0.7", FP } }, { busy = function() return near end, handshake = slow(3) })
+    c:start()
+    env.run(2.05)
+    T.eq(env.conn.peer_ip, "10.0.0.7")
+    T.eq(c.state, "connecting")
+    near = true
+    for _ = 1, 5 do c:waitEvent() end
+    T.eq(c.state, "waiting")
+    T.eq(c.host, "10.0.0.7", "the switch happens at once")
+    T.eq(#env.saved, 0, "no settings written while the pen is down")
+    T.eq(env.macs.saves, 0)
+    near = false
+    c:waitEvent()
+    T.same(env.saved, { "10.0.0.7" })
+    T.eq(env.macs.saves, 1)
+    T.eq(env.macs:find(FP).seen, "10.0.0.7")
+end)
+
+T.case("an address typed while a found one waits for the pen keeps the typed one", function()
+    local near = false
+    local c, env = lost_mac({ { "10.0.0.7", FP } }, { busy = function() return near end })
+    c:start()
+    env.run(2.05)
+    near = true
+    for _ = 1, 5 do c:waitEvent() end
+    T.eq(c.host, "10.0.0.7")
+    c:set_address("10.0.0.9", 8788)
+    near = false
+    c:waitEvent()
+    T.eq(#env.saved, 0)
+    T.eq(env.macs.saves, 0)
 end)
 
 T.case("an answer from a hub this tablet is not paired with is ignored", function()
@@ -463,21 +570,30 @@ T.case("while the pen is near the search waits; the hint is used once it is away
     T.eq(c.state, "waiting")
 end)
 
-T.case("with no Mac in use, the one paired Mac that answers is used", function()
+T.case("with no Mac in use the one paired Mac that answers is not switched to", function()
     local c, env = lost_mac({ { "10.0.0.7", FP } }, {
         host = "10.0.0.50",
         refuse = function(ip) return ip == "10.0.0.50" end,
     })
     c:start()
-    env.run(2.5)
-    T.eq(c.host, "10.0.0.7")
-    T.same(env.saved, { { host = "10.0.0.7", port = 8788 } })
+    env.run(4)
+    T.truthy(#env.sock.udps >= 1, "the network was asked")
+    for _, ip in ipairs(env.conn.connects) do
+        T.eq(ip, "10.0.0.50")
+    end
+    T.eq(c.host, "10.0.0.50")
+    T.eq(c.hint, nil)
+    T.eq(#env.saved, 0)
 end)
 
 T.case("while connected to the saved address an answer changes nothing", function()
-    local c, env = lost_mac({ { "10.0.0.7", FP } }, { refuse = function() return false end })
+    local c, env = lost_mac({ { "10.0.0.7", FP } }, { refuse = function() return false end, handshake = slow(10) })
     c:start()
+    env.run(0.2)
+    T.truthy(env.sock.udps[1], "the search runs while the saved address connects")
     env.run(3)
+    T.truthy(env.sock.udps[1].closed, "connecting ended the search")
+    T.eq(c.hint, nil, "no hint stored")
     T.eq(c.host, "10.0.0.2")
     T.eq(c.state, "waiting")
     for _, ip in ipairs(env.conn.connects) do
@@ -485,15 +601,72 @@ T.case("while connected to the saved address an answer changes nothing", functio
     end
 end)
 
-T.case("a new address typed or a stop drops the search and the hint", function()
-    local c, env = lost_mac({ { "10.0.0.7", FP } })
+-- A client whose saved address 10.0.0.2 takes a long handshake that times
+-- out, while the network says the Mac is at 10.0.0.7: the hint arrives
+-- while that attempt still runs. Handshakes after that one are quick.
+local function hint_while_connecting()
+    local handshake = slow(400)
+    local c, env = lost_mac({ { "10.0.0.7", FP } }, { refuse = function() return false end, handshake = handshake })
     c:start()
-    env.run(0.5)
-    T.truthy(env.sock.udps[1])
-    c:set_address("10.0.0.9", 8788)
-    T.truthy(env.sock.udps[1].closed)
-    T.eq(c.hint, nil)
-    c:stop()
-    env.run(3)
-    T.eq(c.state, "off")
+    env.run(2.2)
+    for k in pairs(handshake) do
+        handshake[k] = nil
+    end
+    return c, env
+end
+
+T.case("a hint that arrives while the saved address still connects is tried when that attempt fails", function()
+    local c, env = hint_while_connecting()
+    T.eq(c.state, "connecting")
+    T.eq(env.conn.peer_ip, "10.0.0.2")
+    T.eq(c.hint.ip, "10.0.0.7")
+    env.run(3.5)
+    T.eq(env.conn.connects[#env.conn.connects], "10.0.0.7")
+    T.eq(c.state, "waiting")
+    T.eq(c.host, "10.0.0.7")
+end)
+
+T.case("a stored hint is dropped with the connection: network down, reconnect, new address, stop", function()
+    local actions = {
+        mark_offline = function(c) c:mark_offline() end,
+        reconnect = function(c) c:reconnect() end,
+        set_address = function(c) c:set_address("10.0.0.9", 8788) end,
+        stop = function(c) c:stop() end,
+    }
+    for name, act in pairs(actions) do
+        local c = hint_while_connecting()
+        T.truthy(c.hint, name)
+        act(c)
+        T.eq(c.hint, nil, name)
+    end
+end)
+
+T.case("a running search ends with stop, hold, a block, new pairings, a new address and a connection", function()
+    local cases = {
+        stop = { act = function(c) c:stop() end },
+        hold = { act = function(c) c:hold() end },
+        pairings_changed = { act = function(c) c:pairings_changed() end },
+        set_address = { act = function(c) c:set_address("10.0.0.9", 8788) end },
+        -- The saved address answers with a certificate of no paired Mac.
+        block = { extra = { refuse = function() return false end, handshake = slow(10),
+            fingerprint = function() return OTHER end } },
+        connected = { extra = { refuse = function() return false end, handshake = slow(10) } },
+    }
+    for name, case in pairs(cases) do
+        local c, env = lost_mac({ { "10.0.0.7", FP } }, case.extra)
+        c:start()
+        env.run(0.2)
+        local udp = env.sock.udps[1]
+        T.truthy(udp and not udp.closed, name .. ": the search runs")
+        if case.act then
+            case.act(c)
+        else
+            env.run(1)
+        end
+        T.truthy(udp.closed, name .. ": the search was cancelled")
+        -- Its ticks would have ended it with the answer by now; no main
+        -- loop pass runs, so no new search starts.
+        env.sched.advance(3)
+        T.eq(c.hint, nil, name .. ": the answer never arrives")
+    end
 end)

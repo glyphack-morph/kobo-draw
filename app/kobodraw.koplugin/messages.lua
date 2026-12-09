@@ -76,7 +76,7 @@ local PAIR_FAILED = {
         return T(_("Pairing is closed on the Mac after three tries that did not work. It opens again in %1, or when the hub restarts."), duration(result.seconds))
     end,
     mismatch = function()
-        return _("The code did not match. Pair again and type the code exactly as the tablet shows it.")
+        return _("The code did not match. Pair again and type the code exactly as the tablet shows it. If it keeps failing, type the Mac's address under Hub address instead of letting the tablet find the Mac.")
     end,
     connect = function(result)
         return T(_("Could not reach the hub.\n%1"), tostring(result.error))
@@ -115,7 +115,7 @@ local function no_mac_answered()
 end
 
 -- One hub found on the network, as a line to pick: its name, address and
--- whether this tablet is paired with it. hub is { ip, port, name }.
+-- whether this tablet is paired with it. hub is { ip, name }.
 function Messages.hub_choice(hub, paired)
     local name = hub.name or _("A Mac")
     if paired then

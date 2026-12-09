@@ -5,7 +5,8 @@ address typed again when it changes.
 The tablet broadcasts one small UDP datagram to the hub port; every hub
 that hears it answers the sender with its certificate fingerprint, the
 Mac's name, its TCP port and whether pairing is open. The address of a hub
-is the source address of its answer, never anything the answer claims.
+is the source address of its answer, never anything the answer claims, and
+its port is the one searched (the port in the answer is not used).
 Answers are not authenticated: anyone on the network can send one, so an
 address found this way is only a hint. The pinned certificate decides,
 on the TLS connection that follows.
@@ -22,6 +23,7 @@ so the tests run this under plain luajit with fakes. There is no KOReader
 UI in here.
 ]]
 
+local Pairing = require("kobodraw.pairing")
 local Tls = require("kobodraw.tls")
 local codec = require("kobodraw.jsoncodec")
 
@@ -65,25 +67,83 @@ function Discovery.new_nonce(random)
         end
         bytes = table.concat(t)
     end
-    return (bytes:gsub(".", function(c) return string.format("%02x", c:byte()) end))
+    return Pairing.to_hex(bytes)
 end
 
--- A Mac's name from an answer: control characters removed, at most
--- NAME_MAX characters, nil when nothing is left.
+-- Code points a name never keeps beyond the control characters: soft
+-- hyphen, the invisible format characters (among them the ones that turn
+-- text right to left), line and paragraph separators and every space but
+-- the plain one. The hub drops these too (they are not printable for Go).
+local DROPPED = {
+    { 0x00A0, 0x00A0 }, { 0x00AD, 0x00AD }, { 0x0600, 0x0605 }, { 0x061C, 0x061C }, { 0x06DD, 0x06DD },
+    { 0x070F, 0x070F }, { 0x1680, 0x1680 }, { 0x180E, 0x180E }, { 0x2000, 0x200F }, { 0x2028, 0x202F },
+    { 0x205F, 0x206F }, { 0x3000, 0x3000 }, { 0xFEFF, 0xFEFF }, { 0xFFF9, 0xFFFB }, { 0xE0000, 0xE007F },
+}
+
+local function dropped(cp)
+    if cp < 0x20 or (cp >= 0x7F and cp <= 0x9F) then
+        return true
+    end
+    for __, r in ipairs(DROPPED) do
+        if cp >= r[1] and cp <= r[2] then
+            return true
+        end
+    end
+    return false
+end
+
+-- The code point of the UTF-8 character that starts at byte i of s and
+-- its length in bytes, or nil when the bytes there are not valid UTF-8
+-- (a stray byte, a cut sequence, an overlong form or a surrogate).
+local function utf8_at(s, i)
+    local c = s:byte(i)
+    local n, cp, min
+    if c < 0x80 then
+        return c, 1
+    elseif c >= 0xC2 and c <= 0xDF then
+        n, cp, min = 2, c - 0xC0, 0x80
+    elseif c >= 0xE0 and c <= 0xEF then
+        n, cp, min = 3, c - 0xE0, 0x800
+    elseif c >= 0xF0 and c <= 0xF4 then
+        n, cp, min = 4, c - 0xF0, 0x10000
+    else
+        return nil
+    end
+    for k = 1, n - 1 do
+        local b = s:byte(i + k)
+        if not b or b < 0x80 or b > 0xBF then
+            return nil
+        end
+        cp = cp * 64 + (b - 0x80)
+    end
+    if cp < min or cp > 0x10FFFF or (cp >= 0xD800 and cp <= 0xDFFF) then
+        return nil
+    end
+    return cp, n
+end
+
+-- A Mac's name from an answer: bytes that are not valid UTF-8 and the
+-- characters in `dropped` removed, at most NAME_MAX characters, spaces
+-- trimmed, nil when nothing is left. At least as strict as the hub's own
+-- cleaning, since anyone can send an answer.
 function Discovery.clean_name(name)
     if type(name) ~= "string" then
         return nil
     end
-    name = name:gsub("[%z\1-\31\127]", "")
-    local out, n = {}, 0
-    for ch in name:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
-        if n == Discovery.NAME_MAX then
-            break
+    local out, n, i = {}, 0, 1
+    while i <= #name and n < Discovery.NAME_MAX do
+        local cp, len = utf8_at(name, i)
+        if not cp then
+            i = i + 1
+        else
+            if not dropped(cp) then
+                out[#out + 1] = name:sub(i, i + len - 1)
+                n = n + 1
+            end
+            i = i + len
         end
-        out[#out + 1] = ch
-        n = n + 1
     end
-    name = table.concat(out):match("^%s*(.-)%s*$")
+    name = table.concat(out):match("^ *(.-) *$")
     if name == "" then
         return nil
     end
@@ -91,9 +151,10 @@ function Discovery.clean_name(name)
 end
 
 -- Reads an answer to the request with `nonce`. Returns { fingerprint,
--- name, port, pairing }, or nil for anything else: too large, not a JSON
--- object, another kind, version or nonce, a fingerprint that is not 64
--- hex characters, a port outside 1 to 65535.
+-- name, pairing }, or nil for anything else: too large, not a JSON
+-- object, another kind, version or nonce, or a fingerprint that is not 64
+-- hex characters. The answer's port is not read: the tablet connects to
+-- the port it searched on.
 function Discovery.parse_answer(data, nonce)
     if type(data) ~= "string" or #data > Discovery.MAX_ANSWER or data:sub(1, 1) ~= "{" then
         return nil
@@ -106,107 +167,20 @@ function Discovery.parse_answer(data, nonce)
     if type(fp) ~= "string" or #fp ~= 64 or fp:find("[^0-9a-fA-F]") then
         return nil
     end
-    local port = msg.port
-    if type(port) ~= "number" or port % 1 ~= 0 or port < 1 or port > 65535 then
-        return nil
-    end
     return {
         fingerprint = Tls.normalize_fingerprint(fp),
         name = Discovery.clean_name(msg.name),
-        port = port,
         pairing = msg.pair == true,
     }
-end
-
--- The four numbers of a dotted IPv4 address, or nil.
-local function octets(ip)
-    if type(ip) ~= "string" then
-        return nil
-    end
-    local a, b, c, d = ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
-    local out = { tonumber(a), tonumber(b), tonumber(c), tonumber(d) }
-    for i = 1, 4 do
-        if not out[i] or out[i] > 255 then
-            return nil
-        end
-    end
-    return out
-end
-
--- The directed broadcast address of the network of `ip` with netmask
--- `mask`, both dotted IPv4: the address with every host bit set. nil for
--- a mask with no host bits or no network bits.
-function Discovery.directed_broadcast(ip, mask)
-    local a, m = octets(ip), octets(mask)
-    if not a or not m then
-        return nil
-    end
-    local out, host_bits, net_bits = {}, false, false
-    for i = 1, 4 do
-        local inv = 255 - m[i]
-        host_bits = host_bits or inv ~= 0
-        net_bits = net_bits or m[i] ~= 0
-        -- a OR inv, octet by octet: the bits of inv are the low ones of a
-        -- contiguous mask, so this is a - (a mod (inv + 1)) + inv.
-        out[i] = a[i] - a[i] % (inv + 1) + inv
-    end
-    if not host_bits or not net_bits then
-        return nil
-    end
-    return table.concat(out, ".")
-end
-
--- The directed broadcast addresses of the tablet's IPv4 networks, read
--- with getifaddrs through the FFI (as KOReader's NetworkMgr does; no
--- shell command). Loopback and interfaces that are down are left out. An
--- empty list when that is not available, for example under plain luajit
--- without KOReader's FFI definitions.
-function Discovery.local_broadcasts()
-    local ok, result = pcall(function()
-        local bit = require("bit")
-        local ffi = require("ffi")
-        require("ffi/posix_h")
-        local C = ffi.C
-        local list = ffi.new("struct ifaddrs *[1]")
-        if C.getifaddrs(list) ~= 0 then
-            return {}
-        end
-        local out = {}
-        local function dotted(sa)
-            -- The IPv4 address sits 4 bytes into a sockaddr_in on Linux and
-            -- on macOS alike.
-            local p = ffi.cast("const uint8_t *", sa) + 4
-            return string.format("%d.%d.%d.%d", p[0], p[1], p[2], p[3])
-        end
-        local ifa = list[0]
-        while ifa ~= nil do
-            local up = bit.band(ifa.ifa_flags, C.IFF_UP) ~= 0
-            local loopback = bit.band(ifa.ifa_flags, C.IFF_LOOPBACK) ~= 0
-            if up and not loopback and ifa.ifa_addr ~= nil and ifa.ifa_netmask ~= nil
-                and ifa.ifa_addr.sa_family == C.AF_INET then
-                local b = Discovery.directed_broadcast(dotted(ifa.ifa_addr), dotted(ifa.ifa_netmask))
-                if b then
-                    out[#out + 1] = b
-                end
-            end
-            ifa = ifa.ifa_next
-        end
-        C.freeifaddrs(list[0])
-        return out
-    end)
-    if ok and type(result) == "table" then
-        return result
-    end
-    return {}
 end
 
 --[[
 Search sends the request and collects answers for LISTEN seconds.
 
-result, handed to on_done once: { hubs = list of { ip, port, fingerprint,
-name, pairing }, error = nil }, or { hubs = {}, error } when no socket
-could be made or no request could be sent at all (Wi-Fi off). A search
-cancelled before it ends calls nothing.
+result, handed to on_done once: { hubs = list of { ip, fingerprint, name,
+pairing }, error = nil }, or { hubs = {}, error } when no socket could be
+made or set up, or the first request could not be sent (Wi-Fi off). A
+search cancelled before it ends calls nothing.
 ]]
 local Search = {}
 Search.__index = Search
@@ -214,9 +188,7 @@ Discovery.Search = Search
 
 -- opts: socket (LuaSocket), port (the hub port, where the request goes),
 -- now() seconds, schedule(delay, fn) and unschedule(fn) (UIManager's),
--- busy() true while the pen is near, broadcasts() list of extra broadcast
--- addresses (default Discovery.local_broadcasts), random(n) bytes, log,
--- on_done(result).
+-- busy() true while the pen is near, random(n) bytes, log, on_done(result).
 function Search.new(opts)
     local self = setmetatable({
         socket = opts.socket,
@@ -225,13 +197,11 @@ function Search.new(opts)
         schedule = opts.schedule,
         unschedule = opts.unschedule or function() end,
         busy = opts.busy or function() return false end,
-        broadcasts = opts.broadcasts or Discovery.local_broadcasts,
         random = opts.random,
         log = opts.log or function() end,
         on_done = opts.on_done or function() end,
         udp = nil,
         nonce = nil,
-        targets = nil,
         started = nil,
         sent = 0,
         hubs = {},
@@ -275,8 +245,7 @@ function Search:_finish(err)
     self.on_done({ hubs = err and {} or self.hubs, error = err })
 end
 
--- Makes the socket and the list of addresses to send to. Returns an
--- error, or nil.
+-- Makes the socket. Returns an error, or nil.
 function Search:_open(now)
     local socket = self.socket
     local make = socket and (socket.udp4 or socket.udp)
@@ -288,40 +257,33 @@ function Search:_open(now)
         return tostring(ok and err or udp)
     end
     self.udp = udp
-    -- Option calls may not exist or may fail on some LuaSocket builds; a
-    -- failure only costs answers, never the screen.
-    pcall(udp.settimeout, udp, 0)
+    -- Without timeout 0 a read could block the screen, so a failure here
+    -- ends the search (the caller closes the socket).
+    local set, res, set_err = pcall(udp.settimeout, udp, 0)
+    if not set or (res == nil and set_err) then
+        return "cannot set the timeout: " .. tostring(set and set_err or res)
+    end
+    -- Some LuaSocket builds may refuse the broadcast option; the send
+    -- then fails and says so.
     pcall(udp.setoption, udp, "broadcast", true)
     self.nonce = Discovery.new_nonce(self.random)
-    local targets, seen = { Discovery.LIMITED_BROADCAST }, { [Discovery.LIMITED_BROADCAST] = true }
-    local ok_list, extra = pcall(self.broadcasts)
-    for __, b in ipairs(ok_list and type(extra) == "table" and extra or {}) do
-        if not seen[b] then
-            seen[b] = true
-            targets[#targets + 1] = b
-        end
-    end
-    self.targets = targets
     self.started = now
     return nil
 end
 
--- Sends the request to every target once. Returns the number of sends
--- that worked and the last error.
-function Search:_send_round()
-    local data, worked, last_err = Discovery.request(self.nonce), 0, nil
-    for __, ip in ipairs(self.targets) do
-        local ok, res, err = pcall(self.udp.sendto, self.udp, data, ip, self.port)
-        if ok and res then
-            worked = worked + 1
-        else
-            last_err = ok and err or res
-        end
+-- Sends the request once. Returns true, or nil and the error.
+function Search:_send()
+    local ok, res, err = pcall(self.udp.sendto, self.udp, Discovery.request(self.nonce),
+        Discovery.LIMITED_BROADCAST, self.port)
+    if ok and res then
+        return true
     end
-    return worked, last_err
+    return nil, ok and err or res
 end
 
--- Reads the answers waiting, at most MAX_READS of them.
+-- Reads the answers waiting, at most MAX_READS of them. An answer from
+-- another port than the one searched is dropped: the hub answers from the
+-- port it listens on.
 function Search:_receive()
     local udp = self.udp
     for __ = 1, Discovery.MAX_READS do
@@ -329,9 +291,9 @@ function Search:_receive()
         if not ok or not data then
             return
         end
-        local hub = type(ip) == "string" and port and Discovery.parse_answer(data, self.nonce)
+        local hub = type(ip) == "string" and port == self.port and Discovery.parse_answer(data, self.nonce)
         if hub then
-            local key = ip .. " " .. hub.fingerprint .. " " .. hub.port
+            local key = ip .. " " .. hub.fingerprint
             if not self.seen[key] and #self.hubs < Discovery.MAX_HUBS then
                 self.seen[key] = true
                 hub.ip = ip
@@ -359,10 +321,13 @@ function Search:_tick()
             return
         end
     end
-    while self.sent < #Discovery.SENDS and now - self.started >= Discovery.SENDS[self.sent + 1] do
+    -- Sends that came due, unless the listening time is over (after a long
+    -- pen hold): a request sent now would close unanswered.
+    while self.sent < #Discovery.SENDS and now - self.started >= Discovery.SENDS[self.sent + 1]
+        and now - self.started < Discovery.LISTEN do
         self.sent = self.sent + 1
-        local worked, err = self:_send_round()
-        if worked == 0 and self.sent == 1 then
+        local sent, err = self:_send()
+        if not sent and self.sent == 1 then
             self.log("discovery: the request could not be sent:", err)
             self:_finish(tostring(err or "send failed"))
             return
@@ -388,10 +353,6 @@ Discovery.Finder = Finder
 -- opts: as for Search.new, without port and on_done.
 function Finder.new(opts)
     return setmetatable({ opts = opts, search = nil, port = nil, waiting = {} }, Finder)
-end
-
-function Finder:running()
-    return self.search ~= nil
 end
 
 -- Asks the network for hubs on `port`. on_done(result) is called once,
@@ -444,28 +405,29 @@ function Finder:_drop(entry)
 end
 
 -- The hub the sync client should try instead of its saved address, and
--- the paired Mac it belongs to, or nil. With a Mac in use (the paired Mac
--- at `host`) only that Mac's answers count, and none when it also answered
--- from the saved address and port. With no Mac in use, exactly one paired
--- Mac must answer. Answers from hubs this tablet is not paired with never
--- count.
-function Discovery.pick_reconnect(hubs, macs, host, ip, port)
+-- the paired Mac it belongs to, or nil. Only the Mac in use (the paired
+-- Mac at `host`) counts, and nothing when it also answered from the saved
+-- address `ip`. Without a Mac in use nothing counts: an answer must never
+-- pick which Mac the tablet talks to.
+function Discovery.pick_reconnect(hubs, macs, host, ip)
     local current = macs:at_host(host)
-    local found, mac
+    if not current then
+        return nil
+    end
+    local found
     for __, hub in ipairs(hubs) do
-        local m = macs:find(hub.fingerprint)
-        if m and (not current or m == current) then
-            if hub.ip == ip and hub.port == port then
+        if hub.fingerprint == current.fingerprint then
+            if hub.ip == ip then
                 -- The Mac still answers at the saved address.
                 return nil
             end
-            if mac and mac ~= m then
-                return nil
-            end
-            found, mac = found or hub, m
+            found = found or hub
         end
     end
-    return found, mac
+    if not found then
+        return nil
+    end
+    return found, current
 end
 
 return Discovery
