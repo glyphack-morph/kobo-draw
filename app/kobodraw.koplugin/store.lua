@@ -493,6 +493,13 @@ function Autosaver:flush()
     return ok
 end
 
+-- Forgets unsaved changes and the save that waits for them, for a note
+-- that is being deleted: no later flush writes it back.
+function Autosaver:discard()
+    self.unschedule(self.task)
+    self.dirty = false
+end
+
 -- Saves at once, busy or not, when unsaved changes are older than
 -- `max_age` seconds since the last save.
 function Autosaver:flush_if_older(max_age)

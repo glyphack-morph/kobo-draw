@@ -184,15 +184,22 @@ function NotesBrowser:rename(id)
     dialog:onShowKeyboard()
 end
 
-function NotesBrowser:delete(id, name)
+-- Asks whether to delete the note named `name` from this device and runs
+-- on_delete when the answer is yes. The canvas asks the same for its
+-- Delete button. ConfirmBox is modal, so it also shows above the canvas.
+function NotesBrowser.confirm_delete(name, on_delete)
     UIManager:show(ConfirmBox:new{
         text = T(_("Delete the note \"%1\" from this device?\nThe hub keeps its copy."), name),
         ok_text = _("Delete"),
-        ok_callback = function()
-            self.store:delete(id)
-            self:reload()
-        end,
+        ok_callback = on_delete,
     })
+end
+
+function NotesBrowser:delete(id, name)
+    NotesBrowser.confirm_delete(name, function()
+        self.store:delete(id)
+        self:reload()
+    end)
 end
 
 -- Folder for exported files: the export setting, else the KOReader home

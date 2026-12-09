@@ -94,14 +94,20 @@ Toolbar.TOP_BUTTONS = {
 -- show as pressed while that state field is true and `only_if` buttons
 -- show only while that state field is true: has_background while the
 -- note holds a Mac screen picture, has_menu when KOReader's top menu can
--- be opened. Menu opens that menu, which also holds the frontlight and
--- Wi-Fi controls, so the bar has no buttons of its own for those. Page
--- gives the note its next page pattern (Paper.NEXT) and shows as pressed
--- while the note has one (state.paper_on).
+-- be opened, connected while the sync client is connected to the Mac
+-- (Mac asks it for a picture of its screen), mouse_shown while connected
+-- or while mouse mode is on (so it can always be switched off), and
+-- can_delete_note when the open note can be deleted from the canvas (not
+-- on the card screen, which shows one card of a book note). Menu opens
+-- that menu, which also holds the frontlight and Wi-Fi controls, so the
+-- bar has no buttons of its own for those. Page gives the note its next
+-- page pattern (Paper.NEXT) and shows as pressed while the note has one
+-- (state.paper_on). Clear empties the note; Delete deletes it from the
+-- device and shows the notes list.
 Toolbar.SIDE_BUTTONS = {
     { id = "sync", label = "" },
     { id = "lock", label = "Lock", icon = "lock", toggle = "pan_lock" },
-    { id = "mouse", label = "Mouse", icon = "mouse", toggle = "mouse" },
+    { id = "mouse", label = "Mouse", icon = "mouse", toggle = "mouse", only_if = "mouse_shown" },
     { id = "zoom_in", label = "+", icon = "zoom-in" },
     { id = "zoom_out", label = "-", icon = "zoom-out" },
     { id = "fit", label = "Fit", icon = "fit" },
@@ -112,10 +118,11 @@ Toolbar.SIDE_BUTTONS = {
     { id = "paper", label = "Page", icon = "paper", toggle = "paper_on" },
     { id = "clean", label = "Clean", icon = "refresh" },
     { id = "menu", label = "Menu", icon = "menu", only_if = "has_menu" },
-    { id = "screenshot", label = "Mac", icon = "screen" },
+    { id = "screenshot", label = "Mac", icon = "screen", only_if = "connected" },
     { id = "background_off", label = "Hide", icon = "screen-off", only_if = "has_background" },
     { id = "notes", label = "Notes", icon = "notes" },
     { id = "clear", label = "Clear", icon = "clear" },
+    { id = "delete_note", label = "Delete", icon = "trash", only_if = "can_delete_note" },
     { id = "close", label = "Close", icon = "close" },
 }
 

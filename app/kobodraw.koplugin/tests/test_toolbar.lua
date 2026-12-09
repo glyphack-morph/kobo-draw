@@ -93,11 +93,48 @@ T.case("the open side bar stacks the controls under its toggle", function()
     T.eq(tb:hit(100, 160, s), nil)
     T.same(tb:side_cell_rect("sync"), { 0, 152, 74, 76 })
     T.eq(tb:side_cell_rect("background_off"), nil)
-    T.eq(#tb.side_cells, 16)
+    T.eq(#tb.side_cells, 14)
     T.eq(tb.side_cells[#tb.side_cells].def.id, "close")
     s.has_background = true
     tb:layout(s)
-    T.eq(#tb.side_cells, 17)
+    T.eq(#tb.side_cells, 15)
+end)
+
+-- The ids of the side bar cells, comma separated with a comma at each end.
+local function side_ids(tb)
+    local ids = {}
+    for i, cell in ipairs(tb.side_cells) do ids[i] = cell.def.id end
+    return "," .. table.concat(ids, ",") .. ","
+end
+
+T.case("Mouse and Mac show only while connected; Mouse also while mouse mode is on", function()
+    local tb, s = new_toolbar(), state{ side_open = true }
+    tb:layout(s)
+    T.falsy(tb:side_cell_rect("mouse") or tb:side_cell_rect("screenshot"), side_ids(tb))
+    s.connected, s.mouse_shown = true, true
+    tb:layout(s)
+    local list = side_ids(tb)
+    T.truthy(list:find(",sync,lock,mouse,zoom_in,", 1, true), list)
+    T.truthy(list:find(",clean,screenshot,notes,", 1, true), list)
+    -- Mouse mode on with the connection lost: only Mouse stays.
+    s.connected, s.mouse_shown, s.mouse = false, true, true
+    tb:layout(s)
+    T.truthy(tb:side_cell_rect("mouse"))
+    T.falsy(tb:side_cell_rect("screenshot"))
+end)
+
+T.case("Delete shows between Clear and Close when the note can be deleted, with the trash icon", function()
+    local tb, s = new_toolbar(), state{ side_open = true }
+    tb:layout(s)
+    T.falsy(tb:side_cell_rect("delete_note"))
+    s.can_delete_note = true
+    tb:layout(s)
+    local list = side_ids(tb)
+    T.truthy(list:find(",notes,clear,delete_note,close,$"), list)
+    local r = tb:side_cell_rect("delete_note")
+    T.eq(tb:hit(10, r[2] + 5, s), "delete_note")
+    T.eq(tb.side_cells[#tb.side_cells - 1].def.icon, "trash")
+    T.eq(tb.side_cells[#tb.side_cells - 2].def.icon, "clear")
 end)
 
 T.case("the side bar has a Page button between Turn and Clean, pressed while the note has a pattern", function()
@@ -118,10 +155,15 @@ T.case("the side bar has a Page button between Turn and Clean, pressed while the
 end)
 
 T.case("Menu shows when offered, there is no Light or Wi-Fi button, and the side bar still fits sideways", function()
-    local tb, s = new_toolbar(), state{ side_open = true, has_menu = true, has_background = true }
+    local tb, s = new_toolbar(), state{ side_open = true, has_menu = true, has_background = true,
+        connected = true, mouse_shown = true, can_delete_note = true }
     tb:layout(s)
-    T.eq(#tb.side_cells, 18)
+    -- Every side button shows: 19 cells of the full height upright.
+    T.eq(#tb.side_cells, #Toolbar.SIDE_BUTTONS)
+    T.eq(#tb.side_cells, 19)
     T.eq(tb.side_cells[1].h, 76)
+    local tall = tb.side_cells[#tb.side_cells]
+    T.truthy(tall.y + tall.h <= 1680, "ends at " .. tall.y + tall.h)
     local ids = {}
     for i, cell in ipairs(tb.side_cells) do ids[i] = cell.def.id end
     local list = "," .. table.concat(ids, ",") .. ","
@@ -134,6 +176,7 @@ T.case("Menu shows when offered, there is no Light or Wi-Fi button, and the side
     wide:layout(s)
     local last = wide.side_cells[#wide.side_cells]
     T.truthy(last.h < 76 and last.h >= 56, "cell height " .. last.h)
+    T.eq(last.h, 58)
     T.truthy(last.y + last.h <= 1264, "the side bar must fit a screen lying on its side, ends at " .. last.y + last.h)
     T.eq(wide:hit(10, last.y + last.h - 1, s), "close")
     T.eq(wide:hit(10, wide.side_cells[2].y, s), wide.side_cells[2].def.id)
