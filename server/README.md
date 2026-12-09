@@ -59,7 +59,7 @@ kobodraw-hub -export "$HOME/Documents/Kobo notes" -open
 Flags:
 
 - -http: address for the web page, API and WebSocket. Default localhost:8787, which listens on 127.0.0.1 and ::1. Only this Mac can reach it; the hub refuses to start with any other address, and when another program holds [::1] on that port
-- -tcp: address the tablet connects to over TLS. Default :8788, every network interface
+- -tcp: address the tablet connects to over TLS. Default :8788, every network interface. The search of the network is answered on the same address
 - -data: where the hub keeps its own copy of every note, its certificate, the local token and the paired tablets. Default ~/Library/Application Support/kobo-draw
 - -export: folder for exported files. Leave it out to turn export off
 - -clips: folder for selections sent from the tablet with Send to computer (see Clips below). Default: Clips inside the export folder when -export is given, otherwise ~/Downloads/Kobo clips. The folder is made the first time a clip arrives
@@ -94,11 +94,13 @@ The address can change freely; the pairing is tied to the hub's certificate, not
 
 ## Finding the hub
 
-The hub listens for the tablet's search on UDP, IPv4, every interface, on the same port number as the tablet port (8788 unless -tcp says otherwise). -no-discovery turns this off. When the port cannot be bound (another program holds it) the hub logs that and runs without it; tablets then need the address typed.
+The hub listens for the tablet's search on UDP, IPv4, on the same address and port number as the tablet port: every interface for the default :8788, or only the IP -tcp names. A search reaches a hub bound to one IP only when sent to that IP itself, not by broadcast (the system does not hand broadcasts to a socket bound to one address), so leave -tcp without an IP for the tablet to find the Mac by itself. With an IPv6 -tcp address there is no search to answer; the hub logs that. -no-discovery turns this off. When the port cannot be bound (another program holds it) the hub logs that and runs without it; tablets then need the address typed.
+
+macOS may ask whether the app that starts the hub (Hammerspoon, or the terminal) may find devices on the local network (System Settings, Privacy & Security, Local Network). Without that permission the answers may not go out; the hub then logs "discovery: answer to ADDRESS not sent" once per 10 seconds. This is not tried on a Mac yet.
 
 The tablet broadcasts a small request and each hub answers it; Discovery under Protocol decisions has the datagrams and limits.
 
-Security: answers are not authenticated. Anyone on the network can send one, with any fingerprint and name, so an answer only suggests an address. The tablet takes the address from the source of the datagram, never from its contents, tries it only for a Mac it is paired with, and the TLS connection there must show that Mac's pinned certificate before anything is sent; only then does the tablet save the new address. A false answer costs one failed connection attempt and changes nothing. The answer tells anyone who asks the certificate fingerprint (public anyway, the certificate shows it to every TLS client), the Mac's name and whether pairing is open; pairing itself still needs the code typed on the Mac.
+Security: answers are not authenticated. Anyone on the network can send one, with any fingerprint and name, so an answer only suggests an address. The tablet takes the address from the source of the datagram, never from its contents (the port in the answer is ignored; the tablet connects to the port it searched on), tries it only for a Mac it is paired with, and the TLS connection there must show that Mac's pinned certificate before anything is sent; only then does the tablet save the new address. A false answer never gets a stroke sent or an address saved. A device on the same network that keeps answering falsely can keep the tablet from finding the Mac this way, though; the typed address still works. In the pairing list, "(paired)" after a Mac's name only means the answer carried the fingerprint of a paired Mac; it proves nothing until the connection is made. Pairing with a Mac picked from the list still needs the code typed on that Mac, and three failed pairings close pairing on the Mac for 10 minutes, so a device that sends tablets to the Mac with failing pairings can keep pairing closed for a while. The answer tells anyone who asks the certificate fingerprint (public anyway, the certificate shows it to every TLS client), the Mac's name and whether pairing is open; pairing itself still needs the code typed on the Mac.
 
 ## Pairing, tablets and the local key
 
@@ -403,7 +405,7 @@ Select something on the tablet, tap the button with three dots beside the frame 
 
 ### Discovery
 
-The tablet broadcasts a find request to the tablet port number over UDP, to 255.255.255.255 and to the broadcast address of its Wi-Fi network, three times within 2 seconds. Each hub answers the sender with one datagram:
+The tablet broadcasts a find request to the tablet port number over UDP, to 255.255.255.255, three times within 2 seconds. Each hub answers the sender with one datagram:
 
 ```
 {"t":"kobodraw_find","v":1,"n":"0123456789abcdef"}
@@ -411,9 +413,9 @@ The tablet broadcasts a find request to the tablet port number over UDP, to 255.
 ```
 
 - v is the version of these two messages, 1. n is a nonce of 8 to 64 hex characters that the answer carries back, so the tablet can drop answers to other requests.
-- fp is the SHA-256 of the hub's certificate as 64 lowercase hex characters, the form the tablet pins. name is the Mac's name as the tablet shows it for a paired Mac (printable characters, at most 64). port is the TCP port tablets connect to. pair is true while pairing is open on the Mac (armed, and not closed after failed tries).
+- fp is the SHA-256 of the hub's certificate as 64 lowercase hex characters, the form the tablet pins. name is the Mac's name as the tablet shows it for a paired Mac (printable characters, at most 64). port is the TCP port tablets connect to; the tablet does not use it and drops an answer whose source port is not the port it searched on. pair is true while pairing is open on the Mac (armed, and not closed after failed tries).
 - The hub answers nothing else: a datagram over 256 bytes, one that is not a JSON object, another t or v, a bad nonce, or one from a source port below 1024 (where reflected floods aim) or from IPv6. Nothing is logged for those.
-- The answer is at most 512 bytes. The hub sends at most 12 answers to one address and 100 in all per 10 seconds, so it cannot be used to flood anyone with datagrams sent in their name. A tablet's search sends 3 requests to 2 broadcast addresses, so one address gets two searches' worth. The first answer to an address in each 10 seconds is logged as "discovery: answering ADDRESS".
+- The answer is at most 512 bytes. The hub sends at most 36 answers to one address and 200 in all per 10 seconds, so it cannot be used to flood anyone with datagrams sent in their name. A tablet's search sends 3 requests, and a tablet that lost its Mac searches again after failed connections, so one address gets room for several searches. The first answer to an address in each 10 seconds is logged as "discovery: answered ADDRESS", and the first answer in each 10 seconds that cannot be sent is logged with the error.
 
 ### Books
 

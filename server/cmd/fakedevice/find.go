@@ -38,9 +38,6 @@ func findHubs(to string) ([]foundHub, error) {
 	rand.Read(nonce)
 	n := hex.EncodeToString(nonce)
 	req := protocol.EncodeFind(n)
-	if err := setBroadcast(conn); err != nil {
-		log.Printf("find: cannot allow broadcasts: %v", err)
-	}
 	start := time.Now()
 	seen := map[string]bool{}
 	var out []foundHub
@@ -65,20 +62,6 @@ func findHubs(to string) ([]foundHub, error) {
 		}
 	}
 	return out, nil
-}
-
-// setBroadcast lets the socket send to a broadcast address.
-func setBroadcast(conn *net.UDPConn) error {
-	raw, err := conn.SyscallConn()
-	if err != nil {
-		return err
-	}
-	var serr error
-	err = raw.Control(func(fd uintptr) { serr = broadcastOption(fd) })
-	if err != nil {
-		return err
-	}
-	return serr
 }
 
 // printHubs runs a search and prints what answered, marking the hub this

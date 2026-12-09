@@ -154,6 +154,14 @@ func TestAnswerLimitPerAddressTotalAndWindow(t *testing.T) {
 	if len(l.byAddr) != 2 {
 		t.Fatalf("the window keeps %d addresses", len(l.byAddr))
 	}
+	if !l.sendFailed() || l.sendFailed() {
+		t.Fatal("a failed answer is logged once per window")
+	}
+	now = now.Add(10 * time.Second)
+	l.allow("a")
+	if !l.sendFailed() {
+		t.Fatal("a new window logs a failed answer again")
+	}
 }
 
 func TestDiscoveryAnswersOnlyEphemeralIPv4Sources(t *testing.T) {
@@ -250,4 +258,62 @@ func TestDiscoveryStopsWithTheHub(t *testing.T) {
 		t.Fatalf("UDP port %d still taken after Close: %v", addr.Port, err)
 	}
 	again.Close()
+}
+
+func TestDiscoveryBindsToTheTabletListenersAddress(t *testing.T) {
+	cases := []struct {
+		tcp  *net.TCPAddr
+		want net.IP
+	}{
+		{&net.TCPAddr{Port: 8788}, nil},
+		{&net.TCPAddr{IP: net.IPv4zero, Port: 8788}, nil},
+		{&net.TCPAddr{IP: net.IPv6unspecified, Port: 8788}, nil},
+		{&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8788}, net.IPv4(127, 0, 0, 1)},
+		{&net.TCPAddr{IP: net.IPv4(192, 168, 1, 20), Port: 8788}, net.IPv4(192, 168, 1, 20)},
+	}
+	for _, c := range cases {
+		got := discoveryAddr(c.tcp)
+		if got == nil || got.Port != 8788 || (c.want == nil) != (got.IP == nil) || (c.want != nil && !c.want.Equal(got.IP)) {
+			t.Errorf("discoveryAddr(%v) = %v, want IP %v", c.tcp, got, c.want)
+		}
+	}
+	if got := discoveryAddr(&net.TCPAddr{IP: net.ParseIP("::1"), Port: 8788}); got != nil {
+		t.Errorf("an IPv6 tablet listener gives discovery on %v", got)
+	}
+}
+
+// lanIPv4 is an IPv4 address of this machine that is not loopback, or nil.
+func lanIPv4() net.IP {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	for _, a := range addrs {
+		if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil && !ipn.IP.IsLoopback() {
+			return ipn.IP.To4()
+		}
+	}
+	return nil
+}
+
+func TestDiscoveryOnALoopbackTabletPortDoesNotAnswerTheNetwork(t *testing.T) {
+	h := startHub(t)
+	addr := h.DiscoveryAddr().(*net.UDPAddr)
+	if !addr.IP.Equal(net.IPv4(127, 0, 0, 1)) {
+		t.Fatalf("discovery on %v with the tablet port on 127.0.0.1", addr)
+	}
+	lan := lanIPv4()
+	if lan == nil {
+		t.Skip("no LAN address to send from")
+	}
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: lan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	c := &findClient{conn: conn, to: &net.UDPAddr{IP: lan, Port: addr.Port}}
+	c.send(t, protocol.EncodeFind("0123456789abcdef"))
+	if got := c.answers(300 * time.Millisecond); len(got) != 0 {
+		t.Fatalf("answered on the LAN address: %q", got)
+	}
 }

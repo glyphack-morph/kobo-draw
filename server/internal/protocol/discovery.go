@@ -53,12 +53,30 @@ type HubAnswer struct {
 	Pair        bool   `json:"pair"`
 }
 
-// validNonce accepts 8 to 64 hex characters.
-func validNonce(s string) bool {
-	if len(s) < 8 || len(s) > 64 {
+// IsHex reports whether s is min to max hex characters, either case.
+func IsHex(s string, min, max int) bool {
+	if len(s) < min || len(s) > max {
 		return false
 	}
 	return strings.Trim(strings.ToLower(s), "0123456789abcdef") == ""
+}
+
+// CleanName keeps the printable characters of a name, at most max of
+// them, with spaces trimmed at both ends.
+func CleanName(s string, max int) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range strings.TrimSpace(s) {
+		if !unicode.IsPrint(r) {
+			continue
+		}
+		if n == max {
+			break
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // ParseFind reads a find request. It refuses anything else: a datagram
@@ -72,7 +90,7 @@ func ParseFind(b []byte) (Find, bool) {
 	if err := json.Unmarshal(b, &f); err != nil {
 		return Find{}, false
 	}
-	if f.T != FindKind || f.V != DiscoveryVersion || !validNonce(f.Nonce) {
+	if f.T != FindKind || f.V != DiscoveryVersion || !IsHex(f.Nonce, 8, 64) {
 		return Find{}, false
 	}
 	return f, true
@@ -87,19 +105,7 @@ func EncodeFind(nonce string) []byte {
 // HubName cleans the Mac's name for an answer: printable characters only,
 // at most MaxHubName of them.
 func HubName(s string) string {
-	var b strings.Builder
-	n := 0
-	for _, r := range strings.TrimSpace(s) {
-		if !unicode.IsPrint(r) {
-			continue
-		}
-		if n == MaxHubName {
-			break
-		}
-		b.WriteRune(r)
-		n++
-	}
-	return strings.TrimSpace(b.String())
+	return CleanName(s, MaxHubName)
 }
 
 // EncodeHubAnswer builds the answer datagram, with its kind and version
@@ -130,7 +136,7 @@ func ParseHubAnswer(b []byte, nonce string) (HubAnswer, bool) {
 	}
 	a.Fingerprint = strings.ToLower(a.Fingerprint)
 	if a.T != HubKind || a.V != DiscoveryVersion || a.Nonce != nonce || a.Port < 1 || a.Port > 65535 ||
-		len(a.Fingerprint) != 64 || strings.Trim(a.Fingerprint, "0123456789abcdef") != "" {
+		!IsHex(a.Fingerprint, 64, 64) {
 		return HubAnswer{}, false
 	}
 	a.Name = HubName(a.Name)

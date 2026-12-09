@@ -4,10 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"kobodraw/internal/auth"
 	"kobodraw/internal/protocol"
@@ -141,31 +139,15 @@ func newPairing(h *Hub) *pairing {
 // tabletName cleans the name a tablet sends: printable characters only, at
 // most maxTabletName of them, "Tablet" when nothing is left.
 func tabletName(s string) string {
-	var b strings.Builder
-	n := 0
-	for _, r := range strings.TrimSpace(s) {
-		if !unicode.IsPrint(r) {
-			continue
-		}
-		if n == maxTabletName {
-			break
-		}
-		b.WriteRune(r)
-		n++
+	if name := protocol.CleanName(s, maxTabletName); name != "" {
+		return name
 	}
-	name := strings.TrimSpace(b.String())
-	if name == "" {
-		return "Tablet"
-	}
-	return name
+	return "Tablet"
 }
 
 // validNonce accepts 32 to 128 hex characters.
 func validNonce(s string) bool {
-	if len(s) < 32 || len(s) > 128 {
-		return false
-	}
-	return strings.Trim(strings.ToLower(s), "0123456789abcdef") == ""
+	return protocol.IsHex(s, 32, 128)
 }
 
 func secondsUntil(t, now time.Time) int {
