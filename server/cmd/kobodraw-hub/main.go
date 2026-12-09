@@ -77,8 +77,8 @@ func parseServeFlags(args []string) (hub.Config, bool) {
 	fs.StringVar(&cfg.TCPAddr, "tcp", ":8788", "address tablets connect to over TLS")
 	fs.StringVar(&cfg.DataDir, "data", defaultDataDir(), "folder holding the notes, the certificate, the tokens and the paired tablets")
 	fs.StringVar(&cfg.ExportDir, "export", "", "folder for exported files; empty turns export off")
-	fs.StringVar(&cfg.ClipsDir, "clips", "", "folder for clips sent from the tablet (an SVG and an .excalidraw file each); default Clips in the export folder, or ~/Downloads/Kobo clips without -export")
-	fs.BoolVar(&cfg.Obsidian, "obsidian", false, "export name.excalidraw.md for the Obsidian Excalidraw plugin")
+	fs.StringVar(&cfg.ClipsDir, "clips", "", "folder for clips sent from the tablet (an SVG and an .excalidraw file each, .excalidraw.md with -obsidian); default Clips in the export folder, or ~/Downloads/Kobo clips without -export")
+	fs.BoolVar(&cfg.Obsidian, "obsidian", false, "write notes and clips as name.excalidraw.md for the Obsidian Excalidraw plugin; at start the hub replaces its own .excalidraw exports")
 	fs.BoolVar(&cfg.NoDailyLink, "no-daily-link", false, "with -obsidian, do not link a new note's file to the daily note of its creation day")
 	fs.BoolVar(&cfg.NoDiscovery, "no-discovery", false, "do not answer the tablet's search for hubs on the network (UDP on the -tcp port number); the tablet then needs the address typed")
 	open := fs.Bool("open", false, "open the live page in the default browser")
@@ -160,7 +160,11 @@ func serve(args []string) {
 	printAddresses(h)
 	log.Printf("data: %s", cfg.DataDir)
 	if cfg.ExportDir != "" {
-		log.Printf("export: %s (obsidian %v)", cfg.ExportDir, cfg.Obsidian)
+		format := "plain .excalidraw files"
+		if cfg.Obsidian {
+			format = "Obsidian format, .excalidraw.md"
+		}
+		log.Printf("export: %s (%s)", cfg.ExportDir, format)
 	}
 	log.Printf("clips: %s", h.ClipsDir())
 	if open {

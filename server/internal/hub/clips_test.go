@@ -208,7 +208,7 @@ func TestClipNamesNeverOverwrite(t *testing.T) {
 	os.Symlink(target, filepath.Join(dir, base+" 3.svg"))
 	var got []string
 	for i := range 3 {
-		svgPath, docPath, err := h.writeClip(base, []byte("svg"), []byte{byte('0' + i)})
+		svgPath, docPath, err := h.writeClip(base, ".excalidraw", []byte("svg"), []byte{byte('0' + i)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -293,4 +293,135 @@ func fmtSscanViewBox(svg string, x, y, w, h *float64) (int, error) {
 		return 0, os.ErrNotExist
 	}
 	return fmt.Sscan(strings.Join(m[1:], " "), x, y, w, h)
+}
+
+// startObsidianHub starts a hub that exports in the Obsidian format.
+func startObsidianHub(t *testing.T) *testHub {
+	t.Helper()
+	exportDir := t.TempDir()
+	h, err := New(Config{HTTPAddr: "127.0.0.1:0", TCPAddr: "127.0.0.1:0", DataDir: t.TempDir(),
+		ExportDir: exportDir, Obsidian: true, Quiet: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.Close() })
+	return &testHub{Hub: h, exportDir: exportDir, base: "http://" + h.HTTPAddr().String()}
+}
+
+func TestObsidianClip(t *testing.T) {
+	h := startObsidianHub(t)
+	d := dialDevice(t, h)
+	png := testImage(t, "png", 3, 2)
+	pic := fileIDOf(png)
+	if _, err := h.storeFile(testNote, pic, "image/png", png); err != nil {
+		t.Fatal(err)
+	}
+	n := clipNote(t, "Plan")
+	img := excalidraw.Defaults(excalidraw.Image)
+	img.ID, img.X, img.Y, img.Width, img.Height, img.FileID = "i1", 0, 0, 30, 20, pic
+	img.Normalize()
+	if err := n.Put(img); err != nil {
+		t.Fatal(err)
+	}
+	n.Files = note.Files{pic: {MimeType: "image/png", ID: pic, Created: 1}}
+	d.sendNote(n)
+	waitFile(t, filepath.Join(h.exportDir, "Plan.excalidraw.md"))
+
+	dir := filepath.Join(h.exportDir, "Clips")
+	m := d.sendClip(testNote, 2, "r1", "i1")
+	if m.Error != "" || !clipNameMD.MatchString(m.File) || m.Excalidraw != strings.TrimSuffix(m.File, ".svg")+".excalidraw.md" {
+		t.Fatalf("answer %#v", m)
+	}
+	if names := listDir(t, dir); len(names) != 3 {
+		t.Fatalf("clips folder holds %v", names)
+	}
+	md := waitFile(t, filepath.Join(dir, m.Excalidraw))
+	f, err := excalidraw.ParseObsidian(md)
+	if err != nil {
+		t.Fatalf("parse: %v\n%s", err, md)
+	}
+	if id := f.NoteID(); id != "" {
+		t.Errorf("the clip is taken for the file of note %q", id)
+	}
+	if v, _ := f.Property("excalidraw-plugin"); v != "parsed" {
+		t.Errorf("excalidraw-plugin %q", v)
+	}
+	for _, bad := range []string{excalidraw.IDKey, `"kobodraw": {`, "[[20", "book:", "dataURL"} {
+		if strings.Contains(string(md), bad) {
+			t.Errorf("the clip holds %q:\n%s", bad, md)
+		}
+	}
+	if !strings.Contains(string(md), "## Embedded Files\n"+pic+": [["+pic+".png]]\n") || !strings.Contains(string(md), "Hello <clip> ^") {
+		t.Errorf("clip file:\n%s", md)
+	}
+	picPath := filepath.Join(dir, clipPicturesDir, pic+".png")
+	if b, err := os.ReadFile(picPath); err != nil || string(b) != string(png) {
+		t.Fatalf("clip picture: %v", err)
+	}
+
+	// The note stops showing the picture: the exporter removes its own
+	// copy, never the clip's.
+	exported := filepath.Join(h.exportDir, picturesDir, pic+".png")
+	if !exists(exported) {
+		t.Fatal("the exporter did not write the picture")
+	}
+	n.Delete([]string{"i1"})
+	n.Kobodraw.Updated = 200
+	d.sendNote(n)
+	deadline := time.Now().Add(3 * time.Second)
+	for exists(exported) && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if exists(exported) {
+		t.Fatal("the exporter kept a picture no note shows")
+	}
+	if !exists(picPath) {
+		t.Error("the exporter's clean up removed the clip's picture")
+	}
+
+	// A second clip reuses the same picture file; another file in its
+	// place is never written over and the picture is left out.
+	m2 := d.sendClip(testNote, 3, "r1")
+	if m2.Error != "" || m2.Excalidraw == m.Excalidraw {
+		t.Fatalf("second answer %#v", m2)
+	}
+	writeString(t, picPath, "the user's own file")
+	if err := n.Put(img); err != nil {
+		t.Fatal(err)
+	}
+	n.Kobodraw.Updated = 300
+	d.sendNote(n)
+	m3 := d.sendClip(testNote, 4, "i1")
+	if m3.Error != "" {
+		t.Fatalf("third answer %#v", m3)
+	}
+	if readString(t, picPath) != "the user's own file" {
+		t.Error("a file in the clip pictures folder was written over")
+	}
+	if strings.Contains(readString(t, filepath.Join(dir, m3.Excalidraw)), "Embedded Files") {
+		t.Error("a clip links a picture file with other content")
+	}
+}
+
+var clipNameMD = regexp.MustCompile(`^Plan \d{4}-\d\d-\d\d \d\d-\d\d-\d\d( \d+)?\.svg$`)
+
+func TestObsidianClipNamesNeverOverwrite(t *testing.T) {
+	h := startObsidianHub(t)
+	dir := filepath.Join(h.exportDir, "Clips")
+	os.MkdirAll(dir, 0o755)
+	base := "Plan 2026-12-09 14-03-22"
+	writeString(t, filepath.Join(dir, base+".excalidraw.md"), "mine")
+	svgPath, docPath, err := h.writeClip(base, ".excalidraw.md", []byte("svg"), []byte("doc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(svgPath) != base+" 2.svg" || filepath.Base(docPath) != base+" 2.excalidraw.md" {
+		t.Errorf("paths %s %s", svgPath, docPath)
+	}
+	if readString(t, filepath.Join(dir, base+".excalidraw.md")) != "mine" {
+		t.Error("the other file was written over")
+	}
 }

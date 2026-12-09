@@ -66,7 +66,7 @@ The hub options of run:
 - data: the hub's data folder, passed as -data. The overlay reads the local token from this folder. Leave it out for the hub's default, ~/Library/Application Support/kobo-draw.
 - export: folder for exported files. Leave it out to turn export off.
 - clips: folder for selections the tablet sends with Send to computer, passed as -clips. Leave it out for the hub's default: Clips inside the export folder, or ~/Downloads/Kobo clips without export.
-- obsidian: true writes the Obsidian Excalidraw plugin's .excalidraw.md files instead of .excalidraw.
+- obsidian: true passes -obsidian, so notes and clips are written as the Obsidian Excalidraw plugin's .excalidraw.md files instead of .excalidraw. Default false. Only this option sets the format. After you turn it on, the hub replaces its own .excalidraw exports with .excalidraw.md files at its next start (Restart hub in the chooser); see Obsidian in server/README.md.
 - http and tcp: listen addresses, default :8787 and :8788.
 - no_discovery: true passes -no-discovery, so the hub does not answer the tablet's search of the network and the tablet needs the address typed. Default false. macOS may ask whether Hammerspoon may find devices on the local network; without that the tablet may not find the hub (see Finding the hub in server/README.md).
 - bin: another hub binary.

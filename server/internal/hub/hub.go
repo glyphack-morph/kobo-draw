@@ -41,6 +41,8 @@ type Config struct {
 	// ClipsDir is the folder clips sent from the tablet are saved in.
 	// Empty means DefaultClipsDir(ExportDir).
 	ClipsDir string
+	// Obsidian writes notes and clips as .excalidraw.md files for the
+	// Obsidian Excalidraw plugin.
 	Obsidian bool
 	// NoDailyLink leaves out the link to the daily note that a new
 	// Obsidian file gets as the first line of its back of the note.
@@ -150,7 +152,9 @@ func New(cfg Config) (*Hub, error) {
 		return nil, err
 	}
 	h.exporter.dailyLink = !cfg.NoDailyLink
-	h.exporter.Reserve(h.allNotes())
+	notes := h.allNotes()
+	h.exporter.Reserve(notes)
+	h.exporter.ReplacePlainFiles(notes)
 	return h, nil
 }
 

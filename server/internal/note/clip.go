@@ -93,6 +93,28 @@ func refID(raw json.RawMessage, key string) string {
 // bytes. It has no kobodraw block, so nothing takes it for a note of the
 // hub, and no view, so Excalidraw shows the drawing where it lies.
 func (n *Note) EncodeClip(files map[string]FileData) ([]byte, error) {
+	return json.MarshalIndent(clipDocument(n.Elements, files), "", "  ")
+}
+
+// ObsidianClip returns the note as a new .excalidraw.md file for the
+// Obsidian Excalidraw plugin: the plugin's properties, source and the
+// drawing of EncodeClip without pictures in its files map. files lists the
+// pictures with the vault links of their image files. It has no kobodraw-id
+// property and no kobodraw block, so the hub never takes it for a note's
+// file, and no links or book properties.
+func (n *Note) ObsidianClip(files []excalidraw.EmbeddedFile) ([]byte, error) {
+	c, blocks := n.obsidianCopy()
+	scene, err := json.MarshalIndent(clipDocument(c.Elements, nil), "", "\t")
+	if err != nil {
+		return nil, err
+	}
+	props := []excalidraw.Property{{Key: "source", Values: []string{DefaultSource}}}
+	return excalidraw.ObsidianMarkdown(excalidraw.ObsidianPage{Props: props, Scene: scene, Texts: blocks, Files: files}, nil), nil
+}
+
+// clipDocument is the Excalidraw document of a clip: the elements, a
+// white background and files, the pictures with their bytes.
+func clipDocument(elements []excalidraw.Element, files map[string]FileData) any {
 	if files == nil {
 		files = map[string]FileData{}
 	}
@@ -100,12 +122,12 @@ func (n *Note) EncodeClip(files map[string]FileData) ([]byte, error) {
 		ViewBackgroundColor string   `json:"viewBackgroundColor"`
 		GridSize            *float64 `json:"gridSize"`
 	}
-	return json.MarshalIndent(struct {
+	return struct {
 		Type     string               `json:"type"`
 		Version  int                  `json:"version"`
 		Source   string               `json:"source"`
 		Elements []excalidraw.Element `json:"elements"`
 		AppState appState             `json:"appState"`
 		Files    map[string]FileData  `json:"files"`
-	}{"excalidraw", 2, DefaultSource, n.Elements, appState{ViewBackgroundColor: "#ffffff"}, files}, "", "  ")
+	}{"excalidraw", 2, DefaultSource, elements, appState{ViewBackgroundColor: "#ffffff"}, files}
 }

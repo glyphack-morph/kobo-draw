@@ -317,3 +317,106 @@ func TestObsidianExportRemovesPicturesNoNoteShows(t *testing.T) {
 		t.Error("after a restart a picture no note shows is still there")
 	}
 }
+
+// exists reports whether path exists, not following a link.
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+func TestObsidianStartReplacesPlainFiles(t *testing.T) {
+	dir := t.TempDir()
+	files, _ := openFiles(t.TempDir())
+	png := testImage(t, "png", 1, 1)
+	pic := fileIDOf(png)
+	if _, _, err := files.put("p4", pic, "", png); err != nil {
+		t.Fatal(err)
+	}
+	board, kept, gone, both, pics := note.New("a1", "Board", 1), note.New("b2", "Kept", 2), note.New("c3", "Gone", 3),
+		note.New("d5", "Both", 4), pictureNote("p4", 5, pic)
+	notes := []*note.Note{board, kept, gone, both, pics}
+	plain, _ := newExporter(dir, false, files)
+	plain.Reserve(notes)
+	for _, n := range notes {
+		export(t, plain, n)
+	}
+	os.Remove(filepath.Join(dir, "Gone.excalidraw"))
+	// Kept.excalidraw is another note's, and a file without an id holds
+	// the second name of Board.
+	foreign := `{"type":"excalidraw","kobodraw":{"id":"z9"}}`
+	writeString(t, filepath.Join(dir, "Kept.excalidraw"), foreign)
+	writeString(t, filepath.Join(dir, "Board (a1).excalidraw"), `{"type":"excalidraw"}`)
+	// Both already has an Obsidian file with the user's text.
+	ob, _ := newExporter(dir, true, files)
+	ob.dailyLink = false
+	mdBoth := export(t, ob, both)
+	writeString(t, mdBoth, strings.Replace(readString(t, mdBoth), "⚠==\n", "⚠==\nmy text\n", 1))
+
+	ob2, _ := newExporter(dir, true, files)
+	ob2.Reserve(notes)
+	ob2.ReplacePlainFiles(notes)
+	for _, name := range []string{"Board.excalidraw", "Both.excalidraw", "Pictures p4.excalidraw"} {
+		if exists(filepath.Join(dir, name)) {
+			t.Errorf("%s was not removed", name)
+		}
+	}
+	for _, name := range []string{"Board.excalidraw.md", "Both.excalidraw.md", "Pictures p4.excalidraw.md"} {
+		if !strings.Contains(readString(t, filepath.Join(dir, name)), "kobodraw-id: ") {
+			t.Errorf("%s is not a note's Obsidian file", name)
+		}
+	}
+	if readString(t, filepath.Join(dir, "Kept.excalidraw")) != foreign || readString(t, filepath.Join(dir, "Board (a1).excalidraw")) != `{"type":"excalidraw"}` {
+		t.Error("a file that is not the note's was changed")
+	}
+	if exists(filepath.Join(dir, "Kept.excalidraw.md")) || exists(filepath.Join(dir, "Gone.excalidraw.md")) {
+		t.Error("a note without a plain file of its own was exported")
+	}
+	if !strings.Contains(readString(t, mdBoth), "⚠==\nmy text\n") {
+		t.Error("the user's text in the Obsidian file was lost")
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, picturesDir, pic+".png")); err != nil || string(b) != string(png) {
+		t.Errorf("picture file: %v", err)
+	}
+	if !strings.Contains(readString(t, filepath.Join(dir, picturesDir, manifestName)), pic+".png") {
+		t.Error("the picture is not in the manifest")
+	}
+	// The next start finds nothing to do and the picture stays shown.
+	ob3, _ := newExporter(dir, true, files)
+	ob3.Reserve(notes)
+	ob3.ReplacePlainFiles(notes)
+	if !exists(filepath.Join(dir, picturesDir, pic+".png")) {
+		t.Error("the picture was removed on the next start")
+	}
+}
+
+func TestObsidianStartKeepsPlainFileWhenWriteFails(t *testing.T) {
+	dir := t.TempDir()
+	n := note.New("a1", "Board", 1)
+	plain, _ := newExporter(dir, false, nil)
+	p := export(t, plain, n)
+	// Every Obsidian name of the note is held by another note's file.
+	for _, base := range variants("Board", "a1") {
+		writeString(t, filepath.Join(dir, base+".excalidraw.md"), "---\nkobodraw-id: z9\n---\n# Excalidraw Data\n## Drawing\n```json\n{}\n```\n%%")
+	}
+	ob, _ := newExporter(dir, true, nil)
+	ob.Reserve([]*note.Note{n})
+	ob.ReplacePlainFiles([]*note.Note{n})
+	if !exists(p) {
+		t.Error("the plain file was removed though no Obsidian file was written")
+	}
+}
+
+func TestPlainStartNeverRemovesObsidianFiles(t *testing.T) {
+	dir := t.TempDir()
+	n := note.New("a1", "Board", 1)
+	ob, _ := newExporter(dir, true, nil)
+	md := export(t, ob, n)
+	before := readString(t, md)
+	plain, _ := newExporter(dir, false, nil)
+	plain.Reserve([]*note.Note{n})
+	plain.ReplacePlainFiles([]*note.Note{n})
+	export(t, plain, n)
+	if readString(t, md) != before {
+		t.Error("the plain mode changed or removed the Obsidian file")
+	}
+}

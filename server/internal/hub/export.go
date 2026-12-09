@@ -181,6 +181,56 @@ func (e *exporter) Reserve(notes []*note.Note) {
 	}
 }
 
+// ReplacePlainFiles moves notes from .excalidraw files to the Obsidian
+// format: every note that has a .excalidraw file of its own under one of
+// its names (see variants) gets its Obsidian file, written by Export as for
+// any change, and then that .excalidraw file is removed. When the Obsidian
+// file cannot be written the .excalidraw file stays. Notes without such a
+// file are left alone: an export the user deleted does not come back until
+// the note changes. Obsidian only; call it once after Reserve.
+func (e *exporter) ReplacePlainFiles(notes []*note.Note) {
+	if !e.obsidian {
+		return
+	}
+	for _, n := range notes {
+		if len(e.plainFiles(n)) == 0 {
+			continue
+		}
+		// Export makes the Obsidian file from the note alone; it reads
+		// the stored bytes only for .excalidraw files.
+		path, err := e.Export(n, nil)
+		if err != nil {
+			log.Printf("export: kept the .excalidraw file of %s: %v", n.ID(), err)
+			continue
+		}
+		var removed []string
+		for _, p := range e.plainFiles(n) {
+			if err := os.Remove(p); err != nil {
+				log.Printf("export: remove %s: %v", p, err)
+				continue
+			}
+			removed = append(removed, p)
+		}
+		if len(removed) > 0 {
+			log.Printf("export: %s replaces %s", path, strings.Join(removed, ", "))
+		}
+	}
+}
+
+// plainFiles returns the .excalidraw files of the note under its names.
+func (e *exporter) plainFiles(n *note.Note) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []string
+	for _, base := range variants(SafeName(n.Name()), n.ID()) {
+		path := filepath.Join(e.dir, base+".excalidraw")
+		if st, _, _ := e.inspectAs(path, n.ID(), false); st == fileOurs {
+			out = append(out, path)
+		}
+	}
+	return out
+}
+
 func (e *exporter) ext() string {
 	if e.obsidian {
 		return ".excalidraw.md"
@@ -327,11 +377,18 @@ type stamp struct {
 	mod  time.Time
 }
 
-// inspect tells whether the file at path is missing, the note's own or not.
-// A note's Obsidian file comes back parsed. A file that cannot be read or
-// parsed safely counts as not the note's, so it is never written over; the
-// error says why.
+// inspect tells whether the file at path, in the exporter's format, is
+// missing, the note's own or not; see inspectAs.
 func (e *exporter) inspect(path, id string) (fileState, *excalidraw.ObsidianFile, error) {
+	return e.inspectAs(path, id, e.obsidian)
+}
+
+// inspectAs tells whether the file at path is missing, the note's own or
+// not, reading it as an Obsidian file or as a .excalidraw file. A note's
+// Obsidian file comes back parsed. A file that cannot be read or parsed
+// safely counts as not the note's, so it is never written over; the error
+// says why.
+func (e *exporter) inspectAs(path, id string, obsidian bool) (fileState, *excalidraw.ObsidianFile, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fileMissing, nil, nil
@@ -351,7 +408,7 @@ func (e *exporter) inspect(path, id string) (fileState, *excalidraw.ObsidianFile
 	}
 	other := ""
 	var f *excalidraw.ObsidianFile
-	if e.obsidian {
+	if obsidian {
 		if f, err = excalidraw.ParseObsidian(b); errors.Is(err, excalidraw.ErrNoFrontMatter) {
 			return fileOther, nil, errors.New("it is not a kobo-draw note file")
 		} else if err != nil {
