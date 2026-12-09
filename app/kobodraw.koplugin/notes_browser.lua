@@ -5,8 +5,8 @@ to Mac, the first line (or the plus icon) creates a new note, the second
 line sends every note the Mac lacks and the third ("Delete notes") starts
 select mode.
 
-In select mode a tap on a note marks it with a check mark or takes the
-mark away. The lines above the notes then select all notes (or none),
+In select mode a selected note has a filled box in front of its name,
+the others an empty box, and a tap on a note switches its box. The lines above the notes then select all notes (or none),
 delete the selected notes after one question, and leave select mode.
 The selection is a set of note ids. Only ids of notes in the list shown
 count and are deleted, so a note that left the list after a sync is never
@@ -30,9 +30,13 @@ local Store = require("kobodraw.store")
 local NotesBrowser = {}
 NotesBrowser.__index = NotesBrowser
 
--- Marks in front of the note names in select mode: the check mark and the
--- empty box of KOReader's own CheckMark widget, so the UI font has them.
-local MARK_ON, MARK_OFF = "\u{2713} ", "\u{25A2} "
+-- The text of a note line in select mode: a filled box (selected) or an
+-- empty box in front of the name. The two squares come from the same
+-- block of the same fonts, so they are equally wide and the names line up
+-- and stay put when a box changes.
+local function mark_text(on, name)
+    return (on and "\u{25A0} " or "\u{25A1} ") .. name
+end
 
 -- opts: store, settings, on_open(id), on_new(), on_sync(opts) where opts
 -- are { ids, note_name, on_done } as for SyncNow:run.
@@ -102,7 +106,7 @@ function NotesBrowser:items()
             note_id = id,
         }
         if selected then
-            item.text = (selected[id] and MARK_ON or MARK_OFF) .. s.name
+            item.text = mark_text(selected[id], s.name)
             item.callback = function() self:toggle(item) end
         else
             item.callback = function() self:close_and(function() self.on_open(id) end) end
@@ -149,8 +153,18 @@ end
 -- item number keeps the page and lays out only that page again.
 function NotesBrowser:refresh_select()
     self:update_select_lines()
+    self:update_menu(nil, -1)
+end
+
+-- Shows `items` (nil: the same items) with the title of the mode, as
+-- Menu:switchItemTable does with `itemnumber`. The menu's title field is
+-- set too, since Menu:onScreenResize runs init again, which builds the
+-- title bar from it.
+function NotesBrowser:update_menu(items, itemnumber)
     if self.menu then
-        self.menu:switchItemTable(self:title(), nil, -1)
+        local title = self:title()
+        self.menu.title = title
+        self.menu:switchItemTable(title, items, itemnumber)
     end
 end
 
@@ -158,7 +172,7 @@ function NotesBrowser:toggle(item)
     local id = item.note_id
     local on = not self.selected[id]
     self.selected[id] = on or nil
-    item.text = (on and MARK_ON or MARK_OFF) .. item.name
+    item.text = mark_text(on, item.name)
     self:refresh_select()
 end
 
@@ -169,7 +183,7 @@ function NotesBrowser:select_all()
     for i = self.first_note, #items do
         local item = items[i]
         self.selected[item.note_id] = not all or nil
-        item.text = (all and MARK_OFF or MARK_ON) .. item.name
+        item.text = mark_text(not all, item.name)
     end
     self:refresh_select()
 end
@@ -218,9 +232,10 @@ function NotesBrowser:close_and(fn)
 end
 
 function NotesBrowser:show()
+    self.selected = nil
     local browser = self
     self.menu = Menu:new{
-        title = self:title(),
+        title = _("Notes"),
         item_table = self:items(),
         covers_fullscreen = true,
         is_borderless = true,
@@ -244,8 +259,7 @@ end
 -- Builds the list again from the store and shows its first page.
 function NotesBrowser:reload()
     if self.menu then
-        local items = self:items()
-        self.menu:switchItemTable(self:title(), items)
+        self:update_menu(self:items())
     end
 end
 

@@ -587,8 +587,11 @@ local function setup_modules(opts)
     -- Menu pages through its item table like KOReader's ui/widget/menu.lua:
     -- `perpage` items a page; switchItemTable shows page 1 for no item
     -- number, the page of a number >= 0 and keeps the page for a negative
-    -- one. `shown` lists the items of the page shown and `layouts` counts
-    -- how often a page was laid out. A tap runs the item's callback, as
+    -- one. Like KOReader's, switchItemTable changes the title bar
+    -- (`shown_title` here) but not the `title` field, which init and
+    -- onScreenResize (a rotation) build the title bar from. `shown` lists the lines of the page shown as laid out: copies
+    -- of text and dim, as MenuItem takes them, with the item as `entry`;
+    -- `layouts` counts how often a page was laid out. A tap runs the item's callback, as
     -- Menu:onMenuChoice does. Unlike KOReader's, init marks nothing dirty
     -- (the panel smoke tests count the updates a shown menu causes).
     local Menu = recorded("menu")
@@ -598,6 +601,7 @@ local function setup_modules(opts)
         record_menu(self)
         self.item_table = self.item_table or {}
         self.page, self.layouts = 1, 0
+        self.shown_title = self.title
         self:updateItems(true)
     end
     function Menu:getPageNumber(n)
@@ -612,7 +616,8 @@ local function setup_modules(opts)
         self.layouts = self.layouts + 1
         self.shown = {}
         for i = (self.page - 1) * self.perpage + 1, math.min(self.page * self.perpage, #self.item_table) do
-            self.shown[#self.shown + 1] = self.item_table[i]
+            local item = self.item_table[i]
+            self.shown[#self.shown + 1] = { text = item.text, dim = item.dim, entry = item }
         end
         if not clean then
             UIManager:setDirty(self, "ui")
@@ -620,13 +625,20 @@ local function setup_modules(opts)
     end
     function Menu:switchItemTable(title, items, itemnumber)
         self.item_table = items or self.item_table
-        self.title = title or self.title
+        self.shown_title = title or self.shown_title
         if itemnumber == nil then
             self.page = 1
         elseif itemnumber >= 0 then
             self.page = self:getPageNumber(itemnumber)
         end
         self:updateItems()
+    end
+    -- KOReader's runs init again: page 1, the title bar from `title`.
+    function Menu:onScreenResize()
+        self.page = 1
+        self.shown_title = self.title
+        self:updateItems()
+        return false
     end
     function Menu:onNextPage()
         if self.page < self.page_num then
@@ -914,9 +926,9 @@ end
 function Env.menu_item(text)
     local menu = Env.top()
     assert(menu and menu.kind == "menu", "the top widget is no menu")
-    for _, item in ipairs(menu.shown) do
-        if item.text:sub(1, #text) == text then
-            return item, menu
+    for _, line in ipairs(menu.shown) do
+        if line.text:sub(1, #text) == text then
+            return line.entry, menu
         end
     end
     error("no item " .. text .. " on the page shown")

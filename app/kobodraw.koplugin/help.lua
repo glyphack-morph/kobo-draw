@@ -88,7 +88,7 @@ Test connection tells you right away whether the tablet can reach the hub. Notes
         [[
 The notes list shows your notes, newest first. Tap a note to open it. Long press a note to rename, delete or export it, or to send it to the Mac. The first lines of the list are + New note, Sync notes now and Delete notes.
 
-Delete notes lets you delete many notes at once. Tap notes to select them: a selected note has a check mark in front of its name, tap it again to take the mark away. Select all selects every note (it reads Select none when all are selected). The title says how many notes are selected. Tap Delete the selected notes, then Delete in the question. Cancel leaves without deleting. Notes are deleted from this tablet only: the Mac keeps its copies.]],
+Delete notes lets you delete many notes at once. Tap notes to select them: a selected note has a filled box in front of its name, the others an empty box. Tap a selected note again to unselect it. Select all selects every note (it reads Select none when all are selected). The title says how many notes are selected. Tap Delete the selected notes, then Delete in the question. Cancel leaves without deleting. Notes are deleted from this tablet only: the Mac keeps its copies.]],
     },
     {
         "Sync notes now",

@@ -652,6 +652,13 @@ function KoboDraw:open_last()
 end
 
 function KoboDraw:show_browser()
+    -- Draw > Notes in KOReader's menu over an open note: the note closes
+    -- (and saves) first, as with the side bar's Notes button, so a delete
+    -- in the list cannot be undone by the canvas saving the note again.
+    local open = Canvas.current()
+    if open then
+        UIManager:close(open, "full")
+    end
     NotesBrowser.new{
         store = self.shared.store,
         settings = self.shared.settings,
