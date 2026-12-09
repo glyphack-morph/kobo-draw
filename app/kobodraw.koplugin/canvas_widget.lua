@@ -4140,10 +4140,7 @@ function Canvas:delete_note()
     local id, store, settings, on_notes = self.note.id, self.store, self.settings, self.on_notes
     self.deleting = true
     UIManager:close(self, "full")
-    store:delete(id)
-    if settings:get("last_note") == id then
-        settings:set("last_note", nil)
-    end
+    NotesBrowser.delete_notes(store, settings, { id })
     logger.info("kobodraw: deleted note", id)
     on_notes()
 end

@@ -584,7 +584,70 @@ local function setup_modules(opts)
     preload("ui/widget/inputdialog", InputDialog)
     preload("ui/widget/buttondialog", recorded("buttons"))
     preload("ui/widget/textviewer", recorded("textviewer"))
-    preload("ui/widget/menu", recorded("menu"))
+    -- Menu pages through its item table like KOReader's ui/widget/menu.lua:
+    -- `perpage` items a page; switchItemTable shows page 1 for no item
+    -- number, the page of a number >= 0 and keeps the page for a negative
+    -- one. `shown` lists the items of the page shown and `layouts` counts
+    -- how often a page was laid out. A tap runs the item's callback, as
+    -- Menu:onMenuChoice does. Unlike KOReader's, init marks nothing dirty
+    -- (the panel smoke tests count the updates a shown menu causes).
+    local Menu = recorded("menu")
+    Menu.perpage = 8
+    local record_menu = Menu.init
+    function Menu:init()
+        record_menu(self)
+        self.item_table = self.item_table or {}
+        self.page, self.layouts = 1, 0
+        self:updateItems(true)
+    end
+    function Menu:getPageNumber(n)
+        if #self.item_table == 0 or n == 0 then
+            return 1
+        end
+        return math.ceil(math.min(n, #self.item_table) / self.perpage)
+    end
+    function Menu:updateItems(clean)
+        self.page_num = self:getPageNumber(#self.item_table)
+        self.page = math.min(self.page, self.page_num)
+        self.layouts = self.layouts + 1
+        self.shown = {}
+        for i = (self.page - 1) * self.perpage + 1, math.min(self.page * self.perpage, #self.item_table) do
+            self.shown[#self.shown + 1] = self.item_table[i]
+        end
+        if not clean then
+            UIManager:setDirty(self, "ui")
+        end
+    end
+    function Menu:switchItemTable(title, items, itemnumber)
+        self.item_table = items or self.item_table
+        self.title = title or self.title
+        if itemnumber == nil then
+            self.page = 1
+        elseif itemnumber >= 0 then
+            self.page = self:getPageNumber(itemnumber)
+        end
+        self:updateItems()
+    end
+    function Menu:onNextPage()
+        if self.page < self.page_num then
+            self.page = self.page + 1
+            self:updateItems()
+        end
+        return true
+    end
+    function Menu.onMenuSelect(_, item)
+        if item.callback then
+            item.callback()
+        end
+        return true
+    end
+    Menu.onMenuHold = function() return true end
+    Menu.onLeftButtonTap = function() end
+    function Menu:onClose()
+        UIManager:close(self)
+        return true
+    end
+    preload("ui/widget/menu", Menu)
     preload("ui/widget/buttontable", recorded("buttontable"))
     preload("ui/widget/textwidget", recorded("text"))
     preload("ui/widget/verticalgroup", Widget:extend{})
@@ -844,6 +907,32 @@ function Env.press(text)
     b.callback()
     Env.tick()
     return w
+end
+
+-- The item on the page shown by the top widget, a menu, whose text starts
+-- with `text`. Fails when the top widget is no menu or the page lacks it.
+function Env.menu_item(text)
+    local menu = Env.top()
+    assert(menu and menu.kind == "menu", "the top widget is no menu")
+    for _, item in ipairs(menu.shown) do
+        if item.text:sub(1, #text) == text then
+            return item, menu
+        end
+    end
+    error("no item " .. text .. " on the page shown")
+end
+
+-- Taps or long presses that item, the way MenuItem does.
+function Env.tap_item(text)
+    local item, menu = Env.menu_item(text)
+    menu:onMenuSelect(item)
+    Env.tick()
+end
+
+function Env.hold_item(text)
+    local item, menu = Env.menu_item(text)
+    menu:onMenuHold(item)
+    Env.tick()
 end
 
 -- The Draw settings menu of a plugin (main.lua), used the way the owner

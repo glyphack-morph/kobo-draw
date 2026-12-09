@@ -84,6 +84,13 @@ If the tablet says it is not paired with the Mac at an address, or that the Mac'
 Test connection tells you right away whether the tablet can reach the hub. Notes are always saved on the tablet first, so drawing works without a hub; changes are sent when the connection comes back.]],
     },
     {
+        "Notes",
+        [[
+The notes list shows your notes, newest first. Tap a note to open it. Long press a note to rename, delete or export it, or to send it to the Mac. The first lines of the list are + New note, Sync notes now and Delete notes.
+
+Delete notes lets you delete many notes at once. Tap notes to select them: a selected note has a check mark in front of its name, tap it again to take the mark away. Select all selects every note (it reads Select none when all are selected). The title says how many notes are selected. Tap Delete the selected notes, then Delete in the question. Cancel leaves without deleting. Notes are deleted from this tablet only: the Mac keeps its copies.]],
+    },
+    {
         "Sync notes now",
         [[
 Sends your notes to the Mac without opening one. It is in the Draw menu under Notes and on the second line of the notes list. It sends every note the Mac does not have yet or has an older copy of, then says to which Mac and how many notes went, or why it could not: not paired, Mac not reachable, or Wi-Fi did not connect. When Wi-Fi is off, the tap turns it on first. To send just one note, long press it in the notes list and tap Send to Mac; that note goes even when the Mac already has it.

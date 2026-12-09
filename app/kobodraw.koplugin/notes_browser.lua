@@ -1,8 +1,17 @@
 --[[
 Notes screen: a full screen list of notes, newest first, with name and
 date. Tap opens a note, long press offers rename, delete, export and send
-to Mac, the first line (or the plus icon) creates a new note, and the
-second line sends every note the Mac lacks.
+to Mac, the first line (or the plus icon) creates a new note, the second
+line sends every note the Mac lacks and the third ("Delete notes") starts
+select mode.
+
+In select mode a tap on a note marks it with a check mark or takes the
+mark away. The lines above the notes then select all notes (or none),
+delete the selected notes after one question, and leave select mode.
+The selection is a set of note ids. Only ids of notes in the list shown
+count and are deleted, so a note that left the list after a sync is never
+deleted unseen. Deleting removes notes from this device only: the hub
+keeps its copies.
 ]]
 
 local ButtonDialog = require("ui/widget/buttondialog")
@@ -21,6 +30,10 @@ local Store = require("kobodraw.store")
 local NotesBrowser = {}
 NotesBrowser.__index = NotesBrowser
 
+-- Marks in front of the note names in select mode: the check mark and the
+-- empty box of KOReader's own CheckMark widget, so the UI font has them.
+local MARK_ON, MARK_OFF = "\u{2713} ", "\u{25A2} "
+
 -- opts: store, settings, on_open(id), on_new(), on_sync(opts) where opts
 -- are { ids, note_name, on_done } as for SyncNow:run.
 function NotesBrowser.new(opts)
@@ -31,30 +44,169 @@ function NotesBrowser.new(opts)
         on_new = opts.on_new,
         on_sync = opts.on_sync,
         menu = nil,
+        -- Select mode: a set of selected note ids; nil in normal mode.
+        selected = nil,
+        -- The item table shown and the index of its first note.
+        item_table = nil,
+        first_note = nil,
     }, NotesBrowser)
 end
 
+-- Builds the item table from the store. In select mode it also drops from
+-- the selection the ids of notes no longer in the list.
 function NotesBrowser:items()
-    local items = {
-        {
-            text = _("+ New note"),
-            callback = function() self:close_and(self.on_new) end,
-        },
-        {
-            text = _("Sync notes now"),
-            callback = function() self:sync() end,
-        },
-    }
-    for __, s in ipairs(self.store:list()) do
+    local notes = self.store:list()
+    local items
+    local selected = self.selected
+    if selected then
+        local present = {}
+        for i = 1, #notes do
+            present[notes[i].id] = true
+        end
+        for id in pairs(selected) do
+            if not present[id] then
+                selected[id] = nil
+            end
+        end
+        items = {
+            { callback = function() self:select_all() end },
+            { callback = function() self:delete_selected() end },
+            { text = _("Cancel"), callback = function() self:leave_select() end },
+        }
+    else
+        items = {
+            {
+                text = _("+ New note"),
+                callback = function() self:close_and(self.on_new) end,
+            },
+            {
+                text = _("Sync notes now"),
+                callback = function() self:sync() end,
+            },
+        }
+        if #notes > 0 then
+            items[3] = {
+                text = _("Delete notes"),
+                callback = function() self:enter_select() end,
+            }
+        end
+    end
+    self.first_note = #items + 1
+    for i = 1, #notes do
+        local s = notes[i]
         local id = s.id
-        items[#items + 1] = {
+        local item = {
             text = s.name,
+            name = s.name,
             mandatory = os.date("%Y-%m-%d %H:%M", s.updated),
             note_id = id,
-            callback = function() self:close_and(function() self.on_open(id) end) end,
         }
+        if selected then
+            item.text = (selected[id] and MARK_ON or MARK_OFF) .. s.name
+            item.callback = function() self:toggle(item) end
+        else
+            item.callback = function() self:close_and(function() self.on_open(id) end) end
+        end
+        items[#items + 1] = item
+    end
+    self.item_table = items
+    if selected then
+        self:update_select_lines()
     end
     return items
+end
+
+-- The number of selected notes in the list shown, and whether that is all
+-- of them.
+function NotesBrowser:count_selected()
+    local items, n = self.item_table, 0
+    for i = self.first_note, #items do
+        if self.selected[items[i].note_id] then
+            n = n + 1
+        end
+    end
+    return n, n == #items - self.first_note + 1
+end
+
+function NotesBrowser:title()
+    if self.selected then
+        return T(_("Delete notes: %1 selected"), (self:count_selected()))
+    end
+    return _("Notes")
+end
+
+-- Sets the texts of the select all and delete lines from the selection.
+function NotesBrowser:update_select_lines()
+    local n, all = self:count_selected()
+    local items = self.item_table
+    items[1].text = all and n > 0 and _("Select none") or _("Select all")
+    items[2].text = T(_("Delete the selected notes (%1)"), n)
+    items[2].dim = n == 0 or nil
+end
+
+-- Redraws the page shown after the selection changed: same items, same
+-- page, new title. Menu:switchItemTable with no new table and a negative
+-- item number keeps the page and lays out only that page again.
+function NotesBrowser:refresh_select()
+    self:update_select_lines()
+    if self.menu then
+        self.menu:switchItemTable(self:title(), nil, -1)
+    end
+end
+
+function NotesBrowser:toggle(item)
+    local id = item.note_id
+    local on = not self.selected[id]
+    self.selected[id] = on or nil
+    item.text = (on and MARK_ON or MARK_OFF) .. item.name
+    self:refresh_select()
+end
+
+-- Selects every note in the list, or none when all are selected.
+function NotesBrowser:select_all()
+    local all = select(2, self:count_selected())
+    local items = self.item_table
+    for i = self.first_note, #items do
+        local item = items[i]
+        self.selected[item.note_id] = not all or nil
+        item.text = (all and MARK_OFF or MARK_ON) .. item.name
+    end
+    self:refresh_select()
+end
+
+function NotesBrowser:enter_select()
+    self.selected = {}
+    self:reload()
+end
+
+function NotesBrowser:leave_select()
+    self.selected = nil
+    self:reload()
+end
+
+-- Asks once, then deletes the selected notes in the list shown and leaves
+-- select mode. Cancel in the question keeps the selection.
+function NotesBrowser:delete_selected()
+    local ids, items = {}, self.item_table
+    for i = self.first_note, #items do
+        local id = items[i].note_id
+        if self.selected[id] then
+            ids[#ids + 1] = id
+        end
+    end
+    local n = #ids
+    if n == 0 then
+        return
+    end
+    UIManager:show(ConfirmBox:new{
+        text = n == 1 and _("Delete 1 note from this device?\nThe hub keeps its copy.")
+            or T(_("Delete %1 notes from this device?\nThe hub keeps its copies."), n),
+        ok_text = _("Delete"),
+        ok_callback = function()
+            NotesBrowser.delete_notes(self.store, self.settings, ids)
+            self:leave_select()
+        end,
+    })
 end
 
 function NotesBrowser:close_and(fn)
@@ -68,17 +220,19 @@ end
 function NotesBrowser:show()
     local browser = self
     self.menu = Menu:new{
-        title = _("Notes"),
+        title = self:title(),
         item_table = self:items(),
         covers_fullscreen = true,
         is_borderless = true,
         is_popout = false,
         title_bar_left_icon = "plus",
         onLeftButtonTap = function()
-            browser:close_and(browser.on_new)
+            if not browser.selected then
+                browser:close_and(browser.on_new)
+            end
         end,
         onMenuHold = function(__, item)
-            if item.note_id then
+            if item.note_id and not browser.selected then
                 browser:show_actions(item)
             end
             return true
@@ -87,9 +241,11 @@ function NotesBrowser:show()
     UIManager:show(self.menu)
 end
 
+-- Builds the list again from the store and shows its first page.
 function NotesBrowser:reload()
     if self.menu then
-        self.menu:switchItemTable(_("Notes"), self:items())
+        local items = self:items()
+        self.menu:switchItemTable(self:title(), items)
     end
 end
 
@@ -197,9 +353,24 @@ end
 
 function NotesBrowser:delete(id, name)
     NotesBrowser.confirm_delete(name, function()
-        self.store:delete(id)
+        NotesBrowser.delete_notes(self.store, self.settings, { id })
         self:reload()
     end)
+end
+
+-- Deletes the notes `ids` from this device (the hub keeps its copies) and
+-- forgets the last opened note when it is one of them, since a stale id
+-- is wrong data. The canvas and the list both delete through here. The
+-- store writes its index once, at the next list().
+function NotesBrowser.delete_notes(store, settings, ids)
+    local last = settings:get("last_note")
+    for i = 1, #ids do
+        local id = ids[i]
+        store:delete(id)
+        if id == last then
+            settings:set("last_note", nil)
+        end
+    end
 end
 
 -- Folder for exported files: the export setting, else the KOReader home

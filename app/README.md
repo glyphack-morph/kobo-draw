@@ -42,6 +42,7 @@ This is the tablet part of kobo-draw. It is a KOReader plugin for the Kobo Libra
 - If a message pops up over the canvas, touching it with the pen closes it; that touch does not draw.
 - Fingers that touch the screen while the pen is near (touching, hovering, or seen in the last 0.3 seconds) are ignored until they lift, so a resting palm never pans.
 - The Notes button closes the canvas and shows the notes list. Long press a note there to rename, delete, export it or send it to the Mac (Send to Mac). The second line of the list, Sync notes now, sends every note the Mac lacks; see "Send notes to the Mac without opening them" below.
+- The third line of the notes list, Delete notes (shown when there is a note), starts select mode for deleting many notes at once. A tap on a note then selects it (a check mark in front of its name) or unselects it. The lines above the notes become Select all (Select none when all are selected), Delete the selected notes (N) and Cancel, and the title says how many are selected. Delete asks once, then deletes the selected notes from the tablet only (the hub keeps its copies) and goes back to the normal list. Long press and the plus icon do nothing in select mode, and closing the list leaves select mode. The selection is a set of note ids: after a reload (the end of a sync) a note no longer in the list is dropped from it, so only notes shown are counted and deleted. A deleted note that Open last note would open is forgotten there, the same for deletes here and on the canvas.
 - Home brings the view back to where a new note starts: canvas origin at the top left, zoom 1. Fit zooms out to show everything.
 - More on some side bar buttons:
   - Mac screen: asks the Mac for a picture of the screen area under the overlay and puts it in the note under your ink. See "Mac screen picture" below.
@@ -320,7 +321,7 @@ With evtest (best). evtest is not part of the Kobo system; it comes with some co
 6. Flip the pen and touch with the eraser end. Note whether a key line appears (331 or 332) or ABS_MT_TOOL_TYPE changes to 2.
 7. Press Ctrl and C to stop evtest. Copy everything into your report.
 
-Without evtest, use the debug log from step 1: do the same four actions (hover, tip, side button held, eraser end) a few seconds apart, then read the log as described in step 10. Key lines show "key event => code: 331" or 332, and ABS lines show ABS_MT_TOOL_TYPE values.
+Without evtest, use the debug log from step 1: do the same four actions (hover, tip, side button held, eraser end) a few seconds apart, then read the log as described in step 11. Key lines show "key event => code: 331" or 332, and ABS lines show ABS_MT_TOOL_TYPE values.
 
 Then on the canvas:
 
@@ -389,7 +390,14 @@ Then on the canvas:
 5. Enter the mode on the same box again, turn the screen with Turn, write, and press the back key. Then try Done with a finger, and Close from the side bar while in the mode (the note should close with the view from before the mode).
 6. On the Mac, the live page should show the strokes as they are written, the zoom while in the mode and the view after leaving it. Select one stroke there: Excalidraw should select the box and its writing as one group. With a Mac screen picture in the note, enter and leave the mode: the picture zooms with the page and the page refreshes in colour.
 
-### 10. Capture the log
+### 10. Deleting many notes
+
+1. Make a few spare notes, enough for two pages of the notes list. In the list tap Delete notes. Every note should show an empty box in front of its name.
+2. Tap some notes on both pages. Each tap should show or remove a check mark at once, without jumping back to the first page. The title and the delete line should show the count. Report whether the marks are easy to see and the names line up.
+3. Tap Delete the selected notes, then Cancel in the question: the marks should stay. Tap it again and Delete: exactly the marked notes should be gone, and the list should be back to normal.
+4. Try Select all, then Select none, then Cancel. Nothing should be deleted.
+
+### 11. Capture the log
 
 1. Close Draw, then exit KOReader from its menu so the log is written out.
 2. Connect the Kobo with USB and copy .adds/koreader/crash.log, or run mise run app:log from the project folder. Despite the name it is the normal KOReader log.
