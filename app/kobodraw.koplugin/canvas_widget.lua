@@ -45,6 +45,7 @@ local Groups = require("kobodraw.groups")
 local Inflight = require("kobodraw.inflight")
 local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
+local NotesBrowser = require("kobodraw.notes_browser")
 local Pacing = require("kobodraw.pacing")
 local Paper = require("kobodraw.paper")
 local Perf = require("kobodraw.perf")
@@ -1250,8 +1251,15 @@ function Canvas:onCloseWidget()
     -- The note keeps the view of the whole note.
     self:leave_card(false)
     self:deactivate()
-    self:save_now()
-    self.settings:set("last_note", self.note.id)
+    -- A note deleted with the Delete button is neither saved nor
+    -- remembered as the last note. Leaving write in box mode above may
+    -- have changed it and asked for a save, which is dropped here.
+    if self.deleting then
+        self.autosaver:discard()
+    else
+        self:save_now()
+        self.settings:set("last_note", self.note.id)
+    end
     if self.canvas_bb then
         self.canvas_bb:free()
         self.canvas_bb = nil
@@ -1402,12 +1410,20 @@ function Canvas:on_top()
     return pen_target(self) == "canvas"
 end
 
+-- True when a sync status says the client is connected to the Mac.
+local function is_connected(status)
+    return status ~= nil and status.state == "ready"
+end
+
 function Canvas:toolbar_state()
     local s = self.state
     s.can_undo = self.note:can_undo()
     s.can_redo = self.note:can_redo()
     s.has_background = self:has_screen_picture()
     s.has_menu = self.on_menu ~= nil
+    s.connected = is_connected(s.sync)
+    s.mouse_shown = s.connected or s.mouse
+    s.can_delete_note = self.on_notes ~= nil and not self.card
     s.has_selection = self.selection ~= nil
     s.paper = Paper.of(self.note)
     s.paper_on = s.paper ~= "none"
@@ -3779,13 +3795,21 @@ function Canvas:onTap(__, ges)
     if self:finger_blocked(false, true) then
         return true
     end
-    self:handle_tap(ges.pos.x, ges.pos.y)
+    self:handle_tap(ges.pos.x, ges.pos.y, true)
     return true
 end
 
 -- Toolbar.
 
-function Canvas:handle_tap(x, y)
+-- A tap at a screen point, by a finger (`finger`) or by the pen on the
+-- toolbar. While Lock is on, a finger tap on the page does nothing at all:
+-- it neither drops the selection, nor closes a popup, nor opens a place
+-- dialog. The bars, the toggles, an open popup and the Done button lie
+-- on the toolbar's rects and still answer.
+function Canvas:handle_tap(x, y, finger)
+    if finger and self.state.pan_lock and not self:on_chrome(x, y) then
+        return
+    end
     local tb = self.toolbar
     if tb.popup then
         local old = self:chrome_insets()
@@ -3882,6 +3906,7 @@ local ACTION_BUTTONS = {
     page_up = function(self) self:page(-1) end,
     page_down = function(self) self:page(1) end,
     clear = function(self) self:confirm_clear() end,
+    delete_note = function(self) self:confirm_delete_note() end,
     notes = function(self) self:leave_for_notes() end,
     sync = function(self) self:sync_now() end,
     clean = function(self) self:full_repaint("full") end,
@@ -4035,6 +4060,37 @@ function Canvas:confirm_clear()
         ok_text = _("Clear"),
         ok_callback = function() self:clear_note() end,
     })
+end
+
+-- The Delete button of the side bar: asks, as the notes list does, and
+-- then deletes the open note from the device and shows the notes list.
+-- The button only shows while there is a notes list to go to and not on
+-- the card screen (see toolbar_state).
+function Canvas:confirm_delete_note()
+    if not self.on_notes or self.card then
+        return
+    end
+    NotesBrowser.confirm_delete(self.note.name, function() self:delete_note() end)
+end
+
+-- Closes the canvas without saving the note, deletes it from the store
+-- with its pictures and shows the notes list. The canvas closes first, so
+-- its tasks, the pen hook and the sync client are let go of before the
+-- file goes; with `deleting` set, onCloseWidget drops the unsaved changes
+-- and the save that waits for them instead of writing the note back.
+function Canvas:delete_note()
+    if not self.active then
+        return
+    end
+    local id, store, settings, on_notes = self.note.id, self.store, self.settings, self.on_notes
+    self.deleting = true
+    UIManager:close(self, "full")
+    store:delete(id)
+    if settings:get("last_note") == id then
+        settings:set("last_note", nil)
+    end
+    logger.info("kobodraw: deleted note", id)
+    on_notes()
 end
 
 -- Removes every element as one undo step and flashes the screen clean.
@@ -4206,11 +4262,19 @@ function Canvas:long_press(id)
     end
 end
 
+-- A new sync status. Connecting or losing the connection shows or hides
+-- the Mouse and Mac buttons, so the open side bar is laid out and
+-- repainted as a whole; otherwise only the sync cell's text changed.
 function Canvas:on_sync_status(status)
+    local was = is_connected(self.state.sync)
     self.state.sync = status
     self:note_block(status)
     if self.pen.down then
         self.toolbar_dirty = true
+        return
+    end
+    if was ~= is_connected(status) and self.state.side_open then
+        self:repaint_toolbar()
         return
     end
     self:repaint_sync()
