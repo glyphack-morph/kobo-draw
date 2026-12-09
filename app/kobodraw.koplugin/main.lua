@@ -575,7 +575,8 @@ end
 -- the book open in the reader, which a book note's own is brought up to
 -- date with, for a moved file), stamp_ref (the reader's place, for the
 -- page stamp), from_book (closing shows the reader again), card (the id
--- of a card whose card screen opens).
+-- of a card whose card screen opens), rotation (the rotation to put back
+-- when the note closes, handed over by the notes list).
 function KoboDraw:open_note(id, opts)
     opts = opts or {}
     local s = self.shared
@@ -588,7 +589,7 @@ function KoboDraw:open_note(id, opts)
     local note, err = s.store:load(id)
     if not note then
         logger.warn("kobodraw: cannot open note", id, err)
-        self:show_browser()
+        self:show_browser(opts.rotation)
         return
     end
     if opts.book and note.book and not util.tableEquals(opts.book, note.book) then
@@ -603,7 +604,8 @@ function KoboDraw:open_note(id, opts)
         store = s.store,
         sync = s.sync,
         settings = s.settings,
-        on_notes = function() self:show_browser() end,
+        rotation_before = opts.rotation,
+        on_notes = function(rotation) self:show_browser(rotation) end,
         on_exit = not from_book and function() self:show_home() end or nil,
         on_menu = self:menu_opener(),
         pick_mac = function(after) return self:sync_now_runner():pick_mac(_("Sync with which Mac?"), after) end,
@@ -631,14 +633,15 @@ function KoboDraw:menu_opener()
     end
 end
 
-function KoboDraw:new_note()
+-- Makes a note and opens it; `rotation` as for open_note.
+function KoboDraw:new_note(rotation)
     local s = self.shared
     local note = s.store:create(os.time())
     -- A new note gets the page pattern chosen in the settings.
     if Paper.set(note, s.settings:get("paper")) then
         s.store:save(note)
     end
-    self:open_note(note.id)
+    self:open_note(note.id, { rotation = rotation })
 end
 
 function KoboDraw:open_last()
@@ -651,19 +654,24 @@ function KoboDraw:open_last()
     self:show_browser()
 end
 
-function KoboDraw:show_browser()
+-- Shows the notes list. Coming from a note, the list keeps the screen
+-- turned as the note had it and gets the rotation to put back
+-- (Canvas:close_for_list), which it hands to the note opened from it or
+-- puts back itself when it closes.
+function KoboDraw:show_browser(rotation)
     -- Draw > Notes in KOReader's menu over an open note: the note closes
     -- (and saves) first, as with the side bar's Notes button, so a delete
     -- in the list cannot be undone by the canvas saving the note again.
     local open = Canvas.current()
     if open then
-        UIManager:close(open, "full")
+        rotation = open:close_for_list()
     end
     NotesBrowser.new{
         store = self.shared.store,
         settings = self.shared.settings,
-        on_open = function(id) self:open_note(id) end,
-        on_new = function() self:new_note() end,
+        rotation = rotation,
+        on_open = function(id, back) self:open_note(id, { rotation = back }) end,
+        on_new = function(back) self:new_note(back) end,
         on_sync = function(opts) self:sync_notes(opts) end,
     }:show()
 end

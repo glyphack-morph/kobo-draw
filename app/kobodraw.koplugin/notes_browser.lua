@@ -13,6 +13,10 @@ The selection is a set of note ids. Only ids of notes in the list shown
 count and are deleted, so a note that left the list after a sync is never
 deleted unseen. Deleting removes notes from this device only: the hub
 keeps its copies.
+
+Opened from a note, the list shows the screen turned as the note had it
+and holds the rotation to put back. A note opened from the list takes it
+over; closing the list any other way puts it back.
 ]]
 
 local ButtonDialog = require("ui/widget/buttondialog")
@@ -20,6 +24,7 @@ local ConfirmBox = require("ui/widget/confirmbox")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
 local Menu = require("ui/widget/menu")
+local Screen = require("device").screen
 local UIManager = require("ui/uimanager")
 local util = require("util")
 local T = require("ffi/util").template
@@ -39,12 +44,16 @@ local function mark_text(on, name)
     return (on and "\u{25A0} " or "\u{25A1} ") .. name
 end
 
--- opts: store, settings, on_open(id), on_new(), on_sync(opts) where opts
--- are { ids, note_name, on_done } as for SyncNow:run.
+-- opts: store, settings, rotation (the rotation to put back, handed over
+-- by the note the list was opened from; nil otherwise), on_open(id,
+-- rotation), on_new(rotation), on_sync(opts) where opts are { ids,
+-- note_name, on_done } as for SyncNow:run. on_open and on_new get the
+-- rotation to put back for the note they open.
 function NotesBrowser.new(opts)
     return setmetatable({
         store = opts.store,
         settings = opts.settings,
+        rotation = opts.rotation,
         on_open = opts.on_open,
         on_new = opts.on_new,
         on_sync = opts.on_sync,
@@ -110,7 +119,7 @@ function NotesBrowser:items()
             item.text = mark_text(selected[id], s.name)
             item.callback = function() self:toggle(item) end
         else
-            item.callback = function() self:close_and(function() self.on_open(id) end) end
+            item.callback = function() self:close_and(function(rotation) self.on_open(id, rotation) end) end
         end
         items[#items + 1] = item
     end
@@ -224,12 +233,30 @@ function NotesBrowser:delete_selected()
     })
 end
 
+-- Closes the list and runs fn(rotation) to open a note, which takes the
+-- rotation to put back over: it is taken out first, so closing the list
+-- leaves the screen as it is.
 function NotesBrowser:close_and(fn)
+    local rotation = self.rotation
+    self.rotation = nil
     if self.menu then
         UIManager:close(self.menu)
         self.menu = nil
     end
-    fn()
+    fn(rotation)
+end
+
+-- Puts back the rotation a note handed over, when the list closes without
+-- opening a note: the file manager or book under it is laid out for that
+-- one. UIManager repaints what lies under the list once it is gone; this
+-- asks for a flashing refresh of the whole screen in the turned layout.
+function NotesBrowser:restore_rotation()
+    local rotation = self.rotation
+    self.rotation = nil
+    if rotation and rotation ~= Screen:getRotationMode() then
+        Screen:setRotationMode(rotation)
+        UIManager:setDirty(nil, "full")
+    end
 end
 
 function NotesBrowser:show()
@@ -252,6 +279,12 @@ function NotesBrowser:show()
                 browser:show_actions(item)
             end
             return true
+        end,
+        -- However the list closes: the X, the back key, close_and. Not
+        -- close_callback, which Menu also calls after every tap on an item.
+        onCloseWidget = function(menu)
+            browser:restore_rotation()
+            return Menu.onCloseWidget(menu)
         end,
     }
     UIManager:show(self.menu)

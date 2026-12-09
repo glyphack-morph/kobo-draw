@@ -386,8 +386,13 @@ local Canvas = InputContainer:extend{
     store = nil,
     sync = nil,
     settings = nil,
-    -- Called after the Notes button closed the note.
+    -- on_notes(rotation): called after the Notes or Delete button closed
+    -- the note, with the rotation to put back (see close_for_list).
     on_notes = nil,
+    -- The rotation to put back when the note closes, or nil to leave the
+    -- screen as it is. The first turn sets it; a note opened from the notes
+    -- list gets the one the list was handed.
+    rotation_before = nil,
     -- Called after the note was closed with the Close button or the back key.
     on_exit = nil,
     -- Opens KOReader's top menu, or nil when there is none.
@@ -704,7 +709,8 @@ local function is_wide(mode)
 end
 
 -- Turns the screen and remembers the rotation it had before the first
--- turn, so closing the note can put it back.
+-- turn, so closing the note can put it back. One handed over by the notes
+-- list stays.
 function Canvas:set_rotation(mode)
     local old = Screen:getRotationMode()
     if mode == old then
@@ -715,6 +721,10 @@ function Canvas:set_rotation(mode)
 end
 
 -- Turns the screen on its side when the last note was left that way.
+-- The setting follows every turn of an open note (rotate,
+-- onSetRotationMode), so a note opened from the notes list, which shows
+-- the screen as the last note left it, is never turned here: an upright
+-- list means the setting is off, and a sideways one needs no turn.
 function Canvas:turn_to_saved()
     local mode = Screen:getRotationMode()
     if self.settings:get("landscape") and not is_wide(mode) then
@@ -755,7 +765,8 @@ function Canvas:rotate()
     UIManager:setDirty(self, "full")
 end
 
--- Puts the screen back the way it was before this note turned it.
+-- Puts the screen back the way it was before this note, or the notes
+-- before it on the way through the notes list, turned it.
 function Canvas:restore_rotation()
     local mode = self.rotation_before
     self.rotation_before = nil
@@ -4055,13 +4066,23 @@ function Canvas:check_buried()
     UIManager:scheduleIn(BURIED_CHECK, self.buried_fn)
 end
 
+-- Closes the note for the notes list and leaves the screen turned as it
+-- is, so the list shows the same way. Returns the rotation to put back
+-- when the owner leaves kobo-draw (nil when this note never turned the
+-- screen), which the list takes over. The Notes and Delete buttons and
+-- Draw > Notes over the note all close it here.
+function Canvas:close_for_list()
+    self.keep_rotation = true
+    UIManager:close(self, "full")
+    return self.rotation_before
+end
+
 -- Closes the note and shows the notes list.
 function Canvas:leave_for_notes()
     if not self.on_notes then
         return
     end
-    UIManager:close(self, "full")
-    self.on_notes()
+    self.on_notes(self:close_for_list())
 end
 
 -- Zooms around the middle of the screen. The card screen keeps its zoom.
@@ -4139,10 +4160,10 @@ function Canvas:delete_note()
     end
     local id, store, settings, on_notes = self.note.id, self.store, self.settings, self.on_notes
     self.deleting = true
-    UIManager:close(self, "full")
+    local rotation = self:close_for_list()
     NotesBrowser.delete_notes(store, settings, { id })
     logger.info("kobodraw: deleted note", id)
-    on_notes()
+    on_notes(rotation)
 end
 
 -- Removes every element as one undo step and flashes the screen clean.

@@ -259,11 +259,21 @@ function UIManager:setDirty(widget, refreshtype, region)
 end
 
 -- Paints the window stack into the screen buffer, bottom up, like
--- UIManager's repaint, and forgets the dirty list.
+-- UIManager's repaint, and forgets the dirty list. As there, widgets under
+-- the topmost one that covers the full screen are not painted.
 function UIManager:forceRePaint()
     self.repaints = self.repaints + 1
     local bb = Env.Screen.bb
-    for _, w in ipairs(self._window_stack) do
+    local stack = self._window_stack
+    local first = 1
+    for i = #stack, 1, -1 do
+        if stack[i].widget.covers_fullscreen then
+            first = i
+            break
+        end
+    end
+    for i = first, #stack do
+        local w = stack[i]
         if w.widget.paintTo then
             w.widget:paintTo(bb, w.x, w.y)
         end
@@ -592,8 +602,13 @@ local function setup_modules(opts)
     -- onScreenResize (a rotation) build the title bar from. `shown` lists the lines of the page shown as laid out: copies
     -- of text and dim, as MenuItem takes them, with the item as `entry`;
     -- `layouts` counts how often a page was laid out. A tap runs the item's callback, as
-    -- Menu:onMenuChoice does. Unlike KOReader's, init marks nothing dirty
-    -- (the panel smoke tests count the updates a shown menu causes).
+    -- Menu:onMenuChoice does, and then close_callback, as Menu:onMenuSelect
+    -- does after every tap on an item. The X and the back key (onClose)
+    -- close the menu and then call close_callback; closing runs
+    -- onCloseWidget, which marks the screen for a "ui" refresh while a file
+    -- manager or reader is there, as KOReader's does. Unlike KOReader's,
+    -- init marks nothing dirty (the panel smoke tests count the updates a
+    -- shown menu causes).
     local Menu = recorded("menu")
     Menu.perpage = 8
     local record_menu = Menu.init
@@ -647,17 +662,34 @@ local function setup_modules(opts)
         end
         return true
     end
-    function Menu.onMenuSelect(_, item)
+    function Menu:onMenuSelect(item)
         if item.callback then
             item.callback()
+        end
+        if self.close_callback then
+            self.close_callback()
         end
         return true
     end
     Menu.onMenuHold = function() return true end
     Menu.onLeftButtonTap = function() end
     function Menu:onClose()
+        return self:onCloseAllMenus()
+    end
+    function Menu:onCloseAllMenus()
         UIManager:close(self)
+        if self.close_callback then
+            self.close_callback()
+        end
         return true
+    end
+    function Menu.onCloseWidget()
+        local FileManager = require("apps/filemanager/filemanager")
+        local ReaderUI = require("apps/reader/readerui")
+        if (FileManager.instance and not FileManager.instance.tearing_down)
+                or (ReaderUI.instance and not ReaderUI.instance.tearing_down) then
+            UIManager:setDirty(nil, "ui")
+        end
     end
     preload("ui/widget/menu", Menu)
     preload("ui/widget/buttontable", recorded("buttontable"))
