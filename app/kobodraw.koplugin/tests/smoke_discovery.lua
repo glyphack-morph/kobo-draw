@@ -322,5 +322,30 @@ T.case("an open note finds its Mac at a new address and saves it once connected 
     Env.check_errors()
 end)
 
+T.case("Remove the other addresses keeps the address in use and the pairing, and then leaves the menu", function()
+    reset("")
+    shared.macs:add({ fingerprint = FP, token = string.rep("5", 64), hub = "Desk Mac", host = "192.168.1.5" })
+    plugin:use_hub("192.168.1.5")
+    plugin:use_hub("192.168.1.7")
+    plugin:use_hub("192.168.1.9")
+    T.same(shared.settings:hub_history(), { "192.168.1.9", "192.168.1.7", "192.168.1.5" })
+    local item, items = hub_menu_item("Remove the other addresses")
+    local updated = 0
+    item.callback({ updateItems = function() updated = updated + 1 end })
+    T.same(shared.settings:hub_history(), { "192.168.1.9" })
+    T.eq(shared.settings:get("hub_host"), "192.168.1.9")
+    T.eq(updated, 1, "the open menu was drawn again")
+    T.truthy(shared.macs:find(FP), "the paired Mac is kept")
+    T.eq(shared.macs:find(FP).host, "192.168.1.5", "with the address it was paired at")
+    -- The same list the menu shows was filled again, without the entry.
+    for _, it in ipairs(items) do
+        T.truthy(it.text ~= "Remove the other addresses", "the entry is gone once nothing is left to remove")
+        T.truthy(it.text ~= "192.168.1.7" and it.text ~= "192.168.1.5", "the old addresses are gone from the menu")
+    end
+    local ok = pcall(hub_menu_item, "Remove the other addresses")
+    T.falsy(ok, "a new menu has no such entry either")
+    Env.check_errors()
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)

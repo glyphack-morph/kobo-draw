@@ -73,7 +73,7 @@ Cancel drags again. The drawing is kept in the book's note and listed under Draw
     {
         "Hub address, Hub port, Pair with Mac, Forget this Mac, Test connection",
         [[
-The address of the computer that runs the hub. Tap Hub address to type a new one or pick one you used before; the last 8 are kept. Use the IP address, not a name: a name is looked up every time a note opens and the screen waits for it. The port is 8788 unless you started the hub with another one.
+The address of the computer that runs the hub. Tap Hub address to type a new one or pick one you used before; the last 8 are kept. Remove the other addresses, at the end of that list, drops every address but the one in use; your pairing with the Mac is kept. Use the IP address, not a name: a name is looked up every time a note opens and the screen waits for it. The port is 8788 unless you started the hub with another one.
 
 Find the Mac on this network, under Hub address, asks the Wi-Fi network which hubs are there and lists each with its name, address and whether this tablet is paired with it. Tap one to use its address. When the address of a paired Mac changes, the tablet finds it this way by itself: while the saved address does not answer, it asks the network, and it switches to the new address once the Mac proves itself there with the certificate it showed at pairing. An answer alone never changes anything. Some routers keep these questions from a Mac on a cable; then type the address.
 

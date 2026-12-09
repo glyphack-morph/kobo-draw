@@ -153,7 +153,7 @@ It uses its own short connection with the same protection as the live one: the c
 
 All of these are in the Draw menu, below New note, Open last note and Notes. Help at the end of the menu explains each one on the tablet. A setting changed while a note is open (Menu on the side bar opens KOReader's menu over the note) takes effect in that note at once, so refresh modes and widths can be tried one after another without closing it: the note, the view, the selection, undo and the updates that wait for the screen stay as they are. Only Page pattern of new notes and Open notes with the toolbar shown wait for the next note opened or created. Hub address and Hub port apply at once, Export folder at the next export.
 
-- Hub address: IP address of the computer running the hub, with the list of addresses used before.
+- Hub address: IP address of the computer running the hub, with the list of addresses used before. Remove the other addresses, at the end of the list, drops every address but the one in use; the paired Macs are kept.
 - Hub port: TCP port of the hub for the tablet, 8788 by default.
 - Pair with Mac: shows a one-time code to type on the Mac, then stores the token and the Mac's certificate. Open pairing on the Mac first (Pair a tablet in the chooser, or kobodraw-hub pair).
 - Forget this Mac: deletes the pairing of the Mac at the address in use from the tablet.

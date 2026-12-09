@@ -1007,8 +1007,9 @@ function KoboDraw:find_mac(after)
     end)
 end
 
--- Fills `items` with the hub address sub menu: a line to type an address
--- and one line per address used before.
+-- Fills `items` with the hub address sub menu: a line to type an address,
+-- one to find the Mac, one line per address used before and, when there
+-- are others than the one in use, a line that removes those.
 function KoboDraw:fill_hub_items(items)
     local settings = self.shared.settings
     for i = #items, 1, -1 do
@@ -1035,12 +1036,28 @@ function KoboDraw:fill_hub_items(items)
             end)
         end,
     }
+    local others = false
     for __, host in ipairs(settings:hub_history()) do
         items[#items + 1] = {
             text = host,
             radio = true,
             checked_func = function() return settings:get("hub_host") == host end,
             callback = function() self:use_hub(host) end,
+        }
+        others = others or host ~= settings:get("hub_host")
+    end
+    if others then
+        items[#items].separator = true
+        items[#items + 1] = {
+            text = _("Remove the other addresses"),
+            keep_menu_open = true,
+            callback = function(touchmenu)
+                settings:forget_old_hubs()
+                self:fill_hub_items(items)
+                if touchmenu then
+                    touchmenu:updateItems()
+                end
+            end,
         }
     end
     return items

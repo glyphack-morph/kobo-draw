@@ -190,4 +190,11 @@ function Settings:use_hub(host)
     self:set("hub_host", host)
 end
 
+-- Drops every address of the history but the hub address in use. The
+-- paired Macs keep the addresses they were last seen at.
+function Settings:forget_old_hubs()
+    local host = self:get("hub_host")
+    self:set("hub_history", host ~= "" and { host } or {})
+end
+
 return Settings
