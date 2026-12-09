@@ -159,14 +159,14 @@ func serve(args []string) {
 	}
 	printAddresses(h)
 	log.Printf("data: %s", cfg.DataDir)
+	format, clips := "plain .excalidraw files", "SVG and .excalidraw"
+	if cfg.Obsidian {
+		format, clips = "Obsidian format, .excalidraw.md", "SVG and .excalidraw.md"
+	}
 	if cfg.ExportDir != "" {
-		format := "plain .excalidraw files"
-		if cfg.Obsidian {
-			format = "Obsidian format, .excalidraw.md"
-		}
 		log.Printf("export: %s (%s)", cfg.ExportDir, format)
 	}
-	log.Printf("clips: %s", h.ClipsDir())
+	log.Printf("clips: %s (%s)", h.ClipsDir(), clips)
 	if open {
 		openLivePage(h)
 	}

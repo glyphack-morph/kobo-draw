@@ -111,45 +111,51 @@ func (h *Hub) saveClip(m protocol.Clip) protocol.ClipSaved {
 
 // clipPictures writes the image file of every stored picture the clip
 // shows into the clipPicturesDir subfolder of the clips folder, named
-// <file id>.<ext>, and returns the Embedded Files lines. The hub never
-// deletes these files, and the exporter does not list them, so they stay
-// with the clips that link them. A file of that name is never written
-// over: when it holds the picture's bytes it is linked, otherwise the
-// picture is left out of the clip.
+// clip-<file id>.<ext>, and returns the Embedded Files lines. The name is
+// not the one the exporter gives its copy, so a link to it in the vault
+// finds this file only. The hub never deletes these files, and the
+// exporter does not list them, so they stay with the clips that link them.
+// A file of that name is never written over: when it holds the picture's
+// bytes it is linked, otherwise the picture is left out of the clip.
 func (h *Hub) clipPictures(clip *note.Note) []excalidraw.EmbeddedFile {
+	ids := clip.FileIDs()
+	if len(ids) == 0 {
+		return nil
+	}
 	h.clipsMu.Lock()
 	defer h.clipsMu.Unlock()
+	dir, err := filepath.Abs(filepath.Join(h.clipsDir, clipPicturesDir))
+	if err == nil {
+		err = os.MkdirAll(dir, 0o755)
+	}
+	if err != nil {
+		log.Printf("clip of %s: pictures: %v", clip.ID(), err)
+		return nil
+	}
 	var out []excalidraw.EmbeddedFile
-	for _, id := range clip.FileIDs() {
+	for _, id := range ids {
 		ext, ok := h.files.ext(clip.ID(), id)
 		if !ok {
 			continue
 		}
+		name := "clip-" + id + "." + ext
 		data, _, err := h.files.load(clip.ID(), id)
 		if err == nil {
-			err = h.writeClipPicture(id+"."+ext, data)
+			err = writeClipPicture(filepath.Join(dir, name), data)
 		}
 		if err != nil {
 			log.Printf("clip of %s: picture %s: %v", clip.ID(), id, err)
 			continue
 		}
-		out = append(out, excalidraw.EmbeddedFile{ID: id, Link: id + "." + ext})
+		out = append(out, excalidraw.EmbeddedFile{ID: id, Link: name})
 	}
 	return out
 }
 
-// writeClipPicture writes data as name into the clip pictures folder,
-// unless a regular file there already holds exactly these bytes.
-func (h *Hub) writeClipPicture(name string, data []byte) error {
-	dir, err := filepath.Abs(filepath.Join(h.clipsDir, clipPicturesDir))
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	path := filepath.Join(dir, name)
-	err = writeNewFile(path, data)
+// writeClipPicture writes data as the new file path, unless a regular file
+// there already holds exactly these bytes.
+func writeClipPicture(path string, data []byte) error {
+	err := writeNewFile(path, data)
 	if !errors.Is(err, fs.ErrExist) {
 		return err
 	}

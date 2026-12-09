@@ -324,6 +324,31 @@ func exists(path string) bool {
 	return err == nil
 }
 
+// snapshot returns every file under dir with its bytes and time.
+func snapshot(t *testing.T, dir string) string {
+	t.Helper()
+	var out []string
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, _ := d.Info()
+		b, _ := os.ReadFile(p)
+		out = append(out, fmt.Sprintf("%s %d %q", p, info.ModTime().UnixNano(), b))
+		return nil
+	})
+	return strings.Join(out, "\n")
+}
+
+// startObsidian runs what an Obsidian hub runs at start on dir.
+func startObsidian(dir string, files *fileStore, notes []*note.Note) *exporter {
+	ex, _ := newExporter(dir, true, files)
+	ex.dailyLink = false
+	ex.Reserve(notes)
+	ex.ReplacePlainFiles(notes)
+	return ex
+}
+
 func TestObsidianStartReplacesPlainFiles(t *testing.T) {
 	dir := t.TempDir()
 	files, _ := openFiles(t.TempDir())
@@ -332,9 +357,10 @@ func TestObsidianStartReplacesPlainFiles(t *testing.T) {
 	if _, _, err := files.put("p4", pic, "", png); err != nil {
 		t.Fatal(err)
 	}
-	board, kept, gone, both, pics := note.New("a1", "Board", 1), note.New("b2", "Kept", 2), note.New("c3", "Gone", 3),
-		note.New("d5", "Both", 4), pictureNote("p4", 5, pic)
-	notes := []*note.Note{board, kept, gone, both, pics}
+	// twin has the name of board, so its file is "Board (e6).excalidraw".
+	board, kept, gone, both, pics, twin := note.New("a1", "Board", 1), note.New("b2", "Kept", 2), note.New("c3", "Gone", 3),
+		note.New("d5", "Both", 4), pictureNote("p4", 5, pic), note.New("e6", "Board", 6)
+	notes := []*note.Note{board, kept, gone, both, pics, twin}
 	plain, _ := newExporter(dir, false, files)
 	plain.Reserve(notes)
 	for _, n := range notes {
@@ -352,17 +378,15 @@ func TestObsidianStartReplacesPlainFiles(t *testing.T) {
 	mdBoth := export(t, ob, both)
 	writeString(t, mdBoth, strings.Replace(readString(t, mdBoth), "⚠==\n", "⚠==\nmy text\n", 1))
 
-	ob2, _ := newExporter(dir, true, files)
-	ob2.Reserve(notes)
-	ob2.ReplacePlainFiles(notes)
-	for _, name := range []string{"Board.excalidraw", "Both.excalidraw", "Pictures p4.excalidraw"} {
+	startObsidian(dir, files, notes)
+	for _, name := range []string{"Board.excalidraw", "Both.excalidraw", "Pictures p4.excalidraw", "Board (e6).excalidraw"} {
 		if exists(filepath.Join(dir, name)) {
 			t.Errorf("%s was not removed", name)
 		}
 	}
-	for _, name := range []string{"Board.excalidraw.md", "Both.excalidraw.md", "Pictures p4.excalidraw.md"} {
-		if !strings.Contains(readString(t, filepath.Join(dir, name)), "kobodraw-id: ") {
-			t.Errorf("%s is not a note's Obsidian file", name)
+	for name, id := range map[string]string{"Board.excalidraw.md": "a1", "Both.excalidraw.md": "d5", "Pictures p4.excalidraw.md": "p4", "Board (e6).excalidraw.md": "e6"} {
+		if !strings.Contains(readString(t, filepath.Join(dir, name)), "kobodraw-id: "+id+"\n") {
+			t.Errorf("%s is not the Obsidian file of %s", name, id)
 		}
 	}
 	if readString(t, filepath.Join(dir, "Kept.excalidraw")) != foreign || readString(t, filepath.Join(dir, "Board (a1).excalidraw")) != `{"type":"excalidraw"}` {
@@ -380,12 +404,67 @@ func TestObsidianStartReplacesPlainFiles(t *testing.T) {
 	if !strings.Contains(readString(t, filepath.Join(dir, picturesDir, manifestName)), pic+".png") {
 		t.Error("the picture is not in the manifest")
 	}
-	// The next start finds nothing to do and the picture stays shown.
-	ob3, _ := newExporter(dir, true, files)
-	ob3.Reserve(notes)
-	ob3.ReplacePlainFiles(notes)
-	if !exists(filepath.Join(dir, picturesDir, pic+".png")) {
-		t.Error("the picture was removed on the next start")
+
+	// The file written at start is what a normal export writes.
+	ref, _ := newExporter(t.TempDir(), true, files)
+	ref.dailyLink = false
+	if readString(t, export(t, ref, pics)) != readString(t, filepath.Join(dir, "Pictures p4.excalidraw.md")) {
+		t.Error("the file written at start differs from a normal export")
+	}
+
+	// The next start writes and removes nothing.
+	before := snapshot(t, dir)
+	time.Sleep(20 * time.Millisecond)
+	startObsidian(dir, files, notes)
+	if after := snapshot(t, dir); after != before {
+		t.Errorf("the second start changed the folder:\n%s\n%s", before, after)
+	}
+}
+
+func TestObsidianStartLeavesOddPlainFiles(t *testing.T) {
+	dir := t.TempDir()
+	linked, locked := note.New("a1", "Linked", 1), note.New("b2", "Locked", 2)
+	notes := []*note.Note{linked, locked}
+	plain, _ := newExporter(dir, false, nil)
+	for _, n := range notes {
+		export(t, plain, n)
+	}
+	// Linked.excalidraw is a link to a file of the note elsewhere, and
+	// Locked.excalidraw cannot be read.
+	elsewhere := filepath.Join(t.TempDir(), "Linked.excalidraw")
+	os.Rename(filepath.Join(dir, "Linked.excalidraw"), elsewhere)
+	os.Symlink(elsewhere, filepath.Join(dir, "Linked.excalidraw"))
+	lockedPath := filepath.Join(dir, "Locked.excalidraw")
+	os.Chmod(lockedPath, 0)
+	t.Cleanup(func() { os.Chmod(lockedPath, 0o644) })
+	if _, err := os.ReadFile(lockedPath); err == nil {
+		t.Skip("running with rights that read any file")
+	}
+	startObsidian(dir, nil, notes)
+	if !exists(filepath.Join(dir, "Linked.excalidraw")) || !exists(elsewhere) || !exists(lockedPath) {
+		t.Error("a link or an unreadable file was removed")
+	}
+	if exists(filepath.Join(dir, "Linked.excalidraw.md")) || exists(filepath.Join(dir, "Locked.excalidraw.md")) {
+		t.Error("a note was exported though its plain file is not known to be its own")
+	}
+}
+
+func TestObsidianStartKeepsPlainFileWithoutPictures(t *testing.T) {
+	dir := t.TempDir()
+	files, _ := openFiles(t.TempDir())
+	png := testImage(t, "png", 1, 1)
+	pic := fileIDOf(png)
+	if _, _, err := files.put("p4", pic, "", png); err != nil {
+		t.Fatal(err)
+	}
+	n := pictureNote("p4", 5, pic)
+	plain, _ := newExporter(dir, false, files)
+	p := export(t, plain, n)
+	// A file holds the name of the pictures folder.
+	writeString(t, filepath.Join(dir, picturesDir), "not a folder")
+	startObsidian(dir, files, []*note.Note{n})
+	if !exists(p) || !strings.Contains(readString(t, p), "data:image/png;base64,") {
+		t.Error("the plain file holding the picture was removed though the picture file was not written")
 	}
 }
 
@@ -418,5 +497,54 @@ func TestPlainStartNeverRemovesObsidianFiles(t *testing.T) {
 	export(t, plain, n)
 	if readString(t, md) != before {
 		t.Error("the plain mode changed or removed the Obsidian file")
+	}
+}
+
+// TestObsidianHubReplacesPlainFilesWhenItStarts goes through the hub: New
+// leaves the folder alone, Start replaces the note's plain file.
+func TestObsidianHubReplacesPlainFilesWhenItStarts(t *testing.T) {
+	data, exportDir := t.TempDir(), t.TempDir()
+	h := startHubWith(t, Config{DataDir: data, ExportDir: exportDir})
+	d := dialDevice(t, h)
+	d.sendNote(clipNote(t, "Plan"))
+	plainPath := filepath.Join(exportDir, "Plan.excalidraw")
+	waitFile(t, plainPath)
+	h.Close()
+
+	cfg := Config{HTTPAddr: "127.0.0.1:0", TCPAddr: "127.0.0.1:0", DataDir: data, ExportDir: exportDir, Obsidian: true}
+	h2, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exists(plainPath) || exists(filepath.Join(exportDir, "Plan.excalidraw.md")) {
+		t.Fatal("New changed the export folder before the hub started")
+	}
+	if err := h2.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h2.Close() })
+	if exists(plainPath) || !strings.Contains(readString(t, filepath.Join(exportDir, "Plan.excalidraw.md")), "kobodraw-id: "+testNote+"\n") {
+		t.Errorf("after Start: %v", listDir(t, exportDir))
+	}
+}
+
+// TestObsidianHubThatCannotStartLeavesTheFolder starts a second hub on a
+// port that is taken: it must not replace the running hub's files.
+func TestObsidianHubThatCannotStartLeavesTheFolder(t *testing.T) {
+	h := startHub(t)
+	d := dialDevice(t, h)
+	d.sendNote(clipNote(t, "Plan"))
+	plainPath := filepath.Join(h.exportDir, "Plan.excalidraw")
+	waitFile(t, plainPath)
+	h2, err := New(Config{HTTPAddr: h.HTTPAddr().String(), TCPAddr: "127.0.0.1:0", DataDir: h.cfg.DataDir, ExportDir: h.exportDir, Obsidian: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h2.Start(); err == nil {
+		h2.Close()
+		t.Fatal("a second hub started on a taken port")
+	}
+	if !exists(plainPath) || exists(filepath.Join(h.exportDir, "Plan.excalidraw.md")) {
+		t.Error("a hub that could not start replaced the plain file")
 	}
 }

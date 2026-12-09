@@ -152,9 +152,7 @@ func New(cfg Config) (*Hub, error) {
 		return nil, err
 	}
 	h.exporter.dailyLink = !cfg.NoDailyLink
-	notes := h.allNotes()
-	h.exporter.Reserve(notes)
-	h.exporter.ReplacePlainFiles(notes)
+	h.exporter.Reserve(h.allNotes())
 	return h, nil
 }
 
@@ -252,6 +250,10 @@ func (h *Hub) Start() error {
 	if h.tcpLn, err = net.Listen("tcp", h.cfg.TCPAddr); err != nil {
 		closeAll(h.httpLns)
 		return fmt.Errorf("listen tcp: %w", err)
+	}
+	// Only a hub that could start takes over the export folder.
+	if h.exporter != nil {
+		h.exporter.ReplacePlainFiles(h.allNotes())
 	}
 	h.startDiscovery()
 	h.httpSrv = &http.Server{Handler: h.guard(h.routes()), ReadHeaderTimeout: 10 * time.Second}

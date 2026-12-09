@@ -149,7 +149,7 @@ Hover is on by default. Turn it on and off from the chooser. The choice is saved
 
 ## Selections from the tablet
 
-When the tablet sends a selection with Send to computer, the hub saves it as an SVG and an .excalidraw file in its clips folder and tells the overlay, which shows the alert "Kobo selection saved: <name>" for 4 seconds and logs the full path in the console. Not tried in Hammerspoon yet.
+When the tablet sends a selection with Send to computer, the hub saves it as an SVG and an .excalidraw file in its clips folder (an .excalidraw.md file with the obsidian option) and tells the overlay, which shows the alert "Kobo selection saved: <name>" for 4 seconds and logs the full path in the console. Not tried in Hammerspoon yet.
 
 ## Mac screen to tablet
 

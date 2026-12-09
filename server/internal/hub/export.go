@@ -142,6 +142,10 @@ type exporter struct {
 	// warned holds what was last logged about each file the hub passed
 	// over, so it is logged once.
 	warned map[string]string
+	// unlinked holds the notes whose last Obsidian export left out a
+	// picture the hub stores, because its image file could not be
+	// written.
+	unlinked map[string]bool
 }
 
 // picturesDir is the subfolder of the export folder that holds the image
@@ -153,7 +157,7 @@ func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error)
 		return nil, fmt.Errorf("create export dir: %w", err)
 	}
 	e := &exporter{dir: dir, obsidian: obsidian, dailyLink: true, files: files, names: newNamer(),
-		stamps: map[string]stamp{}, shown: map[string][]string{}, warned: map[string]string{}}
+		stamps: map[string]stamp{}, shown: map[string][]string{}, warned: map[string]string{}, unlinked: map[string]bool{}}
 	if obsidian {
 		e.pictures = loadManifest(filepath.Join(dir, picturesDir))
 	}
@@ -164,12 +168,7 @@ func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error)
 // stable across restarts. For Obsidian it also learns which pictures the
 // notes show and deletes the hub's picture files none of them shows.
 func (e *exporter) Reserve(notes []*note.Note) {
-	slices.SortFunc(notes, func(a, b *note.Note) int {
-		if c := cmp.Compare(a.Kobodraw.Created, b.Kobodraw.Created); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.ID(), b.ID())
-	})
+	oldestFirst(notes)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, n := range notes {
@@ -181,19 +180,34 @@ func (e *exporter) Reserve(notes []*note.Note) {
 	}
 }
 
+// oldestFirst sorts notes by creation time, then id: the order in which
+// they claim their file names.
+func oldestFirst(notes []*note.Note) {
+	slices.SortFunc(notes, func(a, b *note.Note) int {
+		if c := cmp.Compare(a.Kobodraw.Created, b.Kobodraw.Created); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID(), b.ID())
+	})
+}
+
 // ReplacePlainFiles moves notes from .excalidraw files to the Obsidian
-// format: every note that has a .excalidraw file of its own under one of
-// its names (see variants) gets its Obsidian file, written by Export as for
-// any change, and then that .excalidraw file is removed. When the Obsidian
-// file cannot be written the .excalidraw file stays. Notes without such a
-// file are left alone: an export the user deleted does not come back until
-// the note changes. Obsidian only; call it once after Reserve.
+// format, oldest first like Reserve: every note that has a .excalidraw
+// file of its own under one of its names (see variants) gets its Obsidian
+// file, written by Export as for any change, and then that .excalidraw
+// file is removed. The .excalidraw file stays when the Obsidian file
+// cannot be written or does not link every picture the hub stores for the
+// note, since the .excalidraw file holds them. Notes without such a file
+// are left alone: an export the user deleted does not come back until the
+// note changes. Obsidian only; call it once after Reserve.
 func (e *exporter) ReplacePlainFiles(notes []*note.Note) {
 	if !e.obsidian {
 		return
 	}
+	oldestFirst(notes)
 	for _, n := range notes {
-		if len(e.plainFiles(n)) == 0 {
+		plain := e.plainFiles(n)
+		if len(plain) == 0 {
 			continue
 		}
 		// Export makes the Obsidian file from the note alone; it reads
@@ -203,8 +217,12 @@ func (e *exporter) ReplacePlainFiles(notes []*note.Note) {
 			log.Printf("export: kept the .excalidraw file of %s: %v", n.ID(), err)
 			continue
 		}
+		if e.missingPictures(n.ID()) {
+			log.Printf("export: kept %s: %s does not link all of the note's pictures", strings.Join(plain, ", "), path)
+			continue
+		}
 		var removed []string
-		for _, p := range e.plainFiles(n) {
+		for _, p := range plain {
 			if err := os.Remove(p); err != nil {
 				log.Printf("export: remove %s: %v", p, err)
 				continue
@@ -215,6 +233,14 @@ func (e *exporter) ReplacePlainFiles(notes []*note.Note) {
 			log.Printf("export: %s replaces %s", path, strings.Join(removed, ", "))
 		}
 	}
+}
+
+// missingPictures reports whether the last export of the note left out a
+// picture the hub stores; see embedded.
+func (e *exporter) missingPictures(id string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.unlinked[id]
 }
 
 // plainFiles returns the .excalidraw files of the note under its names.
@@ -399,7 +425,7 @@ func (e *exporter) inspectAs(path, id string, obsidian bool) (fileState, *excali
 	if !info.Mode().IsRegular() {
 		return fileOther, nil, errors.New("not a regular file")
 	}
-	if st, ok := e.stamps[path]; ok && st.id == id && st.size == info.Size() && st.mod.Equal(info.ModTime()) {
+	if st, ok := e.stamps[path]; !obsidian && ok && st.id == id && st.size == info.Size() && st.mod.Equal(info.ModTime()) {
 		return fileOurs, nil, nil
 	}
 	b, err := os.ReadFile(path)
@@ -445,14 +471,19 @@ func (e *exporter) remember(path, id string) {
 }
 
 // embedded writes the image file of every stored picture the note shows
-// into the pictures folder and returns the Embedded Files lines.
+// into the pictures folder and returns the Embedded Files lines. It notes
+// in unlinked whether a stored picture was left out.
 func (e *exporter) embedded(n *note.Note) []excalidraw.EmbeddedFile {
 	var out []excalidraw.EmbeddedFile
+	delete(e.unlinked, n.ID())
 	for _, id := range n.FileIDs() {
 		name, err := e.writePicture(n.ID(), id)
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
 				log.Printf("export picture %s of %s: %v", id, n.ID(), err)
+			}
+			if _, stored := e.files.ext(n.ID(), id); stored {
+				e.unlinked[n.ID()] = true
 			}
 			continue
 		}
