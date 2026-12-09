@@ -65,6 +65,7 @@ Flags:
 - -clips: folder for selections sent from the tablet with Send to computer (see Clips below). Default: Clips inside the export folder when -export is given, otherwise ~/Downloads/Kobo clips. The folder is made the first time a clip arrives
 - -obsidian: write name.excalidraw.md for the Obsidian Excalidraw plugin instead of name.excalidraw
 - -no-daily-link: with -obsidian, do not put a link to the daily note into new files (see Obsidian)
+- -no-discovery: do not answer the tablet's search of the network (see Finding the hub). The tablet then needs the address typed
 - -open: open the live page in your default browser
 
 On start the hub prints the Mac's network addresses, like this:
@@ -74,21 +75,30 @@ kobo-draw hub running
   live page: http://localhost:8787/ (kobodraw-hub token prints its key)
   type one of these into the tablet as the hub address, port 8788:
     192.168.1.20 (en0)
+  or let the tablet find this Mac by itself: it asks the network when the address stops answering,
+    and Hub address > Find the Mac on this network lists the hubs it hears (UDP port 8788)
   certificate fingerprint: ab12...ef90
   pair a tablet: run kobodraw-hub pair (or pick Pair a tablet in the Hammerspoon chooser), tap Pair with Mac on it, then type its code
 ```
 
-The first time the tablet connects, macOS may ask whether hub may accept incoming connections. Click Allow.
+The first time the tablet connects, macOS may ask whether hub may accept incoming connections. Click Allow. The search of the network arrives over UDP, which the macOS firewall may ask about separately.
 
 ## Point the tablet at it and pair
 
-- On the tablet, set the hub address to one of the addresses the hub printed. Use the one on your Wi-Fi, usually en0. Leave the port at 8788.
 - On the Mac, open pairing: pick Pair a tablet in the Hammerspoon chooser, or run kobodraw-hub pair in a terminal. Pairing stays open for 3 minutes.
-- Tap Pair with Mac in the Draw menu. The tablet shows a code like 7KQ2 M9XD 4RTA W8PN.
+- Tap Pair with Mac in the Draw menu. With no hub address set, the tablet asks the network for a hub with pairing open and uses it (with several it lets you pick one). If it finds none, set the hub address on the tablet to one of the addresses the hub printed (the one on your Wi-Fi, usually en0; port 8788) and tap Pair with Mac again. The tablet shows a code like 7KQ2 M9XD 4RTA W8PN.
 - On the Mac, type that code into the Hammerspoon prompt that pops up, or into the waiting kobodraw-hub pair. Spaces, dashes and case do not matter.
 - The tablet says "Paired with" and the Mac's name. From then on it connects by itself.
 
-If the Mac's address changes often, give it a fixed address in your router settings. The address can change freely; the pairing is tied to the hub's certificate, not its address.
+The address can change freely; the pairing is tied to the hub's certificate, not its address. When the saved address stops answering, the tablet asks the network where its Mac is now and switches by itself (see Finding the hub). If that does not work on your network, give the Mac a fixed address in your router settings.
+
+## Finding the hub
+
+The hub listens for the tablet's search on UDP, IPv4, every interface, on the same port number as the tablet port (8788 unless -tcp says otherwise). -no-discovery turns this off. When the port cannot be bound (another program holds it) the hub logs that and runs without it; tablets then need the address typed.
+
+The tablet broadcasts a small request and each hub answers it; Discovery under Protocol decisions has the datagrams and limits.
+
+Security: answers are not authenticated. Anyone on the network can send one, with any fingerprint and name, so an answer only suggests an address. The tablet takes the address from the source of the datagram, never from its contents, tries it only for a Mac it is paired with, and the TLS connection there must show that Mac's pinned certificate before anything is sent; only then does the tablet save the new address. A false answer costs one failed connection attempt and changes nothing. The answer tells anyone who asks the certificate fingerprint (public anyway, the certificate shows it to every TLS client), the Mac's name and whether pairing is open; pairing itself still needs the code typed on the Mac.
 
 ## Pairing, tablets and the local key
 
@@ -302,6 +312,7 @@ Other options, passed after the task name like mise run server:fake -loop, or to
 - -screenshot draws the page, then asks for a screenshot. It waits up to 15 seconds for the background answer and prints it. When an image is ready it downloads it on its own connection with get_background and prints its type, size and byte count. When the answer names a file it also places the picture in the note as the screen picture element below everything and answers taken, like the tablet. Without a viewer connected the answer is the error form, {"t":"background","note":"...","error":"no overlay connected"}.
 - -picture draws the page, then places a generated PNG in the note as an image element and sends its bytes with put_file on a files connection, then fetches it back with get_file. Watch it appear on the live page.
 - -report speed.txt connects with the saved pairing, sends the text of the file as a speed report like the tablet's Speed test, waits up to 10 seconds for the report_saved answer, prints it and exits without drawing. It prints the saved file's path, or says the hub does not take reports when its welcome lacks reports:true. It cannot be combined with -pair or the drawing options.
+- -find 255.255.255.255:8788 searches for hubs like the tablet's Find the Mac on this network: it sends the find request three times within 2 seconds to that address (a broadcast address or one hub's own address) and prints each hub that answers with its address, name, whether pairing is open, its certificate and whether this fake tablet is paired with it. It cannot be combined with other options.
 - -book "Dune Messiah" -author "Frank Herbert" sends the note as written in a book: every snapshot carries a kobodraw.book block with the title, the authors (repeat -author for more), a made up path on the Kobo and an id, and the first text of each page gets a book position in its customData. With -obsidian on the hub, the file gets the book and author properties and the book link.
 
 -hover, -screenshot and -picture can be used together. They cannot be combined with -loop.
@@ -389,6 +400,20 @@ Select something on the tablet, tap the button with three dots beside the frame 
 - The hub answers on the same connection with {"t":"clip_saved","note":"<note id>","req":<number>,"file":"<name>.svg","excalidraw":"<name>.excalidraw","dir":"<clips folder>"}, or {"t":"clip_saved","note":"<note id>","req":<number>,"error":"<why>"} when the note is not on the Mac, none of the ids is in it, or the files could not be written. Viewers get the same clip_saved line when a clip was saved; the Hammerspoon Spoon shows an alert with the name.
 - welcome carries "clips":true. A tablet tells the user at once that a hub without it is too old, and never sends it a clip. A hub from before clips ignores the line (unknown kinds are skipped, the connection stays open).
 - A clip is not a note change. It touches no note, kobodraw.updated or the active note. The hub logs "clip of N elements of NOTE saved to PATH and PATH".
+
+### Discovery
+
+The tablet broadcasts a find request to the tablet port number over UDP, to 255.255.255.255 and to the broadcast address of its Wi-Fi network, three times within 2 seconds. Each hub answers the sender with one datagram:
+
+```
+{"t":"kobodraw_find","v":1,"n":"0123456789abcdef"}
+{"t":"kobodraw_hub","v":1,"n":"0123456789abcdef","fp":"<64 hex>","name":"Desk Mac","port":8788,"pair":false}
+```
+
+- v is the version of these two messages, 1. n is a nonce of 8 to 64 hex characters that the answer carries back, so the tablet can drop answers to other requests.
+- fp is the SHA-256 of the hub's certificate as 64 lowercase hex characters, the form the tablet pins. name is the Mac's name as the tablet shows it for a paired Mac (printable characters, at most 64). port is the TCP port tablets connect to. pair is true while pairing is open on the Mac (armed, and not closed after failed tries).
+- The hub answers nothing else: a datagram over 256 bytes, one that is not a JSON object, another t or v, a bad nonce, or one from a source port below 1024 (where reflected floods aim) or from IPv6. Nothing is logged for those.
+- The answer is at most 512 bytes. The hub sends at most 12 answers to one address and 100 in all per 10 seconds, so it cannot be used to flood anyone with datagrams sent in their name. A tablet's search sends 3 requests to 2 broadcast addresses, so one address gets two searches' worth. The first answer to an address in each 10 seconds is logged as "discovery: answering ADDRESS".
 
 ### Books
 

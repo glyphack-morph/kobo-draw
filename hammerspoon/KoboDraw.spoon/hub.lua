@@ -29,6 +29,7 @@ local DEFAULTS = {
     obsidian = false,
     http = nil,
     tcp = nil,
+    no_discovery = false,
     log = os.getenv("HOME") .. "/Library/Logs/kobo-draw/hub.log",
 }
 
@@ -66,6 +67,7 @@ local function startCommand(cfg)
     if cfg.obsidian then parts[#parts + 1] = "-obsidian" end
     if cfg.http then parts[#parts + 1] = "-http " .. shellQuote(cfg.http) end
     if cfg.tcp then parts[#parts + 1] = "-tcp " .. shellQuote(cfg.tcp) end
+    if cfg.no_discovery then parts[#parts + 1] = "-no-discovery" end
     parts[#parts + 1] = ">> " .. shellQuote(cfg.log) .. " 2>&1 </dev/null &"
     return table.concat(parts, " ")
 end
@@ -74,7 +76,8 @@ end
 -- (the hub's data folder, which holds the local token; nil is the hub's
 -- default), export (folder, nil turns export off), clips (folder for the
 -- selections the tablet sends; nil is the hub's default), obsidian (bool), http
--- and tcp (listen addresses), log (file). Returns true when a new hub was
+-- and tcp (listen addresses), no_discovery (bool, the hub does not answer the
+-- tablet's search of the network), log (file). Returns true when a new hub was
 -- started.
 function Hub.start(opts)
     local cfg = Util.merged(DEFAULTS, opts)

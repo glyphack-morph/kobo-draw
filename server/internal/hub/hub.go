@@ -51,6 +51,9 @@ type Config struct {
 	// MaxWait is the longest a changed note waits to be saved and exported
 	// while it keeps changing. Zero means ten seconds.
 	MaxWait time.Duration
+	// NoDiscovery turns off the UDP listener that answers the tablet's
+	// search for hubs on its network (discovery.go).
+	NoDiscovery bool
 }
 
 // Hub is the running server. All note changes and viewer broadcasts happen
@@ -93,7 +96,9 @@ type Hub struct {
 	clipsDir string
 	clipsMu  sync.Mutex
 
-	tcpLn   net.Listener
+	tcpLn net.Listener
+	// udp is the discovery listener, nil when discovery is off.
+	udp     *net.UDPConn
 	httpLns []net.Listener
 	httpSrv *http.Server
 	wg      sync.WaitGroup
@@ -244,6 +249,7 @@ func (h *Hub) Start() error {
 		closeAll(h.httpLns)
 		return fmt.Errorf("listen tcp: %w", err)
 	}
+	h.startDiscovery()
 	h.httpSrv = &http.Server{Handler: h.guard(h.routes()), ReadHeaderTimeout: 10 * time.Second}
 	h.wg.Add(2 + len(h.httpLns))
 	go h.acceptTablets()
@@ -344,6 +350,9 @@ func (h *Hub) HTTPAddr() net.Addr { return h.httpLns[0].Addr() }
 func (h *Hub) Close() error {
 	h.cancel()
 	h.tcpLn.Close()
+	if h.udp != nil {
+		h.udp.Close()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	err := h.httpSrv.Shutdown(ctx)

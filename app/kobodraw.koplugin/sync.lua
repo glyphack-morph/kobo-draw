@@ -13,10 +13,22 @@ unknown certificate, or the hub denied the token) the client stops
 connecting and reports the state blocked with a reason, until the hub
 address or the paired Macs change, or the user asks for one more try.
 
+When the Mac's address may have changed (the first attempt after a note
+opens or Wi-Fi comes up, and every attempt after a failure) the client
+also asks the network which hubs are there (discovery.lua), while it tries
+the saved address as before. A hub that answers with the certificate of
+the Mac in use from another address is only a hint, since anyone can send
+such an answer: the next attempt goes there, pinned to that Mac's
+certificate alone, and only when the TLS handshake there succeeds does the
+new address replace the saved one. A hint that fails in any way is
+dropped like any failed attempt: the saved address stays and nothing
+blocks.
+
 Dependencies are passed in (LuaSocket, LuaSec, clock, Wi-Fi check, store),
 so the client also runs under plain luajit for protocol tests.
 ]]
 
+local Discovery = require("kobodraw.discovery")
 local FileSync = require("kobodraw.file_sync")
 local PairedMacs = require("kobodraw.paired_macs")
 local Protocol = require("kobodraw.protocol")
@@ -57,6 +69,9 @@ SyncClient.RETRYABLE = { cert_changed = true, unknown_mac = true }
 -- on_remote(msg) is set by the open canvas and receives changes to its note
 -- that were made on the computer: add, update and delete lines, and a note
 -- line holding the hub's merged copy.
+-- finder (a Discovery.Finder) optional: asks the network for hubs.
+-- on_address(host, port) optional: a hub address found on the network
+-- worked; the caller saves it.
 function SyncClient.new(opts)
     local self = setmetatable({
         net = { socket = opts.socket, ssl = opts.ssl },
@@ -116,6 +131,18 @@ function SyncClient.new(opts)
         hub_clips = false,
         -- The number of the last clip request sent.
         clip_req = 0,
+        finder = opts.finder,
+        on_address = opts.on_address,
+        -- The search of the network in progress (a handle with cancel).
+        finding = nil,
+        -- True when the next attempt should also ask the network.
+        find_due = false,
+        -- An address the network suggested for the Mac in use, not tried
+        -- yet: { ip, port, fingerprint }.
+        hint = nil,
+        -- The hint the connection being opened goes to, or nil for the
+        -- saved address.
+        via_hint = nil,
     }, SyncClient)
     -- Moves the bytes of pictures (file_sync.lua).
     self.files = FileSync.new(self)
@@ -130,6 +157,7 @@ function SyncClient:set_address(host, port)
     self.host = host
     self.ip = nil
     self.port = port
+    self:_forget_find()
     self:_close_if_open("address changed")
     self:_unblock()
     self:_reset_backoff()
@@ -138,6 +166,8 @@ end
 -- The list of paired Macs changed: drops the connection and any stop, so
 -- the next connection uses the new list.
 function SyncClient:pairings_changed()
+    self:_forget_find()
+    self.find_due = true
     self:_close_if_open("paired Macs changed")
     self:_unblock()
     self:_reset_backoff()
@@ -189,6 +219,7 @@ end
 function SyncClient:start()
     self.enabled = true
     self.next_try = 0
+    self.find_due = true
     if self.state == "off" then
         self:_set_state(self.block and "blocked" or "offline")
     end
@@ -196,6 +227,7 @@ end
 
 function SyncClient:stop()
     self.enabled = false
+    self:_forget_find()
     self.batcher:cancel()
     self:_close_if_open("stopped")
     self:_set_state("off")
@@ -205,6 +237,7 @@ end
 -- talks to the hub.
 function SyncClient:hold()
     self.held = true
+    self:_forget_find()
     self:_close_if_open("held")
 end
 
@@ -235,6 +268,7 @@ end
 -- Retries right away, forgetting the backoff.
 function SyncClient:connect_now()
     self:_reset_backoff()
+    self.find_due = true
     self.online_checked = -math.huge
     if self.state == "ready" and self.active_id then
         self:_queue_resync()
@@ -502,7 +536,14 @@ function SyncClient:_maybe_connect(now)
         self.online_checked = now
         self.online = self.is_online()
     end
-    if not self.online or not self.ip then
+    if not self.online then
+        return
+    end
+    local hint = self.hint
+    if not self.ip and not hint then
+        -- A host name not looked up yet: the network may still know where
+        -- the Mac is.
+        self:_maybe_find()
         return
     end
     local missing = SyncClient.missing(self.macs, self.net)
@@ -510,14 +551,92 @@ function SyncClient:_maybe_connect(now)
         self:_block(missing)
         return
     end
-    self.connector = Tls.Connector.new{
-        net = self.net,
-        ip = self.ip,
-        port = self.port,
-        pins = self.macs,
-    }
+    if hint then
+        self.hint = nil
+        self.via_hint = hint
+        self.log("sync: trying the address the network suggested:", hint.ip, hint.port)
+        self.connector = Tls.Connector.new{
+            net = self.net,
+            ip = hint.ip,
+            port = hint.port,
+            pins = SyncClient.only_mac(self.macs, hint.fingerprint),
+        }
+    else
+        self:_maybe_find()
+        self.via_hint = nil
+        self.connector = Tls.Connector.new{
+            net = self.net,
+            ip = self.ip,
+            port = self.port,
+            pins = self.macs,
+        }
+    end
     self:_set_state("connecting")
     self:_poll_connect(now)
+end
+
+-- Pins that accept only the certificate `fingerprint` of the paired Macs.
+function SyncClient.only_mac(macs, fingerprint)
+    return {
+        find = function(__, fp)
+            if Tls.normalize_fingerprint(fp) ~= fingerprint then
+                return nil
+            end
+            return macs:find(fp)
+        end,
+    }
+end
+
+-- Starts asking the network for the Mac when this attempt is due to and
+-- no search runs. Nothing without a finder, or without a paired Mac and
+-- TLS, since an answer could not be used then.
+function SyncClient:_maybe_find()
+    if not (self.find_due and self.finder) or self.finding then
+        return
+    end
+    if SyncClient.missing(self.macs, self.net) then
+        return
+    end
+    self.find_due = false
+    local handle
+    handle = self.finder:find(self.port, function(result)
+        if self.finding == handle then
+            self.finding = nil
+            self:_on_found(result)
+        end
+    end)
+    self.finding = handle
+end
+
+-- Stops the search in progress and forgets any hint.
+function SyncClient:_forget_find()
+    local finding = self.finding
+    self.finding = nil
+    self.hint = nil
+    if finding then
+        finding.cancel()
+    end
+end
+
+-- The network answered. A hub with the certificate of the Mac in use at
+-- another address becomes the next attempt, at once when the client
+-- waits between attempts; nothing changes while connected or stopped.
+function SyncClient:_on_found(result)
+    if not self.enabled or self.held or self.block then
+        return
+    end
+    if self.state == "waiting" or self.state == "ready" then
+        return
+    end
+    local hub, mac = Discovery.pick_reconnect(result.hubs or {}, self.macs, self.host, self.ip, self.port)
+    if not hub then
+        return
+    end
+    self.log("sync: the network says", tostring(mac.hub), "answers at", hub.ip, hub.port)
+    self.hint = { ip = hub.ip, port = hub.port, fingerprint = mac.fingerprint }
+    if self.state == "offline" then
+        self.next_try = 0
+    end
 end
 
 -- Advances the TCP connect and the TLS handshake. A certificate that
@@ -536,6 +655,15 @@ function SyncClient:_poll_connect(now)
         return
     end
     self.connector = nil
+    local hint = self.via_hint
+    self.via_hint = nil
+    if hint then
+        -- Only a hint: whatever went wrong there, the saved address stays
+        -- and nothing stops connecting.
+        self:_fail(now, "suggested address " .. hint.ip .. ": " .. connector.failure.kind .. ": "
+            .. connector.failure.error)
+        return
+    end
     if connector.failure.kind == "pin" then
         self:_block(SyncClient.unknown_certificate(self.macs, self.host))
         return
@@ -546,6 +674,19 @@ end
 function SyncClient:_on_connected()
     self.attempt = 0
     self.mac = self.link.match
+    local hint = self.via_hint
+    self.via_hint = nil
+    self:_forget_find()
+    if hint then
+        -- The Mac answered there with its pinned certificate: that is its
+        -- address now.
+        self.host, self.ip, self.port = hint.ip, hint.ip, hint.port
+        self.macs:move(self.mac.fingerprint, self.host)
+        self.log("sync: the Mac moved to", self.host, self.port)
+        if self.on_address then
+            self.on_address(self.host, self.port)
+        end
+    end
     self.macs:mark_seen(self.mac.fingerprint, self.host)
     self.reader:reset()
     self.out = Tls.Outbox.new()
@@ -560,6 +701,12 @@ function SyncClient:_fail(now, err)
     self:_close_socket()
     self.attempt = self.attempt + 1
     self.next_try = now + Protocol.backoff(self.attempt)
+    -- The next attempt asks the network again; a hint that came while
+    -- this one ran is tried at once.
+    self.find_due = true
+    if self.hint then
+        self.next_try = now
+    end
     self:_set_state("offline")
 end
 
@@ -577,6 +724,7 @@ end
 -- Closes the connection and forgets everything that belonged to it.
 function SyncClient:_drop()
     self:_close_socket()
+    self.via_hint = nil
     self.mac = nil
     self.queue = {}
     self.out = Tls.Outbox.new()
@@ -592,6 +740,7 @@ function SyncClient:_disconnect(reason)
     self:_drop()
     self.attempt = self.attempt + 1
     self.next_try = self.now() + Protocol.backoff(self.attempt)
+    self.find_due = true
     self:_set_state(self.enabled and "offline" or "off")
 end
 
@@ -602,6 +751,7 @@ end
 function SyncClient:_block(reason)
     self.log("sync: stopped connecting:", reason)
     self:_drop()
+    self:_forget_find()
     self.block = reason
     self:_set_state(self.enabled and "blocked" or "off")
 end

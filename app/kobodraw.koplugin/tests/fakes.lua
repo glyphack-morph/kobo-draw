@@ -39,26 +39,37 @@ function Fakes.macs(entries)
     return macs
 end
 
--- opts: refuse (the connect fails), send_limit (bytes taken per send).
+-- opts: refuse (the connect fails; a function(ip) refuses only where it
+-- returns true), send_limit (bytes taken per send). The connection keeps
+-- the address it was last told to connect to in `peer_ip`, and every
+-- address in `connects`.
 function Fakes.socket(opts)
     opts = opts or {}
-    local conn = { sent = "", inbox = "", closed = false, send_limit = opts.send_limit, reads = {} }
+    local conn = { sent = "", inbox = "", closed = false, send_limit = opts.send_limit, reads = {}, connects = {} }
     local mod = { lookups = 0, opened = 0 }
+    local function refused(ip)
+        if type(opts.refuse) == "function" then
+            return opts.refuse(ip)
+        end
+        return opts.refuse
+    end
 
     function conn:settimeout(t) self.timeout = t end
     function conn:blocking() return self.timeout ~= nil and self.timeout > 0 end
-    function conn:connect()
+    function conn:connect(ip)
+        self.peer_ip = ip
+        self.connects[#self.connects + 1] = ip
         if not self:blocking() then
             return nil, "timeout"
         end
-        if opts.refuse then
+        if refused(ip) then
             return nil, "connection refused"
         end
         return 1
     end
     function conn:getpeername()
-        if opts.refuse then return nil end
-        return "10.0.0.2"
+        if refused(self.peer_ip) then return nil end
+        return self.peer_ip or "10.0.0.2"
     end
     function conn:close() self.closed = true end
     function conn:send(buf, i)
@@ -128,7 +139,8 @@ end
 -- opts: handshake (list of soft errors dohandshake returns before it
 -- succeeds), stuck (the handshake never finishes), handshake_error (it
 -- fails with this error), wrap_error (wrap fails), fingerprint (the hex
--- digest the certificate gives).
+-- digest the certificate gives, or a function(ip) giving the digest of the
+-- certificate at that address).
 function Fakes.ssl(opts)
     opts = opts or {}
     local mod = { wraps = 0 }
@@ -162,6 +174,9 @@ function Fakes.ssl(opts)
             return {
                 digest = function(__, alg)
                     mod.digest_alg = alg
+                    if type(opts.fingerprint) == "function" then
+                        return opts.fingerprint(conn.peer_ip)
+                    end
                     return opts.fingerprint or Fakes.FINGERPRINT
                 end,
             }
@@ -169,6 +184,124 @@ function Fakes.ssl(opts)
         return conn
     end
     return mod
+end
+
+-- Adds UDP to a socket module `mod` (a new one when nil): udp4() makes a
+-- fake UDP socket that records what is sent and hands back what the test
+-- queues. opts: send_error (every sendto fails with it), option_error
+-- (setoption raises it), no_udp (udp4 fails). mod.udps lists the sockets
+-- made. A socket's `sent` holds { data, ip, port } per datagram; push
+-- datagrams with udp:answer(data, ip, port).
+function Fakes.udp(mod, opts)
+    mod = mod or {}
+    opts = opts or {}
+    mod.udps = {}
+    function mod.udp4()
+        if opts.no_udp then
+            return nil, opts.no_udp
+        end
+        local udp = { sent = {}, inbox = {}, options = {}, closed = false }
+        function udp:settimeout(t) self.timeout = t end
+        function udp:setoption(name, value)
+            if opts.option_error then
+                error(opts.option_error)
+            end
+            self.options[name] = value
+            return 1
+        end
+        function udp:sendto(data, ip, port)
+            if self.closed then
+                return nil, "closed"
+            end
+            if opts.send_error then
+                return nil, opts.send_error
+            end
+            self.sent[#self.sent + 1] = { data = data, ip = ip, port = port }
+            if self.on_send then
+                self:on_send(data, ip, port)
+            end
+            return #data
+        end
+        function udp:receivefrom(size)
+            local d = table.remove(self.inbox, 1)
+            if not d then
+                return nil, "timeout"
+            end
+            return d.data:sub(1, size), d.ip, d.port
+        end
+        function udp:close() self.closed = true end
+        function udp:answer(data, ip, port)
+            self.inbox[#self.inbox + 1] = { data = data, ip = ip, port = port or 8788 }
+        end
+        mod.udps[#mod.udps + 1] = udp
+        if mod.on_udp then
+            mod.on_udp(udp)
+        end
+        return udp
+    end
+    return mod
+end
+
+-- The answer a hub gives to the request with `nonce`. fields: fp, name,
+-- port, pair, and anything else to put in or override.
+function Fakes.hub_answer(nonce, fields)
+    fields = fields or {}
+    local codec = require("kobodraw.jsoncodec")
+    local msg = { t = "kobodraw_hub", v = 1, n = nonce, fp = Fakes.FINGERPRINT, name = "Test Mac", port = 8788,
+        pair = false }
+    for k, v in pairs(fields) do
+        msg[k] = v
+    end
+    return codec.encode(msg)
+end
+
+-- The nonce of a request datagram.
+function Fakes.nonce_of(request)
+    return request:match('"n":"(%x+)"')
+end
+
+-- A scheduler like UIManager's for code driven by scheduled ticks: tasks
+-- run when advance moves the clock past their time.
+function Fakes.scheduler()
+    local sched = { t = 0, tasks = {} }
+    function sched.now() return sched.t end
+    function sched.schedule(delay, fn)
+        sched.tasks[#sched.tasks + 1] = { at = sched.t + (delay or 0), fn = fn }
+    end
+    function sched.unschedule(fn)
+        for i = #sched.tasks, 1, -1 do
+            if sched.tasks[i].fn == fn then
+                table.remove(sched.tasks, i)
+            end
+        end
+    end
+    -- Runs every task due now, including those they schedule for now.
+    function sched.run()
+        for __ = 1, 1000 do
+            local best
+            for i, task in ipairs(sched.tasks) do
+                if task.at <= sched.t + 1e-9 and (not best or task.at < sched.tasks[best].at) then
+                    best = i
+                end
+            end
+            if not best then
+                return
+            end
+            table.remove(sched.tasks, best).fn()
+        end
+        error("tasks keep rescheduling themselves at once")
+    end
+    -- Moves the clock forward in steps of `step` (default 0.05), running
+    -- tasks as they come due.
+    function sched.advance(dt, step)
+        step = step or 0.05
+        local target = sched.t + dt
+        while sched.t < target - 1e-9 do
+            sched.t = math.min(target, sched.t + step)
+            sched.run()
+        end
+    end
+    return sched
 end
 
 -- The start of a PNG file of w by h pixels: enough for the size checks,

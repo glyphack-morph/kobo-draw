@@ -109,6 +109,44 @@ function Messages.pair_result(result)
     return T(_("Pairing failed: %1"), tostring(result.reason))
 end
 
+-- What to do when no Mac answers the search of the network.
+local function no_mac_answered()
+    return _("No Mac answered on this network. Check that the Mac is awake, that the hub runs on it (a hub from before this version does not answer) and that both are on the same Wi-Fi. Some routers keep such questions from reaching a Mac on a cable; then type the address.")
+end
+
+-- One hub found on the network, as a line to pick: its name, address and
+-- whether this tablet is paired with it. hub is { ip, port, name }.
+function Messages.hub_choice(hub, paired)
+    local name = hub.name or _("A Mac")
+    if paired then
+        return T(_("%1 at %2 (paired)"), name, hub.ip)
+    end
+    return T(_("%1 at %2 (not paired)"), name, hub.ip)
+end
+
+-- Why Find the Mac on this network found nothing. result is the search
+-- result { hubs, error }.
+function Messages.find_none(result)
+    if result.error then
+        return T(_("The tablet could not ask the network. Check that Wi-Fi is on.\n%1"), tostring(result.error))
+    end
+    return no_mac_answered()
+end
+
+-- Why Pair with Mac could not start: `failure` says what was wrong with
+-- the address set, followed by why the network gave no Mac to pair with.
+function Messages.pair_none(failure, result)
+    local why
+    if result.error then
+        why = T(_("The tablet could not ask the network for a Mac either.\n%1"), tostring(result.error))
+    elseif #result.hubs > 0 then
+        why = _("No Mac on this network has pairing open. Open pairing on the Mac first: choose Pair a tablet in the KoboDraw chooser, or run kobodraw-hub pair. Then tap Pair with Mac again.")
+    else
+        why = no_mac_answered() .. "\n" .. _("Open pairing on the Mac first: choose Pair a tablet in the KoboDraw chooser, or run kobodraw-hub pair. Then tap Pair with Mac again.")
+    end
+    return failure .. "\n\n" .. why
+end
+
 -- The message for Test connection. `where` is { host, port }; result.mac
 -- is the paired Mac that answered, when one did.
 function Messages.test_result(result, where)

@@ -111,11 +111,17 @@ mise run server:fake
 
 Both use the default ports 8787 and 8788, so stop a hub that Hammerspoon started first, or pick other ports with -http and -tcp.
 
+5. See which hubs answer the tablet's search of the network:
+
+```bash
+server/bin/fakedevice -find 255.255.255.255:8788
+```
+
 ## On the Kobo
 
 1. Copy the plugin with mise run app:install and restart KOReader.
-2. In the plugin settings, enter the hub address that the hub prints at start and the port 8788.
-3. Pair once: on the Mac, pick Pair a tablet in the chooser (or run kobodraw-hub pair in a terminal). Pairing then stays open for 3 minutes. Tap Pair with Mac on the tablet and type the code it shows into the prompt on the Mac. The hub refuses pairing requests while pairing is not open.
+2. Pair once: on the Mac, pick Pair a tablet in the chooser (or run kobodraw-hub pair in a terminal). Pairing then stays open for 3 minutes. Tap Pair with Mac on the tablet. With no hub address set, the tablet asks the Wi-Fi network for a Mac with pairing open and uses it (with several, you pick one by name). It shows a code; type it into the prompt on the Mac. The hub refuses pairing requests while pairing is not open. If the tablet finds no Mac (some routers keep broadcasts from reaching a Mac on a cable), set the hub address in the plugin settings to the address the hub prints at start, port 8788, and tap Pair with Mac again.
+3. The address may change later: when the saved address stops answering, the tablet asks the network where its Mac is now, recognises it by its certificate and switches once a secure connection there works. Hub address, Find the Mac on this network does the same by hand.
 4. Open Draw at the top of the tools tab. app/README.md explains the toolbar, the settings and what to check if something feels off.
 5. While reading a book, Draw offers Note for this book: one note per book, named after its title, that remembers the page you were on and takes you back there. Select text and tap Draw note to draw on a highlight; tap the highlight later to open the drawing again. Picture of this page makes a drawing from a part of the page. app/README.md, "Notes for books", has the details.
 

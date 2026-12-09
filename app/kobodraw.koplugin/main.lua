@@ -34,6 +34,7 @@ local BookUI = require("kobodraw.book_ui")
 local Canvas = require("kobodraw.canvas_widget")
 local Cards = require("kobodraw.cards")
 local CropScreen = require("kobodraw.crop_ui")
+local Discovery = require("kobodraw.discovery")
 local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
 local Help = require("kobodraw.help")
@@ -106,19 +107,44 @@ local function shared()
         logger.warn("kobodraw: LuaSec cannot be loaded, the hub cannot be reached:", ssl_err)
     end
     local macs = settings:paired_macs()
-    local sync = SyncClient.new{
-        socket = require("socket"),
+    local socket = require("socket")
+    local sync
+    -- Searches of the network for hubs, one at a time, shared by the sync
+    -- client, pairing and the Hub address menu. Its ticks do nothing while
+    -- the pen is near an open note.
+    local finder = Discovery.Finder.new{
+        socket = socket,
+        now = now_s,
+        schedule = function(delay, fn) UIManager:scheduleIn(delay, fn) end,
+        unschedule = function(fn) UIManager:unschedule(fn) end,
+        busy = function() return sync ~= nil and sync.busy() end,
+        random = Pairing.random_bytes,
+        log = function(...) logger.info("kobodraw", ...) end,
+    }
+    sync = SyncClient.new{
+        socket = socket,
         ssl = ssl,
         macs = macs,
         now = now_s,
         is_online = function() return NetworkMgr:isConnected() end,
         store = store,
         log = function(...) logger.info("kobodraw", ...) end,
+        finder = finder,
+        -- The Mac answered with its pinned certificate at an address the
+        -- network suggested: that address becomes the hub address.
+        on_address = function(host, port)
+            settings:use_hub(host)
+            if port ~= tonumber(settings:get("hub_port")) then
+                settings:set("hub_port", port)
+            end
+        end,
     }
     -- net is { socket, ssl } for every connection to the hub. macs are the
     -- paired Macs, shared with the sync client. pair_run is the pairing in
-    -- progress: { session, dialog, dialog_open, host }.
-    s = { settings = settings, store = store, sync = sync, net = sync.net, macs = macs, pair_run = nil }
+    -- progress: { session, dialog, dialog_open, host, port, fallback,
+    -- discovered }. finder searches the network for hubs.
+    s = { settings = settings, store = store, sync = sync, net = sync.net, macs = macs, pair_run = nil,
+        finder = finder }
     PluginShare.kobodraw = s
     return s
 end
@@ -909,11 +935,82 @@ end
 
 -- Switches to a hub address and remembers it in the history. Picking the
 -- address in use again tries once more after an unknown certificate.
-function KoboDraw:use_hub(host)
+-- port, when given, becomes the hub port too.
+function KoboDraw:use_hub(host, port)
     local settings = self.shared.settings
     settings:use_hub(host)
+    if port and port ~= tonumber(settings:get("hub_port")) then
+        settings:set("hub_port", port)
+    end
     self.shared.sync:set_address(host, settings:get("hub_port"))
     self.shared.sync:retry()
+end
+
+-- The hub port in use.
+function KoboDraw:hub_port()
+    return tonumber(self.shared.settings:get("hub_port")) or Protocol.DEFAULT_PORT
+end
+
+-- Asks the network which hubs are there, while a modal message says so,
+-- and hands the result to on_result. Returns false when another search
+-- for another port runs.
+function KoboDraw:search_network(text, on_result)
+    local looking = InfoMessage:new{ text = text }
+    UIManager:show(looking)
+    local handle = self.shared.finder:find(self:hub_port(), function(result)
+        UIManager:close(looking)
+        on_result(result)
+    end)
+    if not handle then
+        UIManager:close(looking)
+        tell(_("The tablet is already looking for a Mac. Try again in a moment."))
+        return false
+    end
+    return true
+end
+
+-- Lets the user pick one of the hubs found, by name and address. The
+-- dialog is modal, so it shows above an open note too.
+function KoboDraw:pick_hub(title, hubs, on_pick)
+    local dialog
+    local buttons = {}
+    for __, hub in ipairs(hubs) do
+        buttons[#buttons + 1] = { {
+            text = Messages.hub_choice(hub, self.shared.macs:find(hub.fingerprint) ~= nil),
+            callback = function()
+                UIManager:close(dialog)
+                on_pick(hub)
+            end,
+        } }
+    end
+    buttons[#buttons + 1] = { { text = _("Cancel"), callback = function() UIManager:close(dialog) end } }
+    dialog = ButtonDialog:new{
+        title = title,
+        title_align = "center",
+        modal = true,
+        buttons = buttons,
+    }
+    UIManager:show(dialog)
+end
+
+-- "Find the Mac on this network": lists the hubs that answer, with their
+-- name, address and whether this tablet is paired with them. Picking one
+-- makes its address the hub address; after() runs then.
+function KoboDraw:find_mac(after)
+    NetworkMgr:runWhenConnected(function()
+        self:search_network(_("Looking for Macs on this network..."), function(result)
+            if #result.hubs == 0 then
+                tell(Messages.find_none(result))
+                return
+            end
+            self:pick_hub(_("Macs on this network"), result.hubs, function(hub)
+                self:use_hub(hub.ip, hub.port)
+                if after then
+                    after()
+                end
+            end)
+        end)
+    end)
 end
 
 -- Fills `items` with the hub address sub menu: a line to type an address
@@ -930,8 +1027,20 @@ function KoboDraw:fill_hub_items(items)
             self:fill_hub_items(items)
         end,
     })
-    typed.separator = true
     items[1] = typed
+    items[2] = {
+        text = _("Find the Mac on this network"),
+        keep_menu_open = true,
+        separator = true,
+        callback = function(touchmenu)
+            self:find_mac(function()
+                self:fill_hub_items(items)
+                if touchmenu then
+                    touchmenu:updateItems()
+                end
+            end)
+        end,
+    }
     for __, host in ipairs(settings:hub_history()) do
         items[#items + 1] = {
             text = host,
@@ -1027,36 +1136,73 @@ end
 
 -- Pairing.
 
--- Starts pairing with the hub at the address already set: the tablet shows
--- a code that the user types on the Mac.
+-- Starts pairing: the tablet shows a code that the user types on the
+-- Mac. With an address set it pairs with the hub there; with none, or
+-- when the address does not answer, it asks the network for a hub with
+-- pairing open.
 function KoboDraw:pair_with_mac()
     local s = self.shared
     if s.pair_run then
-        return
-    end
-    local target = self:hub_target()
-    if not target then
         return
     end
     if not s.net.ssl then
         tell(Messages.block("no_tls"))
         return
     end
-    NetworkMgr:runWhenConnected(function() self:start_pairing(target) end)
+    local host, port = s.settings:get("hub_host"), self:hub_port()
+    NetworkMgr:runWhenConnected(function()
+        if not host or host == "" then
+            self:pair_by_search(_("Set the hub address first."))
+            return
+        end
+        self:start_pairing({ host = host, port = port }, { fallback = true })
+    end)
+end
+
+-- Asks the network for hubs with pairing open and pairs with the one that
+-- answers, or lets the user pick when several do. `failure` says why the
+-- address set could not be used; it is shown when none answers.
+function KoboDraw:pair_by_search(failure)
+    self:search_network(_("Looking for a Mac with pairing open..."), function(result)
+        local open = {}
+        for __, hub in ipairs(result.hubs) do
+            if hub.pairing then
+                open[#open + 1] = hub
+            end
+        end
+        local function pair(hub)
+            self:start_pairing({ host = hub.ip, port = hub.port }, { discovered = true })
+        end
+        if #open == 0 then
+            tell(Messages.pair_none(failure, result))
+        elseif #open == 1 then
+            pair(open[1])
+        else
+            self:pick_hub(_("Pair with which Mac?"), open, pair)
+        end
+    end)
 end
 
 -- Opens the pairing connection and shows the code with a Cancel button.
 -- The exchange runs from UIManager's main loop through the session's
 -- waitEvent, so the screen stays usable. The stroke connection is held
--- closed until pairing ends.
-function KoboDraw:start_pairing(target)
+-- closed until pairing ends. opts: fallback (when the address does not
+-- answer, ask the network instead), discovered (the address came from the
+-- network and becomes the hub address once paired).
+function KoboDraw:start_pairing(target, opts)
+    opts = opts or {}
     local s = self.shared
     if s.pair_run then
         return
     end
     local ip, err = Tls.resolve(s.net.socket, target.host)
     if not ip then
-        tell(T(_("Could not find the hub at %1.\n%2"), target.host, tostring(err)))
+        local text = T(_("Could not find the hub at %1.\n%2"), target.host, tostring(err))
+        if opts.fallback then
+            self:pair_by_search(text)
+            return
+        end
+        tell(text)
         return
     end
     local secret, rerr = Pairing.new_secret()
@@ -1065,7 +1211,8 @@ function KoboDraw:start_pairing(target)
         tell(_("The tablet could not make a pairing code."))
         return
     end
-    local run = { dialog_open = true, host = target.host }
+    local run = { dialog_open = true, host = target.host, port = target.port, fallback = opts.fallback,
+        discovered = opts.discovered }
     run.session = Pairing.Session.new{
         net = s.net,
         ip = ip,
@@ -1113,9 +1260,18 @@ function KoboDraw:finish_pairing(run, result)
         local p = result.pairing
         s.macs:add({ fingerprint = p.fingerprint, token = p.token, hub = p.hub, host = run.host })
         s.sync:pairings_changed()
+        if run.discovered then
+            self:use_hub(run.host, run.port)
+        end
     end
     s.sync:release()
     if result.reason == "cancelled" then
+        return
+    end
+    if result.reason == "connect" and run.fallback then
+        -- The address set does not answer: the Mac may be elsewhere now.
+        logger.info("kobodraw: pairing: the hub address does not answer:", result.error)
+        self:pair_by_search(Messages.pair_result(result))
         return
     end
     logger.info("kobodraw: pairing ended:", result.ok and "paired" or result.reason, result.error)

@@ -68,6 +68,7 @@ The hub options of run:
 - clips: folder for selections the tablet sends with Send to computer, passed as -clips. Leave it out for the hub's default: Clips inside the export folder, or ~/Downloads/Kobo clips without export.
 - obsidian: true writes the Obsidian Excalidraw plugin's .excalidraw.md files instead of .excalidraw.
 - http and tcp: listen addresses, default :8787 and :8788.
+- no_discovery: true passes -no-discovery, so the hub does not answer the tablet's search of the network and the tablet needs the address typed. Default false.
 - bin: another hub binary.
 - log: file for the hub's output, default ~/Library/Logs/kobo-draw/hub.log.
 

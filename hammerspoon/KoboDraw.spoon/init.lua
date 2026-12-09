@@ -284,8 +284,8 @@ end
 --   hotkey   { mods, key } that opens and closes the chooser.
 --            Default { { "cmd", "ctrl", "alt" }, "p" }.
 --   hub      options for the hub process: data, export, clips, obsidian, http,
---            tcp, bin, log. false leaves the hub alone, for a hub that runs
---            some other way.
+--            tcp, no_discovery, bin, log. false leaves the hub alone, for a
+--            hub that runs some other way.
 --   overlay  options for the overlay: url, screen, alpha, mapping,
 --            strokeScale, colorOverride, background, level, onStatus.
 function obj:run(opts)

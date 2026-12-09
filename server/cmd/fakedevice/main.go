@@ -32,6 +32,7 @@ type options struct {
 	book       string
 	authors    []string
 	report     string
+	find       string
 }
 
 func parseFlags() options {
@@ -53,7 +54,11 @@ func parseFlags() options {
 		return nil
 	})
 	flag.StringVar(&o.report, "report", "", "send the text of this file as a speed report, print the hub's answer and exit without drawing")
+	flag.StringVar(&o.find, "find", "", "search for hubs like the tablet's Find the Mac on this network: send the find request to this address (for example 255.255.255.255:8788), print the hubs that answer and exit")
 	flag.Parse()
+	if o.find != "" && (o.pair || o.report != "" || o.loop || o.hover || o.screenshot || o.picture || o.load > 0 || o.notePath != "" || o.book != "") {
+		log.Fatal("-find prints the hubs that answer and exits, so it cannot be combined with other options")
+	}
 	if o.report != "" && (o.pair || o.loop || o.hover || o.screenshot || o.picture || o.load > 0 || o.notePath != "" || o.book != "") {
 		log.Fatal("-report sends a report and exits without drawing, so it cannot be combined with -pair or the drawing options")
 	}
@@ -86,6 +91,10 @@ func pairNow(o options) {
 
 func main() {
 	o := parseFlags()
+	if o.find != "" {
+		printHubs(o.find, o.statePath)
+		return
+	}
 	if o.pair {
 		pairNow(o)
 		return

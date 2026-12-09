@@ -150,6 +150,22 @@ function PairedMacs:mark_seen(fingerprint, host)
     end
 end
 
+-- The Mac with this fingerprint moved to `host`: it answered there with its
+-- pinned certificate after the old address stopped answering. Its paired
+-- address and the address where it was last seen both become `host`, so
+-- the old address no longer counts as this Mac's.
+function PairedMacs:move(fingerprint, host)
+    local entry = self:find(fingerprint)
+    if not entry or type(host) ~= "string" or host == "" then
+        return
+    end
+    local changed = entry.host ~= host
+    entry.host = host
+    if self:_mark(entry.fingerprint, host) or changed then
+        self.save(self.list)
+    end
+end
+
 -- The paired Macs to pick from, as a list of { mac, host, current }: host
 -- is the address to switch to. The address in use, `current_host`, comes
 -- first with current true and the Mac known there, or mac nil when no

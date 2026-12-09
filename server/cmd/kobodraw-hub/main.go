@@ -80,6 +80,7 @@ func parseServeFlags(args []string) (hub.Config, bool) {
 	fs.StringVar(&cfg.ClipsDir, "clips", "", "folder for clips sent from the tablet (an SVG and an .excalidraw file each); default Clips in the export folder, or ~/Downloads/Kobo clips without -export")
 	fs.BoolVar(&cfg.Obsidian, "obsidian", false, "export name.excalidraw.md for the Obsidian Excalidraw plugin")
 	fs.BoolVar(&cfg.NoDailyLink, "no-daily-link", false, "with -obsidian, do not link a new note's file to the daily note of its creation day")
+	fs.BoolVar(&cfg.NoDiscovery, "no-discovery", false, "do not answer the tablet's search for hubs on the network (UDP on the -tcp port number); the tablet then needs the address typed")
 	open := fs.Bool("open", false, "open the live page in the default browser")
 	fs.Parse(args)
 	return cfg, *open
@@ -126,6 +127,10 @@ func printAddresses(h *hub.Hub) {
 	}
 	for _, a := range addrs {
 		fmt.Printf("    %s\n", a)
+	}
+	if d, ok := h.DiscoveryAddr().(*net.UDPAddr); ok {
+		fmt.Printf("  or let the tablet find this Mac by itself: it asks the network when the address stops answering,\n")
+		fmt.Printf("    and Hub address > Find the Mac on this network lists the hubs it hears (UDP port %d)\n", d.Port)
 	}
 	fmt.Printf("  certificate fingerprint: %s\n", h.Fingerprint())
 	fmt.Printf("  pair a tablet: run kobodraw-hub pair (or pick Pair a tablet in the Hammerspoon chooser), tap Pair with Mac on it, then type its code\n")
