@@ -65,6 +65,7 @@ The hub options of run:
 
 - data: the hub's data folder, passed as -data. The overlay reads the local token from this folder. Leave it out for the hub's default, ~/Library/Application Support/kobo-draw.
 - export: folder for exported files. Leave it out to turn export off.
+- clips: folder for selections the tablet sends with Send to computer, passed as -clips. Leave it out for the hub's default: Clips inside the export folder, or ~/Downloads/Kobo clips without export.
 - obsidian: true writes the Obsidian Excalidraw plugin's .excalidraw.md files instead of .excalidraw.
 - http and tcp: listen addresses, default :8787 and :8788.
 - bin: another hub binary.
@@ -144,6 +145,10 @@ Two switches in the chooser, saved with hs.settings so they survive a reload:
 When hover is on, the tablet sends the pen's position while it floats above the glass. The overlay shows it as a small crosshair: a ring with four ticks, dark grey with a thin white edge so it shows on light and dark content. It keeps its size at any zoom. It hides when the pen leaves hover range, when a stroke starts, or when no position arrives for 0.4 seconds.
 
 Hover is on by default. Turn it on and off from the chooser. The choice is saved with hs.settings (key kobodraw.hover; no saved value means on) and sent to the hub every time the overlay connects, so it survives a reload and a hub restart. The hub also starts with hover on. The tablet can still refuse it with its own setting.
+
+## Selections from the tablet
+
+When the tablet sends a selection with Send to computer, the hub saves it as an SVG and an .excalidraw file in its clips folder and tells the overlay, which shows the alert "Kobo selection saved: <name>" for 4 seconds and logs the full path in the console. Not tried in Hammerspoon yet.
 
 ## Mac screen to tablet
 

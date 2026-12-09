@@ -62,6 +62,7 @@ Flags:
 - -tcp: address the tablet connects to over TLS. Default :8788, every network interface
 - -data: where the hub keeps its own copy of every note, its certificate, the local token and the paired tablets. Default ~/Library/Application Support/kobo-draw
 - -export: folder for exported files. Leave it out to turn export off
+- -clips: folder for selections sent from the tablet with Send to computer (see Clips below). Default: Clips inside the export folder when -export is given, otherwise ~/Downloads/Kobo clips. The folder is made the first time a clip arrives
 - -obsidian: write name.excalidraw.md for the Obsidian Excalidraw plugin instead of name.excalidraw
 - -no-daily-link: with -obsidian, do not put a link to the daily note into new files (see Obsidian)
 - -open: open the live page in your default browser
@@ -376,6 +377,18 @@ The tablet's Speed test makes a plain text report. When a hub is reachable the t
 - The hub answers on the same connection with {"t":"report_saved","kind":"speed","file":"<file name>","path":"<absolute path on the Mac>"}, or with {"t":"report_saved","kind":"speed","error":"<why>"} when the report was too large, its kind was bad or the file could not be written.
 - welcome carries "reports":true. A tablet never sends a report to a hub without it.
 - A report is not a note change. It is not sent to viewers and does not touch notes, kobodraw.updated or the active note.
+
+### Clips
+
+Select something on the tablet, tap the button with three dots beside the frame and pick Send to computer: the hub saves just that part as two files in the clips folder (-clips, see Run it), to share without photographing the tablet.
+
+- On the stroke connection the tablet sends {"t":"clip","note":"<note id>","req":<number>,"ids":["<element id>", ...]}: the selected elements and the texts inside selected shapes. req is a number the tablet picks; the answer carries it back. The request goes after the changes made before it on the same connection, and the hub applies lines in the order they come, so its copy of the note is current. After a reconnect the tablet sends the open note's snapshot ahead of the request when it has not gone out yet. Ids the note does not hold are skipped, and texts bound to a selected shape come along even when not named; at most 100000 ids.
+- The hub writes "<note name> <yyyy-mm-dd hh-mm-ss>.svg" and the same name with .excalidraw, in the Mac's local time. The note name is cleaned like export names (characters such as / \ : * ? " < > | and control characters become dashes, leading and trailing dots and spaces go, at most 100 characters, Untitled when nothing is left), so a clip never lands outside the folder. An existing file is never written over: when either name is taken, the clip gets " 2", " 3" and so on before the extension. Files are created new (never through an existing file or link), mode 0644.
+- The .excalidraw file is a plain Excalidraw document (type, version, source, elements, appState with a white background, files) holding only the clip's elements, with the pictures they show as data URLs. It has no kobodraw block, also with -obsidian: clips are for sharing, not notes of the hub. Links to elements outside the clip (boundElements entries, arrow bindings, a text's container) are dropped.
+- The .svg is the hub's simple SVG picture of only those elements, on a white background, cropped to them with a 20 unit margin. It draws fills (every fill style as a solid fill), dashed and dotted outlines and opacity; sloppiness and round edges are not drawn. A picture whose bytes the hub does not have yet shows as a grey frame.
+- The hub answers on the same connection with {"t":"clip_saved","note":"<note id>","req":<number>,"file":"<name>.svg","excalidraw":"<name>.excalidraw","dir":"<clips folder>"}, or {"t":"clip_saved","note":"<note id>","req":<number>,"error":"<why>"} when the note is not on the Mac, none of the ids is in it, or the files could not be written. Viewers get the same clip_saved line when a clip was saved; the Hammerspoon Spoon shows an alert with the name.
+- welcome carries "clips":true. A tablet tells the user at once that a hub without it is too old, and never sends it a clip. A hub from before clips ignores the line (unknown kinds are skipped, the connection stays open).
+- A clip is not a note change. It touches no note, kobodraw.updated or the active note. The hub logs "clip of N elements of NOTE saved to PATH and PATH".
 
 ### Books
 

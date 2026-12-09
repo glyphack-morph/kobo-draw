@@ -25,6 +25,7 @@ local DEFAULTS = {
     bin = nil,
     data = nil,
     export = nil,
+    clips = nil,
     obsidian = false,
     http = nil,
     tcp = nil,
@@ -61,6 +62,7 @@ local function startCommand(cfg)
     local parts = { "nohup", shellQuote(cfg.bin) }
     if cfg.data then parts[#parts + 1] = "-data " .. shellQuote(cfg.data) end
     if cfg.export then parts[#parts + 1] = "-export " .. shellQuote(cfg.export) end
+    if cfg.clips then parts[#parts + 1] = "-clips " .. shellQuote(cfg.clips) end
     if cfg.obsidian then parts[#parts + 1] = "-obsidian" end
     if cfg.http then parts[#parts + 1] = "-http " .. shellQuote(cfg.http) end
     if cfg.tcp then parts[#parts + 1] = "-tcp " .. shellQuote(cfg.tcp) end
@@ -70,7 +72,8 @@ end
 
 -- Starts the hub detached unless one is already running. opts: bin, data
 -- (the hub's data folder, which holds the local token; nil is the hub's
--- default), export (folder, nil turns export off), obsidian (bool), http
+-- default), export (folder, nil turns export off), clips (folder for the
+-- selections the tablet sends; nil is the hub's default), obsidian (bool), http
 -- and tcp (listen addresses), log (file). Returns true when a new hub was
 -- started.
 function Hub.start(opts)

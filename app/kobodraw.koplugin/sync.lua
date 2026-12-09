@@ -52,6 +52,8 @@ SyncClient.RETRYABLE = { cert_changed = true, unknown_mac = true }
 -- note or nil, busy() true while the pen is down, on_status(status)
 -- optional, log optional.
 -- on_background(msg) is set by the open canvas and receives background lines.
+-- on_clip(msg) is set by the open canvas and receives the hub's answers to
+-- clip requests (clip_saved lines).
 -- on_remote(msg) is set by the open canvas and receives changes to its note
 -- that were made on the computer: add, update and delete lines, and a note
 -- line holding the hub's merged copy.
@@ -68,6 +70,7 @@ function SyncClient.new(opts)
         busy = opts.busy or function() return false end,
         on_status = opts.on_status,
         on_background = nil,
+        on_clip = nil,
         on_remote = nil,
         -- Lines with changes from the hub that arrived while the pen was
         -- near, kept until it is away.
@@ -109,6 +112,10 @@ function SyncClient.new(opts)
         reported_queued = nil,
         -- True while the hub wants pen hover positions.
         hover_wanted = false,
+        -- True while the hub said in its welcome that it saves clips.
+        hub_clips = false,
+        -- The number of the last clip request sent.
+        clip_req = 0,
     }, SyncClient)
     -- Moves the bytes of pictures (file_sync.lua).
     self.files = FileSync.new(self)
@@ -245,6 +252,12 @@ function SyncClient:blocked_reason()
     return self.block or SyncClient.missing(self.macs, self.net)
 end
 
+-- True when the hub is ready and saves clips: a hub from before clips
+-- never answers a clip request.
+function SyncClient:takes_clips()
+    return self.state == "ready" and self.hub_clips
+end
+
 -- True when the hub is ready and asked for pen hover positions.
 function SyncClient:wants_hover()
     return self.state == "ready" and self.hover_wanted
@@ -306,6 +319,29 @@ function SyncClient:send_all(msgs)
     for _, m in ipairs(msgs) do
         self:send(m)
     end
+end
+
+-- Asks the hub to save the elements with the given ids of the open note
+-- `note` as files on the Mac. Returns the request's number, which the
+-- hub's clip_saved answer carries, or nil when the hub is not ready. The
+-- hub applies lines in the order they come, so the changes queued before
+-- the request reach it first. The one thing that can still be missing is
+-- the note itself after a reconnect, while its snapshot waits in the
+-- resend list; it then goes out now, ahead of the request.
+function SyncClient:send_clip(note, ids)
+    if self.state ~= "ready" then
+        return nil
+    end
+    for i, id in ipairs(self.resend) do
+        if id == note.id then
+            table.remove(self.resend, i)
+            self:_queue_snapshot(note)
+            break
+        end
+    end
+    self.clip_req = self.clip_req + 1
+    self:send({ t = "clip", note = note.id, req = self.clip_req, ids = codec.array(ids) })
+    return self.clip_req
 end
 
 -- Starts streaming a stroke whose samples are written into `source`, a
@@ -547,6 +583,7 @@ function SyncClient:_drop()
     self.resend = {}
     self.inbox = {}
     self.hover_wanted = false
+    self.hub_clips = false
     self.files:reset()
 end
 
@@ -664,6 +701,10 @@ function SyncClient:_apply_line(line)
         if self.on_background then
             self.on_background(msg)
         end
+    elseif msg.t == "clip_saved" then
+        if self.on_clip then
+            self.on_clip(msg)
+        end
     elseif NOTE_CHANGES[msg.t] then
         self:_on_note_change(msg)
     elseif msg.t == "need_file" or msg.t == "file" then
@@ -703,6 +744,7 @@ function SyncClient:_on_welcome(msg)
         table.insert(self.resend, 1, live.id)
     end
     self.hover_wanted = msg.hover == true
+    self.hub_clips = msg.clips == true
     self:_set_state("ready")
     self.files:on_welcome(msg.need, locals, msg.files)
     if live then

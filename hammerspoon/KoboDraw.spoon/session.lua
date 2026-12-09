@@ -15,6 +15,8 @@ local Util = import("util")
 
 local CAPTURE_DELAY = 0.08
 local NO_NOTE = "No note open on the tablet"
+-- How long the alert about a saved selection stays, in seconds.
+local CLIP_ALERT_SECONDS = 4
 local SCREEN_OFF_ERROR = "Screen pictures are off on the Mac. Turn on Allow screen pictures in the KoboDraw chooser there."
 local SCREEN_FAILED_ERROR = "The Mac could not send its screen"
 
@@ -470,6 +472,13 @@ function Session.handlers.screenshot(self, msg)
         return
     end
     self:sendScreen(noteId, true)
+end
+
+-- The hub saved a selection the tablet sent: a short alert names the file.
+function Session.handlers.clip_saved(self, msg)
+    if type(msg.file) ~= "string" or msg.file == "" then return end
+    Util.log("selection from the tablet saved as " .. msg.file .. " in " .. tostring(msg.dir))
+    hs.alert.show("Kobo selection saved: " .. (msg.file:gsub("%.svg$", "")), CLIP_ALERT_SECONDS)
 end
 
 -- A tablet asks to pair. The prompt opens outside this websocket callback.

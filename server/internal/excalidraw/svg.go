@@ -64,9 +64,10 @@ func (e *Element) drawWidth() float64 {
 	return e.StrokeWidth * freedrawScale * (1 - 0.6*(1-2*mean))
 }
 
-// SVG renders elements as a plain SVG image on a white background: strokes
-// as polylines, shapes as outlines, arrows with their arrowheads, text, and
-// pictures. images maps the file id of each picture to the URL it is shown
+// SVG renders elements as a plain SVG image on a white background, cropped
+// to them with a small margin: strokes as polylines, shapes as outlines
+// with their fill colour, dashed and dotted outlines, arrows with their
+// arrowheads, text, and pictures, each at its opacity. images maps the file id of each picture to the URL it is shown
 // from, usually a data URL; a picture without one is drawn as a thin grey
 // frame.
 func SVG(elements []Element, images map[string]string) []byte {
@@ -101,24 +102,57 @@ func num(v float64) string {
 }
 
 func (e *Element) strokeAttrs() string {
-	return fmt.Sprintf(`fill="none" stroke="%s" stroke-width="%s" stroke-linecap="round" stroke-linejoin="round"`,
-		html.EscapeString(e.StrokeColor), num(e.drawWidth()))
+	return fmt.Sprintf(`fill="none" stroke="%s" stroke-width="%s" stroke-linecap="round" stroke-linejoin="round"%s`,
+		html.EscapeString(e.StrokeColor), num(e.drawWidth()), e.opacityAttr())
+}
+
+// shapeAttrs are the attributes of a rectangle, ellipse or diamond: its
+// outline, dashed or dotted when its stroke style says so, filled with its
+// background colour. Every fill style is drawn as a solid fill.
+func (e *Element) shapeAttrs() string {
+	attrs := e.strokeAttrs() + e.dashAttr()
+	if e.BackgroundColor == "" || e.BackgroundColor == "transparent" {
+		return attrs
+	}
+	return strings.Replace(attrs, `fill="none"`, fmt.Sprintf(`fill="%s"`, html.EscapeString(e.BackgroundColor)), 1)
+}
+
+// dashAttr is the dash pattern of a dashed or dotted outline, the one
+// Excalidraw uses, or nothing for a solid one.
+func (e *Element) dashAttr() string {
+	switch e.StrokeStyle {
+	case "dashed":
+		return fmt.Sprintf(` stroke-dasharray="8 %s"`, num(8+e.StrokeWidth))
+	case "dotted":
+		return fmt.Sprintf(` stroke-dasharray="1.5 %s"`, num(6+e.StrokeWidth))
+	}
+	return ""
+}
+
+// opacityAttr is the element's opacity when it is below 100 percent.
+func (e *Element) opacityAttr() string {
+	if e.Opacity <= 0 || e.Opacity >= 100 {
+		return ""
+	}
+	return fmt.Sprintf(` opacity="%s"`, num(e.Opacity/100))
 }
 
 func (e *Element) svg() string {
 	switch e.Type {
-	case Freedraw, Line:
+	case Freedraw:
 		return fmt.Sprintf(`<polyline points="%s" %s/>`, pointList(e.abs()), e.strokeAttrs())
+	case Line:
+		return fmt.Sprintf(`<polyline points="%s" %s%s/>`, pointList(e.abs()), e.strokeAttrs(), e.dashAttr())
 	case Rectangle:
 		return fmt.Sprintf(`<rect x="%s" y="%s" width="%s" height="%s" %s/>`,
-			num(e.X), num(e.Y), num(e.Width), num(e.Height), e.strokeAttrs())
+			num(e.X), num(e.Y), num(e.Width), num(e.Height), e.shapeAttrs())
 	case Ellipse:
 		return fmt.Sprintf(`<ellipse cx="%s" cy="%s" rx="%s" ry="%s" %s/>`,
-			num(e.X+e.Width/2), num(e.Y+e.Height/2), num(e.Width/2), num(e.Height/2), e.strokeAttrs())
+			num(e.X+e.Width/2), num(e.Y+e.Height/2), num(e.Width/2), num(e.Height/2), e.shapeAttrs())
 	case Diamond:
 		cx, cy := e.X+e.Width/2, e.Y+e.Height/2
 		corners := [][2]float64{{cx, e.Y}, {e.X + e.Width, cy}, {cx, e.Y + e.Height}, {e.X, cy}}
-		return fmt.Sprintf(`<polygon points="%s" %s/>`, pointList(corners), e.strokeAttrs())
+		return fmt.Sprintf(`<polygon points="%s" %s/>`, pointList(corners), e.shapeAttrs())
 	case Arrow:
 		return e.svgArrow()
 	case Text:
@@ -134,8 +168,8 @@ func (e *Element) svgImage(href string) string {
 		return fmt.Sprintf(`<rect x="%s" y="%s" width="%s" height="%s" fill="none" stroke="#adb5bd" stroke-width="1"/>`,
 			num(e.X), num(e.Y), num(e.Width), num(e.Height))
 	}
-	return fmt.Sprintf(`<image x="%s" y="%s" width="%s" height="%s" preserveAspectRatio="none" href="%s"/>`,
-		num(e.X), num(e.Y), num(e.Width), num(e.Height), html.EscapeString(href))
+	return fmt.Sprintf(`<image x="%s" y="%s" width="%s" height="%s" preserveAspectRatio="none" href="%s"%s/>`,
+		num(e.X), num(e.Y), num(e.Width), num(e.Height), html.EscapeString(href), e.opacityAttr())
 }
 
 func pointList(pts [][2]float64) string {
@@ -156,7 +190,7 @@ func (e *Element) svgArrow() string {
 	var heads strings.Builder
 	heads.WriteString(e.svgArrowhead(e.StartArrowhead, pts[1], pts[0]))
 	heads.WriteString(e.svgArrowhead(e.EndArrowhead, pts[n-2], pts[n-1]))
-	return fmt.Sprintf(`<g %s><polyline points="%s"/>%s</g>`, e.strokeAttrs(), pointList(pts), heads.String())
+	return fmt.Sprintf(`<g %s><polyline points="%s"%s/>%s</g>`, e.strokeAttrs(), pointList(pts), e.dashAttr(), heads.String())
 }
 
 // legacyArrowheads are old arrowhead names and the names Excalidraw reads
@@ -260,8 +294,8 @@ func (e *Element) svgText() string {
 	}
 	x := num(e.X + e.Width*a.share)
 	var s strings.Builder
-	fmt.Fprintf(&s, `<text x="%s" y="%s" font-size="%s" font-family="Excalifont, Virgil, sans-serif" fill="%s" text-anchor="%s" dominant-baseline="text-before-edge">`,
-		x, num(e.Y), num(e.FontSize), html.EscapeString(e.StrokeColor), a.anchor)
+	fmt.Fprintf(&s, `<text x="%s" y="%s" font-size="%s" font-family="Excalifont, Virgil, sans-serif" fill="%s" text-anchor="%s" dominant-baseline="text-before-edge"%s>`,
+		x, num(e.Y), num(e.FontSize), html.EscapeString(e.StrokeColor), a.anchor, e.opacityAttr())
 	for i, line := range strings.Split(e.Text, "\n") {
 		dy := "0"
 		if i > 0 {

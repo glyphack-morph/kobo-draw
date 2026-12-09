@@ -63,6 +63,9 @@ type Welcome struct {
 	// Reports says the hub saves reports sent with report, so a tablet
 	// never sends one to an older hub.
 	Reports bool `json:"reports,omitempty"`
+	// Clips says the hub saves clips sent with clip, so a tablet tells
+	// the user at once that an older hub cannot.
+	Clips bool `json:"clips,omitempty"`
 }
 
 // Ack confirms that a note snapshot was stored.
@@ -315,6 +318,33 @@ func ValidReportKind(kind string) bool {
 	return true
 }
 
+// MaxClipIDs is the most element ids a clip request may name.
+const MaxClipIDs = 100000
+
+// Clip asks the hub to save some elements of a note as files on the Mac: an
+// SVG picture and an Excalidraw document of only those elements. It is
+// sent on the stroke connection after the changes it follows, so the hub's
+// copy of the note is current when it arrives. Req is a number the tablet
+// picks, echoed in the answer. The hub answers with ClipSaved.
+type Clip struct {
+	Note string   `json:"note"`
+	Req  int      `json:"req"`
+	IDs  []string `json:"ids"`
+}
+
+// ClipSaved answers Clip: File and Excalidraw are the names of the SVG and
+// Excalidraw files written into Dir, the clips folder on the Mac. With
+// Error set nothing was saved. Viewers get it too, so the Mac can show
+// that a clip arrived.
+type ClipSaved struct {
+	Note       string `json:"note"`
+	Req        int    `json:"req,omitempty"`
+	File       string `json:"file,omitempty"`
+	Excalidraw string `json:"excalidraw,omitempty"`
+	Dir        string `json:"dir,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
 // Denied tells a tablet the hub does not accept its token. The hub closes
 // the connection after it.
 type Denied struct {
@@ -418,6 +448,8 @@ func (NeedFile) Kind() string      { return "need_file" }
 func (FileReady) Kind() string     { return "file" }
 func (Report) Kind() string        { return "report" }
 func (ReportSaved) Kind() string   { return "report_saved" }
+func (Clip) Kind() string          { return "clip" }
+func (ClipSaved) Kind() string     { return "clip_saved" }
 func (Denied) Kind() string        { return "denied" }
 func (Pair) Kind() string          { return "pair" }
 func (PairWait) Kind() string      { return "pair_wait" }
@@ -589,6 +621,8 @@ var decoders = byKind(
 	decoderOf[FileReady](),
 	decoderOf[Report](),
 	decoderOf[ReportSaved](),
+	decoderOf[Clip](),
+	decoderOf[ClipSaved](),
 	decoderOf[Denied](),
 	decoderOf[Pair](),
 	decoderOf[PairWait](),

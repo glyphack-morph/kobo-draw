@@ -38,6 +38,7 @@ local Version = require("version")
 
 local Book = require("kobodraw.book")
 local BoundText = require("kobodraw.boundtext")
+local CanvasClip = require("kobodraw.canvas_clip")
 local CanvasPictures = require("kobodraw.canvas_pictures")
 local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
@@ -566,6 +567,7 @@ function Canvas:bind_tasks()
     self.frame_fn = function() self:due_frame() end
     self.lookup_fn = function() self:run_lookup() end
     self.block_fn = function() self:tell_block() end
+    self.clip_timeout_fn = function() self:clip_timeout() end
     self.buried_fn = function() self:check_buried() end
     self.covered_fn = function() self.autosaver:flush() end
     self.hover_end_fn = function() self:check_hover_end() end
@@ -981,6 +983,7 @@ function Canvas:attach_sync()
     sync.live_note = function(id) return id == self.note.id and self.note or nil end
     sync.busy = function() return self:pen_near() end
     sync.on_background = function(msg) self:on_background(msg) end
+    sync.on_clip = function(msg) self:on_clip_saved(msg) end
     sync.on_remote = function(msg) self:on_remote(msg) end
     sync.files.on_file = function(note_id, file_id) self:on_picture_file(note_id, file_id) end
     sync.files.hold = function()
@@ -1003,6 +1006,7 @@ function Canvas:detach_sync()
         return
     end
     sync.on_background = nil
+    sync.on_clip = nil
     sync.on_remote = nil
     sync.files.on_file = nil
     sync.files.hold = nil
@@ -1028,6 +1032,7 @@ function Canvas:deactivate()
     UIManager:unschedule(self.settle_fn)
     UIManager:unschedule(self.lookup_fn)
     UIManager:unschedule(self.block_fn)
+    UIManager:unschedule(self.clip_timeout_fn)
     UIManager:unschedule(self.covered_fn)
     UIManager:unschedule(self.diag_fn)
     UIManager:unschedule(self.diag_draw_fn)
@@ -1422,10 +1427,13 @@ function Canvas:paint_chrome(bb)
 end
 
 -- The space the open bars take: the top strip's height and the left
--- strip's width, and the rect of the Done button, which moves down with
--- the top bar.
+-- strip's width, the rect of the Done button, which moves down with the
+-- top bar, and the rect of the selection's menu button, which keeps clear
+-- of the bars.
 function Canvas:chrome_insets()
-    return { top = self:drawable_top(), left = self:drawable_left(), done = self.toolbar:done_rect(self.state) }
+    local bx, by, bw, bh = self:selection_button()
+    return { top = self:drawable_top(), left = self:drawable_left(), done = self.toolbar:done_rect(self.state),
+        button = bx and { bx, by, bw, bh } or nil }
 end
 
 -- Repaints the toolbar after it changed: a bar opened or closed, a popup
@@ -1459,6 +1467,7 @@ function Canvas:chrome_changed(old)
     if top > 0 then
         self:refresh_chrome(0, 0, sw, top)
     end
+    self:selection_button_moved(old.button)
     if left > 0 then
         self:refresh_chrome(0, 0, left, sh)
         return
@@ -2306,15 +2315,15 @@ function Canvas:pen_down(sx, sy, p, wanted, now)
 end
 
 -- What a pen that touches down at a screen point does: "pan", "scroll",
--- "erase", "toolbar", "none", "move", "resize", "deselect", "lasso",
--- "draw", "text" or "shape". `wanted` is what the pen keys and the eraser end ask for. The
+-- "erase", "toolbar", "none", "menu", "move", "resize", "deselect",
+-- "lasso", "draw", "text" or "shape". `wanted` is what the pen keys and the eraser end ask for. The
 -- key that pans scrolls the computer instead while mouse mode is on. The
 -- eraser end erases anywhere; the eraser tool leaves the toolbar and its
 -- dot alone so they can still be tapped. In write in box mode the pen
 -- always draws, whatever tool is picked. While elements are selected the
 -- pen moves them from inside the frame, resizes them from a handle and
 -- only drops the selection anywhere else; with the Select tool it draws a
--- new lasso there.
+-- new lasso there. On the selection's menu button it acts as a button.
 function Canvas:pen_mode_at(sx, sy, wanted)
     if wanted == "pan" and self.state.mouse then
         return "scroll"
@@ -2338,9 +2347,12 @@ function Canvas:pen_mode_at(sx, sy, wanted)
         return "draw"
     end
     if self.selection then
-        local part = self.selection:part_at(self.view, sx, sy)
+        local part = self.selection:part_at(self.view, sx, sy, self:button_bounds())
         if not part then
             return self.state.tool == "select" and "lasso" or "deselect"
+        end
+        if part == "menu" then
+            return "menu"
         end
         return part == "inside" and "move" or "resize"
     end
@@ -2585,6 +2597,12 @@ function Canvas:pen_up(now)
         self:schedule_cleanup()
     elseif mode == "toolbar" then
         UIManager:nextTick(self.handle_tap, self, pen.last_sx, pen.last_sy)
+    elseif mode == "menu" then
+        -- Like a toolbar button: it acts when the pen lifts on it.
+        self.taps:reset()
+        if self:on_selection_button(pen.last_sx, pen.last_sy) then
+            UIManager:nextTick(self.open_selection_menu, self)
+        end
     end
     if self.toolbar_dirty then
         self.toolbar_dirty = false
@@ -2859,14 +2877,14 @@ function Canvas:show_rect(x, y, w, h)
     self:refresh_changed(rx, ry, rw, rh)
 end
 
--- Screen rect of the selection frame, its handles and the ink of the
--- selected elements, or nil without a selection.
+-- Screen rect of the selection frame, its handles, its menu button and
+-- the ink of the selected elements, or nil without a selection.
 function Canvas:selection_area()
     local sel = self.selection
     if not sel then
         return nil
     end
-    local x, y, w, h = sel:area(self.view)
+    local x, y, w, h = sel:area(self.view, self:button_bounds())
     if not x then
         return nil
     end
@@ -2913,7 +2931,29 @@ function Canvas:paint_selection(bb, view)
         r:fill(bb, hd.x - half, hd.y - half, side, side, black)
         r:fill(bb, hd.x - half + 3, hd.y - half + 3, side - 6, side - 6, white)
     end
+    self:paint_selection_button(bb, sel:button(view, self:button_bounds()))
     return colored
+end
+
+-- Paints the menu button of the selection at the screen rect x, y, w, h:
+-- a white box with a thin black border and three black dots in a row.
+function Canvas:paint_selection_button(bb, x, y, w, h)
+    if not x then
+        return
+    end
+    local r = self.renderer
+    local black, white = r:color("#000000"), r:color("#ffffff")
+    r:fill(bb, x, y, w, h, black)
+    r:fill(bb, x + 2, y + 2, w - 4, h - 4, white)
+    local cy = y + floor(h / 2)
+    local step = floor(w / 4)
+    for i = 1, 3 do
+        local cx = x + i * step
+        -- A dot of 8 pixels with its corners cut off.
+        r:fill(bb, cx - 4, cy - 2, 8, 4, black)
+        r:fill(bb, cx - 2, cy - 4, 4, 8, black)
+        r:fill(bb, cx - 3, cy - 3, 6, 6, black)
+    end
 end
 
 -- Repaints the toolbar when it shows the style of the selection, or when
@@ -3064,12 +3104,16 @@ function Canvas:finish_drag()
     if not sel then
         return
     end
+    local moved = sel.preview ~= nil
     local changed = sel:end_drag()
     self.renderer:hide(nil)
-    if not changed then
-        return
+    if changed then
+        self:replace_elements(changed)
     end
-    self:replace_elements(changed)
+    -- The menu button left with the first preview and shows again.
+    if moved then
+        self:show_rect(self:selection_area())
+    end
 end
 
 -- Replaces elements by newer copies of themselves as one undo step, tells
@@ -3115,7 +3159,12 @@ function Canvas:restyle_selection(key, value)
         end
     end
     if #changed > 0 then
+        -- A new stroke width or font size changes the frame, and the menu
+        -- button moves with it.
+        local x, y, w, h = self:selection_area()
         self:replace_elements(changed)
+        self:show_rect(x, y, w, h)
+        self:show_rect(self:selection_area())
     end
 end
 
@@ -3809,6 +3858,14 @@ function Canvas:handle_tap(x, y)
         self:on_button(id)
         return
     end
+    if self:on_selection_button(x, y) then
+        -- With Lock on, a finger tap on the page does nothing; the pen
+        -- still opens the menu.
+        if not self.state.pan_lock then
+            self:open_selection_menu()
+        end
+        return
+    end
     if self.selection and not self:on_chrome(x, y) and not self.selection:part_at(self.view, x, y) then
         self:deselect()
         return
@@ -4161,6 +4218,7 @@ function Canvas:toast_block(reason)
 end
 
 CanvasPictures.install(Canvas, { toast = toast, close_if_shown = close_if_shown, pen_wait = PEN_NEAR })
+CanvasClip.install(Canvas, { toast = toast, pen_wait = PEN_NEAR })
 
 -- A tap on the sync cell: connects now to the Mac in use, or says why it
 -- cannot.

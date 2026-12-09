@@ -227,3 +227,38 @@ func TestValidReportKind(t *testing.T) {
 		}
 	}
 }
+
+func TestClipRoundTrip(t *testing.T) {
+	cases := []struct {
+		msg  Message
+		want string
+	}{
+		{Clip{Note: "n1", Req: 3, IDs: []string{"a", "b"}}, `{"t":"clip","note":"n1","req":3,"ids":["a","b"]}`},
+		{ClipSaved{Note: "n1", Req: 3, File: "Plan 2026-12-09 14-03-22.svg", Excalidraw: "Plan 2026-12-09 14-03-22.excalidraw", Dir: "/Users/me/Downloads/Kobo clips"},
+			`{"t":"clip_saved","note":"n1","req":3,"file":"Plan 2026-12-09 14-03-22.svg","excalidraw":"Plan 2026-12-09 14-03-22.excalidraw","dir":"/Users/me/Downloads/Kobo clips"}`},
+		{ClipSaved{Note: "n1", Req: 4, Error: "none of the selected elements is on the Mac"},
+			`{"t":"clip_saved","note":"n1","req":4,"error":"none of the selected elements is on the Mac"}`},
+		{Welcome{Proto: 3, Known: []Known{}, Files: true, Reports: true, Clips: true}, `{"t":"welcome","proto":3,"known":[],"hover":false,"files":true,"reports":true,"clips":true}`},
+	}
+	for _, c := range cases {
+		b, err := Encode(c.msg)
+		if err != nil {
+			t.Fatalf("%s: %v", c.msg.Kind(), err)
+		}
+		if string(b) != c.want {
+			t.Errorf("encode %s:\n got %s\nwant %s", c.msg.Kind(), b, c.want)
+		}
+		back, err := Parse(b)
+		if err != nil {
+			t.Fatalf("parse %s: %v", b, err)
+		}
+		again, _ := Encode(back)
+		if string(again) != c.want {
+			t.Errorf("round trip %s: %s", c.msg.Kind(), again)
+		}
+	}
+	m, _ := Parse([]byte(`{"t":"welcome","proto":3,"known":[]}`))
+	if w := m.(Welcome); w.Clips {
+		t.Errorf("welcome without clips: %#v", w)
+	}
+}

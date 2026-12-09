@@ -847,3 +847,45 @@ func TestForgetBetweenTokenCheckAndRegister(t *testing.T) {
 		t.Fatal("the forgotten tablet was registered")
 	}
 }
+
+// A clip's file names come from the note's name. Whatever the name holds,
+// both files land directly in the clips folder, and nothing is written
+// anywhere else.
+func TestClipNamesStayInTheClipsFolder(t *testing.T) {
+	h := startHub(t)
+	d := dialDevice(t, h)
+	dir := filepath.Join(h.exportDir, "Clips")
+	names := []string{"../../evil", "..", ".", "/etc/passwd", `..\..\evil`, "a/../../b", ".hidden",
+		"con:nul", "x\x00y", "line\nbreak", strings.Repeat("../", 200), " ", "~/x"}
+	for i, name := range names {
+		d.sendNote(clipNote(t, name))
+		m := d.sendClip(testNote, i, "s1")
+		if m.Error != "" {
+			t.Fatalf("name %q: %#v", name, m)
+		}
+		for _, file := range []string{m.File, m.Excalidraw} {
+			if filepath.Base(file) != file || strings.HasPrefix(file, ".") || strings.ContainsAny(file, "/\\\x00\n") {
+				t.Errorf("name %q gave the file name %q", name, file)
+			}
+			if _, err := os.Stat(filepath.Join(dir, file)); err != nil {
+				t.Errorf("name %q: %v", name, err)
+			}
+		}
+	}
+	// Only the clips folder and the export of the note are in the export
+	// folder, and the clips folder holds only the clips.
+	for _, e := range listDir(t, h.exportDir) {
+		if e != "Clips" && !strings.HasSuffix(e, ".excalidraw") {
+			t.Errorf("export folder holds %q", e)
+		}
+	}
+	if got := len(listDir(t, dir)); got != 2*len(names) {
+		t.Errorf("clips folder holds %d files, want %d", got, 2*len(names))
+	}
+	parent := filepath.Dir(h.exportDir)
+	for _, e := range listDir(t, parent) {
+		if strings.Contains(e, "evil") || e == "b.svg" {
+			t.Errorf("%s was written next to the export folder", e)
+		}
+	}
+}

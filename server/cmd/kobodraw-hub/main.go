@@ -77,6 +77,7 @@ func parseServeFlags(args []string) (hub.Config, bool) {
 	fs.StringVar(&cfg.TCPAddr, "tcp", ":8788", "address tablets connect to over TLS")
 	fs.StringVar(&cfg.DataDir, "data", defaultDataDir(), "folder holding the notes, the certificate, the tokens and the paired tablets")
 	fs.StringVar(&cfg.ExportDir, "export", "", "folder for exported files; empty turns export off")
+	fs.StringVar(&cfg.ClipsDir, "clips", "", "folder for clips sent from the tablet (an SVG and an .excalidraw file each); default Clips in the export folder, or ~/Downloads/Kobo clips without -export")
 	fs.BoolVar(&cfg.Obsidian, "obsidian", false, "export name.excalidraw.md for the Obsidian Excalidraw plugin")
 	fs.BoolVar(&cfg.NoDailyLink, "no-daily-link", false, "with -obsidian, do not link a new note's file to the daily note of its creation day")
 	open := fs.Bool("open", false, "open the live page in the default browser")
@@ -156,6 +157,7 @@ func serve(args []string) {
 	if cfg.ExportDir != "" {
 		log.Printf("export: %s (obsidian %v)", cfg.ExportDir, cfg.Obsidian)
 	}
+	log.Printf("clips: %s", h.ClipsDir())
 	if open {
 		openLivePage(h)
 	}

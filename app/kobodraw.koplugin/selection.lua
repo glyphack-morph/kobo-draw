@@ -3,6 +3,12 @@ The selection: the elements picked by holding the pen on them or by drawing
 a lasso around them (lasso.lua), the frame drawn around them with a handle on each
 corner, and the drag that moves or resizes them.
 
+While nothing is dragged, a small button with three dots sits beside the
+frame, above its top right corner or, without room there, below its bottom
+right corner. It opens the menu of the selection (Send to computer). Where
+it may go depends on the screen: the caller passes the drawable area and
+the rects to keep clear of as `bounds` (see Selection:button).
+
 A shape and the text inside it act as one: the selection holds the shape,
 and its text follows every move and resize. Text inside a shape is never
 selected on its own.
@@ -38,6 +44,11 @@ Selection.HANDLE = 28
 Selection.REACH = 40
 -- The shortest side, in screen pixels, a resize shrinks the selection to.
 Selection.MIN_SIDE = 16
+-- Side of the menu button in screen pixels: about 4.7 mm, a touch target
+-- for a finger as well as the pen.
+Selection.BUTTON = 56
+-- Screen pixels between the menu button and the corner handle it sits by.
+Selection.BUTTON_GAP = 8
 
 -- The corners of the frame: which box edges each one drags.
 local CORNERS = {
@@ -155,14 +166,71 @@ function Selection:frame(view)
     return x1, y1, ceil(x + w) + pad - x1, ceil(y + h) + pad - y1
 end
 
--- Screen rect x, y, w, h that the frame and its handles cover, or nil.
-function Selection:area(view)
+-- Screen rect x, y, w, h that the frame and its handles cover, and the
+-- menu button when `bounds` is given and the button shows, or nil.
+function Selection:area(view, bounds)
     local x, y, w, h = self:frame(view)
     if not x then
         return nil
     end
     local half = ceil(Selection.HANDLE / 2)
-    return x - half, y - half, w + 2 * half, h + 2 * half
+    x, y, w, h = x - half, y - half, w + 2 * half, h + 2 * half
+    local bx, by, bw, bh = self:button(view, bounds)
+    if bx then
+        return Geometry.rect_union(x, y, w, h, bx, by, bw, bh)
+    end
+    return x, y, w, h
+end
+
+-- True when the rect x, y, w, h overlaps one of the rects { x, y, w, h }
+-- in `list`.
+local function overlaps_any(list, x, y, w, h)
+    for __, r in ipairs(list or {}) do
+        if x < r[1] + r[3] and r[1] < x + w and y < r[2] + r[4] and r[2] < y + h then
+            return true
+        end
+    end
+    return false
+end
+
+-- Screen rect x, y, w, h of the menu button, or nil while it does not
+-- show: during a drag preview, without `bounds`, or when the frame lies
+-- outside the drawable area. `bounds` is { left, top, right, bottom,
+-- avoid }: the drawable area and a list of rects { x, y, w, h } the button
+-- must not cover (the toolbar toggles). The button goes outside the frame
+-- above its top right corner, clear of the corner handle; when there is no
+-- room there, below the bottom right corner; and when there is room in
+-- neither place, at the top of the drawable area. It moves left as far as
+-- needed to stay on screen, and right of a rect it must avoid.
+function Selection:button(view, bounds)
+    if self.preview or not bounds then
+        return nil
+    end
+    local x, y, w, h = self:frame(view)
+    if not x then
+        return nil
+    end
+    local left, top, right, bottom = bounds[1], bounds[2], bounds[3], bounds[4]
+    if x >= right or x + w <= left or y >= bottom or y + h <= top then
+        return nil
+    end
+    local size = Selection.BUTTON
+    local half = ceil(Selection.HANDLE / 2)
+    local bx = max(left, min(x + w + half - size, right - size))
+    local above = y - half - Selection.BUTTON_GAP - size
+    local below = y + h + half + Selection.BUTTON_GAP
+    for __, by in ipairs({ above, below }) do
+        if by >= top and by + size <= bottom and not overlaps_any(bounds.avoid, bx, by, size, size) then
+            return bx, by, size, size
+        end
+    end
+    local by = max(top, min(above, bottom - size))
+    for __, r in ipairs(bounds.avoid or {}) do
+        if overlaps_any({ r }, bx, by, size, size) then
+            bx = min(r[1] + r[3], right - size)
+        end
+    end
+    return bx, by, size, size
 end
 
 -- The handles as a list of { name, x, y } with the screen point each one
@@ -179,12 +247,17 @@ function Selection:handles(view)
     return out
 end
 
--- What lies at a screen point: the name of the nearest handle within
--- reach, "inside" for the rest of the frame, or nil outside it.
-function Selection:part_at(view, sx, sy)
+-- What lies at a screen point: "menu" on the menu button (only looked
+-- for with `bounds`, see Selection:button), the name of the nearest handle
+-- within reach, "inside" for the rest of the frame, or nil outside it.
+function Selection:part_at(view, sx, sy, bounds)
     local x, y, w, h = self:frame(view)
     if not x then
         return nil
+    end
+    local bx, by, bw, bh = self:button(view, bounds)
+    if bx and sx >= bx and sx < bx + bw and sy >= by and sy < by + bh then
+        return "menu"
     end
     local inside = sx >= x and sx < x + w and sy >= y and sy < y + h
     local reach = Selection.REACH

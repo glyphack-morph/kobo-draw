@@ -41,6 +41,68 @@ T.case("a point is on a handle, inside the frame or outside", function()
     T.eq(sel:part_at(view, 400, 400), nil)
 end)
 
+-- The frame of note_with_box at zoom 1 is 91, 91, 118 by 78; a handle
+-- reaches 14 pixels past it.
+local SCREEN = { 0, 0, 600, 800 }
+
+T.case("the menu button sits above the top right corner, clear of the handle", function()
+    local note, el = note_with_box()
+    local sel = Selection.new(note, { el.id })
+    local x, y, w, h = sel:button(view, SCREEN)
+    T.same({ x, y, w, h }, { 209 + 14 - 56, 91 - 14 - 8 - 56, 56, 56 })
+    T.truthy(Selection.BUTTON >= 56)
+    -- Below the handle's square, apart from it by the gap.
+    T.truthy(y + h <= 91 - 14 - Selection.BUTTON_GAP)
+    T.eq(sel:part_at(view, x + 10, y + 10, SCREEN), "menu")
+    T.eq(sel:part_at(view, x + w - 1, y + h - 1, SCREEN), "menu")
+    -- Without bounds there is no button, and the spot is outside.
+    T.eq(sel:button(view, nil), nil)
+    T.eq(sel:part_at(view, x + 10, y + 10), nil)
+    -- The handle and the inside keep working.
+    T.eq(sel:part_at(view, 208, 92, SCREEN), "ne")
+    T.eq(sel:part_at(view, 150, 130, SCREEN), "inside")
+end)
+
+T.case("the menu button goes below the frame without room above, and stays inside the area", function()
+    local note, el = note_with_box()
+    local sel = Selection.new(note, { el.id })
+    -- An open top bar 40 pixels high.
+    T.same({ sel:button(view, { 0, 40, 600, 800 }) }, { 167, 169 + 14 + 8, 56, 56 })
+    -- A toggle in the way above.
+    T.same({ sel:button(view, { 0, 0, 600, 800, avoid = { { 150, 0, 60, 80 } } }) }, { 167, 191, 56, 56 })
+    -- The right edge of the screen pushes it left.
+    T.same({ sel:button(view, { 0, 0, 200, 800 }) }, { 144, 13, 56, 56 })
+    -- No room above nor below: at the top of the area, inside it.
+    T.same({ sel:button(view, { 0, 40, 600, 240 }) }, { 167, 40, 56, 56 })
+    -- And right of a toggle there.
+    T.same({ sel:button(view, { 0, 40, 600, 240, avoid = { { 0, 0, 180, 100 } } }) }, { 180, 40, 56, 56 })
+    -- A frame outside the drawable area has no button.
+    T.eq(sel:button(view, { 300, 0, 600, 800 }), nil)
+    T.eq(sel:button(view, { 0, 200, 600, 800 }), nil)
+end)
+
+T.case("the area of the selection covers the menu button", function()
+    local note, el = note_with_box()
+    local sel = Selection.new(note, { el.id })
+    T.same({ sel:area(view) }, { 77, 77, 146, 106 })
+    local ax, ay, aw, ah = sel:area(view, SCREEN)
+    local bx, by, bw, bh = sel:button(view, SCREEN)
+    T.truthy(ax <= bx and ay <= by and ax + aw >= bx + bw and ay + ah >= by + bh, "the button is in the area")
+    T.truthy(ax <= 77 and ay <= 77 and ax + aw >= 223 and ay + ah >= 183, "the frame is in the area")
+end)
+
+T.case("the menu button hides while a drag preview shows", function()
+    local note, el = note_with_box()
+    local sel = Selection.new(note, { el.id })
+    sel:begin_drag("inside", 150, 130)
+    T.truthy(sel:button(view, SCREEN), "not before the pen moves")
+    sel:drag_to(170, 150, 1, clock())
+    T.eq(sel:button(view, SCREEN), nil)
+    T.eq(sel:part_at(view, 190, 50, SCREEN), nil)
+    sel:end_drag()
+    T.truthy(sel:button(view, SCREEN), "back after the drag")
+end)
+
 T.case("the middle of a small selection moves it, its corners still resize it", function()
     local note = new_note()
     local el = X.box(note:next_id("rectangle"), "rectangle", "#1e1e1e", 2, 100, 100, 110, 106, 1, clock())

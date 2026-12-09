@@ -188,8 +188,8 @@ func scanLines(r io.Reader, fn func(line []byte) error) error {
 
 // handleLine parses and applies one line from tab and returns the replies:
 // the answer to the line, then a need_file for every picture it shows
-// whose bytes the hub lacks. A report is saved and answered and changes
-// nothing else.
+// whose bytes the hub lacks. A report or a clip is saved and answered and
+// changes nothing else.
 func (h *Hub) handleLine(line []byte, tab auth.Tablet) ([]protocol.Message, error) {
 	msg, err := protocol.Parse(line)
 	if err != nil {
@@ -197,6 +197,9 @@ func (h *Hub) handleLine(line []byte, tab auth.Tablet) ([]protocol.Message, erro
 	}
 	if m, ok := msg.(protocol.Report); ok {
 		return []protocol.Message{h.saveReport(tab, m)}, nil
+	}
+	if m, ok := msg.(protocol.Clip); ok {
+		return []protocol.Message{h.saveClip(m)}, nil
 	}
 	reply, err := h.handleDevice(msg)
 	if err != nil {

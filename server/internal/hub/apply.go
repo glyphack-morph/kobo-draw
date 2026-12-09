@@ -53,7 +53,7 @@ func (h *Hub) welcome() protocol.Welcome {
 	h.mu.Lock()
 	hover := h.hover
 	h.mu.Unlock()
-	w := protocol.Welcome{Proto: protocol.Proto, Known: []protocol.Known{}, Hover: hover, Need: h.allMissingFiles(), Files: true, Reports: true}
+	w := protocol.Welcome{Proto: protocol.Proto, Known: []protocol.Known{}, Hover: hover, Need: h.allMissingFiles(), Files: true, Reports: true, Clips: true}
 	for _, s := range h.store.List() {
 		w.Known = append(w.Known, protocol.Known{ID: s.ID, Updated: s.Updated})
 	}

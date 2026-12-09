@@ -38,7 +38,10 @@ type Config struct {
 	TCPAddr   string
 	DataDir   string
 	ExportDir string
-	Obsidian  bool
+	// ClipsDir is the folder clips sent from the tablet are saved in.
+	// Empty means DefaultClipsDir(ExportDir).
+	ClipsDir string
+	Obsidian bool
 	// NoDailyLink leaves out the link to the daily note that a new
 	// Obsidian file gets as the first line of its back of the note.
 	NoDailyLink bool
@@ -85,6 +88,10 @@ type Hub struct {
 	// reportsMu makes picking a free report file name and writing it one
 	// step.
 	reportsMu sync.Mutex
+	// clipsDir is the folder clips are saved in; clipsMu makes picking
+	// free clip file names and writing them one step.
+	clipsDir string
+	clipsMu  sync.Mutex
 
 	tcpLn   net.Listener
 	httpLns []net.Listener
@@ -123,6 +130,10 @@ func New(cfg Config) (*Hub, error) {
 	if err := h.openSecrets(); err != nil {
 		cancel()
 		return nil, err
+	}
+	h.clipsDir = cfg.ClipsDir
+	if h.clipsDir == "" {
+		h.clipsDir = DefaultClipsDir(cfg.ExportDir)
 	}
 	h.pairing = newPairing(h)
 	h.saver = newDebouncer(cfg.Quiet, cfg.MaxWait, h.persist)
@@ -191,6 +202,9 @@ func macName() string {
 
 // Fingerprint is the SHA-256 of the hub's certificate that tablets pin.
 func (h *Hub) Fingerprint() string { return h.identity.Fingerprint }
+
+// ClipsDir returns the folder clips are saved in.
+func (h *Hub) ClipsDir() string { return h.clipsDir }
 
 // LocalToken is the token local clients send to the HTTP port.
 func (h *Hub) LocalToken() string { return h.localToken.Value() }

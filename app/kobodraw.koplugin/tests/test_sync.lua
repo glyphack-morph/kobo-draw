@@ -1045,3 +1045,75 @@ T.case("a speed report is refused when too large, by an old hub, or when the hub
     T.eq(denied.kind, "denied")
     T.eq(macs:count(), 0)
 end)
+
+-- Clips: the selection sent to the Mac.
+
+-- A client with the live note open whose hub answered `welcome`, after
+-- one pass: the hub knows nothing yet, so the live note waits to be
+-- resent.
+local function clip_client(welcome)
+    local sock, conn = fake_socket()
+    local live = Ink.new_note{ id = "live", name = "Live", created = 1, updated = 50 }
+    local c, advance = new_client(sock, fake_store({}, {}), live)
+    c.busy = function() return false end
+    c:note_opened(live)
+    c:start()
+    c:waitEvent(); c:waitEvent()
+    conn.inbox = welcome .. "\n"
+    advance(0.01); c:waitEvent()
+    return c, conn, live, advance
+end
+
+T.case("the welcome says whether the hub saves clips; a disconnect forgets it", function()
+    local c = clip_client('{"t":"welcome","proto":3,"known":[],"clips":true}')
+    T.truthy(c:takes_clips())
+    c:reconnect()
+    T.falsy(c:takes_clips())
+    local old = clip_client('{"t":"welcome","proto":3,"known":[]}')
+    T.falsy(old:takes_clips(), "a hub from before clips")
+end)
+
+T.case("a clip request goes out after the note, numbered, with its ids", function()
+    local c, conn, live, advance = clip_client('{"t":"welcome","proto":3,"known":[],"clips":true}')
+    -- The open note still waits in the resend list: it goes first.
+    local req = c:send_clip(live, { "a", "b" })
+    T.eq(req, 1)
+    T.eq(c:send_clip(live, { "c" }), 2)
+    for _ = 1, 4 do advance(0.01); c:waitEvent() end
+    local lines = sent_lines(conn)
+    local kinds, snapshots = {}, 0
+    for _, l in ipairs(lines) do
+        kinds[#kinds + 1] = l.t
+        if l.t == "note" then snapshots = snapshots + 1 end
+    end
+    local text = table.concat(kinds, ",")
+    T.truthy(text:find("note,clip,clip", 1, true), text)
+    T.eq(snapshots, 1, "the note went once")
+    local first = lines[#lines - 1]
+    T.eq(first.note, "live"); T.eq(first.req, 1); T.same(first.ids, { "a", "b" })
+    T.eq(lines[#lines].req, 2)
+end)
+
+T.case("no clip request while the hub is not ready", function()
+    local sock = fake_socket()
+    local live = Ink.new_note{ id = "live", name = "Live", created = 1, updated = 50 }
+    local c = new_client(sock, fake_store({}, {}), live)
+    T.eq(c:send_clip(live, { "a" }), nil)
+    T.eq(#c.queue, 0)
+end)
+
+T.case("a clip_saved line goes to on_clip", function()
+    local c, conn = clip_client('{"t":"welcome","proto":3,"known":[],"clips":true}')
+    local got = {}
+    c.on_clip = function(msg) got[#got + 1] = msg end
+    conn.inbox = '{"t":"clip_saved","note":"live","req":1,"file":"Live 2026-12-09 10-00-00.svg"}\n'
+        .. '{"t":"clip_saved","note":"live","req":2,"error":"none of the selected elements is on the Mac"}\n'
+    c:waitEvent()
+    T.eq(#got, 2)
+    T.eq(got[1].file, "Live 2026-12-09 10-00-00.svg"); T.eq(got[1].req, 1)
+    T.eq(got[2].error, "none of the selected elements is on the Mac")
+    c.on_clip = nil
+    conn.inbox = '{"t":"clip_saved","note":"live","req":3}\n'
+    c:waitEvent()
+    T.eq(c.state, "ready", "without a handler it is ignored")
+end)

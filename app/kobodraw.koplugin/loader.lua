@@ -10,6 +10,7 @@ local MODULES = {
     "book_ui",
     "boundtext",
     "canvas_book",
+    "canvas_clip",
     "cards",
     "crop",
     "crop_ui",
