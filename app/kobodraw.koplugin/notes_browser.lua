@@ -6,8 +6,9 @@ line sends every note the Mac lacks and the third ("Delete notes") starts
 select mode.
 
 In select mode a selected note has a filled box in front of its name,
-the others an empty box, and a tap on a note switches its box. The lines above the notes then select all notes (or none),
-delete the selected notes after one question, and leave select mode.
+the others an empty box, and a tap on a note switches its box. The lines
+above the notes then select all notes (or none), delete the selected
+notes after one question, and leave select mode.
 The selection is a set of note ids. Only ids of notes in the list shown
 count and are deleted, so a note that left the list after a sync is never
 deleted unseen. Deleting removes notes from this device only: the hub
