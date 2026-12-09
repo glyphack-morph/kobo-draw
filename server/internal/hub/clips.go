@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"kobodraw/internal/excalidraw"
+	"kobodraw/internal/note"
 	"kobodraw/internal/protocol"
 )
 
@@ -23,6 +25,11 @@ const (
 	// maxClipCopies is how many numbered names a clip tries before it
 	// gives up.
 	maxClipCopies = 1000
+	// clipPicturesDir is the folder in the clips folder that holds the
+	// image files of Obsidian clips. It is not the exporter's picturesDir,
+	// so the exporter never lists or deletes them, also when clips go into
+	// the export folder itself.
+	clipPicturesDir = "clip-files"
 )
 
 // DefaultClipsDir is the folder clips go to when -clips is not given:
@@ -40,10 +47,12 @@ func DefaultClipsDir(exportDir string) string {
 }
 
 // saveClip writes the elements a clip request names, with the texts bound
-// to them, into the clips folder as an SVG picture and a plain Excalidraw
-// document, and answers with their names or with why nothing was saved.
-// Ids the note does not hold are skipped. A saved clip is also told to
-// every viewer. Like a report, a clip changes no note.
+// to them, into the clips folder as an SVG picture and an Excalidraw
+// document: a plain .excalidraw file, or with the Obsidian format a
+// .excalidraw.md file whose pictures are image files (see clipPictures).
+// It answers with their names or with why nothing was saved. Ids the note
+// does not hold are skipped. A saved clip is also told to every viewer.
+// Like a report, a clip changes no note.
 func (h *Hub) saveClip(m protocol.Clip) protocol.ClipSaved {
 	answer := protocol.ClipSaved{Req: m.Req}
 	if !excalidraw.ValidID(m.Note) {
@@ -70,7 +79,15 @@ func (h *Hub) saveClip(m protocol.Clip) protocol.ClipSaved {
 	for id, fd := range files {
 		images[id] = fd.DataURL
 	}
-	doc, err := clip.EncodeClip(files)
+	var doc []byte
+	var err error
+	ext := ".excalidraw"
+	if h.cfg.Obsidian {
+		ext += ".md"
+		doc, err = clip.ObsidianClip(h.clipPictures(clip))
+	} else {
+		doc, err = clip.EncodeClip(files)
+	}
 	if err != nil {
 		log.Printf("clip of %s: %v", m.Note, err)
 		answer.Error = "could not make the Excalidraw file"
@@ -78,7 +95,7 @@ func (h *Hub) saveClip(m protocol.Clip) protocol.ClipSaved {
 	}
 	svg := excalidraw.SVG(clip.Elements, images)
 	base := SafeName(n.Name()) + " " + time.Now().Format(clipTimeLayout)
-	svgPath, docPath, err := h.writeClip(base, svg, doc)
+	svgPath, docPath, err := h.writeClip(base, ext, svg, doc)
 	if err != nil {
 		log.Printf("clip of %s: %v", m.Note, err)
 		answer.Error = "could not save the files on the Mac"
@@ -92,11 +109,70 @@ func (h *Hub) saveClip(m protocol.Clip) protocol.ClipSaved {
 	return answer
 }
 
-// writeClip writes svg and doc as <base>.svg and <base>.excalidraw into
-// the clips folder, which it creates when missing. It never writes over a
+// clipPictures writes the image file of every stored picture the clip
+// shows into the clipPicturesDir subfolder of the clips folder, named
+// clip-<file id>.<ext>, and returns the Embedded Files lines. The name is
+// not the one the exporter gives its copy, so a link to it in the vault
+// finds this file only. The hub never deletes these files, and the
+// exporter does not list them, so they stay with the clips that link them.
+// A file of that name is never written over: when it holds the picture's
+// bytes it is linked, otherwise the picture is left out of the clip.
+func (h *Hub) clipPictures(clip *note.Note) []excalidraw.EmbeddedFile {
+	ids := clip.FileIDs()
+	if len(ids) == 0 {
+		return nil
+	}
+	h.clipsMu.Lock()
+	defer h.clipsMu.Unlock()
+	dir, err := filepath.Abs(filepath.Join(h.clipsDir, clipPicturesDir))
+	if err == nil {
+		err = os.MkdirAll(dir, 0o755)
+	}
+	if err != nil {
+		log.Printf("clip of %s: pictures: %v", clip.ID(), err)
+		return nil
+	}
+	var out []excalidraw.EmbeddedFile
+	for _, id := range ids {
+		ext, ok := h.files.ext(clip.ID(), id)
+		if !ok {
+			continue
+		}
+		name := "clip-" + id + "." + ext
+		data, _, err := h.files.load(clip.ID(), id)
+		if err == nil {
+			err = writeClipPicture(filepath.Join(dir, name), data)
+		}
+		if err != nil {
+			log.Printf("clip of %s: picture %s: %v", clip.ID(), id, err)
+			continue
+		}
+		out = append(out, excalidraw.EmbeddedFile{ID: id, Link: name})
+	}
+	return out
+}
+
+// writeClipPicture writes data as the new file path, unless a regular file
+// there already holds exactly these bytes.
+func writeClipPicture(path string, data []byte) error {
+	err := writeNewFile(path, data)
+	if !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("%s exists and is not a regular file", path)
+	}
+	if have, err := os.ReadFile(path); err != nil || !bytes.Equal(have, data) {
+		return fmt.Errorf("%s exists with other content; left as it is", path)
+	}
+	return nil
+}
+
+// writeClip writes svg and doc as <base>.svg and <base><ext> into the
+// clips folder, which it creates when missing. It never writes over a
 // file: when either name is taken it tries "<base> 2", "<base> 3" and so
 // on. It returns the paths written.
-func (h *Hub) writeClip(base string, svg, doc []byte) (string, string, error) {
+func (h *Hub) writeClip(base, ext string, svg, doc []byte) (string, string, error) {
 	h.clipsMu.Lock()
 	defer h.clipsMu.Unlock()
 	dir, err := filepath.Abs(h.clipsDir)
@@ -111,7 +187,7 @@ func (h *Hub) writeClip(base string, svg, doc []byte) (string, string, error) {
 		if i > 1 {
 			name = fmt.Sprintf("%s %d", base, i)
 		}
-		svgPath, docPath := filepath.Join(dir, name+".svg"), filepath.Join(dir, name+".excalidraw")
+		svgPath, docPath := filepath.Join(dir, name+".svg"), filepath.Join(dir, name+ext)
 		// The name comes from a note name; SafeName leaves no separator
 		// in it, and this makes sure nothing lands outside the folder.
 		if filepath.Dir(svgPath) != dir || filepath.Dir(docPath) != dir {

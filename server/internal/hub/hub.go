@@ -41,6 +41,8 @@ type Config struct {
 	// ClipsDir is the folder clips sent from the tablet are saved in.
 	// Empty means DefaultClipsDir(ExportDir).
 	ClipsDir string
+	// Obsidian writes notes and clips as .excalidraw.md files for the
+	// Obsidian Excalidraw plugin.
 	Obsidian bool
 	// NoDailyLink leaves out the link to the daily note that a new
 	// Obsidian file gets as the first line of its back of the note.
@@ -248,6 +250,10 @@ func (h *Hub) Start() error {
 	if h.tcpLn, err = net.Listen("tcp", h.cfg.TCPAddr); err != nil {
 		closeAll(h.httpLns)
 		return fmt.Errorf("listen tcp: %w", err)
+	}
+	// Only a hub that could start takes over the export folder.
+	if h.exporter != nil {
+		h.exporter.ReplacePlainFiles(h.allNotes())
 	}
 	h.startDiscovery()
 	h.httpSrv = &http.Server{Handler: h.guard(h.routes()), ReadHeaderTimeout: 10 * time.Second}

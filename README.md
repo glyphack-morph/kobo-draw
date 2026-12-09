@@ -5,10 +5,10 @@ Handwriting and Excalidraw style shapes on a Kobo Libra Colour with the Kobo Sty
 ## Parts
 
 - app/: the KOReader plugin that runs on the Kobo (app/kobodraw.koplugin). Pen draws, fingers pan and zoom, toolbar on top, notes list, autosave, sync. See app/README.md.
-- server/: the Go hub that runs on the Mac. It receives the stream, stores notes, writes .excalidraw files (or Obsidian .excalidraw.md) into a folder you pick, and serves the live page. The binary is kobodraw-hub. server/cmd/fakedevice is a fake tablet for testing without the Kobo. See server/README.md.
+- server/: the Go hub that runs on the Mac. It receives the stream, stores notes, writes .excalidraw files (or Obsidian .excalidraw.md with -obsidian) into a folder you pick, and serves the live page. The binary is kobodraw-hub. server/cmd/fakedevice is a fake tablet for testing without the Kobo. See server/README.md.
 - hammerspoon/: the KoboDraw Spoon (hammerspoon/KoboDraw.spoon). The screen overlay, the frame, the hover cursor, the Mac screen capture and a chooser on one hotkey with every action. It also starts the hub. See hammerspoon/README.md.
 
-In an Obsidian vault (kobodraw-hub -obsidian) each note becomes a drawing note with properties on top (created, updated, source, kobodraw-id, and book and author for a note written in a book), your own text in the middle, starting with links to the day's daily note and the book, and the drawing data below. The hub only replaces its own properties and the drawing: text and properties you add in Obsidian are kept, and it never writes over a file that is not the note's. Edits to the drawing itself in Obsidian are replaced by the next change from the tablet. See Obsidian in server/README.md.
+In an Obsidian vault (kobodraw-hub -obsidian) each note becomes a drawing note with properties on top (created, updated, source, kobodraw-id, and book and author for a note written in a book), your own text in the middle, starting with links to the day's daily note and the book, and the drawing data below. The hub only replaces its own properties and the drawing: text and properties you add in Obsidian are kept, and it never writes over a file that is not the note's. Edits to the drawing itself in Obsidian are replaced by the next change from the tablet. With -obsidian, clips sent from the tablet are .excalidraw.md files too, and at start the hub replaces the plain .excalidraw note exports it wrote before. Clips saved earlier stay as they are. See Obsidian in server/README.md.
 
 ## Install
 
