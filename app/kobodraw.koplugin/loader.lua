@@ -24,6 +24,7 @@ local MODULES = {
     "geometry",
     "groups",
     "help",
+    "https_get",
     "image_files",
     "images",
     "inflight",
