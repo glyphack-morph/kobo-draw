@@ -107,6 +107,32 @@ T.case("the document is a plain Excalidraw file with the pictures inside", funct
     T.truthy(empty:find('"elements":[]', 1, true), empty)
 end)
 
+T.case("the pictures' least size in the email is known before any is read", function()
+    local MailMime = require("kobodraw.mail_mime")
+    local note = sample_note()
+    local els = Share.elements(note, nil)
+    -- file1 is shown by one element and stored with 3000 bytes; file2 is
+    -- missing.
+    local sizes = { file1 = 3000 }
+    local least = Share.pictures_mail_size(els, function(file_id) return sizes[file_id] end)
+    local chars = math.ceil(3000 / 3) * 4
+    local encoded = math.ceil(chars / 3) * 4
+    T.eq(least, encoded + 2 * math.ceil(encoded / 76))
+    T.truthy(least > 3000 * 1.8 and least < 3000 * 1.9, "about 1.8 times: " .. least)
+    -- A lower bound of the attachment the file becomes.
+    local data = string.rep("\137PNG", 750)
+    local files = Share.files(els, note.files, function(file_id)
+        if file_id == "file1" then
+            return data, "image/png"
+        end
+    end, NOW)
+    T.truthy(MailMime.encoded_length(#Share.document(els, files)) >= least)
+    -- A picture shown twice counts once; no pictures, nothing.
+    local twice = { els[6], X.image("again", "file1", 0, 0, 10, 10, 9, NOW) }
+    T.eq(Share.pictures_mail_size(twice, function(file_id) return sizes[file_id] end), least)
+    T.eq(Share.pictures_mail_size({ els[1] }, function() return 10 end), 0)
+end)
+
 T.case("the box covers every shared element", function()
     local note = sample_note()
     local box = Share.box(Share.elements(note, { "r1" }))

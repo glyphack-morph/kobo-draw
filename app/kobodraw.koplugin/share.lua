@@ -141,6 +141,25 @@ function Share.file_ids(elements)
     return out
 end
 
+-- The least number of bytes the elements' pictures take in the email:
+-- their bytes go into the Excalidraw file as base64 data URLs, and the
+-- file goes into the email as base64 again, in lines of 76 (about 1.8
+-- times the pictures' size in all). size_of(file_id) gives a stored
+-- picture's size in bytes, or nil. Lets a share whose pictures alone are
+-- too large be refused before any of them is read or drawn.
+function Share.pictures_mail_size(elements, size_of)
+    local chars = 0
+    for _, file_id in ipairs(Share.file_ids(elements)) do
+        local n = tonumber(size_of(file_id)) or 0
+        chars = chars + ceil(n / 3) * 4
+    end
+    if chars == 0 then
+        return 0
+    end
+    local encoded = ceil(chars / 3) * 4
+    return encoded + 2 * ceil(encoded / 76)
+end
+
 -- The files map of the elements' pictures with their bytes as data URLs.
 -- read(file_id) returns the bytes and MIME type, or nil while missing; a
 -- missing picture is left out. meta is the note's files map (without

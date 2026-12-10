@@ -425,6 +425,12 @@ end
 -- the message, or nil and the text that says why not.
 function ShareUI.build(ctx, job, elements, to)
     local settings, store, note = ctx.settings, ctx.store, job.note
+    -- Pictures too large for any email are refused before they are read
+    -- or drawn; MailMime.build checks the exact size at the end.
+    local least = Share.pictures_mail_size(elements, function(file_id) return store:file_size(note.id, file_id) end)
+    if least > MailMime.MAX_BYTES then
+        return nil, Messages.email_too_large(least)
+    end
     local png, err = SharePng.render({
         elements = elements,
         width_multiplier = settings:get("width_multiplier"),

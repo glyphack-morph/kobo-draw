@@ -676,6 +676,36 @@ local function colour_note()
     return note
 end
 
+T.case("pictures too large for an email are refused before they are read or drawn", function()
+    local MailMime = require("kobodraw.mail_mime")
+    local server = new_server()
+    local note = colour_note()
+    assert(shared.store:save(note))
+    local least = Share.pictures_mail_size(Share.elements(note, nil),
+        function(file_id) return shared.store:file_size(note.id, file_id) end)
+    T.truthy(least > 0)
+    local limit = MailMime.MAX_BYTES
+    MailMime.MAX_BYTES = least - 1
+    local reads, pngs = 0, #written
+    local read_file = shared.store.read_file
+    shared.store.read_file = function(...)
+        reads = reads + 1
+        return read_file(...)
+    end
+    plugin:share_stored(note.id)
+    Env.tick()
+    press_top("Send")
+    MailMime.MAX_BYTES = limit
+    shared.store.read_file = nil
+    T.truthy(Env.top().text:find("more than mail servers take", 1, true), Env.top().text)
+    T.eq(reads, 0, "no picture read")
+    T.eq(#written, pngs, "nothing drawn")
+    T.eq(server.connected_to, nil, "not connected")
+    UIManager:close(Env.top())
+    Env.tick()
+    Env.check_errors()
+end)
+
 T.case("the picture: bounds, drawing order and colour order with RGB and BGR screens", function()
     local RenderImage = require("ui/renderimage")
     local decode = RenderImage.renderImageData
