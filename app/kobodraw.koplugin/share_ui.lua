@@ -164,8 +164,8 @@ function ShareUI.edit_field(settings, field, after)
         input = ""
         local set = (settings:get(field.key) or "") ~= ""
         description = set
-            and _("An app password is stored. Type a new one to replace it, or tap Remove. It is stored on this tablet in KOReader's settings.")
-            or _("Type the app password the mail service made for this tablet (for Gmail 16 letters, without spaces). It is stored on this tablet in KOReader's settings.")
+            and _("An app password is stored. Type a new one to replace it, or tap Remove. Spaces are left out. It is stored on this tablet in KOReader's settings.")
+            or _("Type the app password the mail service made for this tablet (for Gmail 16 letters). Spaces are left out. It is stored on this tablet in KOReader's settings.")
         if set then
             row[#row + 1] = {
                 text = _("Remove"),
@@ -182,7 +182,10 @@ function ShareUI.edit_field(settings, field, after)
         callback = function()
             local value = dialog:getInputText()
             if field.password then
-                -- An empty Save keeps the stored password.
+                -- Google shows app passwords in groups of four with spaces;
+                -- no app password has spaces, so they are left out. An
+                -- empty Save keeps the stored password.
+                value = value:gsub("%s", "")
                 if value ~= "" then
                     settings:set(field.key, value)
                 end

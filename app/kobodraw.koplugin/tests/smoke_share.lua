@@ -419,14 +419,17 @@ T.case("without email set up the settings open above the note, the password mask
     local pw = Env.top()
     T.eq(pw.text_type, "password")
     T.eq(pw.input, "")
-    pw.typed = PASSWORD
+    T.truthy(pw.description:find("Spaces are left out.", 1, true), pw.description)
+    -- Typed in groups with spaces, as Google shows it: stored without.
+    pw.typed = " " .. PASSWORD:sub(1, 8) .. " " .. PASSWORD:sub(9, 12) .. "  " .. PASSWORD:sub(13) .. " "
     press_top("Save")
     T.eq(shared.settings:get("email_password"), PASSWORD)
     -- The panel says only that a password is set, and an empty Save keeps it.
     press_top("App password: set")
     T.eq(Env.top().input, "", "the stored password is not put into the dialog")
+    Env.top().typed = "   "
     press_top("Save")
-    T.eq(shared.settings:get("email_password"), PASSWORD)
+    T.eq(shared.settings:get("email_password"), PASSWORD, "spaces alone keep it too")
     press_top("Close")
     T.eq(Env.top(), c)
     T.eq(server.connected_to, nil, "nothing was sent")
