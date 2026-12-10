@@ -78,7 +78,7 @@ Updater.POLICY = {
         ["objects.githubusercontent.com"] = true,
         ["release-assets.githubusercontent.com"] = true,
     },
-    port = 443,
+    ports = { [443] = true },
 }
 
 local function failure(kind, fields)
@@ -197,8 +197,8 @@ end
 
 -- URLs and the release.
 
--- True when a URL may be fetched: https, a host of the policy, its port.
--- Else false and why.
+-- True when a URL may be fetched: https, a host and a port of the
+-- policy. Else false and why.
 function Updater.allowed_url(url, policy)
     policy = policy or Updater.POLICY
     local target, why = HttpsGet.parse_url(url)
@@ -208,7 +208,7 @@ function Updater.allowed_url(url, policy)
     if not policy.hosts[target.host] then
         return false, target.host .. " is not GitHub"
     end
-    if target.port ~= policy.port then
+    if not policy.ports[target.port] then
         return false, "port " .. target.port
     end
     return true
@@ -739,7 +739,10 @@ written, then each is unpacked to dest/<its path>. Returns true, or nil,
 the error and "content" when an entry is refused.
 ]]
 function Updater.unpack_zip(zip, dest)
-    local Archiver = require("ffi/archiver")
+    local loaded, Archiver = pcall(require, "ffi/archiver")
+    if not loaded then
+        return nil, "KOReader's unzip cannot be loaded: " .. tostring(Archiver)
+    end
     local arc = Archiver.Reader:new()
     if not arc:open(zip) then
         return nil, arc.err or "the zip cannot be opened"

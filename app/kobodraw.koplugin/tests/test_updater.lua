@@ -547,3 +547,16 @@ T.case("real_fs on a temporary folder: links are deleted, not followed (needs Lu
     T.truthy(fs.remove_tree(base))
     T.eq(fs.mode(base), nil)
 end)
+
+T.case("unpack_zip without KOReader's unzip says so instead of raising", function()
+    local saved_loaded = package.loaded["ffi/archiver"]
+    local saved_preload = package.preload["ffi/archiver"]
+    package.loaded["ffi/archiver"] = nil
+    package.preload["ffi/archiver"] = function() error("libarchive.so.13: cannot open shared object file") end
+    local ok, err = Updater.unpack_zip("/nowhere/kobodraw.koplugin.zip", "/nowhere/unpacked")
+    package.loaded["ffi/archiver"] = saved_loaded
+    package.preload["ffi/archiver"] = saved_preload
+    T.eq(ok, nil)
+    T.truthy(err:find("KOReader's unzip cannot be loaded", 1, true), err)
+    T.truthy(err:find("libarchive.so.13", 1, true), err)
+end)
