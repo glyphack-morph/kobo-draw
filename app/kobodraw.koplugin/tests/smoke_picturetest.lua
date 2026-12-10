@@ -156,6 +156,7 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
         "zoom button in (1.25x): redraw", "zoom button out (back to 1x): redraw",
         "move a picture: skipped, no picture",
         "move a picture: lasso around text screenshot (synthetic), ",
+        "move a picture: lasso around Mac screen capture (synthetic), ",
         "lasso: pen lift to the selection shown: ", "move: preview per pen move: median ",
         "move: during the drag ", "move: pen lift to the final screen: drop: ",
         "resize by a corner: preview per pen move: median ", "resize by a corner: pen lift to the final screen: drop: ",

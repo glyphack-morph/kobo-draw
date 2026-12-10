@@ -86,6 +86,23 @@ T.case("runs whose pictures could not be made say why", function()
     T.eq(runs[6].missing, "no synthetic picture could be made")
 end)
 
+T.case("the largest picture on the first screen is moved first, then the first picture", function()
+    local text, mac, photo = { w = 1280, h = 326 }, { w = 2560, h = 1600 }, { w = 1600, h = 1200 }
+    local mixed = { text, mac, photo, text, mac, photo }
+    local sizes = {}
+    for i, p in ipairs(mixed) do
+        sizes[i] = { p.w, p.h }
+    end
+    T.same(PictureBench.move_targets(mixed, PictureBench.layout(sizes, SW, SH)), { 2, 1 })
+    -- All alike, or the larger ones below the screen: the first only.
+    local texts = { text, text, text }
+    T.same(PictureBench.move_targets(texts, PictureBench.layout({ { 1280, 326 }, { 1280, 326 }, { 1280, 326 } }, SW,
+        SH)), { 1 })
+    T.same(PictureBench.move_targets({ text, mac }, PictureBench.layout({ { 1280, 326 }, { 2560, 1600 } }, SW, SH)),
+        { 1 })
+    T.same(PictureBench.move_targets({}, {}), {})
+end)
+
 -- Frames.
 
 T.case("frame summary splits render, copy, wait and send, and counts late and outlined frames", function()
@@ -315,6 +332,8 @@ T.case("a picture that can be selected gets its lasso, move and resize reported"
             "move: during the drag no decode, scale 3 copies 15.0 ms",
             "move: pen lift to the final screen: drop: 2.00 ms",
             "resize by a corner: preview per pen move: median 6.00 ms",
+            "run                            N     add    open     pan outlines    lift    zoom     move   resize  VmRSS",
+            "1 text screenshot              1    12.0    30.0    10.0      1/2    90.0    90.0     1.00     6.00     50",
         }) do
             has(text, line)
         end

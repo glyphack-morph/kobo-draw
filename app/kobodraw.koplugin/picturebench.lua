@@ -8,9 +8,10 @@ For each run (no pictures, 1, 3, 6 and 10 text screenshots, a mix of
 kinds, and the owner's own pictures when there are any) a throwaway note
 with ink and shapes gets its pictures one by one (1. add), is closed and
 opened again (2. open), is dragged down and back up with a finger (3.
-pan), zoomed with two fingers and with the zoom buttons (4. zoom), and one
-picture is selected with the lasso, moved and resized with the pen (5.
-move); the memory is read after each run (6. memory).
+pan), zoomed with two fingers and with the zoom buttons (4. zoom), and the
+first picture (and in the mixed run first the Mac screen capture) is
+selected with the lasso, moved and resized with the pen (5. move); the
+memory is read after each run (6. memory).
 
 This file holds what needs no KOReader: the plan, the layout of the
 pictures, the analysis of what was recorded and the report. It talks to
@@ -175,6 +176,23 @@ function PictureBench.layout(sizes, sw, sh)
         y = y + h + gap
     end
     return out
+end
+
+-- The pictures a run moves and resizes, by index: the largest on the first
+-- screen first when it has more pixels than the first picture (the Mac
+-- screen capture of the mixed run), then the first picture.
+function PictureBench.move_targets(pictures, layout)
+    local first = pictures[1]
+    if not first then
+        return {}
+    end
+    local big, most = nil, first.w * first.h
+    for k, p in ipairs(pictures) do
+        if layout[k] and layout[k].on_screen and p.w * p.h > most then
+            big, most = k, p.w * p.h
+        end
+    end
+    return big and { big, 1 } or { 1 }
 end
 
 -- The runs: lists of pictures by kind. `pics` maps a kind to its picture
@@ -544,27 +562,38 @@ local function part_run(sys, report, ui, ctx, run, index, count)
         -- 5. Move.
         if #run.pictures == 0 then
             report:add("move a picture: skipped, no picture")
-        elseif ids[1] then
-            guarded(report, "move a picture", function()
-                local m = session:move(ids[1], layout[1].box)
-                if not m.selected then
-                    report:add("move a picture: skipped: this build cannot select pictures")
-                    report:add(string.format("  the lasso around it selected %s and not the picture",
-                        plural(m.others or 0, "other element")))
-                    row.move = "skipped"
-                    return
-                end
-                report:add(string.format("move a picture: lasso around %s, %s, %s selected", run.pictures[1].label,
-                    plural(m.lasso and m.lasso.samples or 0, "pen sample"),
-                    plural(m.selected_n or 1, "element")))
-                lift_line(report, "lasso: pen lift to the selection shown", m.lasso and m.lasso.lift or {})
-                report_previews(report, "move", m.move or {})
-                report_previews(report, "resize by a corner", m.resize or {})
-                local s = Stats.summary(m.move and m.move.previews or {})
-                row.move = s and num(s.median) or "n/a"
-            end)
-        else
-            report:add("move a picture: skipped, the first picture was not added")
+        end
+        for _, k in ipairs(PictureBench.move_targets(run.pictures, layout)) do
+            if ids[k] then
+                guarded(report, "move a picture", function()
+                    local m = session:move(ids[k], layout[k].box)
+                    if not m.selected then
+                        report:add("move a picture: skipped: this build cannot select pictures")
+                        report:add(string.format("  the lasso around it selected %s and not the picture",
+                            plural(m.others or 0, "other element")))
+                        row.move = row.move or "skipped"
+                        return
+                    end
+                    report:add(string.format("move a picture: lasso around %s, %s, %s selected", run.pictures[k].label,
+                        plural(m.lasso and m.lasso.samples or 0, "pen sample"),
+                        plural(m.selected_n or 1, "element")))
+                    lift_line(report, "lasso: pen lift to the selection shown", m.lasso and m.lasso.lift or {})
+                    report_previews(report, "move", m.move or {})
+                    if m.resize then
+                        report_previews(report, "resize by a corner", m.resize)
+                    else
+                        report:add("resize by a corner: skipped, no corner handle")
+                    end
+                    if not row.move then
+                        local s = Stats.summary(m.move and m.move.previews or {})
+                        row.move = s and num(s.median) or "n/a"
+                        s = Stats.summary(m.resize and m.resize.previews or {})
+                        row.resize = s and num(s.median) or "n/a"
+                    end
+                end)
+            else
+                report:add(string.format("move a picture: skipped, picture %d was not added", k))
+            end
         end
         -- 6. Memory.
         local m = session:memory()
@@ -604,13 +633,14 @@ local function part_summary(report, rows, ctx, sys)
     report:note("add: median ms per picture added on screen; open: ms to the first full screen update;")
     report:note("pan: median frame work ms; outlines: pan frames with outlines of all frames; lift: ms from")
     report:note("lifting the finger to the last update; zoom: ms from the pinch's end to the last update;")
-    report:note("move: median ms per move preview; VmRSS: MB after the run.")
-    report:add(string.format("%-28s %3s %7s %7s %7s %8s %7s %7s %8s %6s", "run", "N", "add", "open", "pan",
-        "outlines", "lift", "zoom", "move", "VmRSS"))
+    report:note("move, resize: median ms per preview of the largest picture moved; VmRSS: MB after the run.")
+    report:add(string.format("%-28s %3s %7s %7s %7s %8s %7s %7s %8s %8s %6s", "run", "N", "add", "open", "pan",
+        "outlines", "lift", "zoom", "move", "resize", "VmRSS"))
     for _, r in ipairs(rows) do
-        report:add(string.format("%-28s %3d %7s %7s %7s %8s %7s %7s %8s %6s", r.label:sub(1, 28), r.n or 0,
+        report:add(string.format("%-28s %3d %7s %7s %7s %8s %7s %7s %8s %8s %6s", r.label:sub(1, 28), r.n or 0,
             summary_value(r.add), summary_value(r.open), summary_value(r.pan), r.pan_outlines or "-",
             summary_value(r.pan_lift), summary_value(r.zoom), summary_value(r.move),
+            summary_value(r.move ~= "skipped" and r.resize or r.move),
             r.rss and string.format("%.0f", r.rss / 1024) or "-"))
     end
     local mem = sys.memory() or {}
