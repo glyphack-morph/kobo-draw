@@ -9,7 +9,9 @@ pictures with their bytes in the files map. It has no kobodraw block, no
 view and no page pattern, so it opens on excalidraw.com as a drawing of
 its own and nothing takes it for a note of the tablet or the hub.
 References to elements left out (bound elements, arrow bindings, a text's
-shape) are dropped from copies; the note's own elements are not touched.
+shape) are dropped from copies, and pictures are unlocked in them, so the
+receiver can move and resize them in Excalidraw; the note's own elements
+are not touched (the tablet keeps its pictures locked).
 ]]
 
 local Excalidraw = require("kobodraw.excalidraw")
@@ -41,11 +43,15 @@ local function is_ref_kept(ref, key, keep)
     return type(ref) == "table" and type(ref[key]) == "string" and keep[ref[key]] == true
 end
 
--- A copy of el without references to elements not in keep.
+-- A copy of el without references to elements not in keep, unlocked
+-- when it is a picture.
 local function without_outside_refs(el, keep)
     local copy = setmetatable({}, getmetatable(el))
     for k, v in pairs(el) do
         copy[k] = v
+    end
+    if el.type == "image" then
+        copy.locked = false
     end
     local bound = el.boundElements
     if type(bound) == "table" and not codec.is_null(bound) then
