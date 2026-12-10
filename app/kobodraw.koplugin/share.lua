@@ -26,9 +26,11 @@ local Share = {}
 -- clips use the same).
 Share.MARGIN = 20
 -- The picture is drawn at zoom 1 or smaller: its long side at most
--- MAX_SIDE pixels and at most MAX_PIXELS pixels in all.
+-- MAX_SIDE pixels and at most MAX_PIXELS pixels in all. 4 million pixels
+-- (16 MB while drawn) is more than a phone screen shows; the Excalidraw
+-- file keeps the full detail.
 Share.MAX_SIDE = 4096
-Share.MAX_PIXELS = 8000000
+Share.MAX_PIXELS = 4000000
 -- The MIME type Excalidraw gives its files.
 Share.EXCALIDRAW_MIME = "application/vnd.excalidraw+json"
 -- The longest attachment name before its extension.

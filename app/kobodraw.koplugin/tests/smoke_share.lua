@@ -13,10 +13,10 @@ the picture is made and the server is reached, the email settings panel
 when email is not set up, Wi-Fi turned on first under a dialog that keeps
 the pen off the note (and Cancel, and Wi-Fi that does not come on),
 failure messages (a refused login, too large, an error while preparing),
-Send test email,
-that the password shows nowhere, and the picture itself: bounds, scale
-cap, drawing order and colour order on a screen that takes red, green,
-blue and one that takes blue, green, red. Run on its own:
+Send test email, that the password shows nowhere, and the picture itself:
+bounds, scale and pixel caps, drawing order, colour order on a screen
+that takes red, green, blue and one that takes blue, green, red, and the
+PNG written without a copy of the buffer. Run on its own:
 
   luajit tests/smoke_share.lua
 
@@ -703,6 +703,32 @@ T.case("the picture: bounds, drawing order and colour order with RGB and BGR scr
     T.eq(layout.w, 4096)
     T.eq(PngWriter.decode(data).w, 4096)
     T.truthy(layout.w * layout.h <= Share.MAX_PIXELS)
+    -- A large square is held to 4 million pixels.
+    local square = Excalidraw.box("square", "rectangle", "#000000", 1, 0, 0, 3000, 3000, 5, 0)
+    data, layout = SharePng.render({ elements = { square }, dir = shared.store.dir, file_path = function() return nil end })
+    T.truthy(data)
+    T.truthy(layout.w * layout.h <= 4000000 and layout.w * layout.h > 3960000, layout.w .. "x" .. layout.h)
+    -- The 32 bit buffer goes to the PNG encoder as it is: one buffer, no
+    -- copy. Another buffer type goes through writePNG, which copies it.
+    local new_bb = Env.Blitbuffer.new
+    local buffers = 0
+    Env.Blitbuffer.new = function(...)
+        buffers = buffers + 1
+        return new_bb(...)
+    end
+    local before = #written
+    data = SharePng.render({ elements = { wide }, dir = shared.store.dir, file_path = function() return nil end })
+    T.truthy(data)
+    T.eq(buffers, 1, "only the picture's own buffer")
+    T.eq(written[#written].n, 4)
+    T.eq(#written, before + 1)
+    buffers = 0
+    data = SharePng.render({ elements = { wide }, dir = shared.store.dir, file_path = function() return nil end,
+        bb_type = Env.Blitbuffer.TYPE_BB8 })
+    Env.Blitbuffer.new = new_bb
+    T.truthy(data)
+    T.eq(buffers, 2, "writePNG's copy for an 8 bit buffer")
+    T.eq(written[#written].n, 1)
     -- Nothing is left in the notes folder.
     local p = io.popen('ls -a "' .. shared.store.dir .. '"')
     local listing = p:read("*a")

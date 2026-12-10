@@ -134,7 +134,8 @@ T.case("the picture is at zoom 1 with a margin unless it would be too large", fu
     T.truthy(l.w * l.h <= Share.MAX_PIXELS)
     T.truthy(l.w <= 4096 and l.h <= 4096)
     T.truthy(l.w * l.h > Share.MAX_PIXELS * 0.99)
-    T.near(l.scale, math.sqrt(8000000 / (5040 * 5040)), 1e-12)
+    T.eq(Share.MAX_PIXELS, 4000000)
+    T.near(l.scale, math.sqrt(4000000 / (5040 * 5040)), 1e-12)
     -- A point still makes a picture.
     l = Share.layout({ 10, 10, 10, 10 })
     T.eq(l.w, 40)

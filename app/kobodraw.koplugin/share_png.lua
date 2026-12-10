@@ -11,7 +11,8 @@ too, the whole buffer is then in the screen's order, and one pass swaps it
 back to red, green, blue before the PNG is written.
 
 The buffer is the screen's type and is freed as soon as the PNG is
-written, as are the decoded pictures.
+written, as are the decoded pictures. A 32 bit buffer goes to the PNG
+encoder as it is, without the copy Blitbuffer's writePNG makes.
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -38,6 +39,21 @@ function SharePng.swap_red_blue(bb)
             row[x], row[x + 2] = row[x + 2], row[x]
         end
     end
+end
+
+-- Writes bb as a PNG file. A 32 bit buffer laid out plainly (not
+-- rotated, not inverted, rows without padding) holds red, green, blue and
+-- alpha bytes, which is what the encoder takes, so it is handed over as it
+-- is; writePNG would first copy it (16 MB at the size limit). Any other
+-- buffer goes through writePNG. Returns true, or false and why not.
+function SharePng.write(bb, path)
+    local w, h = bb:getWidth(), bb:getHeight()
+    if bb:getType() == Blitbuffer.TYPE_BBRGB32 and bb:getRotation() == 0 and bb:getInverse() == 0
+        and tonumber(bb.stride) == w * 4 then
+        local Png = require("ffi/png")
+        return Png.encodeToFile(path, ffi.cast("const uint8_t *", bb.data), w, h, 4)
+    end
+    return bb:writePNG(path)
 end
 
 local function read_file(path)
@@ -105,7 +121,7 @@ function SharePng.render(opts)
         if bgr and bb:getType() == Blitbuffer.TYPE_BBRGB32 then
             SharePng.swap_red_blue(bb)
         end
-        local wok, werr = bb:writePNG(path)
+        local wok, werr = SharePng.write(bb, path)
         if wok == false then
             error(werr or "could not write the picture")
         end
