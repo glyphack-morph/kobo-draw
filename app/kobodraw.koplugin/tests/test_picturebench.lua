@@ -201,6 +201,11 @@ local function fake_sys(opts)
             end
             return gesture()
         end
+        function s.pan_pair()
+            local g = gesture()
+            g.first_frame, g.gap, g.after = 560, 120, { kind = "flash_color", ago = 60 }
+            return g
+        end
         function s.pinch() return gesture() end
         function s.zoom_button() return lift(20) end
         function s.move(_, el_id, box)
@@ -288,6 +293,8 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
             "  during the gesture: no decode, no scale; cache evictions: 0 decoded, 1 copies",
             "  lift to the final screen: redraw: 2.00 ms (no decode, no scale); first full screen update after 90.0 ms",
             "pan back up to the start: ", "pinch zoom in to 2x: ", "pinch zoom out to 1x: ",
+            "back to back: pan down 1.5 screens again, then back up as soon as the screen after it went out: the second touch 120 ms after the lift, 60.0 ms after that update (flash_color)",
+            "pan back up right after: 2 frames in 1.50 s (7.69 per s), 150 finger moves\n  first frame sent 560 ms after the fingers started",
             "zoom button in (1.25x): redraw: 2.00 ms", "zoom button out (back to 1x): redraw: 2.00 ms",
             "move a picture: skipped, no picture",
             "move a picture: skipped: this build cannot select pictures",
@@ -335,8 +342,8 @@ T.case("a picture that can be selected gets its lasso, move and resize reported"
             "move: during the drag no decode, scale 3 copies 15.0 ms",
             "move: pen lift to the final screen: drop: 2.00 ms",
             "resize by a corner: preview per pen move: median 6.00 ms",
-            "run                            N     add    open     pan outlines    lift    zoom     move   resize  VmRSS",
-            "1 text screenshot              1    12.0    30.0    10.0      1/2    90.0    90.0     1.00     6.00     50",
+            "run                            N     add    open     pan outlines    lift    zoom     b2b     move   resize  VmRSS",
+            "1 text screenshot              1    12.0    30.0    10.0      1/2    90.0    90.0     560     1.00     6.00     50",
         }) do
             has(text, line)
         end

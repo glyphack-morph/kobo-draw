@@ -7,8 +7,9 @@ test (speedtest.lua), whose statistics and report builder it uses.
 For each run (no pictures, 1, 3, 6 and 10 text screenshots, a mix of
 kinds, and the owner's own pictures when there are any) a throwaway note
 with ink and shapes gets its pictures one by one (1. add), is closed and
-opened again (2. open), is dragged down and back up with a finger (3.
-pan), zoomed with two fingers and with the zoom buttons (4. zoom), and the
+opened again (2. open), is dragged down and back up with a finger, each
+drag from a still screen, then once more with the drag back up started as
+soon as the screen after the drag down went out (3. pan), zoomed with two fingers and with the zoom buttons (4. zoom), and the
 first picture (and in the mixed run first the Mac screen capture) is
 selected with the lasso, moved and resized with the pen (5. move); the
 memory is read after each run (6. memory).
@@ -49,6 +50,11 @@ A session (one open canvas) has session.id and:
                         lift }, see PictureBench.frame_summary
   session:pinch(ratio, seconds)  a two finger zoom about the screen centre:
                         as pan
+  session:pan_pair(dy, seconds)  a pan by dy and, as soon as the screen
+                        after its lift went out, one back: the second's
+                        record as pan, with gap (ms from the first lift to
+                        the second touch) and after = { kind, ago } (the
+                        update after the lift, ms before the touch) or nil
   session:zoom_button(id)    "zoom_in" or "zoom_out": a lift record
   session:move(el_id, box)   lasso around the picture, move, resize:
                         { selected = false, others (elements the lasso
@@ -566,6 +572,15 @@ local function part_run(sys, report, ui, ctx, run, index, count)
             local g = session:pan(dy, PictureBench.PAN_SECONDS)
             PictureBench.report_gesture(report, "pan back up to the start", g)
         end)
+        guarded(report, "back to back", function()
+            local g = session:pan_pair(-dy, PictureBench.PAN_SECONDS)
+            report:add(string.format("back to back: pan down %g screens again, then back up as soon as the screen after it went out: %s",
+                PictureBench.PAN_SCREENS, g.after and string.format("the second touch %s ms after the lift, %s ms after that update (%s)",
+                    num(g.gap), num(g.after.ago), tostring(g.after.kind))
+                    or string.format("no full screen update came; the second touch %s ms after the lift", num(g.gap))))
+            PictureBench.report_gesture(report, "pan back up right after", g)
+            row.b2b = g.first_frame
+        end)
         -- 4. Zoom.
         guarded(report, "pinch zoom in", function()
             local g = session:pinch(2, PictureBench.PINCH_SECONDS)
@@ -655,13 +670,14 @@ local function part_summary(report, rows, ctx, sys)
     report:note("add: median ms per picture added on screen; open: ms to the first full screen update;")
     report:note("pan: median frame work ms; outlines: pan frames with outlines of all frames; lift: ms from")
     report:note("lifting the finger to the last update; zoom: ms from the pinch's end to the last update;")
+    report:note("b2b: ms to the first frame of a pan started while the screen after the last one still runs;")
     report:note("move, resize: median ms per preview of the largest picture moved; VmRSS: MB after the run.")
-    report:add(string.format("%-28s %3s %7s %7s %7s %8s %7s %7s %8s %8s %6s", "run", "N", "add", "open", "pan",
-        "outlines", "lift", "zoom", "move", "resize", "VmRSS"))
+    report:add(string.format("%-28s %3s %7s %7s %7s %8s %7s %7s %7s %8s %8s %6s", "run", "N", "add", "open", "pan",
+        "outlines", "lift", "zoom", "b2b", "move", "resize", "VmRSS"))
     for _, r in ipairs(rows) do
-        report:add(string.format("%-28s %3d %7s %7s %7s %8s %7s %7s %8s %8s %6s", r.label:sub(1, 28), r.n or 0,
+        report:add(string.format("%-28s %3d %7s %7s %7s %8s %7s %7s %7s %8s %8s %6s", r.label:sub(1, 28), r.n or 0,
             summary_value(r.add), summary_value(r.open), summary_value(r.pan), r.pan_outlines or "-",
-            summary_value(r.pan_lift), summary_value(r.zoom), summary_value(r.move),
+            summary_value(r.pan_lift), summary_value(r.zoom), summary_value(r.b2b), summary_value(r.move),
             summary_value(r.move ~= "skipped" and r.resize or r.move),
             r.rss and string.format("%.0f", r.rss / 1024) or "-"))
     end

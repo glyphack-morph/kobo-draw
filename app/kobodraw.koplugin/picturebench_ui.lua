@@ -73,6 +73,9 @@ PictureBenchUI.QUIET = 0.6
 PictureBenchUI.MAX_WAIT = 10
 -- Pressure of the made up pen, of KOReader's 0 to 4095.
 PictureBenchUI.PRESSURE = 2000
+-- Seconds from the update that follows a pan's lift to the next pan, in
+-- the back to back pans.
+PictureBenchUI.BACK_TO_BACK = 0.05
 -- Pen samples of the move and the resize of a picture, one per input
 -- interval: about a second and 0.6 s.
 PictureBenchUI.MOVE_SAMPLES = 100
@@ -830,9 +833,14 @@ function Session:add(picture, box)
 end
 
 -- A gesture: `drive(step)` is called every input interval with the share
--- of the gesture done, 0 to 1, and `lift()` ends it.
-function Session:gesture(seconds, begin, drive, lift)
-    self:settle()
+-- of the gesture done, 0 to 1, and `lift()` ends it. It starts from a
+-- still screen and waits for the screen to settle after the lift, unless
+-- opts.settle or opts.wait is false.
+function Session:gesture(seconds, begin, drive, lift, opts)
+    opts = opts or {}
+    if opts.settle ~= false then
+        self:settle()
+    end
     local ui, c = self.ui, self.canvas
     local frames = self.rec.frames
     local first = #frames + 1
@@ -852,7 +860,7 @@ function Session:gesture(seconds, begin, drive, lift)
             break
         end
     end
-    local out = { moves = moves, seconds = clock() - t0 }
+    local out = { moves = moves, seconds = clock() - t0, t0 = t0 }
     out.during = merge({ evicted_decoded = images.evicted_decoded - ev_d,
         evicted_copies = images.evicted_copies - ev_c }, meter_since(m))
     local from = #self.updates + 1
@@ -860,8 +868,9 @@ function Session:gesture(seconds, begin, drive, lift)
     local tl = clock()
     lift()
     local redraw = (clock() - tl) * 1000
-    local lifted = merge(self:wait_final(tl, from), meter_since(lm))
+    local lifted = merge(opts.wait == false and {} or self:wait_final(tl, from), meter_since(lm))
     lifted.redraw = redraw
+    lifted.at, lifted.from = tl, from
     out.lift = lifted
     out.frames = {}
     for i = first, #frames do
@@ -873,7 +882,7 @@ function Session:gesture(seconds, begin, drive, lift)
     return out
 end
 
-function Session:pan(dy, seconds)
+function Session:pan(dy, seconds, opts)
     local c = self.canvas
     return self:gesture(seconds,
         function() c:onTouch() end,
@@ -881,7 +890,36 @@ function Session:pan(dy, seconds)
             local y = floor(dy * share + 0.5)
             c:onPan(nil, { ges = "pan", relative = { x = 0, y = y }, pos = { x = floor(c.sw / 2), y = floor(c.sh / 2) + y } })
         end,
-        function() c:onPanRelease() end)
+        function() c:onPanRelease() end, opts)
+end
+
+-- Two pans back to back: by dy, then back as soon as the full screen
+-- update that follows the first one's lift went out (BACK_TO_BACK seconds
+-- later), while the panel still runs it. Returns the second pan's record
+-- with gap (ms from the first lift to the second touch) and after = {
+-- kind, ago (ms from that update to the touch) }, nil when none came
+-- within MAX_WAIT.
+function Session:pan_pair(dy, seconds)
+    local first = self:pan(dy, seconds, { wait = false })
+    local updates, from = self.updates, first.lift.from
+    local start = canvas_now()
+    local sent
+    while not sent and canvas_now() - start < PictureBenchUI.MAX_WAIT do
+        for i = from, #updates do
+            if updates[i].full then
+                sent = updates[i]
+                break
+            end
+        end
+        if not sent then
+            self.ui.sleep(PictureBenchUI.POLL)
+        end
+    end
+    self.ui.sleep(PictureBenchUI.BACK_TO_BACK)
+    local second = self:pan(-dy, seconds, { settle = false })
+    second.gap = (second.t0 - first.lift.at) * 1000
+    second.after = sent and { kind = sent.kind, ago = (second.t0 - sent.t) * 1000 } or nil
+    return second
 end
 
 function Session:pinch(ratio, seconds)

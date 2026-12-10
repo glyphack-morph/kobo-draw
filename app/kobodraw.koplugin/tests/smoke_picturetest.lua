@@ -152,6 +152,8 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
         "open: first full paint after ",
         "pan down 1.5 screens, bringing in the pictures below: ",
         "pan back up to the start: ",
+        "back to back: pan down 1.5 screens again, then back up as soon as the screen after it went out: the second touch ",
+        "pan back up right after: ",
         "pinch zoom in to 2x: ", "pinch zoom out to 1x: ",
         "zoom button in (1.25x): redraw", "zoom button out (back to 1x): redraw",
         "move a picture: skipped, no picture",
