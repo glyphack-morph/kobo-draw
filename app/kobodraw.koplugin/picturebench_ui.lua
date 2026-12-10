@@ -968,7 +968,7 @@ end
 
 -- The text of the question before the test starts.
 PictureBenchUI.START_TEXT = [[
-The picture speed test measures how fast notes with pictures add, open, pan, zoom and move, and how much memory the pictures take. It uses pictures that come with the plugin. It runs by itself for about six minutes: do not touch the screen while it runs. A Cancel button shows between the steps.
+The picture speed test measures how fast notes with pictures add, open, pan, zoom and move, and how much memory the pictures take. It uses pictures that come with the plugin. It runs by itself for about seven minutes: do not touch the screen while it runs. A Cancel button shows between the steps.
 
 It works on throwaway notes in a folder of its own, which it deletes at the end, and never touches your notes.
 
