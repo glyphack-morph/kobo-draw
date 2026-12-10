@@ -26,12 +26,12 @@ What you see:
 
 1. When Wi-Fi is off it is turned on first, with the same waiting window and Cancel as Share by email.
 2. "Checking GitHub for the latest version of Draw…", then a question with both version numbers:
-   - an older version installed: "A new version of Draw is out. Installed: v0.9.0, Latest: v0.10.0 (276 KB)", with Update and Cancel;
+   - an older version installed: "A new version of Draw is out. Installed: v0.9.0, Latest: v0.10.0 (3.7 MB)", with Update and Cancel;
    - the same version: "You have the latest version of Draw", with Install again (only to repair a damaged installation) and Close;
    - a newer version installed: "The installed Draw is newer than the latest release", with Install v0.10.0 (to go back to it) and Cancel;
    - a development build (no version, see below): it says it cannot compare, with Install v0.10.0 and Cancel.
    Nothing is downloaded unless you tap the button that installs.
-3. "Getting the checksum…", "Downloading Draw v0.10.0 (276 KB) from GitHub…" with the percentage, then "Checking and installing Draw v0.10.0…". The screen waits meanwhile; every step has a time limit.
+3. "Getting the checksum…", "Downloading Draw v0.10.0 (3.7 MB) from GitHub…" with the percentage, then "Checking and installing Draw v0.10.0…". The screen waits meanwhile; every step has a time limit.
 4. "Draw v0.10.0 is installed. Restart KOReader to use it." with KOReader's own Restart now and Restart later. An open note is saved and closed first. Nothing restarts without that tap. Until the restart the old version keeps running, so restart before you go on drawing.
 
 Any failure ends in one message that says what went wrong and "The installed Draw is unchanged" (or, for a failed check, "Nothing was changed"). When GitHub's limit of 60 checks an hour per network without an account is used up, the message says so and when to try again.
