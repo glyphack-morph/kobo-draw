@@ -31,6 +31,7 @@ local MODULES = {
     "json",
     "lasso",
     "jsoncodec",
+    "mail_mime",
     "messages",
     "notes_browser",
     "pacing",
