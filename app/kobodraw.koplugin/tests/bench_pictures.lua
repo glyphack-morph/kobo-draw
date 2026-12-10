@@ -24,8 +24,9 @@ What is real here and what stands in (the report's header says it too):
 - scaled copies are made by a box filter in Lua (FFI, compiled by the
   JIT) standing in for MuPDF's fz_scale_pixmap: the same kind of work,
   not the same code;
-- JPEG files are not decoded (a grey stand-in): their numbers mean
-  nothing;
+- JPEG is neither encoded nor decoded: the made up JPEG is a header with
+  its size and decodes into a grey buffer, so JPEG sizes and decode
+  times mean nothing;
 - the display is the panel model of tests/panel_model.lua, which knows
   how long each kind of update runs on the Libra Colour, with colour on
   as the owner's tablet has it, so the screens after a change to
