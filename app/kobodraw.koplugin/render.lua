@@ -40,10 +40,14 @@ local WHITE_PIXEL = pack(Renderer.WHITE)
 
 -- opts: width_multiplier (device pixels per strokeWidth unit at zoom 1 for
 -- shapes, lines and arrows) and pen_multiplier (the same for pen strokes).
+-- With bgr set, colours are made with red and blue swapped, for a buffer
+-- that holds its pixels in blue, green, red order like the pictures
+-- KOReader decodes on a BGR screen (share_png.lua).
 function Renderer.new(opts)
     return setmetatable({
         width_multiplier = opts.width_multiplier or 2,
         pen_multiplier = opts.pen_multiplier or Renderer.PEN_MULTIPLIER,
+        bgr = opts.bgr == true,
         -- Colours by hex string, then by opacity share.
         colors = {},
         text_sizes = {},
@@ -104,6 +108,9 @@ function Renderer:color(hex, opacity)
     local r, g, b = (hex or ""):match("^#(%x%x)(%x%x)(%x%x)$")
     if not r then
         r, g, b = "1e", "1e", "1e"
+    end
+    if self.bgr then
+        r, b = b, r
     end
     c = Blitbuffer.ColorRGB32(mixed(r, share), mixed(g, share), mixed(b, share), 0xFF)
     row[share] = c

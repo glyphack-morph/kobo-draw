@@ -47,6 +47,7 @@ local MODULES = {
     "snap",
     "settings",
     "share",
+    "share_png",
     "smtp",
     "spatial",
     "speedtest",
