@@ -56,6 +56,12 @@ A session (one open canvas) has session.id and:
                         record as pan, with gap (ms from the first lift to
                         the second touch) and after = { kind, ago } (the
                         update after the lift, ms before the touch) or nil
+  session:ink_pair(dy, seconds)  black ink where no picture and no
+                        coloured ink lies, a pan by dy as soon as the
+                        ink's clean refresh went out, and a pan back: the
+                        first pan's record as pan_pair's, with clean =
+                        { kind, at (ms from the pen lift) } or nil; or nil
+                        and why when the screen has no such spot
   session:zoom_button(id)    "zoom_in" or "zoom_out": a lift record
   session:move(el_id, box)   lasso around the picture, move, resize:
                         { selected = false, others (elements the lasso
@@ -91,7 +97,7 @@ local floor, max, min = math.floor, math.max, math.min
 
 local PictureBench = {}
 
-PictureBench.VERSION = 2
+PictureBench.VERSION = 3
 
 -- Pictures per run of text screenshots.
 PictureBench.COUNTS = { 0, 1, 3, 6, 10 }
@@ -118,6 +124,9 @@ PictureBench.PAN_SCREENS = 1.5
 PictureBench.PAN_SECONDS = 1.5
 -- The pinch zoom: in seconds.
 PictureBench.PINCH_SECONDS = 0.8
+-- The pan right after black ink: screens and seconds.
+PictureBench.INK_PAN_SCREENS = 0.5
+PictureBench.INK_PAN_SECONDS = 0.75
 -- Seconds the window with Cancel shows between steps.
 PictureBench.PROGRESS = 1.5
 -- Decodes per picture in the picture costs.
@@ -268,13 +277,17 @@ end
 -- Summary of the frames of a gesture. Each frame is { start, sent, send,
 -- copy, copied } in microseconds (perf.lua; send, copy and copied may be
 -- false) plus the counts the session added: outlines (pictures drawn as an
--- outline), draws (pictures painted, from a copy or as an outline) and
--- estimate (the pacer's frame time in seconds when it was sent). Returns
--- lists in ms (render, copy, wait, send, work, interval) and counts:
--- n, outline_frames, outlines, draws (a list), late, fps, estimate.
+-- outline), draws (pictures painted, from a copy or as an outline),
+-- estimate (the pacer's frame time in seconds when it was sent),
+-- stretched (pictures stretched from a copy at another size), stretch_ms,
+-- stretch_off (stretching had stopped for the rest of the gesture) and
+-- stretch_budget (seconds). Returns lists in ms (render, copy, wait, send,
+-- work, interval, stretch) and counts: n, outline_frames, outlines, draws
+-- (a list), late, fps, estimate, stretch_frames, stretches, fallback_at
+-- (the first frame painted after stretching stopped, or nil) and budget.
 function PictureBench.frame_summary(frames)
     local out = { n = #frames, render = {}, copy = {}, wait = {}, send = {}, work = {}, interval = {},
-        draws = {}, outline_frames = 0, outlines = 0, late = 0 }
+        draws = {}, outline_frames = 0, outlines = 0, late = 0, stretch = {}, stretch_frames = 0, stretches = 0 }
     local sum = 0
     for i, f in ipairs(frames) do
         local start, sent, send, copy, copied = f[1], f[2], f[3], f[4], f[5]
@@ -297,6 +310,15 @@ function PictureBench.frame_summary(frames)
             out.outlines = out.outlines + f.outlines
         end
         out.draws[#out.draws + 1] = f.draws or 0
+        if (f.stretched or 0) > 0 then
+            out.stretch_frames = out.stretch_frames + 1
+            out.stretches = out.stretches + f.stretched
+            out.stretch[#out.stretch + 1] = f.stretch_ms or 0
+        end
+        if f.stretch_off and not out.fallback_at then
+            out.fallback_at = i
+        end
+        out.budget = f.stretch_budget or out.budget
         if i > 1 then
             local g = ms(sent - frames[i - 1][2])
             out.interval[#out.interval + 1] = g
@@ -395,6 +417,14 @@ function PictureBench.report_gesture(report, what, g)
         draws and string.format("median %s, max %s", num(draws.median), num(draws.max)) or "none"))
     report:add(string.format("  late frames (work longer than the pacer's frame time): %d of %d; pacer frame time %s ms",
         f.late, f.n, num(f.estimate and f.estimate * 1000)))
+    report:add(string.format("  frames with pictures stretched from a copy at another size: %d of %d (%s); fallback to outlines: %s",
+        f.stretch_frames, f.n, plural(f.stretches, "stretch", "stretches"),
+        f.fallback_at and string.format("yes, at frame %d of %d (budget %s ms a frame)", f.fallback_at, f.n,
+            num(f.budget and f.budget * 1000)) or "no"))
+    if #f.stretch > 0 then
+        report:stats("  stretch per frame", f.stretch, "ms", string.format("budget %s ms a frame",
+            num(f.budget and f.budget * 1000)))
+    end
     local d = g.during or {}
     report:add(string.format("  during the gesture: %s; cache evictions: %d decoded, %d copies",
         codec_text(d), d.evicted_decoded or 0, d.evicted_copies or 0))
@@ -597,6 +627,21 @@ local function part_run(sys, report, ui, ctx, run, index, count)
             row.pan_lift = g.lift and (g.lift.last or g.lift.shown)
             row.pan_done = g.lift and g.lift.panel
         end)
+        guarded(report, "ink then pan", function()
+            local g, why = session:ink_pair(-floor(PictureBench.INK_PAN_SCREENS * sh), PictureBench.INK_PAN_SECONDS)
+            if not g then
+                report:add("black ink away from the pictures, then a pan: skipped, " .. tostring(why))
+                return
+            end
+            report:add(string.format("black ink away from the pictures and from coloured ink, then a pan %g screens down as soon as its clean refresh went out: %s",
+                PictureBench.INK_PAN_SCREENS, g.clean and string.format(
+                    "the clean refresh (%s) went out %s ms after the pen lift, the touch came %s ms after it",
+                    tostring(g.clean.kind), num(g.clean.at), num(g.after and g.after.ago)) or
+                    string.format("no clean refresh came; the touch %s ms after the pen lift", num(g.gap))))
+            PictureBench.report_gesture(report, "pan right after the ink", g)
+            row.ink_kind = g.clean and g.clean.kind
+            row.ink_b2b = g.first_frame
+        end)
         guarded(report, "pan up", function()
             local g = session:pan(dy, PictureBench.PAN_SECONDS)
             PictureBench.report_gesture(report, "pan back up to the start", g)
@@ -613,9 +658,20 @@ local function part_run(sys, report, ui, ctx, run, index, count)
         -- 4. Zoom.
         guarded(report, "pinch zoom in", function()
             local g = session:pinch(2, PictureBench.PINCH_SECONDS)
-            PictureBench.report_gesture(report, "pinch zoom in to 2x", g)
+            local f = PictureBench.report_gesture(report, "pinch zoom in to 2x", g)
+            row.pinch = string.format("%d/%d", f.stretch_frames, f.n)
             row.zoom = g.lift and (g.lift.last or g.lift.shown)
             row.zoom_done = g.lift and g.lift.panel
+        end)
+        guarded(report, "zoomed pan down", function()
+            local g = session:pan(-dy, PictureBench.PAN_SECONDS)
+            PictureBench.report_gesture(report, string.format("pan down %g screens at 2x", PictureBench.PAN_SCREENS), g)
+            local f = PictureBench.frame_summary(g.frames or {})
+            row.zpan = string.format("%d/%d", f.stretch_frames, f.n)
+        end)
+        guarded(report, "zoomed pan up", function()
+            local g = session:pan(dy, PictureBench.PAN_SECONDS)
+            PictureBench.report_gesture(report, "pan back up at 2x", g)
         end)
         guarded(report, "pinch zoom out", function()
             local g = session:pinch(0.5, PictureBench.PINCH_SECONDS)
@@ -714,11 +770,16 @@ local function part_summary(report, rows, ctx, sys)
     end
     report:add("")
     report:note("b2b: ms to the first frame of a pan started while the screen after the last pan still runs;")
-    report:note("move, resize: median ms per preview of the largest picture moved; evicted: decoded pictures")
-    report:note("freed to keep the cache within its budget; VmRSS: MB after the run.")
-    report:add(string.format("%-24s %3s %7s %8s %8s %8s %6s", "run", "N", "b2b", "move", "resize", "evicted", "VmRSS"))
+    report:note("ink: the clean refresh after black ink away from the pictures; i.b2b: ms to the first frame of")
+    report:note("a pan started as soon as it went out; pinch, z.pan: frames with pictures stretched of all frames")
+    report:note("of the pinch zoom in and of the pan down at 2x; move, resize: median ms per preview of the")
+    report:note("largest picture moved; evicted: decoded pictures freed to keep the cache within its budget;")
+    report:note("VmRSS: MB after the run.")
+    report:add(string.format("%-24s %3s %7s %11s %7s %6s %6s %8s %8s %8s %6s", "run", "N", "b2b", "ink", "i.b2b",
+        "pinch", "z.pan", "move", "resize", "evicted", "VmRSS"))
     for _, r in ipairs(rows) do
-        report:add(string.format("%-24s %3d %7s %8s %8s %8s %6s", r.label:sub(1, 24), r.n or 0, summary_value(r.b2b),
+        report:add(string.format("%-24s %3d %7s %11s %7s %6s %6s %8s %8s %8s %6s", r.label:sub(1, 24), r.n or 0,
+            summary_value(r.b2b), r.ink_kind or "-", summary_value(r.ink_b2b), r.pinch or "-", r.zpan or "-",
             summary_value(r.move), summary_value(r.move ~= "skipped" and r.resize or r.move),
             r.evicted and tostring(r.evicted) or "-", r.rss and string.format("%.0f", r.rss / 1024) or "-"))
     end

@@ -141,7 +141,7 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
     T.truthy(text:find("Saved on the tablet: " .. Env.data_dir .. "/kobodraw/reports/pictures-", 1, true), text)
     T.truthy(text:find("Not sent to a Mac: no hub address is set.", 1, true))
     for _, line in ipairs({
-        "kobo-draw picture speed test, version 2",
+        "kobo-draw picture speed test, version 3",
         "Device and settings", "picture caches: decoded pictures at most 64 MB, scaled copies at most 48 MB",
         "Pictures", "text screenshot (synthetic): 160x40 PNG", "Mac screen capture (synthetic): 320x200 PNG",
         "photo-like picture (synthetic): 200x150 PNG", "your picture 1: 200x50 PNG",
@@ -161,7 +161,11 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
         "pan back up to the start: ",
         "back to back: pan down 1.5 screens again, then back up as soon as the screen after it went out: the second touch ",
         "pan back up right after: ",
-        "pinch zoom in to 2x: ", "pinch zoom out to 1x: ",
+        "black ink away from the pictures and from coloured ink, then a pan 0.5 screens down as soon as its clean refresh went out: the clean refresh (clean) went out ",
+        "pan right after the ink: ",
+        "pinch zoom in to 2x: ", "pan down 1.5 screens at 2x: ", "pan back up at 2x: ", "pinch zoom out to 1x: ",
+        "frames with pictures stretched from a copy at another size: 2 of 2 (2 stretches); fallback to outlines: no",
+        "stretch per frame: median ",
         "zoom button in (1.25x): redraw", "zoom button out (back to 1x): redraw",
         "move a picture: skipped, no picture",
         "move a picture: lasso around text screenshot (synthetic), ",
