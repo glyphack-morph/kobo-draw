@@ -59,31 +59,35 @@ end)
 
 -- Runs.
 
-T.case("runs go from no pictures to ten, then mixed kinds, then the owner's pictures", function()
-    local text, mac = { kind = "text" }, { kind = "mac" }
+T.case("runs go from no pictures to ten, then mixed kinds, Mac screen captures and the owner's pictures", function()
+    local text, mac, jpeg = { kind = "text" }, { kind = "mac" }, { kind = "jpeg" }
     local mine = { { kind = "folder", n = 1 }, { kind = "folder", n = 2 } }
-    local runs = PictureBench.runs({ text = text, mac = mac, folder = mine })
+    local runs = PictureBench.runs({ text = text, mac = mac, jpeg = jpeg, folder = mine })
     local labels = {}
     for i, r in ipairs(runs) do
         labels[i] = r.label
     end
     T.same(labels, { "no pictures (baseline)", "1 text screenshot", "3 text screenshots", "6 text screenshots",
-        "10 text screenshots", "mixed kinds, 4 pictures", "1 of your pictures", "3 of your pictures",
-        "6 of your pictures", "10 of your pictures" })
+        "10 text screenshots", "mixed kinds, 4 pictures", "8 Mac screen captures", "1 of your pictures",
+        "3 of your pictures", "6 of your pictures", "10 of your pictures" })
     T.eq(#runs[5].pictures, 10)
     T.eq(runs[5].pictures[10], text)
-    T.same(runs[6].pictures, { text, mac, text, mac })
+    -- The mixed run takes the kinds that could be made, in its order.
+    T.same(runs[6].pictures, { text, mac, jpeg, text })
+    T.same(runs[7].pictures, { mac, mac, mac, mac, mac, mac, mac, mac })
     -- The owner's pictures in turn.
-    T.same(runs[8].pictures, { mine[1], mine[2], mine[1] })
+    T.same(runs[9].pictures, { mine[1], mine[2], mine[1] })
     T.falsy(runs[2].missing)
+    T.falsy(runs[7].missing)
 end)
 
 T.case("runs whose pictures could not be made say why", function()
     local runs = PictureBench.runs({})
-    T.eq(#runs, 6)
+    T.eq(#runs, 7)
     T.falsy(runs[1].missing)
     T.eq(runs[2].missing, "the text screenshot could not be made")
     T.eq(runs[6].missing, "no synthetic picture could be made")
+    T.eq(runs[7].missing, "the Mac screen capture could not be made")
 end)
 
 T.case("the largest picture on the first screen is moved first, then the first picture", function()
@@ -174,6 +178,8 @@ local function fake_sys(opts)
                 { label = "text screenshot (synthetic)", kind = "text", w = 1280, h = 326, mime = "image/png",
                     bytes = string.rep("x", 2048), gen_ms = 10, encode_ms = 20 },
                 { label = "Mac screen capture (synthetic)", kind = "mac", error = "error: not enough memory" },
+                { label = "large Mac screen capture (synthetic)", kind = "mac_large", w = 3456, h = 2234,
+                    mime = "image/png", bytes = string.rep("z", 3072), gen_ms = 10, encode_ms = 20, costs_only = true },
                 { label = "your picture 1", kind = "folder", w = 800, h = 600, mime = "image/jpeg",
                     bytes = string.rep("y", 1024), read_ms = 3 },
             },
@@ -206,7 +212,11 @@ local function fake_sys(opts)
             g.first_frame, g.gap, g.after = 560, 120, { kind = "flash_color", ago = 60 }
             return g
         end
-        function s.pinch() return gesture() end
+        function s.pinch()
+            local g = gesture()
+            g.lift.evicted_decoded, g.lift.evicted_copies = 2, 1
+            return g
+        end
         function s.zoom_button() return lift(20) end
         function s.move(_, el_id, box)
             log.moved[#log.moved + 1] = { el_id = el_id, box = box }
@@ -271,7 +281,7 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
         local ui = fake_ui()
         local text = PictureBench.run(sys, ui):text()
         for _, line in ipairs({
-            "kobo-draw picture speed test, version 1", "HEADER LINE", "device model: fake tablet",
+            "kobo-draw picture speed test, version 2", "HEADER LINE", "device model: fake tablet",
             "text screenshot (synthetic): 1280x326 PNG, 2 KB; generated in 10.0 ms, encoded in 20.0 ms",
             "  decode: median 3.00 ms, p95 4.00, max 4.00, min 3.00, n 3  (into BBRGB24, 1.2 MB)",
             "  scaled copy at its size in a note, 1011x258: 5.00 ms, 1.0 MB",
@@ -279,9 +289,11 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
             "Mac screen capture (synthetic): skipped, error: not enough memory",
             "your picture 1: 800x600 JPEG, 1 KB; read in 3.00 ms",
             "your pictures: 1 PNG or JPEG files in /folder",
-            "Run 1 of 10: no pictures (baseline)", "Run 5 of 10: 10 text screenshots",
-            "Run 6 of 10: mixed kinds, 2 pictures", "Run 7 of 10: 1 of your pictures",
-            "Run 10 of 10: 10 of your pictures",
+            "Run 1 of 11: no pictures (baseline)", "Run 5 of 11: 10 text screenshots",
+            "Run 6 of 11: mixed kinds, 2 pictures", "Run 7 of 11: 8 Mac screen captures",
+            "8 Mac screen captures: skipped, the Mac screen capture could not be made",
+            "Run 8 of 11: 1 of your pictures", "Run 11 of 11: 10 of your pictures",
+            "large Mac screen capture (synthetic): 3456x2234 PNG, 3 KB; generated in 10.0 ms, encoded in 20.0 ms; timed here only, in no run",
             "5 on the first screen, 5 just below it",
             "add 1 (text screenshot (synthetic), on screen): 12.0 ms = write 1.00 + decode 1 picture 3.00 ms, scale 1 copy 5.00 ms + paint 2.00; first full screen update after 12.0 ms",
             "add 10 (text screenshot (synthetic), below the screen): ",
@@ -293,6 +305,7 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
             "  during the gesture: no decode, no scale; cache evictions: 0 decoded, 1 copies",
             "  lift to the final screen: redraw: 2.00 ms (no decode, no scale); first full screen update after 90.0 ms",
             "pan back up to the start: ", "pinch zoom in to 2x: ", "pinch zoom out to 1x: ",
+            "  lift to the final screen: redraw: 2.00 ms (no decode, no scale; cache evictions: 2 decoded, 1 copies); first full",
             "back to back: pan down 1.5 screens again, then back up as soon as the screen after it went out: the second touch 120 ms after the lift, 60.0 ms after that update (flash_color)",
             "pan back up right after: 2 frames in 1.50 s (7.69 per s), 150 finger moves\n  first frame sent 560 ms after the fingers started",
             "zoom button in (1.25x): redraw: 2.00 ms", "zoom button out (back to 1x): redraw: 2.00 ms",
@@ -302,7 +315,7 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
             "memory: VmRSS 50 MB (+0 MB since the start), Lua heap 2.0 MB",
             "  decoded pictures 1.2 MB of 64.0 MB (1), scaled copies 1.0 MB of 48.0 MB (1)",
             "  peak decoded 2.0 MB, peak copies 4.0 MB; evictions 0 decoded, 1 copies",
-            "== Summary ==", "picture caches: peak decoded 2.0 MB, peak copies 4.0 MB", "parts skipped: 1",
+            "== Summary ==", "picture caches: peak decoded 2.0 MB, peak copies 4.0 MB", "parts skipped: 2",
         }) do
             has(text, line)
         end
@@ -369,9 +382,9 @@ T.case("cancel between runs ends with the summary of the runs done", function()
         local ui = fake_ui("Run 3 of")
         local text = PictureBench.run(sys, ui):text()
         has(text, "== Cancelled ==")
-        has(text, "cancelled by the owner before run 3 of 10")
-        has(text, "Run 2 of 10: 1 text screenshot")
-        T.falsy(text:find("Run 3 of 10: 3", 1, true))
+        has(text, "cancelled by the owner before run 3 of 11")
+        has(text, "Run 2 of 11: 1 text screenshot")
+        T.falsy(text:find("Run 3 of 11: 3", 1, true))
         has(text, "== Summary ==")
         T.same(log.deleted, { "note1", "note2" })
     end)
@@ -396,8 +409,8 @@ end)
 T.case("an optional footer goes before the end", function()
     with_small_ink(function()
         local sys = fake_sys()
+        local counts, mixed = PictureBench.COUNTS, PictureBench.MIXED
         PictureBench.COUNTS, PictureBench.MIXED = { 0 }, {}
-        local counts, mixed = { 0, 1, 3, 6, 10 }, { "text", "mac", "photo", "text", "mac", "photo" }
         sys.footer = function() return "Simulator", { "a line" } end
         local ok, text = pcall(function() return PictureBench.run(sys, fake_ui()):text() end)
         PictureBench.COUNTS, PictureBench.MIXED = counts, mixed

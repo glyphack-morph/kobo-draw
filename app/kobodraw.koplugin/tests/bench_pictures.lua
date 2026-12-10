@@ -208,9 +208,17 @@ Time.realtime = function() return 1762700000 + virtual_clock() end
 
 local RenderImage = require("ui/renderimage")
 local fake_decode = RenderImage.renderImageData
+local ImageFiles = require("kobodraw.image_files")
 RenderImage.renderImageData = function(self, data, size, ...)
     if png and data:sub(1, 8) == "\137PNG\r\n\26\n" then
         return png_decode(data)
+    end
+    local mime, _, w, h = ImageFiles.check(data)
+    if mime == ImageFiles.JPEG then
+        -- TurboJPEG gives the device a 24 bit buffer; here it is grey.
+        local bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB24)
+        bb:fill(Blitbuffer.ColorRGB32(0x80, 0x80, 0x80, 0xFF))
+        return bb
     end
     return fake_decode(self, data, size, ...)
 end
@@ -259,7 +267,7 @@ PictureBenchUI.header = {
     png and "  PNG decode and encode: libpng through the FFI (the device decodes with MuPDF, encodes with lodepng)"
         or "  PNG: no libpng found, decode and encode are stand-ins: picture sizes and codec numbers mean nothing",
     "  scaled copies: a box filter in Lua standing in for MuPDF's scaler (same kind of work, not its code)",
-    "  JPEG: not decoded, a grey stand-in: JPEG numbers mean nothing",
+    "  JPEG: neither encoded nor decoded, a grey stand-in: JPEG sizes and decode times mean nothing",
     "  display: the panel model of tests/panel_model.lua (Libra Colour update times); the clock moves with",
     "  the real work plus the modelled panel waits; panel done: n/a; memory: this LuaJIT process's",
 }

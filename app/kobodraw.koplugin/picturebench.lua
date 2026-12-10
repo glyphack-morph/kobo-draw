@@ -5,7 +5,8 @@ memory the pictures take. It writes a plain text report like the speed
 test (speedtest.lua), whose statistics and report builder it uses.
 
 For each run (no pictures, 1, 3, 6 and 10 text screenshots, a mix of
-kinds, and the owner's own pictures when there are any) a throwaway note
+kinds, 8 Mac screen captures, more than the cache of decoded pictures
+holds, and the owner's own pictures when there are any) a throwaway note
 with ink and shapes gets its pictures one by one (1. add), is closed and
 opened again (2. open), is dragged down and back up with a finger, each
 drag from a still screen, then once more with the drag back up started as
@@ -24,10 +25,10 @@ KOReader and the tests from fakes:
   sys.memory()          { rss_kb, hwm_kb, heap_kb } of the process
   sys.screen_size()     sw, sh
   sys.pictures(say)     { list = { picture, ... }, notes = { text, ... } };
-                        a picture is { label, kind ("text", "mac", "photo"
-                        or "folder"), w, h, mime, bytes, gen_ms, encode_ms,
-                        read_ms (folder) }
-                        or { label, kind, error }
+                        a picture is { label, kind (a key of KIND_LABELS),
+                        w, h, mime, bytes, gen_ms, encode_ms, read_ms
+                        (folder), costs_only (timed in the Pictures part
+                        only) } or { label, kind, error }
   sys.costs(picture, boxes)  the picture decoded and scaled outside any
                         note: { decode = { ms, ... }, decoded_type,
                         decoded_bytes, copies = { { w, h, ms, bytes } } }
@@ -90,14 +91,18 @@ local floor, max, min = math.floor, math.max, math.min
 
 local PictureBench = {}
 
-PictureBench.VERSION = 1
+PictureBench.VERSION = 2
 
 -- Pictures per run of text screenshots.
 PictureBench.COUNTS = { 0, 1, 3, 6, 10 }
 -- Pictures per run of the owner's own pictures.
 PictureBench.FOLDER_COUNTS = { 1, 3, 6, 10 }
--- The mixed run: two of each synthetic kind.
-PictureBench.MIXED = { "text", "mac", "photo", "text", "mac", "photo" }
+-- The mixed run: three kinds on the first screen and three below it.
+PictureBench.MIXED = { "text", "mac", "alpha", "photo", "jpeg", "text" }
+-- Mac screen captures in the run that overfills the cache of decoded
+-- pictures: half of them on the first screen, the pan brings three more
+-- into view, and seven take more than its 64 MB.
+PictureBench.MAC_RUN = 8
 -- The ink and shapes of every note, over three screens.
 PictureBench.INK = { strokes = 300, points = 40, shapes = 30, seed = 7 }
 -- A picture gets at most this share of the screen's width and height, as
@@ -120,7 +125,10 @@ PictureBench.DECODES = 3
 PictureBench.KIND_LABELS = {
     text = "text screenshot",
     mac = "Mac screen capture",
+    mac_large = "large Mac screen capture",
     photo = "photo-like picture",
+    alpha = "Mac window capture with a see-through shadow",
+    jpeg = "photo-like picture as JPEG",
     folder = "your picture",
 }
 
@@ -227,6 +235,15 @@ function PictureBench.runs(pics)
     if #PictureBench.MIXED > 0 then
         add(string.format("mixed kinds, %d pictures", #mixed), mixed,
             #mixed == 0 and "no synthetic picture could be made" or nil)
+    end
+    local n = PictureBench.MAC_RUN
+    if n > 0 then
+        local macs = {}
+        for i = 1, pics.mac and n or 0 do
+            macs[i] = pics.mac
+        end
+        add(string.format("%d Mac screen captures", n), macs,
+            not pics.mac and "the Mac screen capture could not be made" or nil)
     end
     local folder = pics.folder or {}
     if #folder > 0 then
@@ -347,7 +364,12 @@ end
 PictureBench.shown_text = shown_text
 
 local function lift_line(report, what, r)
-    report:add(string.format("%s: %s ms (%s); %s", what, num(r.redraw), codec_text(r), shown_text(r)))
+    local evicted = ""
+    if (r.evicted_decoded or 0) + (r.evicted_copies or 0) > 0 then
+        evicted = string.format("; cache evictions: %d decoded, %d copies", r.evicted_decoded or 0,
+            r.evicted_copies or 0)
+    end
+    report:add(string.format("%s: %s ms (%s%s); %s", what, num(r.redraw), codec_text(r), evicted, shown_text(r)))
 end
 
 -- The lines of one gesture: frames and what the lift brought.
@@ -451,11 +473,12 @@ local function part_pictures(sys, report, ui, ctx)
         else
             local made_how = p.kind == "folder" and string.format("read in %s ms", num(p.read_ms))
                 or string.format("generated in %s ms, encoded in %s ms", num(p.gen_ms), num(p.encode_ms))
-            report:add(string.format("%s: %dx%d %s, %s; %s", p.label, p.w, p.h,
-                p.mime == "image/jpeg" and "JPEG" or "PNG", kb(#p.bytes), made_how))
+            report:add(string.format("%s: %dx%d %s, %s; %s%s", p.label, p.w, p.h,
+                p.mime == "image/jpeg" and "JPEG" or "PNG", kb(#p.bytes), made_how,
+                p.costs_only and "; timed here only, in no run" or ""))
             if p.kind == "folder" then
                 pics.folder[#pics.folder + 1] = p
-            else
+            elseif not p.costs_only then
                 pics[p.kind] = p
             end
             local bw, bh = PictureBench.fit_size(p.w, p.h, sw, sh)
@@ -473,6 +496,9 @@ local function part_pictures(sys, report, ui, ctx)
                         mb(cp.bytes), cp.part and ", the part on screen" or ""))
                 end
             end)
+            if p.costs_only then
+                p.bytes = nil
+            end
         end
         ctx.peak_rss = max(ctx.peak_rss or 0, (sys.memory() or {}).rss_kb or 0)
     end

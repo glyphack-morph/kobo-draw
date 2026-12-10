@@ -270,26 +270,34 @@ local function generator(seed)
     end
 end
 
--- A writer of RGB pixels into a BBRGB24 buffer.
+-- A writer of pixels into a BBRGB24 buffer, or a BBRGB32 one with alpha
+-- (a, 0 to 255, opaque when not given).
 local function painter(bb)
     local p = ffi.cast("uint8_t *", bb.data)
     local stride = tonumber(bb.stride)
     local w, h = bb:getWidth(), bb:getHeight()
+    local n = bb:getType() == Blitbuffer.TYPE_BBRGB32 and 4 or 3
     local pt = { w = w, h = h }
-    function pt.set(x, y, r, g, b)
+    function pt.set(x, y, r, g, b, a)
         if x >= 0 and y >= 0 and x < w and y < h then
-            local i = y * stride + x * 3
+            local i = y * stride + x * n
             p[i], p[i + 1], p[i + 2] = r, g, b
+            if n == 4 then
+                p[i + 3] = a or 255
+            end
         end
     end
-    function pt.rect(x, y, rw, rh, r, g, b)
+    function pt.rect(x, y, rw, rh, r, g, b, a)
         local x1, y1 = max(0, floor(x)), max(0, floor(y))
         local x2, y2 = min(w, floor(x + rw)), min(h, floor(y + rh))
         for yy = y1, y2 - 1 do
-            local i = yy * stride + x1 * 3
+            local i = yy * stride + x1 * n
             for __ = x1, x2 - 1 do
                 p[i], p[i + 1], p[i + 2] = r, g, b
-                i = i + 3
+                if n == 4 then
+                    p[i + 3] = a or 255
+                end
+                i = i + n
             end
         end
     end
@@ -515,11 +523,50 @@ local function make_photo(w, h)
     return bb
 end
 
-PictureBenchUI.MAKERS = {
-    { kind = "text", w = 1280, h = 326, make = make_text },
-    { kind = "mac", w = 2560, h = 1600, make = make_mac },
-    { kind = "photo", w = 1600, h = 1200, make = make_photo },
-}
+-- (d) A Mac window capture: a window with rounded corners and its soft
+-- shadow on a see-through background, as macOS saves one window (PNG with
+-- alpha, decoded into a 32 bit buffer and blended onto white).
+local function make_alpha(w, h)
+    local bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB32)
+    local pt = painter(bb)
+    local rnd = generator(41)
+    local glyphs = make_glyphs(rnd)
+    local m = floor(min(w, h) * 0.05)
+    local x1, y1, x2, y2 = m, floor(m * 0.7), w - m, h - floor(m * 1.3)
+    local drop = floor(m * 0.3)
+    local sqrt = math.sqrt
+    -- The shadow, darkest under the window and fading out over m pixels.
+    for y = 0, h - 1 do
+        local dy = max(y1 + drop - y, 0, y - (y2 + drop))
+        for x = 0, w - 1 do
+            local dx = max(x1 - x, 0, x - x2)
+            local d = sqrt(dx * dx + dy * dy)
+            pt.set(x, y, 0, 0, 0, d < m and floor(110 * (1 - d / m) ^ 2) or 0)
+        end
+    end
+    -- The window: title bar, sidebar and text.
+    pt.rect(x1, y1, x2 - x1, y2 - y1, 0xff, 0xff, 0xff)
+    pt.rect(x1, y1, x2 - x1, 56, 0xe8, 0xe8, 0xe8)
+    for k, c in ipairs({ { 0xff, 0x5f, 0x57 }, { 0xfe, 0xbc, 0x2e }, { 0x28, 0xc8, 0x40 } }) do
+        pt.rect(x1 + 20 + (k - 1) * 34, y1 + 18, 22, 22, c[1], c[2], c[3])
+    end
+    pt.rect(x1, y1 + 56, 260, y2 - y1 - 56, 0xf0, 0xf0, 0xf5)
+    paint_text(pt, glyphs, rnd, x1 + 20, y1 + 80, 220, y2 - y1 - 100, 36, { 0xf0, 0xf0, 0xf5 }, { { 0x40, 0x40, 0x40 } })
+    paint_text(pt, glyphs, rnd, x1 + 290, y1 + 80, x2 - x1 - 320, y2 - y1 - 100, 22, { 0xff, 0xff, 0xff }, CODE_COLOURS)
+    -- Rounded corners: outside the radius the shadow shows through.
+    local r = 20
+    for __, c in ipairs({ { x1, y1, 1, 1 }, { x2 - 1, y1, -1, 1 }, { x1, y2 - 1, 1, -1 }, { x2 - 1, y2 - 1, -1, -1 } }) do
+        for i = 0, r - 1 do
+            for j = 0, r - 1 do
+                local ddx, ddy = r - i - 0.5, r - j - 0.5
+                if ddx * ddx + ddy * ddy > r * r then
+                    pt.set(c[1] + c[3] * i, c[2] + c[4] * j, 0, 0, 0, 110)
+                end
+            end
+        end
+    end
+    return bb
+end
 
 -- Writes a buffer as PNG with KOReader's encoder and reads the bytes back.
 local function encode_png(bb, dir)
@@ -533,6 +580,33 @@ local function encode_png(bb, dir)
     return data
 end
 
+-- JPEG quality of the made up photo, as a phone or a Mac saves one.
+PictureBenchUI.JPEG_QUALITY = 85
+
+-- Writes a buffer as JPEG with KOReader's encoder (TurboJPEG) and reads
+-- the bytes back.
+local function encode_jpeg(bb, dir)
+    local path = dir .. "/.encoded.jpg"
+    local ok, err = pcall(bb.writeJPG, bb, path, PictureBenchUI.JPEG_QUALITY)
+    local data = ok and read_all(path)
+    os.remove(path)
+    if not data or #data == 0 then
+        error("JPEG encoding failed: " .. tostring(ok and "no file written" or err), 0)
+    end
+    return data
+end
+
+-- The made up pictures. A costs_only one is only decoded and scaled in the
+-- Pictures part (the larger capture of a 16 inch MacBook Pro's screen).
+PictureBenchUI.MAKERS = {
+    { kind = "text", w = 1280, h = 326, make = make_text },
+    { kind = "mac", w = 2560, h = 1600, make = make_mac },
+    { kind = "mac_large", w = 3456, h = 2234, make = make_mac, costs_only = true },
+    { kind = "photo", w = 1600, h = 1200, make = make_photo },
+    { kind = "alpha", w = 1600, h = 1100, make = make_alpha },
+    { kind = "jpeg", w = 1600, h = 1200, make = make_photo, jpeg = true },
+}
+
 local function bb_type_name(t)
     for k, v in pairs(Blitbuffer) do
         if type(k) == "string" and k:sub(1, 5) == "TYPE_" and v == t then
@@ -542,7 +616,7 @@ local function bb_type_name(t)
     return tostring(t)
 end
 
--- The pictures: the three synthetic ones, then the owner's.
+-- The pictures: the made up ones, then the owner's.
 local function make_pictures(say, work)
     local list, notes = {}, {}
     for __, m in ipairs(PictureBenchUI.MAKERS) do
@@ -552,15 +626,16 @@ local function make_pictures(say, work)
             local t0 = clock()
             local bb = m.make(m.w, m.h)
             local t1 = clock()
-            local ok2, data = pcall(encode_png, bb, work)
+            local ok2, data = pcall(m.jpeg and encode_jpeg or encode_png, bb, work)
             local t2 = clock()
             bb:free()
             if not ok2 then
                 error(data, 0)
             end
             local mime, __, w, h = ImageFiles.check(data)
-            list[#list + 1] = { label = label, kind = m.kind, w = w or m.w, h = h or m.h, mime = mime or ImageFiles.PNG,
-                bytes = data, gen_ms = (t1 - t0) * 1000, encode_ms = (t2 - t1) * 1000 }
+            list[#list + 1] = { label = label, kind = m.kind, w = w or m.w, h = h or m.h,
+                mime = mime or (m.jpeg and ImageFiles.JPEG or ImageFiles.PNG), bytes = data,
+                gen_ms = (t1 - t0) * 1000, encode_ms = (t2 - t1) * 1000, costs_only = m.costs_only }
         end)
         if not ok then
             list[#list + 1] = { label = label, kind = m.kind, error = "error: " .. tostring(err) }
@@ -865,11 +940,14 @@ function Session:gesture(seconds, begin, drive, lift, opts)
         evicted_copies = images.evicted_copies - ev_c }, meter_since(m))
     local from = #self.updates + 1
     local lm = meter_snapshot()
+    ev_d, ev_c = images.evicted_decoded, images.evicted_copies
     local tl = clock()
     lift()
     local redraw = (clock() - tl) * 1000
     local lifted = merge(opts.wait == false and {} or self:wait_final(tl, from), meter_since(lm))
     lifted.redraw = redraw
+    lifted.evicted_decoded = images.evicted_decoded - ev_d
+    lifted.evicted_copies = images.evicted_copies - ev_c
     lifted.at, lifted.from = tl, from
     out.lift = lifted
     out.frames = {}

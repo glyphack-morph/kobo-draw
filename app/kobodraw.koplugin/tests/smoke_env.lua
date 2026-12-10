@@ -405,6 +405,20 @@ local function load_blitbuffer()
             return true
         end,
     })
+    -- JPEG: the start of image and a start of frame with the size, as
+    -- BlitBuffer:writeJPG writes through TurboJPEG on the device.
+    preload("ffi/jpeg", {
+        encodeToFile = function(filename, _, w, h)
+            local function u16(v)
+                return string.char(math.floor(v / 256) % 256, v % 256)
+            end
+            local f = assert(io.open(filename, "wb"))
+            f:write("\255\216", "\255\192", u16(17), "\8", u16(h), u16(w), "\3\1\34\0\2\17\1\3\17\1",
+                "\255\217")
+            f:close()
+            return true
+        end,
+    })
     Blitbuffer = require("ffi/blitbuffer")
     return Blitbuffer
 end

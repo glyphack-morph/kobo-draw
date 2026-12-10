@@ -37,6 +37,7 @@ PictureBench.PAN_SECONDS = 0.4
 PictureBench.PINCH_SECONDS = 0.3
 PictureBench.PROGRESS = 0.2
 PictureBench.DECODES = 1
+PictureBench.MAC_RUN = 4
 for _, m in ipairs(PictureBenchUI.MAKERS) do
     m.w, m.h = math.floor(m.w / 8), math.floor(m.h / 8)
 end
@@ -140,13 +141,19 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
     T.truthy(text:find("Saved on the tablet: " .. Env.data_dir .. "/kobodraw/reports/pictures-", 1, true), text)
     T.truthy(text:find("Not sent to a Mac: no hub address is set.", 1, true))
     for _, line in ipairs({
-        "kobo-draw picture speed test, version 1",
+        "kobo-draw picture speed test, version 2",
         "Device and settings", "picture caches: decoded pictures at most 64 MB, scaled copies at most 48 MB",
         "Pictures", "text screenshot (synthetic): 160x40 PNG", "Mac screen capture (synthetic): 320x200 PNG",
         "photo-like picture (synthetic): 200x150 PNG", "your picture 1: 200x50 PNG",
+        "large Mac screen capture (synthetic): 432x279 PNG", "; timed here only, in no run",
+        "Mac window capture with a see-through shadow (synthetic): 200x137 PNG",
+        "photo-like picture as JPEG (synthetic): 200x150 JPEG",
         "your pictures: 2 PNG or JPEG files in " .. folder,
-        "Run 1 of 6: no pictures (baseline)", "Run 2 of 6: 1 text screenshot", "Run 3 of 6: 3 text screenshots",
-        "Run 4 of 6: mixed kinds, 6 pictures", "Run 5 of 6: 1 of your pictures", "Run 6 of 6: 3 of your pictures",
+        "Run 1 of 7: no pictures (baseline)", "Run 2 of 7: 1 text screenshot", "Run 3 of 7: 3 text screenshots",
+        "Run 4 of 7: mixed kinds, 6 pictures", "Run 5 of 7: 4 Mac screen captures", "Run 6 of 7: 1 of your pictures",
+        "Run 7 of 7: 3 of your pictures",
+        "add 3 (Mac window capture with a see-through shadow (synthetic), on screen): ",
+        "add 5 (photo-like picture as JPEG (synthetic), below the screen): ",
         "add 1 (text screenshot (synthetic), on screen): ",
         "add 3 (text screenshot (synthetic), below the screen): ",
         "open: first full paint after ",
@@ -200,9 +207,9 @@ T.case("the picture speed test can be cancelled between steps and cleans up", fu
     local viewer = run_test({ cancel_at = "Run 3 of" })
     Env.check_errors()
     local text = viewer.text
-    T.truthy(text:find("cancelled by the owner before run 3 of 6", 1, true), text)
-    T.truthy(text:find("Run 2 of 6: 1 text screenshot", 1, true))
-    T.falsy(text:find("Run 3 of 6", 1, true))
+    T.truthy(text:find("cancelled by the owner before run 3 of 7", 1, true), text)
+    T.truthy(text:find("Run 2 of 7: 1 text screenshot", 1, true))
+    T.falsy(text:find("Run 3 of 7", 1, true))
     T.truthy(text:find("Summary", 1, true))
     T.falsy(exists(work_dir), "the work folder is still there")
 end)
