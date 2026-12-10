@@ -46,6 +46,7 @@ local MODULES = {
     "selection",
     "snap",
     "settings",
+    "share",
     "smtp",
     "spatial",
     "speedtest",
