@@ -90,3 +90,39 @@ T.case("sync now progress names the Mac and the count", function()
     has(Messages.sync_sending(1, "Home Mac"), "Sending 1 note to Home Mac")
     has(Messages.sync_sending(7, "Home Mac"), "Sending 7 notes to Home Mac")
 end)
+
+T.case("the subject and body of a share name the note", function()
+    T.eq(Messages.share_subject("Garden plan", false), "Garden plan")
+    T.eq(Messages.share_subject("Garden plan", true), "Garden plan (selection)")
+    T.eq(Messages.share_subject("", false), "Note")
+    has(Messages.share_body("Garden plan", "2026-12-10 14:03", false), "Garden plan, last changed 2026-12-10 14:03, sent from Draw on the Kobo.")
+    has(Messages.share_body("Garden plan", "2026-12-10 14:03", true), "A selection from Garden plan")
+end)
+
+T.case("every way an email can fail has its own text", function()
+    local where = { host = "smtp.gmail.com", port = 465, to = { "me@example.com", "you@example.org" } }
+    has(Messages.email_result({ ok = true }, where), "Sent to me@example.com, you@example.org.")
+    has(Messages.email_result({ ok = true }, where, true), "Test email sent to me@example.com")
+    local kinds = { "config", "no_tls", "no_ca", "resolve", "connect", "timeout", "tls", "cert", "hostname",
+        "no_starttls", "no_auth", "auth", "app_password", "auth_other", "sender", "recipient", "too_large",
+        "server", "lost", "unsure" }
+    local seen = {}
+    for _, kind in ipairs(kinds) do
+        local text = Messages.email_result({ ok = false, kind = kind, error = "detail", code = 550,
+            reply = "5.1.1 reply", address = "bad@example.com" }, where)
+        T.falsy(text:find("%%%d"), "a placeholder is left in: " .. text)
+        T.falsy(seen[text], "two kinds share a text: " .. kind)
+        seen[text] = true
+    end
+    has(Messages.email_result({ ok = false, kind = "recipient", code = 550, reply = "5.1.1 no such user",
+        address = "bad@example.com" }, where), "bad@example.com: 550 5.1.1 no such user")
+    has(Messages.email_result({ ok = false, kind = "cert", error = "self-signed certificate" }, where),
+        "smtp.gmail.com is not trusted (self-signed certificate)")
+    has(Messages.email_result({ ok = false, kind = "connect", error = "connection refused" }, where),
+        "port 465 (connection refused)")
+    has(Messages.email_result({ ok = false, kind = "unsure" }, where), "may or may not have been sent")
+    has(Messages.email_result({ ok = false, kind = "whatever", error = "odd" }, where), "Sending failed: odd")
+    has(Messages.email_too_large(30 * 1024 * 1024), "30.0 MB")
+    has(Messages.email_bad_to("bob"), "bob is not an email address")
+    has(Messages.email_bad_to(""), "at least one address")
+end)

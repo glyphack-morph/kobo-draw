@@ -1,7 +1,9 @@
 --[[
 The menu button of the selection and what its menu does: Send to
 computer, which asks the hub to save the selected elements as an SVG
-picture and an Excalidraw file on the Mac.
+picture and an Excalidraw file on the Mac, and Share by email, which
+sends them as an email with a PNG picture and an Excalidraw file
+(share_ui.lua, through the canvas's on_share).
 
 install(Canvas, helpers) adds the methods below to the canvas widget class.
 helpers: toast(text, timeout), pen_wait (seconds to wait while the pen is
@@ -90,17 +92,38 @@ function CanvasClip.install(Canvas, helpers)
             return
         end
         local dialog
-        dialog = ButtonDialog:new{
-            modal = true,
-            buttons = { { {
-                text = _("Send to computer"),
+        local buttons = { { {
+            text = _("Send to computer"),
+            callback = function()
+                UIManager:close(dialog)
+                self:send_selection()
+            end,
+        } } }
+        if self.on_share then
+            buttons[#buttons + 1] = { {
+                text = _("Share by email"),
                 callback = function()
                     UIManager:close(dialog)
-                    self:send_selection()
+                    self:share_selection()
                 end,
-            } } },
-        }
+            } }
+        end
+        dialog = ButtonDialog:new{ modal = true, buttons = buttons }
         UIManager:show(dialog)
+    end
+
+    -- Shares the selected elements, with the texts inside selected shapes,
+    -- by email. The selection stays.
+    function Canvas:share_selection()
+        local sel = self.selection
+        if not (sel and self.on_share) then
+            return
+        end
+        local ids = {}
+        for i, el in ipairs(sel:with_text()) do
+            ids[i] = el.id
+        end
+        self:open_koreader_ui(function() self.on_share(self.note, ids) end)
     end
 
     -- Asks the hub to save the selected elements, with the texts inside

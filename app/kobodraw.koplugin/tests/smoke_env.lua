@@ -251,6 +251,24 @@ function UIManager:close(widget, refreshtype)
     self:setDirty(nil, refreshtype)
 end
 
+function UIManager:isWidgetShown(widget)
+    for _, entry in ipairs(self._window_stack) do
+        if entry.widget == widget then
+            return true
+        end
+    end
+    return false
+end
+
+function UIManager:getTopmostVisibleWidget()
+    local stack = self._window_stack
+    for i = #stack, 1, -1 do
+        if not stack[i].widget.invisible then
+            return stack[i].widget
+        end
+    end
+end
+
 function UIManager:setDirty(widget, refreshtype, region)
     if type(refreshtype) == "function" then
         refreshtype, region = refreshtype()

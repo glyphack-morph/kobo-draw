@@ -57,6 +57,9 @@ function NotesBrowser.new(opts)
         on_open = opts.on_open,
         on_new = opts.on_new,
         on_sync = opts.on_sync,
+        -- on_share(id) shares the note by email (share_ui.lua); nil hides
+        -- Share by email.
+        on_share = opts.on_share,
         menu = nil,
         -- Select mode: a set of selected note ids; nil in normal mode.
         selected = nil,
@@ -333,6 +336,13 @@ function NotesBrowser:show_actions(item)
                         self:sync(item.note_id, item.text)
                     end,
                 },
+                self.on_share and {
+                    text = _("Share by email"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        self.on_share(item.note_id)
+                    end,
+                } or nil,
             },
         },
     }

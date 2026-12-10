@@ -1,10 +1,10 @@
 # kobo-draw
 
-Handwriting and Excalidraw style shapes on a Kobo Libra Colour with the Kobo Stylus 2, streamed live over Wi-Fi to your Mac. Notes are real Excalidraw files. The Mac shows them live in Excalidraw in the browser and, if you want, as a transparent overlay on top of your screen through Hammerspoon. To draw on a chosen part of the Mac screen there is a movable frame, a hover cursor that follows the pen before it touches, and a Mac screen snapshot placed in the note on the tablet under the ink. Notes can hold pictures (Excalidraw image elements); their bytes sync over the same paired, encrypted connection and they show on the tablet, on the live page and in exports, Obsidian included.
+Handwriting and Excalidraw style shapes on a Kobo Libra Colour with the Kobo Stylus 2, streamed live over Wi-Fi to your Mac. Notes are real Excalidraw files. The Mac shows them live in Excalidraw in the browser and, if you want, as a transparent overlay on top of your screen through Hammerspoon. To draw on a chosen part of the Mac screen there is a movable frame, a hover cursor that follows the pen before it touches, and a Mac screen snapshot placed in the note on the tablet under the ink. Notes can hold pictures (Excalidraw image elements); their bytes sync over the same paired, encrypted connection and they show on the tablet, on the live page and in exports, Obsidian included. A note or a selection can also be shared by email straight from the tablet, as a PNG picture and an Excalidraw file, without the Mac (see Share by email in app/README.md).
 
 ## Parts
 
-- app/: the KOReader plugin that runs on the Kobo (app/kobodraw.koplugin). Pen draws, fingers pan and zoom, toolbar on top, notes list, autosave, sync. See app/README.md.
+- app/: the KOReader plugin that runs on the Kobo (app/kobodraw.koplugin). Pen draws, fingers pan and zoom, toolbar on top, notes list, autosave, sync, share by email. See app/README.md.
 - server/: the Go hub that runs on the Mac. It receives the stream, stores notes, writes .excalidraw files (or Obsidian .excalidraw.md with -obsidian) into a folder you pick, and serves the live page. The binary is kobodraw-hub. server/cmd/fakedevice is a fake tablet for testing without the Kobo. See server/README.md.
 - hammerspoon/: the KoboDraw Spoon (hammerspoon/KoboDraw.spoon). The screen overlay, the frame, the hover cursor, the Mac screen capture and a chooser on one hotkey with every action. It also starts the hub. See hammerspoon/README.md.
 

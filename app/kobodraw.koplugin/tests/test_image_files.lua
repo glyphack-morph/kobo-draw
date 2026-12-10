@@ -62,3 +62,71 @@ T.case("base64 and data URLs match the standard", function()
     T.eq(ImageFiles.base64("\255\254\253\0"), "//79AA==")
     T.eq(ImageFiles.data_url("image/png", "foo"), "data:image/png;base64,Zm9v")
 end)
+
+-- The plain Lua encoder the plugin used before, kept as the reference.
+local function reference_base64(data)
+    local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    local out = {}
+    for i = 1, #data, 3 do
+        local a, b, c = data:byte(i, i + 2)
+        local v = a * 65536 + (b or 0) * 256 + (c or 0)
+        local q = {}
+        for k = 3, 0, -1 do
+            local idx = math.floor(v / 64 ^ k) % 64
+            q[#q + 1] = B64:sub(idx + 1, idx + 1)
+        end
+        if not b then
+            q[3], q[4] = "=", "="
+        elseif not c then
+            q[4] = "="
+        end
+        out[#out + 1] = table.concat(q)
+    end
+    return table.concat(out)
+end
+
+T.case("base64 matches the reference for every length and byte", function()
+    math.randomseed(7)
+    for len = 0, 200 do
+        local bytes = {}
+        for i = 1, len do
+            bytes[i] = string.char(math.random(0, 255))
+        end
+        local data = table.concat(bytes)
+        T.eq(ImageFiles.base64(data), reference_base64(data))
+    end
+    local all = {}
+    for i = 0, 255 do
+        all[#all + 1] = string.char(i)
+    end
+    local data = table.concat(all)
+    T.eq(ImageFiles.base64(data), reference_base64(data))
+end)
+
+T.case("base64 cut into e-mail lines ends every line with CRLF", function()
+    T.eq(ImageFiles.base64("", 76), "")
+    T.eq(ImageFiles.base64("foo", 76), "Zm9v\r\n")
+    T.eq(ImageFiles.base64("foobar", 4), "Zm9v\r\nYmFy\r\n")
+    T.eq(ImageFiles.base64("fooba", 4), "Zm9v\r\nYmE=\r\n")
+    math.randomseed(11)
+    for _, len in ipairs({ 1, 56, 57, 58, 113, 114, 115, 1000 }) do
+        local bytes = {}
+        for i = 1, len do
+            bytes[i] = string.char(math.random(0, 255))
+        end
+        local data = table.concat(bytes)
+        local plain = ImageFiles.base64(data)
+        local wrapped = ImageFiles.base64(data, 76)
+        T.eq(wrapped:sub(-2), "\r\n")
+        local lines = {}
+        for l in wrapped:gmatch("(.-)\r\n") do
+            T.truthy(#l <= 76 and #l > 0)
+            lines[#lines + 1] = l
+        end
+        for i = 1, #lines - 1 do
+            T.eq(#lines[i], 76)
+        end
+        T.eq(table.concat(lines), plain)
+    end
+    T.falsy(pcall(ImageFiles.base64, "abc", 75))
+end)

@@ -121,6 +121,7 @@ Toolbar.SIDE_BUTTONS = {
     { id = "screenshot", label = "Mac", icon = "screen", only_if = "connected" },
     { id = "background_off", label = "Hide", icon = "screen-off", only_if = "has_background" },
     { id = "notes", label = "Notes", icon = "notes" },
+    { id = "share", label = "Share", icon = "mail", only_if = "can_share" },
     { id = "clear", label = "Clear", icon = "clear" },
     { id = "delete_note", label = "Delete", icon = "trash", only_if = "can_delete_note" },
     { id = "close", label = "Close", icon = "close" },

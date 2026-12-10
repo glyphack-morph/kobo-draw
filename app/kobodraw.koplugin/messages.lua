@@ -1,7 +1,9 @@
 --[[
 Texts the user sees about the hub connection: why the tablet stopped
 connecting, how a pairing ended, what Test connection found, why a Mac
-screen picture did not load, and how Sync notes now went.
+screen picture did not load, and how Sync notes now went. Also the texts
+of Share by email: the subject and body of the email, and what came of
+sending it.
 ]]
 
 local _ = require("gettext")
@@ -248,6 +250,165 @@ function Messages.sync_result(result, where, note_name)
             name, where.host, tostring(result.error))
     end
     return Messages.test_result(result, where)
+end
+
+-- Share by email.
+
+-- The subject of a shared note: its name, marked when only a selection
+-- goes.
+function Messages.share_subject(name, selection)
+    if not name or name == "" then
+        name = _("Note")
+    end
+    if selection then
+        return T(_("%1 (selection)"), name)
+    end
+    return name
+end
+
+-- The one line of the email's body. `changed` is the note's last change
+-- as text.
+function Messages.share_body(name, changed, selection)
+    if not name or name == "" then
+        name = _("Note")
+    end
+    if selection then
+        return T(_("A selection from %1, last changed %2, sent from Draw on the Kobo."), name, changed)
+    end
+    return T(_("%1, last changed %2, sent from Draw on the Kobo."), name, changed)
+end
+
+function Messages.email_test_subject()
+    return _("Test from Draw on the Kobo")
+end
+
+function Messages.email_test_body()
+    return _("This test email was sent by Draw on the Kobo. Email works.")
+end
+
+function Messages.email_not_set_up()
+    return _("Email is not set up yet. The mail server, port, account and app password are needed (see Help, Email). Open the email settings now?")
+end
+
+function Messages.email_bad_from(from)
+    return T(_("%1 is not an email address. Set the From address in the email settings."), from)
+end
+
+function Messages.email_bad_to(part)
+    if part == "" then
+        return _("Type at least one address to send to.")
+    end
+    return T(_("%1 is not an email address."), part)
+end
+
+function Messages.email_no_wifi()
+    return _("Wi-Fi did not connect, so nothing was sent. Check Wi-Fi and try again.")
+end
+
+function Messages.email_wifi_busy()
+    return _("Wi-Fi is still connecting from an earlier request, so nothing was sent. Try again in a moment.")
+end
+
+function Messages.email_nothing()
+    return _("There is nothing to share: the note is empty.")
+end
+
+-- Bytes as megabytes with one decimal.
+local function mb(bytes)
+    return string.format("%.1f", (tonumber(bytes) or 0) / (1024 * 1024))
+end
+
+function Messages.email_too_large(bytes)
+    return T(_("The email would be %1 MB, more than mail servers take. Share a selection, or a note with fewer or smaller pictures."), mb(bytes))
+end
+
+-- A server's answer: its code and text.
+local function answer(result)
+    local text = result.reply or result.error or ""
+    if result.code then
+        return T("%1 %2", result.code, text)
+    end
+    return text
+end
+
+-- What came of sending an email, by Smtp.send's result. where: { host,
+-- port, to (the list of addresses) }. test: the test email.
+local EMAIL = {
+    config = function(r)
+        return T(_("Email is not set up completely: %1."), r.error)
+    end,
+    no_tls = function()
+        return _("This KOReader has no TLS support (LuaSec is missing), so it cannot send email safely. Nothing was sent.")
+    end,
+    no_ca = function()
+        return _("The tablet has no list of trusted certificates (KOReader's data/ca-bundle.crt is missing), so it cannot check the mail server. Nothing was sent.")
+    end,
+    resolve = function(r, w)
+        return T(_("The mail server %1 was not found (%2). Check the Mail server setting and Wi-Fi."), w.host, r.error)
+    end,
+    connect = function(r, w)
+        return T(_("Could not connect to %1 on port %2 (%3). Check Mail server, Port and Wi-Fi."), w.host, w.port, r.error)
+    end,
+    timeout = function(_r, w)
+        return T(_("The mail server %1 did not answer in time on port %2. Check Wi-Fi, and that Security matches the port: SSL/TLS for 465, STARTTLS for 587. Nothing was sent."), w.host, w.port)
+    end,
+    tls = function(r, w)
+        return T(_("The secure connection to %1 failed (%2). Check that Security matches the port: SSL/TLS for 465, STARTTLS for 587. Nothing was sent."), w.host, r.error)
+    end,
+    cert = function(r, w)
+        return T(_("The certificate of %1 is not trusted (%2), so nothing was sent. Check the tablet's date and time; on a public network someone may be in between."), w.host, r.error)
+    end,
+    hostname = function(r, w)
+        return T(_("The certificate of %1 is not for that name (%2), so nothing was sent. Check the Mail server setting."), w.host, r.error)
+    end,
+    no_starttls = function(_r, w)
+        return T(_("The mail server %1 does not offer STARTTLS on port %2, so nothing was sent. Try Security SSL/TLS with port 465."), w.host, w.port)
+    end,
+    no_auth = function(r)
+        return T(_("The mail server offers no way to log in with a password (%1). Nothing was sent."), r.error)
+    end,
+    auth = function(r)
+        return T(_("The mail server did not accept the account and app password (%1). Check both; for Gmail the app password, not the normal password, is needed. Nothing was sent."), answer(r))
+    end,
+    app_password = function()
+        return _("The mail server wants an app password. For Gmail: turn on 2-Step Verification, make an app password in the Google account and enter it as App password. Nothing was sent.")
+    end,
+    auth_other = function(r)
+        return T(_("The mail server refused the login: %1. Nothing was sent."), answer(r))
+    end,
+    sender = function(r)
+        return T(_("The mail server refused the sender %1: %2. Check the From address. Nothing was sent."), r.address or "", answer(r))
+    end,
+    recipient = function(r)
+        return T(_("The mail server refused the address %1: %2. Nothing was sent."), r.address or "", answer(r))
+    end,
+    too_large = function(r)
+        return T(_("The email is too large for the mail server (%1). Share a selection, or a note with fewer or smaller pictures."), answer(r))
+    end,
+    server = function(r)
+        return T(_("The mail server answered: %1. Nothing was sent."), answer(r))
+    end,
+    lost = function(r)
+        return T(_("The connection to the mail server broke off (%1). Nothing was sent."), r.error or "")
+    end,
+    unsure = function()
+        return _("The mail server did not confirm the email. It may or may not have been sent: check the inbox before you send it again.")
+    end,
+}
+
+function Messages.email_result(result, where, test)
+    if result.ok then
+        local to = table.concat(where.to or {}, ", ")
+        if test then
+            return T(_("Test email sent to %1. Check that it arrived."), to)
+        end
+        return T(_("Sent to %1."), to)
+    end
+    local text = EMAIL[result.kind]
+    if text then
+        return text(result, where)
+    end
+    return T(_("Sending failed: %1"), result.error or result.kind or "")
 end
 
 return Messages

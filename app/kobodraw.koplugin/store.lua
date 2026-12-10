@@ -122,6 +122,18 @@ function Store:file_path(id, file_id)
     return nil
 end
 
+-- The size in bytes of a stored picture of a note, or nil.
+function Store:file_size(id, file_id)
+    local path = self:file_path(id, file_id)
+    local f = path and io.open(path, "rb")
+    if not f then
+        return nil
+    end
+    local size = f:seek("end")
+    f:close()
+    return size
+end
+
 function Store:has_file(id, file_id)
     return self:file_path(id, file_id) ~= nil
 end

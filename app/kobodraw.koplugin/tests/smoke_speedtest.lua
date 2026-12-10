@@ -239,6 +239,13 @@ local function run_test(answer)
 end
 
 T.case("the speed test runs with a note open, reports, saves and opens the note again", function()
+    -- Email settings, the password above all, stay out of the report.
+    local email = { email_server = "smtp.example.com", email_port = 587, email_security = "starttls",
+        email_account = "tablet.account@example.com", email_from = "from.address@example.com",
+        email_password = "Sentinel-App-Password", email_to = "reader.address@example.com" }
+    for k, v in pairs(email) do
+        shared.settings:set(k, v)
+    end
     plugin:new_note()
     Env.tick()
     local note_id = Canvas.current().note.id
@@ -270,6 +277,10 @@ T.case("the speed test runs with a note open, reports, saves and opens the note 
     T.eq(asked, 4)
     T.falsy(text:find("error:", 1, true), text)
     T.falsy(text:find("setting hub_host", 1, true))
+    T.falsy(text:find("email", 1, true), "email settings in the report")
+    for _, v in pairs(email) do
+        T.falsy(text:find(tostring(v), 1, true), "an email setting is in the report: " .. tostring(v))
+    end
     T.truthy(text:find("setting refresh_mode: du", 1, true))
     -- The saved file holds the report.
     local path = text:match("Saved on the tablet: (%S+)")

@@ -156,11 +156,11 @@ end)
 
 T.case("Menu shows when offered, there is no Light or Wi-Fi button, and the side bar still fits sideways", function()
     local tb, s = new_toolbar(), state{ side_open = true, has_menu = true, has_background = true,
-        connected = true, mouse_shown = true, can_delete_note = true }
+        connected = true, mouse_shown = true, can_delete_note = true, can_share = true }
     tb:layout(s)
-    -- Every side button shows: 19 cells of the full height upright.
+    -- Every side button shows: 20 cells of the full height upright.
     T.eq(#tb.side_cells, #Toolbar.SIDE_BUTTONS)
-    T.eq(#tb.side_cells, 19)
+    T.eq(#tb.side_cells, 20)
     T.eq(tb.side_cells[1].h, 76)
     local tall = tb.side_cells[#tb.side_cells]
     T.truthy(tall.y + tall.h <= 1680, "ends at " .. tall.y + tall.h)
@@ -168,6 +168,7 @@ T.case("Menu shows when offered, there is no Light or Wi-Fi button, and the side
     for i, cell in ipairs(tb.side_cells) do ids[i] = cell.def.id end
     local list = "," .. table.concat(ids, ",") .. ","
     T.truthy(list:find(",clean,menu,screenshot,", 1, true), list)
+    T.truthy(list:find(",notes,share,clear,", 1, true), list)
     T.falsy(list:find(",light,", 1, true) or list:find(",wifi,", 1, true), list)
     T.falsy(tb:side_cell_rect("light") or tb:side_cell_rect("wifi"))
     local y = tb:side_cell_rect("menu")[2]
@@ -175,8 +176,10 @@ T.case("Menu shows when offered, there is no Light or Wi-Fi button, and the side
     local wide = Toolbar.new{ width = 1680, screen_height = 1264 }
     wide:layout(s)
     local last = wide.side_cells[#wide.side_cells]
-    T.truthy(last.h < 76 and last.h >= 56, "cell height " .. last.h)
-    T.eq(last.h, 58)
+    -- Sideways the cells get shorter, but the 40 pixel icons still fit
+    -- with room above and below.
+    T.truthy(last.h < 76 and last.h >= Toolbar.ICON_SIZE + 14, "cell height " .. last.h)
+    T.eq(last.h, 55)
     T.truthy(last.y + last.h <= 1264, "the side bar must fit a screen lying on its side, ends at " .. last.y + last.h)
     T.eq(wide:hit(10, last.y + last.h - 1, s), "close")
     T.eq(wide:hit(10, wide.side_cells[2].y, s), wide.side_cells[2].def.id)

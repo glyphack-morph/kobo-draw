@@ -49,6 +49,7 @@ local Raster = require("kobodraw.raster")
 local Renderer = require("kobodraw.render")
 local Scroll = require("kobodraw.scroll")
 local Settings = require("kobodraw.settings")
+local ShareUI = require("kobodraw.share_ui")
 local Store = require("kobodraw.store")
 local SyncClient = require("kobodraw.sync")
 local SyncNow = require("kobodraw.sync_now")
@@ -608,6 +609,7 @@ function KoboDraw:open_note(id, opts)
         on_notes = function(rotation) self:show_browser(rotation) end,
         on_exit = not from_book and function() self:show_home() end or nil,
         on_menu = self:menu_opener(),
+        on_share = function(shared_note, ids) self:share(shared_note, ids) end,
         pick_mac = function(after) return self:sync_now_runner():pick_mac(_("Sync with which Mac?"), after) end,
         stamp_ref = opts.stamp_ref,
         card_id = opts.card,
@@ -673,7 +675,62 @@ function KoboDraw:show_browser(rotation)
         on_open = function(id, back) self:open_note(id, { rotation = back }) end,
         on_new = function(back) self:new_note(back) end,
         on_sync = function(opts) self:sync_notes(opts) end,
+        on_share = function(id) self:share_stored(id) end,
     }:show()
+end
+
+-- What Share by email needs of the plugin's shared state.
+function KoboDraw:share_ctx()
+    local s = self.shared
+    return { settings = s.settings, store = s.store, net = s.net }
+end
+
+-- Shares a note in memory by email: the whole note, or the elements with
+-- the ids (a selection).
+function KoboDraw:share(note, ids)
+    ShareUI.share(self:share_ctx(), { note = note, ids = ids })
+end
+
+-- Shares a stored note by email, from the notes list.
+function KoboDraw:share_stored(id)
+    local note, err = self.shared.store:load(id)
+    if not note then
+        logger.warn("kobodraw: cannot share note", id, err)
+        tell(_("This note could not be read."))
+        return
+    end
+    self:share(note, nil)
+end
+
+-- The Email entries of the settings menu: the account, Send to and Send
+-- test email. The password shows only whether it is set.
+function KoboDraw:email_menu()
+    local settings = self.shared.settings
+    local items = {}
+    for __, field in ipairs(ShareUI.FIELDS) do
+        if field.choices then
+            items[#items + 1] = self:choice_item(field.label, field.key, field.choices)
+        else
+            items[#items + 1] = {
+                text_func = function() return ShareUI.field_text(settings, field) end,
+                keep_menu_open = true,
+                callback = function(touchmenu)
+                    ShareUI.edit_field(settings, field, function()
+                        if touchmenu then
+                            touchmenu:updateItems()
+                        end
+                    end)
+                end,
+            }
+        end
+    end
+    items[#items].separator = true
+    items[#items + 1] = {
+        text = _("Send test email"),
+        keep_menu_open = true,
+        callback = function() ShareUI.send_test(self:share_ctx()) end,
+    }
+    return items
 end
 
 -- Dialog shown after a note is closed: the same first choices as the Draw
@@ -1457,6 +1514,10 @@ function KoboDraw:settings_menu()
         self:input_item(_("Export folder"), "export_dir", {
             help = _("Leave empty to use the home folder."),
         }),
+        {
+            text = _("Email"),
+            sub_item_table_func = function() return self:email_menu() end,
+        },
     }
 end
 
