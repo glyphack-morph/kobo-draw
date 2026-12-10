@@ -348,11 +348,7 @@ function MailMime.build(opts)
         parts[#parts + 1] = ImageFiles.base64(a.data, MailMime.LINE)
     end
     parts[#parts + 1] = close
-    local total = 0
-    for _, p in ipairs(parts) do
-        total = total + #p
-    end
-    return { chunks = parts, size = total, message_id = message_id }
+    return { chunks = parts, size = size, message_id = message_id }
 end
 
 return MailMime

@@ -7,16 +7,17 @@ the received message is read back with Python's email package
 (tests/check_mime.py).
 
 Covers the three ways in (the side bar's Share, the selection's menu, a
-long press in the notes list), that every dialog shows above the note and
-only the top widget is ever pressed, that "Sending..." is painted before
-the picture is made and the server is reached, the email settings panel
-when email is not set up, Wi-Fi turned on first under a dialog that keeps
-the pen off the note (and Cancel, and Wi-Fi that does not come on),
-failure messages (a refused login, too large, an error while preparing),
-Send test email, that the password shows nowhere, and the picture itself:
-bounds, scale and pixel caps, drawing order, colour order on a screen
-that takes red, green, blue and one that takes blue, green, red, and the
-PNG written without a copy of the buffer. Run on its own:
+long press in the notes list), pictures unlocked in the shared file, that
+every dialog shows above the note and only the top widget is ever
+pressed, that "Sending..." is painted before the picture is made and the
+server is reached, the email settings panel when email is not set up,
+Wi-Fi turned on first under a dialog that keeps the pen off the note (and
+Cancel, and Wi-Fi that does not come on), failure messages (a refused
+login, too large, an error while preparing), Send test email, that the
+password shows nowhere, and the picture itself: bounds, scale and pixel
+caps, drawing order, colour order on a screen that takes red, green, blue
+and one that takes blue, green, red, and the PNG written without a copy of
+the buffer. Run on its own:
 
   luajit tests/smoke_share.lua
 
@@ -47,17 +48,18 @@ local Excalidraw = require("kobodraw.excalidraw")
 local FakeSmtp = require("fake_smtp")
 local Share = require("kobodraw.share")
 local SharePng = require("kobodraw.share_png")
-local Smtp = require("kobodraw.smtp")
+local VerifiedTls = require("kobodraw.verified_tls")
 local codec = require("kobodraw.jsoncodec")
 local ffi = require("ffi")
 
 local plugin = KoboDraw:new{}
 local shared = plugin.shared
 local UIManager = Env.UIManager
+local hold_select, pen_tap, press_top = Env.hold_select, Env.pen_tap, Env.press_top
 
 -- The fake TLS layer checks nothing; any readable file stands in for the
 -- CA bundle.
-Smtp.CA_PATHS = { tests_dir .. "/png_writer.lua" }
+VerifiedTls.CA_PATHS = { tests_dir .. "/png_writer.lua" }
 
 local ACCOUNT = "tablet@example.com"
 local PASSWORD = "Sentinel-App-Pw-7731"
@@ -93,42 +95,6 @@ local function new_server(opts)
     server = FakeSmtp.new(opts)
     shared.net = server.net
     return server
-end
-
--- The button labelled `text` on the top widget, which is the only widget
--- ever pressed. A ConfirmBox's ok and cancel count as buttons.
-local function press_top(text)
-    local top = Env.top()
-    assert(top, "nothing is shown")
-    if top.kind == "confirm" then
-        if (top.ok_text or "OK") == text then
-            if top.ok_callback then top.ok_callback() end
-            UIManager:close(top)
-            Env.tick()
-            return top
-        elseif (top.cancel_text or "Cancel") == text then
-            if top.cancel_callback then top.cancel_callback() end
-            UIManager:close(top)
-            Env.tick()
-            return top
-        end
-    end
-    for _, row in ipairs(top.buttons or {}) do
-        for _, b in ipairs(row) do
-            if b.text == text then
-                b.callback()
-                Env.tick()
-                return top
-            end
-        end
-    end
-    local texts = {}
-    for _, row in ipairs(top.buttons or {}) do
-        for _, b in ipairs(row) do
-            texts[#texts + 1] = b.text
-        end
-    end
-    error("no button " .. text .. " on top (" .. tostring(top.kind) .. ": " .. table.concat(texts, ", ") .. ")", 2)
 end
 
 -- A tap outside the top dialog, as KOReader's ButtonDialog takes it
@@ -216,21 +182,6 @@ local function tap_side(c, id)
     c:onTouch()
     c:onTap(nil, { pos = { x = 30, y = r[2] + r[4] / 2 } })
     Env.tick()
-end
-
-local function pen_tap(x, y)
-    Env.pen_down(x, y, 1000)
-    Env.advance(0.05)
-    Env.pen_up(x, y)
-    Env.tick()
-end
-
-local function hold_select(c, x, y)
-    Env.pen_down(x, y, 1000)
-    Env.advance(0.7)
-    Env.pen_up(x, y)
-    Env.advance(1.5)
-    T.truthy(c.selection, "the hold selected")
 end
 
 -- Checks a received share: the subject, the two attachments and their
@@ -340,6 +291,37 @@ T.case("a lasso selection shares too", function()
     press_top("Share by email")
     press_top("Send")
     check_share(server, c.note, c.note.name .. " (selection)", #c.selection:elements())
+    UIManager:close(Env.top())
+    Env.tick()
+    c:deselect()
+    Env.check_errors()
+end)
+
+T.case("a lassoed picture is shared unlocked; the note keeps it locked", function()
+    local c = Canvas.current()
+    local server = new_server()
+    local Blitbuffer = Env.Blitbuffer
+    local bb = Blitbuffer.new(40, 30, Blitbuffer.TYPE_BBRGB32)
+    bb:fill(Blitbuffer.ColorRGB32(0x30, 0x60, 0x90, 0xFF))
+    local x1, y1 = c.view:to_canvas(400, 500)
+    local x2, y2 = c.view:to_canvas(500, 575)
+    local pic = assert(c:add_image_bb(bb, { box = { x1, y1, x2, y2 } }))
+    bb:free()
+    Env.advance(2)
+    c:on_button("select")
+    Env.stroke({ 390, 490, 510, 490, 510, 585, 390, 585, 390, 490 })
+    c:on_button("pen")
+    T.truthy(c.selection, "the lasso selected")
+    T.eq(c.selection:elements()[1], c.note.by_id[pic.id])
+    local b = { c:selection_button() }
+    pen_tap(b[1] + b[3] / 2, b[2] + b[4] / 2)
+    press_top("Share by email")
+    press_top("Send")
+    local doc = check_share(server, c.note, c.note.name .. " (selection)", 1)
+    T.eq(doc.elements[1].type, "image")
+    T.eq(doc.elements[1].locked, false, "unlocked in the shared file")
+    T.truthy(doc.files[pic.fileId], "with its bytes")
+    T.eq(c.note.by_id[pic.id].locked, true, "locked in the note")
     UIManager:close(Env.top())
     Env.tick()
     c:deselect()

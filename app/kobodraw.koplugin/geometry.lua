@@ -6,6 +6,7 @@ Boxes are tables {x1, y1, x2, y2} in canvas units with x1 <= x2, y1 <= y2.
 ]]
 
 local floor, ceil, sqrt, max, min = math.floor, math.ceil, math.sqrt, math.max, math.min
+local cos, sin = math.cos, math.sin
 
 local Geometry = {}
 
@@ -339,6 +340,39 @@ function Geometry.point_in_polygon(px, py, xs, ys, n)
         j = i
     end
     return inside
+end
+
+-- Turns (x, y) around (cx, cy) by `a` radians (clockwise on screen, as
+-- Excalidraw turns elements).
+local function rotate(x, y, cx, cy, a)
+    local c, s = cos(a), sin(a)
+    local dx, dy = x - cx, y - cy
+    return cx + dx * c - dy * s, cy + dx * s + dy * c
+end
+Geometry.rotate = rotate
+
+-- The four corners of the box (x, y, w, h) turned by `angle` radians
+-- around its middle, as lists xs and ys, top left first.
+function Geometry.turned_corners(x, y, w, h, angle)
+    local xs, ys = { x, x + w, x + w, x }, { y, y, y + h, y + h }
+    angle = tonumber(angle) or 0
+    if angle ~= 0 then
+        local cx, cy = x + w / 2, y + h / 2
+        for i = 1, 4 do
+            xs[i], ys[i] = rotate(xs[i], ys[i], cx, cy, angle)
+        end
+    end
+    return xs, ys
+end
+
+-- True when a point lies inside the box (x, y, w, h) turned by `angle`
+-- radians around its middle.
+function Geometry.in_turned_box(px, py, x, y, w, h, angle)
+    angle = tonumber(angle) or 0
+    if angle ~= 0 then
+        px, py = rotate(px, py, x + w / 2, y + h / 2, -angle)
+    end
+    return px >= x and px <= x + w and py >= y and py <= y + h
 end
 
 -- True when a point lies inside a rectangle, diamond or ellipse that fills

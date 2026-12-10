@@ -56,16 +56,6 @@ function SharePng.write(bb, path)
     return bb:writePNG(path)
 end
 
-local function read_file(path)
-    local f = io.open(path, "rb")
-    if not f then
-        return nil
-    end
-    local data = f:read("*a")
-    f:close()
-    return data
-end
-
 --[[
 Renders elements (Share.elements copies, in drawing order) to PNG bytes.
 opts:
@@ -128,7 +118,7 @@ function SharePng.render(opts)
     end)
     images:free()
     bb:free()
-    local data = ok and read_file(path)
+    local data = ok and Images.read_file(path)
     os.remove(path)
     if not ok then
         return nil, tostring(err)

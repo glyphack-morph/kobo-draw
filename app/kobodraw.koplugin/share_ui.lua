@@ -60,18 +60,21 @@ ShareUI.FIELDS = {
         help = _("Where shared notes go unless you type another address when sharing. Separate several addresses with commas.") },
 }
 
-local function tell(text, timeout)
+-- Shows a message, for `timeout` seconds or until tapped.
+function ShareUI.tell(text, timeout)
     UIManager:show(InfoMessage:new{ text = text, timeout = timeout })
 end
+local tell = ShareUI.tell
 
 -- Shows a message and paints it at once, since the screen waits right
--- after.
-local function show_now(text)
+-- after. Returns it, for closing.
+function ShareUI.show_now(text)
     local info = InfoMessage:new{ text = text }
     UIManager:show(info)
     UIManager:forceRePaint()
     return info
 end
+local show_now = ShareUI.show_now
 
 local function trim(s)
     return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
@@ -284,11 +287,6 @@ function ShareUI.offer_settings(ctx)
     })
 end
 
--- The widget on top of the screen.
-local function top_widget()
-    return UIManager:getTopmostVisibleWidget()
-end
-
 -- Runs fn once Wi-Fi is connected. When it is off, a dialog that says
 -- `text` with Cancel stays while KOReader turns Wi-Fi on, and fn runs only
 -- if that dialog is still there when Wi-Fi is up; after Cancel nothing
@@ -296,7 +294,11 @@ end
 -- lets the pen close, so the dialog under it is what keeps the pen off the
 -- note while it waits: the sending must not start in the middle of a
 -- stroke. The dialog has no tap-outside close; only Cancel cancels.
-function ShareUI.when_connected(text, fn)
+-- `failed` (optional) holds the texts for Wi-Fi that does not come on
+-- (no_wifi) and for KOReader still busy connecting (busy); the email's
+-- when nil.
+function ShareUI.when_connected(text, fn, failed)
+    failed = failed or {}
     if NetworkMgr:isConnected() then
         fn()
         return
@@ -334,17 +336,17 @@ function ShareUI.when_connected(text, fn)
         -- KOReader usually said why already; a second message would only
         -- stack on top of it.
         state = "done"
-        local koreader_said = top_widget() ~= waiting
+        local koreader_said = UIManager:getTopmostVisibleWidget() ~= waiting
         UIManager:close(waiting)
         if not koreader_said then
-            tell(Messages.email_no_wifi())
+            tell(failed.no_wifi or Messages.email_no_wifi())
         end
     elseif status == nil then
         -- Another connection attempt is still going on; KOReader drops
         -- this one.
         state = "done"
         UIManager:close(waiting)
-        tell(Messages.email_wifi_busy())
+        tell(failed.busy or Messages.email_wifi_busy())
     end
 end
 
@@ -380,14 +382,16 @@ function ShareUI.ask_recipients(ctx, title, send)
     return dialog
 end
 
--- Sends a built message with the settings. Returns Smtp.send's result.
+-- Sends a built message with the settings. Returns Smtp.send's result and
+-- where it went for Messages.email_result: { host, port, to }.
 function ShareUI.deliver(ctx, to, message)
     local settings = ctx.settings
     local debug_log = settings:get("debug_log") == true
+    local host, port = trim(settings:get("email_server")), valid_port(settings:get("email_port"))
     local result = Smtp.send({
         net = ctx.net,
-        host = trim(settings:get("email_server")),
-        port = valid_port(settings:get("email_port")),
+        host = host,
+        port = port,
         security = settings:get("email_security"),
         user = trim(settings:get("email_account")),
         password = settings:get("email_password"),
@@ -401,11 +405,7 @@ function ShareUI.deliver(ctx, to, message)
     if not result.ok then
         logger.warn("kobodraw: email not sent:", result.kind, result.code, result.stage)
     end
-    return result
-end
-
-local function where_of(settings, to)
-    return { host = trim(settings:get("email_server")), port = valid_port(settings:get("email_port")), to = to }
+    return result, { host = host, port = port, to = to }
 end
 
 -- When the note changed last, as text.
@@ -490,6 +490,33 @@ function ShareUI.blocking(text, work)
     tell(result, timeout)
 end
 
+-- The sender address, or nil after saying that it is not valid.
+local function sender(settings)
+    local from = ShareUI.from_address(settings)
+    if MailMime.valid_address(from) then
+        return from
+    end
+    tell(Messages.email_bad_from(from))
+end
+
+-- Sends to the addresses `to` once Wi-Fi is up and says how it went.
+-- wait_text and sending_text show while it waits and sends, with %1 for
+-- the addresses. make() returns the message, or nil and the text that
+-- says why not; test marks the test email.
+local function send(ctx, to, wait_text, sending_text, make, test)
+    local list = table.concat(to, ", ")
+    ShareUI.when_connected(T(wait_text, list), function()
+        ShareUI.blocking(T(sending_text, list), function()
+            local msg, err = make()
+            if not msg then
+                return err
+            end
+            local result, where = ShareUI.deliver(ctx, to, msg)
+            return Messages.email_result(result, where, test), result.ok and ShareUI.SENT_TIMEOUT or nil
+        end)
+    end)
+end
+
 -- Shares a note or part of it. job: note (an Ink note with the latest
 -- strokes), ids (the selected element ids, nil for the whole note).
 function ShareUI.share(ctx, job)
@@ -498,29 +525,17 @@ function ShareUI.share(ctx, job)
         tell(Messages.email_nothing())
         return
     end
-    local settings = ctx.settings
-    if not ShareUI.ready(settings) then
+    if not ShareUI.ready(ctx.settings) then
         ShareUI.offer_settings(ctx)
         return
     end
-    local from = ShareUI.from_address(settings)
-    if not MailMime.valid_address(from) then
-        tell(Messages.email_bad_from(from))
+    if not sender(ctx.settings) then
         return
     end
     local title = job.ids and _("Share the selection by email") or _("Share by email")
     ShareUI.ask_recipients(ctx, title, function(to)
-        local list = table.concat(to, ", ")
-        ShareUI.when_connected(T(_("Waiting for Wi-Fi to send to %1…"), list), function()
-            ShareUI.blocking(T(_("Sending to %1…"), list), function()
-                local msg, err = ShareUI.build(ctx, job, elements, to)
-                if not msg then
-                    return err
-                end
-                local result = ShareUI.deliver(ctx, to, msg)
-                return Messages.email_result(result, where_of(settings, to)), result.ok and ShareUI.SENT_TIMEOUT or nil
-            end)
-        end)
+        send(ctx, to, _("Waiting for Wi-Fi to send to %1…"), _("Sending to %1…"),
+            function() return ShareUI.build(ctx, job, elements, to) end)
     end)
 end
 
@@ -532,9 +547,8 @@ function ShareUI.send_test(ctx)
         tell(_("Fill in Mail server, Port, Account and App password first."))
         return
     end
-    local from = ShareUI.from_address(settings)
-    if not MailMime.valid_address(from) then
-        tell(Messages.email_bad_from(from))
+    local from = sender(settings)
+    if not from then
         return
     end
     local to = MailMime.parse_addresses(settings:get("email_to"))
@@ -542,19 +556,14 @@ function ShareUI.send_test(ctx)
         tell(_("Set Send to first: the test email goes there."))
         return
     end
-    local list = table.concat(to, ", ")
-    ShareUI.when_connected(T(_("Waiting for Wi-Fi to send a test email to %1…"), list), function()
-        ShareUI.blocking(T(_("Sending a test email to %1…"), list), function()
-            local msg = MailMime.build({
-                from = from,
-                to = to,
-                subject = Messages.email_test_subject(),
-                body = Messages.email_test_body(),
-            })
-            local result = ShareUI.deliver(ctx, to, msg)
-            return Messages.email_result(result, where_of(settings, to), true), result.ok and ShareUI.SENT_TIMEOUT or nil
-        end)
-    end)
+    send(ctx, to, _("Waiting for Wi-Fi to send a test email to %1…"), _("Sending a test email to %1…"), function()
+        return MailMime.build({
+            from = from,
+            to = to,
+            subject = Messages.email_test_subject(),
+            body = Messages.email_test_body(),
+        })
+    end, true)
 end
 
 return ShareUI

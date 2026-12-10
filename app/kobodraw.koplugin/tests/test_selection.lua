@@ -151,6 +151,62 @@ T.case("dragging a handle resizes and never turns the box inside out", function(
     T.same(sel:box(), { 183, 143, 201, 161 })
 end)
 
+T.case("with a picture selected a corner keeps the proportions, out, in and at the minimum", function()
+    local note = new_note()
+    local pic = X.image(note:next_id("image"), "0123456789abcdef0123456789abcdef01234567", 100, 100, 200, 100, 1,
+        clock())
+    local s = X.freedraw("s1", "#1e1e1e", 2, { 320, 340 }, { 150, 180 }, { 0.5, 0.5 }, 1, clock())
+    note:apply(Ink.change({}, { pic, s }))
+    local sel = Selection.new(note, { pic.id })
+    T.same(sel.ids, { pic.id }, "a selection holds a picture")
+    local function ratio(el)
+        return el.width / el.height
+    end
+    -- Outward from the south east corner, pulled more in x than in y.
+    sel:begin_drag("se", 300, 200)
+    sel:drag_to(500, 220, 16, clock())
+    local out = sel:end_drag()[1].new
+    T.near(ratio(out), 2, 0.001)
+    T.same({ out.x, out.y }, { 100, 100 }, "the opposite corner stays")
+    T.truthy(out.width > 200 and out.width < 400, "between the pulls in x and in y: " .. out.width)
+    -- Inward from the north west corner.
+    sel:begin_drag("nw", 100, 100)
+    sel:drag_to(150, 120, 16, clock())
+    local inward = sel:end_drag()[1].new
+    T.near(ratio(inward), 2, 0.001)
+    T.near(inward.x + inward.width, 300, 0.01, "the south east corner stays")
+    T.near(inward.y + inward.height, 200, 0.01)
+    T.truthy(inward.width < 200)
+    -- Past the opposite corner: the shorter side stops at the minimum.
+    sel:begin_drag("ne", 300, 100)
+    sel:drag_to(-500, 900, 16, clock())
+    local least = sel:end_drag()[1].new
+    T.near(least.height, 16, 0.01)
+    T.near(least.width, 32, 0.01)
+    -- With a stroke beside it the whole selection keeps its proportions.
+    local both = Selection.new(note, { pic.id, s.id })
+    local from = both:box()
+    both:begin_drag("se", from[3], from[4])
+    both:drag_to(from[3] + 100, from[4], 16, clock())
+    local pair = both:end_drag()
+    local to = nil
+    for _, p in ipairs(pair) do
+        to = G.box_union(to, Ink.element_frame(p.new))
+    end
+    local f0 = nil
+    for _, el in ipairs({ pic, s }) do
+        f0 = G.box_union(f0, Ink.element_frame(el))
+    end
+    T.near((to[3] - to[1]) / (to[4] - to[2]), (f0[3] - f0[1]) / (f0[4] - f0[2]), 0.01)
+    -- Without a picture a corner still stretches freely.
+    local alone = Selection.new(note, { s.id })
+    local b = alone:box()
+    alone:begin_drag("se", b[3], b[4])
+    alone:drag_to(b[3] + 100, b[4], 16, clock())
+    local stretched = alone:end_drag()[1].new
+    T.near(stretched.height, s.height, 0.01)
+end)
+
 T.case("a stroke keeps its shape when resized and text scales its font", function()
     local note = new_note()
     local s = X.freedraw("s1", "#1e1e1e", 2, { 10, 20, 30 }, { 10, 30, 10 }, { 0.5, 0.5, 0.5 }, 1, clock())

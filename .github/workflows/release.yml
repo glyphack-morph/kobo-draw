@@ -1,7 +1,10 @@
 name: release
 
-# Pushing a tag like v0.1.0 runs the tests, builds the three install
-# pieces and attaches them to a GitHub release for that tag.
+# Pushing a tag like v0.1.0 runs the tests, builds the install pieces and
+# attaches them to a GitHub release for that tag. The plugin in the zip is
+# stamped with the tag (version.lua) and the zip's SHA-256 goes along as
+# kobodraw.koplugin.zip.sha256: Draw > Update on the tablet compares the
+# stamp with the latest release and checks the download against it.
 on:
   push:
     tags: ["v*"]
@@ -54,11 +57,23 @@ jobs:
           zip -q kobodraw-hub-macos.zip kobodraw-hub
           rm kobodraw-hub
           echo "built $version"
-      - name: Zip the KOReader plugin without its tests
+      - name: Zip the KOReader plugin without its tests, stamped with the tag, and its checksum
         run: |
           mkdir -p stage
           rsync -a --exclude tests --exclude .DS_Store app/kobodraw.koplugin stage/
+          # A tag build says which release it is, in the zip made below. Any
+          # other build keeps the source's version.lua (return nil), a
+          # development build.
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9A-Za-z.+_-]+$ ]]; then
+              echo "The tag $GITHUB_REF_NAME has characters the plugin's version cannot hold" >&2
+              exit 1
+            fi
+            printf -- '-- The release this plugin comes from, stamped by the release workflow.\nreturn "%s"\n' \
+              "$GITHUB_REF_NAME" > stage/kobodraw.koplugin/version.lua
+          fi
           (cd stage && zip -qr ../dist/kobodraw.koplugin.zip kobodraw.koplugin)
+          (cd dist && shasum -a 256 kobodraw.koplugin.zip > kobodraw.koplugin.zip.sha256)
       - name: Zip the Hammerspoon Spoon
         run: (cd hammerspoon && zip -qr ../dist/KoboDraw.spoon.zip KoboDraw.spoon -x '*.DS_Store')
       - name: Add the installer

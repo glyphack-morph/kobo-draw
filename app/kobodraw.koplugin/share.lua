@@ -9,13 +9,16 @@ pictures with their bytes in the files map. It has no kobodraw block, no
 view and no page pattern, so it opens on excalidraw.com as a drawing of
 its own and nothing takes it for a note of the tablet or the hub.
 References to elements left out (bound elements, arrow bindings, a text's
-shape) are dropped from copies; the note's own elements are not touched.
+shape) are dropped from copies, and pictures are unlocked in them, so the
+receiver can move and resize them in Excalidraw; the note's own elements
+are not touched (the tablet keeps its pictures locked).
 ]]
 
 local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
 local ImageFiles = require("kobodraw.image_files")
 local Ink = require("kobodraw.ink")
+local MailMime = require("kobodraw.mail_mime")
 local codec = require("kobodraw.jsoncodec")
 
 local ceil, max, min, sqrt = math.ceil, math.max, math.min, math.sqrt
@@ -41,11 +44,15 @@ local function is_ref_kept(ref, key, keep)
     return type(ref) == "table" and type(ref[key]) == "string" and keep[ref[key]] == true
 end
 
--- A copy of el without references to elements not in keep.
+-- A copy of el without references to elements not in keep, unlocked
+-- when it is a picture.
 local function without_outside_refs(el, keep)
     local copy = setmetatable({}, getmetatable(el))
     for k, v in pairs(el) do
         copy[k] = v
+    end
+    if el.type == "image" then
+        copy.locked = false
     end
     local bound = el.boundElements
     if type(bound) == "table" and not codec.is_null(bound) then
@@ -143,8 +150,8 @@ end
 
 -- The least number of bytes the elements' pictures take in the email:
 -- their bytes go into the Excalidraw file as base64 data URLs, and the
--- file goes into the email as base64 again, in lines of 76 (about 1.8
--- times the pictures' size in all). size_of(file_id) gives a stored
+-- file goes into the email as base64 again, in lines (about 1.8 times the
+-- pictures' size in all). size_of(file_id) gives a stored
 -- picture's size in bytes, or nil. Lets a share whose pictures alone are
 -- too large be refused before any of them is read or drawn.
 function Share.pictures_mail_size(elements, size_of)
@@ -153,11 +160,7 @@ function Share.pictures_mail_size(elements, size_of)
         local n = tonumber(size_of(file_id)) or 0
         chars = chars + ceil(n / 3) * 4
     end
-    if chars == 0 then
-        return 0
-    end
-    local encoded = ceil(chars / 3) * 4
-    return encoded + 2 * ceil(encoded / 76)
+    return MailMime.encoded_length(chars)
 end
 
 -- The files map of the elements' pictures with their bytes as data URLs.

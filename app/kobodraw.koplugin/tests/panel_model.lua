@@ -5,7 +5,11 @@ KOReader's Screen.refresh* calls and the regions UIManager refreshes after
 a repaint. Every update gets the time the panel needs for its kind, as
 measured on a Kobo Libra Colour (speed test reports 1 and 2), counted from
 the moment its send call returned (the simulator's send calls take no
-time). The model records:
+time). When the screen shows colour (Device:hasKaleidoWfm() and
+Screen:isColorEnabled(), as on the Libra Colour with colour on), the clean
+and flashing refreshes of coloured content become GLRC16 and GCC16 as on
+the device: the canvas's when it says the content is coloured, KOReader's
+when the refresh is dithered (the canvas widget is). The model records:
 
 - every update: what sent it, its kind, rect, start and end;
 - every update that starts over a rect where an earlier update still runs
@@ -44,9 +48,18 @@ local SCREEN_KINDS = { Fast = "du", A2 = "a2", UI = "auto", Partial = "glr16", F
     FlashUI = "auto", FlashPartial = "glr16" }
 local DIRTY_KINDS = { fast = "du", a2 = "a2", ui = "auto", partial = "glr16", full = "gc16",
     flashui = "auto", flashpartial = "glr16" }
+-- With colour on, KOReader turns a dithered REAGL refresh into GLRC16 and
+-- a dithered full one into GCC16 (framebuffer_mxcfb.lua).
+local COLOUR_KINDS = { glr16 = "glrc16", gc16 = "gcc16" }
 
 function Model.attach(Env, canvas)
     local Screen, UI = Env.Screen, Env.UIManager
+    local function colour()
+        return Env.Device.hasKaleidoWfm() and Screen:isColorEnabled() and true or false
+    end
+    local function coloured(kind, dithered)
+        return dithered and colour() and COLOUR_KINDS[kind] or kind
+    end
     local self = setmetatable({
         Env = Env, canvas = canvas, updates = {}, violations = {}, live_over = {}, saved = {}, live = false,
         by_marker = {},
@@ -73,11 +86,11 @@ function Model.attach(Env, canvas)
     function hw:send_a2(x, y, w, h)
         return direct("a2", "a2_skip")(self, x, y, w, h)
     end
-    function hw:send_clean(x, y, w, h)
-        return direct("glr16", "clean")(self, x, y, w, h)
+    function hw:send_clean(x, y, w, h, colored)
+        return direct(coloured("glr16", colored), "clean")(self, x, y, w, h)
     end
-    function hw:send_full(x, y, w, h)
-        return direct("gc16", "full")(self, x, y, w, h)
+    function hw:send_full(x, y, w, h, colored)
+        return direct(coloured("gc16", colored), "full")(self, x, y, w, h)
     end
     function hw.wait_complete(_, marker)
         local u = self.by_marker[marker]
@@ -100,9 +113,9 @@ function Model.attach(Env, canvas)
         local fn = "refresh" .. name
         local real = Screen[fn]
         self.saved[fn] = real
-        Screen[fn] = function(scr, x, y, w, h, ...)
-            local r = real(scr, x, y, w, h, ...)
-            self:start(kind, fn, x or 0, y or 0, w or sw, h or sh, Screen.marker)
+        Screen[fn] = function(scr, x, y, w, h, dither, ...)
+            local r = real(scr, x, y, w, h, dither, ...)
+            self:start(coloured(kind, dither), fn, x or 0, y or 0, w or sw, h or sh, Screen.marker)
             return r
         end
     end
@@ -115,18 +128,22 @@ function Model.attach(Env, canvas)
             mode, area = mode()
         end
         if mode and DIRTY_KINDS[mode] then
-            pending[#pending + 1] = { mode, area }
+            pending[#pending + 1] = { mode, area, type(widget) == "table" and widget.dithered }
         end
         return real_dirty(ui, widget, mode, area)
     end
     -- UIManager joins the overlapping regions of one repaint into one
-    -- refresh, with the slower kind.
+    -- refresh, with the slower kind, dithered when a repainted widget is.
     UI.forceRePaint = function(ui)
         real_paint(ui)
         local regions = {}
+        local dithered = false
+        for _, p in ipairs(pending) do
+            dithered = dithered or p[3] and true or false
+        end
         for _, p in ipairs(pending) do
             local a = p[2]
-            local r = { kind = DIRTY_KINDS[p[1]], mode = p[1], x = a and a.x or 0, y = a and a.y or 0,
+            local r = { kind = coloured(DIRTY_KINDS[p[1]], dithered), mode = p[1], x = a and a.x or 0, y = a and a.y or 0,
                 w = a and a.w or sw, h = a and a.h or sh }
             local joined = true
             while joined do

@@ -58,11 +58,20 @@ function Renderer.new(opts)
         -- paints lines, a grid or dots into the cleared rect.
         paper = nil,
         -- Optional image painter: images:draw(bb, el, view, renderer)
-        -- paints one image element inside the renderer's clip rect.
+        -- paints one image element inside the renderer's clip rect and
+        -- returns true when it painted the picture itself there.
         images = nil,
+        -- Pictures painted so far (not their outlines), counted up by
+        -- draw(): compare before and after to know whether a render
+        -- showed one.
+        pictures = 0,
         -- True while fast drag frames are painted: the page pattern is left
         -- out and painters may draw a cheaper stand-in.
         rough = false,
+        -- True while the moved or resized copies of a selection are painted
+        -- during the drag: a picture painter shows what it has ready, and
+        -- never scales.
+        dragging = false,
         -- Clip rect: x, y, w, h. clip_seq counts changes, so the raster
         -- target knows when to pick it up.
         cx = 0, cy = 0, cw = 0, ch = 0, clip_seq = 0,
@@ -593,14 +602,16 @@ function Renderer:draw_text(bb, el, view, color)
 end
 
 -- Paints one element, clipped to the current clip rect. In rough mode its
--- ink is black and its fill is left out.
+-- ink is black and its fill is left out. Returns true when a picture
+-- element's picture (not its outline) was painted inside the clip rect.
 function Renderer:draw_element(bb, el, view)
     local t = el.type
     if t == "image" then
-        if self.images then
-            self.images:draw(bb, el, view, self)
+        if self.images and self.images:draw(bb, el, view, self) then
+            self.pictures = self.pictures + 1
+            return true
         end
-        return
+        return false
     end
     local rough = self.rough
     local color = rough and Renderer.BLACK or self:color(el.strokeColor, el.opacity)
@@ -639,7 +650,9 @@ end
 -- Clears the screen rect (x, y, w, h) and paints every element of the note
 -- that meets it. The rect is cleared to white, or copied from `background`
 -- (a screen sized BlitBuffer) when one is given. Returns true when any
--- painted element is not black.
+-- painted element is not black: coloured ink or fills, or a picture
+-- painted inside the rect (a picture is colour; its outline is not, nor
+-- is a picture that only lies near the rect).
 function Renderer:draw(bb, note, view, x, y, w, h, background)
     self:set_clip(x, y, w, h)
     if background then
@@ -661,8 +674,7 @@ function Renderer:draw(bb, note, view, x, y, w, h, background)
     for i = 1, #found do
         local el = found[i]
         if not (hidden and hidden[el.id]) then
-            self:draw_element(bb, el, view)
-            if Style.has_color(el) then
+            if self:draw_element(bb, el, view) or (el.type ~= "image" and Style.has_color(el)) then
                 colored = true
             end
         end

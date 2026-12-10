@@ -11,6 +11,8 @@ through net = { socket, ssl } exactly as to the real ones.
                        timeout (seconds the client waited at most) }
 ]]
 
+local FakeTls = require("fake_tls")
+
 local FakeSmtp = {}
 
 local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -297,36 +299,24 @@ function Server:ssl_module()
     function ssl.wrap(tcp, params)
         server.params = params
         server.wrapped = server.wrapped + 1
-        local conn = endpoint(server, true)
-        function conn:sni(name)
-            server.sni = name
-        end
-        function conn:dohandshake()
-            server.handshakes = server.handshakes + 1
-            if server.opts.handshake_error then
-                return nil, server.opts.handshake_error
-            end
-            server.tls = true
-            return true
-        end
-        if not server.opts.no_verification then
-            function conn:getpeerverification()
-                if server.opts.verified == false then
-                    return false, server.opts.verify_errors or { [0] = { "self-signed certificate" } }
+        local o = server.opts
+        local conn = FakeTls.add(endpoint(server, true), {
+            handshake_error = o.handshake_error,
+            verified = o.verified,
+            verify_errors = o.verify_errors,
+            default_error = "self-signed certificate",
+            no_verification = o.no_verification,
+            dns = o.san_dns or { "smtp.example.com" },
+            ip = o.san_ip,
+        }, {
+            sni = function(name) server.sni = name end,
+            handshake = function(ok)
+                server.handshakes = server.handshakes + 1
+                if ok then
+                    server.tls = true
                 end
-                return true
-            end
-        end
-        function conn:getpeercertificate()
-            return {
-                extensions = function()
-                    return { ["2.5.29.17"] = {
-                        dNSName = server.opts.san_dns or { "smtp.example.com" },
-                        iPAddress = server.opts.san_ip,
-                    } }
-                end,
-            }
-        end
+            end,
+        })
         function conn:getfd()
             return 7
         end

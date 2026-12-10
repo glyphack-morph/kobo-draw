@@ -290,13 +290,19 @@ function UIManager:forceRePaint()
             break
         end
     end
+    local painted = false
     for i = first, #stack do
         local w = stack[i]
         if w.widget.paintTo then
             w.widget:paintTo(bb, w.x, w.y)
+            painted = true
         end
     end
     self.dirty = {}
+    -- As KOReader's, after a repaint that painted something.
+    if painted then
+        Env.Screen:afterPaint()
+    end
 end
 
 -- KOReader's main loop repaints after running the due tasks when
@@ -372,12 +378,23 @@ local function load_blitbuffer()
         writeToSysfs = function(value, path) Env.sysfs[#Env.sysfs + 1] = { path, value } end,
         orderedPairs = pairs,
         usleep = function() end,
+        purgeDir = function(dir)
+            os.execute("rm -rf '" .. dir .. "'")
+            return true
+        end,
     })
     preload("ffi/posix_h", true)
     pcall(ffi.cdef, "void *malloc(size_t); void *calloc(size_t, size_t); void free(void *);")
     pcall(ffi.cdef, "void *memmove(void *dest, const void *src, size_t n);")
     pcall(ffi.cdef, "int memcmp(const void *a, const void *b, size_t n);")
-    ffi.loadlib = function() error("no C blitter in the smoke harness") end
+    -- The Lua blitter, unless a benchmark set Env.libblitbuffer to a
+    -- libblitbuffer.so built from KOReader's blitbuffer.c.
+    ffi.loadlib = function(name)
+        if name == "blitbuffer" and Env.libblitbuffer then
+            return ffi.load(Env.libblitbuffer)
+        end
+        error("no C blitter in the smoke harness")
+    end
     -- PNG: a real signature and IHDR with the size, then the raw pixels'
     -- first byte, enough for image_files.lua and the fake decoder.
     preload("ffi/png", {
@@ -392,20 +409,35 @@ local function load_blitbuffer()
             return true
         end,
     })
+    -- JPEG: the start of image and a start of frame with the size, as
+    -- BlitBuffer:writeJPG writes through TurboJPEG on the device.
+    preload("ffi/jpeg", {
+        encodeToFile = function(filename, _, w, h)
+            local function u16(v)
+                return string.char(math.floor(v / 256) % 256, v % 256)
+            end
+            local f = assert(io.open(filename, "wb"))
+            f:write("\255\216", "\255\192", u16(17), "\8", u16(h), u16(w), "\3\1\34\0\2\17\1\3\17\1",
+                "\255\217")
+            f:close()
+            return true
+        end,
+    })
     Blitbuffer = require("ffi/blitbuffer")
     return Blitbuffer
 end
 
 Env.sysfs = {}
 
-local function new_screen(w, h)
+local function new_screen(w, h, bb_type)
+    local bb = Blitbuffer.new(w, h, bb_type or Blitbuffer.TYPE_BBRGB32)
     local Screen = {
-        bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB32),
+        bb = bb,
         marker = 0,
         refreshes = {},
         night_mode = false,
         rotation = 0,
-        fb_bpp = 32,
+        fb_bpp = bb:getBpp(),
     }
     Screen.bb:fill(Blitbuffer.COLOR_WHITE)
     function Screen:getWidth() return self.bb:getWidth() end
@@ -418,6 +450,7 @@ local function new_screen(w, h)
     function Screen:getTouchRotation() return self.rotation end
     function Screen:scaleBySize(v) return v end
     function Screen:isColorEnabled() return false end
+    function Screen:afterPaint() end
     function Screen:_get_next_marker()
         self.marker = self.marker + 1
         return self.marker
@@ -440,6 +473,12 @@ local function new_input()
     function input:registerStylusCallback(fn) self.stylus_callback = fn end
     function input:unregisterStylusCallback() self.stylus_callback = nil end
     function input:registerEventAdjustHook(hook) self.hooks[#self.hooks + 1] = hook end
+    -- KOReader chains the registered hooks into this one method.
+    function input:eventAdjustHook(ev)
+        for _, hook in ipairs(self.hooks) do
+            hook(self, ev)
+        end
+    end
     return input
 end
 
@@ -548,7 +587,10 @@ local function setup_modules(opts)
     preload("ui/event", Event)
     preload("libs/libkoreader-lfs", require("lfs"))
 
-    Env.Screen = new_screen(opts.w or 300, opts.h or 400)
+    -- opts.bb_type: the name of the framebuffer's BlitBuffer type, "BBRGB32"
+    -- by default as on the Libra Colour, "BB8" as on a grey Kobo.
+    Env.Screen = new_screen(opts.w or 300, opts.h or 400,
+        opts.bb_type and assert(Blitbuffer["TYPE_" .. opts.bb_type], opts.bb_type))
     Env.input = new_input()
     local Device = {
         screen = Env.Screen, input = Env.input,
@@ -1115,6 +1157,205 @@ function Env.differing(a, b, x0, y0, w, h)
         io.write(string.format("    %d pixels differ, first %d,%d last %d,%d\n", n, fx, fy, lx, ly))
     end
     return n
+end
+
+-- Helpers the smoke scripts share. They check with tests/helper.lua.
+
+-- A full render of the canvas at its current view into a new buffer,
+-- rough as a drag frame or clean.
+function Env.full_render(c, rough)
+    local bb = Env.Blitbuffer.new(c.sw, c.sh, c.canvas_bb:getType())
+    local saved = c.canvas_bb
+    c.canvas_bb = bb
+    c.renderer.rough = rough or false
+    c:redraw_all()
+    c.renderer.rough = false
+    c.canvas_bb = saved
+    return bb
+end
+
+-- The canvas buffer and the framebuffer both equal a full render.
+function Env.shows_full_render(c, label)
+    local T = require("helper")
+    local ref = Env.full_render(c)
+    T.eq(Env.differing(ref, c.canvas_bb, 0, 0, c.sw, c.sh), 0, label .. ": the canvas buffer")
+    T.eq(Env.differing(ref, Env.Screen.bb, 0, 0, c.sw, c.sh), 0, label .. ": the screen")
+    ref:free()
+end
+
+-- What the panel shows: a copy of the framebuffer that only takes the
+-- areas a refresh was sent for, at the moment it was sent, the way e-ink
+-- keeps whatever no update touched. Returns the copy and a function that
+-- puts the screen's refresh calls back.
+function Env.watch_panel(c)
+    local Screen = Env.Screen
+    local sw, sh = c.sw, c.sh
+    local panel = Env.Blitbuffer.new(sw, sh, Screen.bb:getType())
+    panel:blitFrom(Screen.bb, 0, 0, 0, 0, sw, sh)
+    local function take(x, y, w, h)
+        x, y, w, h = x or 0, y or 0, w or sw, h or sh
+        panel:blitFrom(Screen.bb, x, y, x, y, w, h)
+    end
+    local saved = {}
+    for _, kind in ipairs({ "Fast", "A2", "UI", "Partial", "Full", "FlashUI", "FlashPartial" }) do
+        local name = "refresh" .. kind
+        local real = Screen[name]
+        saved[name] = real
+        Screen[name] = function(self, x, y, w, h, ...)
+            take(x, y, w, h)
+            return real(self, x, y, w, h, ...)
+        end
+    end
+    -- A region marked dirty is refreshed after the repaint.
+    local real_dirty, real_paint = UIManager.setDirty, UIManager.forceRePaint
+    local pending = {}
+    UIManager.setDirty = function(self, widget, mode, area)
+        if type(mode) == "function" then
+            mode, area = mode()
+        end
+        pending[#pending + 1] = area or false
+        return real_dirty(self, widget, mode, area)
+    end
+    UIManager.forceRePaint = function(self)
+        real_paint(self)
+        for _, r in ipairs(pending) do
+            if r then take(r.x, r.y, r.w, r.h) else take() end
+        end
+        pending = {}
+    end
+    return panel, function()
+        for name, fn in pairs(saved) do
+            Screen[name] = fn
+        end
+        UIManager.setDirty, UIManager.forceRePaint = real_dirty, real_paint
+    end
+end
+
+-- Runs `fn` while watching the panel, then checks that the panel shows a
+-- full render 0.6 s later, and after the clean refresh that the canvas
+-- buffer, the screen and the panel do.
+function Env.panel_check(c, label, fn)
+    local T = require("helper")
+    local panel, restore = Env.watch_panel(c)
+    local function panel_shows(when)
+        local ref = Env.full_render(c)
+        T.eq(Env.differing(ref, panel, 0, 0, c.sw, c.sh), 0, label .. ": the panel " .. when)
+        ref:free()
+    end
+    local ok, err = pcall(function()
+        fn()
+        Env.advance(0.6)
+        panel_shows("right after")
+        Env.advance(6)
+        Env.shows_full_render(c, label)
+        panel_shows("after the clean refresh")
+    end)
+    restore()
+    panel:free()
+    if not ok then
+        error(err, 0)
+    end
+end
+
+-- A quick pen tap.
+function Env.pen_tap(x, y)
+    Env.pen_down(x, y, 1000)
+    Env.advance(0.05)
+    Env.pen_up(x, y)
+    Env.tick()
+end
+
+-- Selects the topmost element under a screen point by resting the pen,
+-- then waits `after` seconds (default 1.5).
+function Env.hold_select(c, x, y, after)
+    Env.pen_down(x, y, 1000)
+    Env.advance(0.7)
+    Env.pen_up(x, y)
+    after = after or 1.5
+    if after > 0 then
+        Env.advance(after)
+    end
+    require("helper").truthy(c.selection, "the hold selected")
+end
+
+-- Presses the button labelled `text` on the top widget, or OK or Cancel
+-- of a confirm box on top, and repaints at once after a button's callback
+-- the way KOReader's Button does. Returns the widget.
+function Env.press_top(text)
+    local top = Env.top()
+    assert(top, "nothing is shown")
+    if top.kind == "confirm" then
+        if (top.ok_text or "OK") == text then
+            if top.ok_callback then top.ok_callback() end
+            UIManager:close(top)
+            Env.tick()
+            return top
+        elseif (top.cancel_text or "Cancel") == text then
+            if top.cancel_callback then top.cancel_callback() end
+            UIManager:close(top)
+            Env.tick()
+            return top
+        end
+    end
+    local texts = {}
+    for _, row in ipairs(top.buttons or {}) do
+        for _, b in ipairs(row) do
+            if b.text == text then
+                b.callback()
+                UIManager:forceRePaint()
+                Env.tick()
+                return top
+            end
+            texts[#texts + 1] = b.text
+        end
+    end
+    error("no button " .. text .. " on top (" .. tostring(top.kind) .. ": " .. table.concat(texts, ", ") .. ")", 2)
+end
+
+-- A picture of 160 by 80 pixels stretched over the screen rect from (x1,
+-- y1) to (x2, y2), added the way code adds one (canvas_pictures.lua).
+-- `opts` go to add_image. The decoder stand-in makes every picture plain
+-- grey 0x80.
+function Env.add_picture(c, x1, y1, x2, y2, opts)
+    local Blitbuffer = Env.Blitbuffer
+    local pic = Blitbuffer.new(160, 80, Blitbuffer.TYPE_BBRGB32)
+    pic:fill(Blitbuffer.ColorRGB32(0x30, 0x60, 0x90, 0xFF))
+    local cx1, cy1 = c.view:to_canvas(x1, y1)
+    local cx2, cy2 = c.view:to_canvas(x2, y2)
+    local o = { box = { cx1, cy1, cx2, cy2 } }
+    for k, v in pairs(opts or {}) do
+        o[k] = v
+    end
+    local el = assert(c:add_image_bb(pic, o))
+    pic:free()
+    Env.advance(2)
+    return el
+end
+
+-- Counts the scalings of pictures while `fn` runs.
+function Env.scalings(c, fn)
+    local images = c.images
+    local real = images.scale
+    local n = 0
+    images.scale = function(...)
+        n = n + 1
+        return real(...)
+    end
+    local ok, err = pcall(fn)
+    images.scale = real
+    if not ok then
+        error(err, 0)
+    end
+    return n
+end
+
+-- A copy of the plugin's saved settings.
+function Env.settings_snapshot()
+    local out = {}
+    for k, v in pairs(Env.settings_files[next(Env.settings_files)] or {}) do
+        out[k] = v
+    end
+    return out
 end
 
 -- Fails when a scheduled task or logger.err recorded an error.

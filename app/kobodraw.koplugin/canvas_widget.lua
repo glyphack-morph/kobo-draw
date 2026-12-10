@@ -96,20 +96,24 @@ local DIAG_HEIGHT = 20
 -- Samples with a contact id but no pressure ever reported before contact
 -- detection switches to the id.
 local NO_PRESSURE_SAMPLES = 40
--- First guesses, in seconds, of the time between two full screen frames
--- while the page is dragged or zoomed, by drag refresh: from the start of
--- one send call until the panel is done, as measured on a Libra Colour.
--- "fast" is DU with CFA_SKIP (232 ms, the send call returns in 3 ms),
--- "du" KOReader's DU (291 ms, of which 66 ms colour processing inside the
--- send call), "a2_fast" A2 with CFA_SKIP after a first DU frame (A2 took
--- 197 ms with the colour processing; without it about 135 to 140 ms are
--- expected, never measured, but on the device the mode felt faster than
--- "fast"). The pacer (pacing.lua) adapts them to the
--- panel; a frame sent while the one before is still being shown mixes the
--- two on screen.
-local FRAME_TIME = { fast = 0.235, du = 0.29, a2_fast = 0.14 }
--- Bounds for the adapted frame time.
-local FRAME_TIME_LOW, FRAME_TIME_HIGH = 0.06, 0.8
+-- Seconds between two full screen drag or zoom frames when the display
+-- driver cannot say when an update is done (Screen updates through
+-- KOReader, other devices): KOReader's DU took 291 ms a frame on a Libra
+-- Colour, of which 66 ms colour processing inside the send call. With the
+-- driver's wait, frames follow the estimates of inflight.lua instead, one
+-- per kind of frame (pacing.lua).
+local FRAME_TIME = 0.29
+-- The shortest time to wait for the panel.
+local FRAME_TIME_LOW = 0.06
+-- Share of the time between two drag or zoom frames (Canvas:frame_time)
+-- the pictures of one frame may take to stretch (images.lua). A frame's
+-- work starts when the panel should be done with the one before, so
+-- stretching adds to the time between frames: on the Libra Colour about
+-- 135 to 140 ms of A2 plus some 22 ms of other work, and a fifth of the
+-- frame time (28 ms with A2, about 48 ms with DU, 58 ms through KOReader) keeps
+-- that at most about a sixth longer. A gesture whose frame needs more
+-- draws outlines from then on.
+local STRETCH_SHARE = 0.2
 -- Bounds for the adapted time of every kind of update (inflight.lua).
 local UPDATE_TIME_LOW, UPDATE_TIME_HIGH = 0.06, 1.5
 -- A drag or zoom with no frame for this long is treated as ended.
@@ -446,6 +450,12 @@ local function new_pen_state()
         stroke_width = 0, pixel_w = 1, top = 0, left = 0,
         last_redraw = 0, preview_x = 0, preview_y = 0, preview_w = 0, preview_h = 0,
         erase_cx = 0, erase_cy = 0,
+        -- True once the eraser erased something in this contact, so a held
+        -- eraser removes no picture any more (erase_hold).
+        erased = false,
+        -- The selection Delete in its menu removes when the pen lifts
+        -- (delete_from_menu), or nil.
+        delete_on_lift = nil,
     }
 end
 
@@ -1099,28 +1109,15 @@ end
 -- refresh_chrome and chrome_changed, which hand the repaint to UIManager
 -- while the menu is on top, so the menu stays intact.
 
--- True while the page is dragged or zoomed, by finger or pen key.
-function Canvas:dragging()
-    local g = self.gesture
-    return g.pan_start ~= nil or g.zoom_start ~= nil or g.rough
-        or (self.pen.down and self.pen.mode == "pan")
-end
-
 -- A refresh setting: read again into the refresh state, which keeps the
 -- pending ink, the area to clean and what waits for the panel.
 function Canvas:apply_refresh_setting(key)
     local r = self.refresh
-    local drag_mode = r.drag_mode
     self:read_refresh_settings(r, key)
     if key == "refresh_mode" then
         -- A2 pen mode chosen again is tried again.
         self.diag.a2_rejected = false
         self.diag.version = self.diag.version + 1
-    elseif key == "drag_refresh" then
-        -- The pacer's first guess of the frame time depends on the mode.
-        if r.drag_mode ~= drag_mode and not self:dragging() then
-            self.pacer = self:new_pacer()
-        end
     elseif key == "display_pwrdown_delay" then
         self:restore_powerdown_delay()
         self:raise_powerdown_delay()
@@ -1134,10 +1131,10 @@ end
 
 -- Screen updates through KOReader, switched either way: the display
 -- driver is let go of (its power down delay put back) or opened again. The
--- driver waits for the updates the tracker and the pacer remember, so both
--- start afresh, and the refresh settings are read again since the A2 pen
--- mode needs the driver. What waited for the panel is dropped and the
--- whole canvas shown again instead.
+-- tracker waits for its updates through the driver and the pacer times
+-- frames by the tracker, so both start afresh, and the refresh settings
+-- are read again since the A2 pen mode needs the driver. What waited for
+-- the panel is dropped and the whole canvas shown again instead.
 function Canvas:apply_driver_setting()
     local direct = not self.settings:get("koreader_updates")
     if direct == (self.hwtcon ~= nil) then
@@ -1694,7 +1691,7 @@ end
 -- clean ("partial") refresh of the whole screen.
 function Canvas:full_repaint(mode)
     local colored = self:redraw_all()
-    self:show_canvas(mode == "full", colored or self:shows_pictures(), mode)
+    self:show_canvas(mode == "full", colored, mode)
 end
 
 -- Refresh.
@@ -1907,7 +1904,7 @@ function Canvas:cleanup_refresh()
     end
     if not self:on_top() then
         local x, y, w, h, colored = self:take_cleanup_area()
-        local mode = (colored or self:shows_pictures()) and "full" or r.cleanup_mode
+        local mode = (colored or self:shows_pictures(x, y, w, h)) and "full" or r.cleanup_mode
         if mode ~= "off" then
             UIManager:setDirty(self, mode == "gentle" and "ui" or "partial", region(x, y, w, h))
         end
@@ -1920,7 +1917,7 @@ function Canvas:cleanup_refresh()
     end
     now = self.inflight:settle(r.cx, r.cy, r.cw, r.ch, now)
     local x, y, w, h, colored = self:take_cleanup_area()
-    colored = colored or self:shows_pictures()
+    colored = colored or self:shows_pictures(x, y, w, h)
     -- Colour only shows with the full refresh. With "off", plain black ink
     -- keeps what the fast refresh drew: pure black for Excalidraw's near
     -- black #1e1e1e when live ink is pure black, which looks the same.
@@ -2333,6 +2330,7 @@ function Canvas:pen_down(sx, sy, p, wanted, now)
     pen.down = true
     pen.moved = false
     pen.holdable = true
+    pen.erased = false
     pen.down_at = now
     pen.start_sx, pen.start_sy = sx, sy
     pen.last_sx, pen.last_sy = sx, sy
@@ -2340,8 +2338,9 @@ function Canvas:pen_down(sx, sy, p, wanted, now)
     self:begin_pen_mode(sx, sy, p, now)
     UIManager:unschedule(self.hold_fn)
     -- Write in box mode never selects, so a resting pen keeps writing. A
-    -- pen held on a toolbar button may still long press it.
-    if (HOLD_MODES[pen.mode] and not self.writing) or pen.mode == "toolbar" then
+    -- pen held on a toolbar button may still long press it, and a held
+    -- eraser may remove a picture (erase_hold).
+    if (HOLD_MODES[pen.mode] and not self.writing) or pen.mode == "toolbar" or pen.mode == "erase" then
         UIManager:scheduleIn(HOLD_TIME, self.hold_fn)
     end
 end
@@ -2636,6 +2635,15 @@ function Canvas:pen_up(now)
             UIManager:nextTick(self.open_selection_menu, self)
         end
     end
+    -- Delete in the selection's menu, pressed while the pen was down
+    -- (delete_from_menu). A drag has landed by now.
+    local doomed = pen.delete_on_lift
+    if doomed then
+        pen.delete_on_lift = nil
+        if self.selection == doomed then
+            self:delete_selection()
+        end
+    end
     if self.toolbar_dirty then
         self.toolbar_dirty = false
         self:repaint_toolbar()
@@ -2736,6 +2744,8 @@ function Canvas:erase_step(cx, cy)
     if not changes then
         return nil
     end
+    -- A held eraser no longer removes a picture in this contact.
+    self.pen.erased = true
     self:sync_effects(changes)
     return note:effects_box(changes)
 end
@@ -2937,10 +2947,13 @@ function Canvas:paint_selection(bb, view)
     view = view or self.view
     local colored = false
     if sel.preview then
+        -- A picture follows the pen with the copy it has ready (images.lua).
+        r.dragging = true
         for __, el in ipairs(sel.preview.elements) do
             r:draw_element(bb, el, view)
             colored = colored or Style.has_color(el)
         end
+        r.dragging = false
     end
     local x, y, w, h = sel:frame(view)
     if not x then
@@ -3041,11 +3054,13 @@ function Canvas:check_selection()
 end
 
 -- Runs when the pen has rested on one spot for HOLD_TIME: selects the top
--- element under it that is not locked and turns the contact into a move of that element, even
--- when the pen rests near a corner of a small selection. What the pen was
--- doing until now is dropped. A pen resting on a toolbar button that has
--- a long press (the sync cell) does that instead; lifting it then does
--- nothing more.
+-- element under it that is neither a picture nor locked and turns the
+-- contact into a move of that element, even when the pen rests near a
+-- corner of a small selection. What the pen was doing until now is
+-- dropped. A pen resting on a toolbar button that has a long press (the
+-- sync cell) does that instead; lifting it then does nothing more. A
+-- resting eraser removes the picture under it (erase_hold). The timer
+-- fires even when the pen sends no samples while it rests.
 function Canvas:on_hold()
     local pen = self.pen
     if not pen.down or not pen.holdable then
@@ -3057,6 +3072,10 @@ function Canvas:on_hold()
             pen.mode = "held"
             self:long_press(id)
         end
+        return
+    end
+    if pen.mode == "erase" then
+        self:erase_hold()
         return
     end
     if not HOLD_MODES[pen.mode] then
@@ -3411,19 +3430,10 @@ function Canvas:settle()
     self:gesture_end()
 end
 
--- The pacer of drag and zoom frames (pacing.lua). On MTK Kobos it waits
--- for the driver to finish the frame before.
+-- The pacer of drag and zoom frames (pacing.lua). On MTK Kobos the frames
+-- follow the tracker's estimates and the driver's waits (inflight.lua).
 function Canvas:new_pacer()
-    local hw = self.hwtcon
-    -- Without direct driver access "fast" frames are DU frames.
-    local mode = hw and self.refresh.drag_mode or "du"
-    return Pacing.new{
-        estimate = FRAME_TIME[mode] or FRAME_TIME.du,
-        low = FRAME_TIME_LOW,
-        high = FRAME_TIME_HIGH,
-        wait = hw and function(marker) return hw:wait_complete(marker) end or nil,
-        clock = now_s,
-    }
+    return Pacing.new{ estimate = FRAME_TIME }
 end
 
 -- The view the canvas buffer shows: during a drag the view of the last
@@ -3445,7 +3455,8 @@ function Canvas:request_frame()
     end
     local now = now_s()
     local top, band = self:drag_band()
-    local delay = max(self.pacer:delay(now), self.inflight:free_at(0, top, self.sw, band, now) - now)
+    local inflight = self.inflight
+    local delay = self.pacer:delay(now, inflight:free_at(0, top, self.sw, band, now), inflight:can_wait())
     if delay <= 0 then
         self:drag_frame()
         return
@@ -3467,6 +3478,20 @@ function Canvas:due_frame()
     end
 end
 
+-- Seconds between two frames of a drag or zoom once it runs: the estimate
+-- of the frames' own kind (inflight.lua) when the display driver says when
+-- an update is done, FRAME_TIME otherwise. Known before the first frame,
+-- unlike the pacer's, so the first gesture gets the same budget as later
+-- ones.
+function Canvas:frame_time()
+    local inflight = self.inflight
+    if inflight:can_wait() then
+        local kind = self.refresh.drag_mode == "a2_fast" and "frame_a2" or "frame_du"
+        return inflight.estimate[kind] or FRAME_TIME
+    end
+    return FRAME_TIME
+end
+
 -- One drag or zoom frame: brings the canvas buffer to the current view in
 -- rough mode (black ink, no fills) and sends it with the drag refresh.
 -- While only the position changes, the picture already in the buffer is
@@ -3479,6 +3504,13 @@ function Canvas:drag_frame()
     local g = self.gesture
     local view, shown = self.view, g.frame_view
     local renderer = self.renderer
+    local images = self.images
+    if images then
+        if g.frames == 0 then
+            images:begin_gesture(STRETCH_SHARE * self:frame_time())
+        end
+        images:begin_frame()
+    end
     renderer.rough = true
     local changed = true
     if shown and shown.scale == view.scale and Scroll.can_shift(self.canvas_bb) then
@@ -3502,11 +3534,16 @@ function Canvas:drag_frame()
     end
     renderer.rough = false
     if changed then
+        if images then
+            images:end_frame()
+        end
         local top, band = self:drag_band()
+        local copy = perf and perf.clock()
         Screen.bb:blitFrom(self.canvas_bb, 0, top, 0, top, self.sw, band)
+        local copied = perf and perf.clock()
         self:send_rough_frame()
         if perf then
-            perf:frame_sent(start, self.frame_send_start)
+            perf:frame_sent(start, self.frame_send_start, copy, copied)
         end
     end
 end
@@ -3550,7 +3587,8 @@ function Canvas:send_rough_frame()
     local r = self.refresh
     local g = self.gesture
     local top, band = self:drag_band()
-    local now = self.pacer:ready(now_s())
+    local now = now_s()
+    self.pacer:ready(now)
     now = self.inflight:settle(0, top, self.sw, band, now)
     if g.frames == 0 then
         r.waiting:clear()
@@ -3564,16 +3602,15 @@ function Canvas:send_rough_frame()
         self.frame_send_start = self.perf.clock()
     end
     local hw = self.hwtcon
-    local sent, kind = false, "du"
+    local sent, kind = false, "frame_du"
     if hw and (r.drag_mode == "fast" or r.drag_mode == "a2_fast") then
         self:wake_display(now, 0)
         if r.drag_mode == "a2_fast" and g.frames > 0 then
-            sent, kind = hw:send_a2(0, top, self.sw, band), "a2"
+            sent, kind = hw:send_a2(0, top, self.sw, band), "frame_a2"
             if not sent then
                 logger.warn("kobodraw: direct A2 drag frame rejected, using fast drag frames from now on")
                 r.drag_mode = "fast"
-                self.pacer.estimate = max(self.pacer.estimate, FRAME_TIME.fast)
-                kind = "du"
+                kind = "frame_du"
             end
         end
         if not sent and not hw.no_skip then
@@ -3589,16 +3626,14 @@ function Canvas:send_rough_frame()
         if not sent then
             logger.warn("kobodraw: direct drag frame rejected, using KOReader's DU for drags from now on")
             r.drag_mode = "du"
-            self.pacer.estimate = max(self.pacer.estimate, FRAME_TIME.du)
         end
     end
     if not sent then
         Screen:refreshFast(0, top, self.sw, band)
     end
-    local marker = Screen.marker
     now = self:note_sent(kind, 0, top, self.sw, band)
     g.frames = g.frames + 1
-    self.pacer:sent(now, marker)
+    self.pacer:sent(now)
     self:mark_rough()
     if self.sync then
         self.sync:send_view(self.note, false)
@@ -3622,9 +3657,10 @@ end
 -- Ends a drag or zoom: renders the note at the new view and refreshes the
 -- whole screen once the last drag frame is done (show_canvas), without
 -- blocking, so the pen can go on at once. The refresh flashes unless the
--- setting asks for a partial one or the note holds a picture. Both drive
+-- setting asks for a partial one or a picture shows on screen. Both drive
 -- every pixel: the driver sends REAGL and Kaleido waveforms as FULL
--- updates, so the clean one also wipes what the fast frames left.
+-- updates, so the clean one also wipes what the fast frames left. Colour
+-- waveforms only when the screen shows colour: coloured ink or a picture.
 function Canvas:gesture_end()
     self:constrain_view()
     UIManager:unschedule(self.settle_fn)
@@ -3635,11 +3671,16 @@ function Canvas:gesture_end()
     g.frame_view = nil
     g.frames = 0
     self.renderer.rough = false
+    if self.images then
+        self.images:end_gesture()
+    end
+    local before = self.renderer.pictures
     local colored = self:redraw_all()
     local partial = self.refresh.gesture_end_mode == "partial"
-    local has_background = self:shows_pictures()
+    -- A picture on screen: the colour clean refresh, never a flash.
+    local shows_picture = self.renderer.pictures > before
     self.pacer:reset()
-    self:show_canvas(not partial and not has_background, colored or has_background, partial and "partial" or "full")
+    self:show_canvas(not partial and not shows_picture, colored, partial and "partial" or "full")
     if self.sync then
         self.sync:send_view(self.note, true)
     end
@@ -4208,6 +4249,7 @@ function Canvas:show_effects(effects, x, y, w, h)
     self:show_box(box)
     self:show_rect(x, y, w, h)
     self:check_selection()
+    self:check_background()
 end
 
 function Canvas:undo()
@@ -4274,6 +4316,7 @@ function Canvas:on_remote(msg)
     self:show_box(box)
     self:show_rect(fx, fy, fw, fh)
     self:check_selection()
+    self:check_background()
 end
 
 function Canvas:redo()

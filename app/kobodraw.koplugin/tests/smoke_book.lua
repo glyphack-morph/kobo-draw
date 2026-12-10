@@ -29,17 +29,7 @@ local function canvas()
 end
 
 local differing = Env.differing
-
-local function full_render(c, rough)
-    local bb = Env.Blitbuffer.new(c.sw, c.sh, c.canvas_bb:getType())
-    local saved = c.canvas_bb
-    c.canvas_bb = bb
-    c.renderer.rough = rough or false
-    c:redraw_all()
-    c.renderer.rough = false
-    c.canvas_bb = saved
-    return bb
-end
+local full_render = Env.full_render
 
 local function clean(c, label)
     T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, label)
@@ -532,6 +522,96 @@ T.case("the book note keeps its book, cards and pictures after a reload", functi
     end
     c:on_button("close")
     Env.tick()
+    Env.check_errors()
+end)
+
+-- The kind of the last update the panel model saw from index `from` on
+-- that went out by `via`.
+local function last_kind(m, from, via)
+    local kind
+    for i = from, #m.updates do
+        if m.updates[i].via == via then
+            kind = m.updates[i].kind
+        end
+    end
+    return kind
+end
+
+T.case("a picture card refreshes in colour only where its picture shows", function()
+    local Model = dofile(tests_dir .. "/panel_model.lua")
+    local real_colour = Env.Screen.isColorEnabled
+    Env.Screen.isColorEnabled = function() return true end
+    for _, on_it in ipairs({ true, false }) do
+        local before = {}
+        for _, el in ipairs(assert(shared.store:load(card_note_id)).elements) do
+            before[el.id] = true
+        end
+        plugin:onKoboDrawPagePicture()
+        Env.tick()
+        local crop = Env.top()
+        crop:onCropPan(nil, { start_pos = { x = 80, y = 80 }, pos = { x = 320, y = 180 } })
+        crop:onCropRelease(nil, {})
+        Env.tick()
+        Env.press(on_it and "Draw on it" or "Draw under it")
+        Env.tick()
+        local c = canvas()
+        local m = Model.attach(Env, c)
+        local ok, err = pcall(function()
+            local top = c.card.layout.pane[2]
+            local bottom = top
+            if on_it then
+                -- The new picture, at the top of the drawing pane.
+                local pic
+                for _, el in ipairs(c.note.elements) do
+                    if el.type == "image" and not before[el.id] then
+                        pic = el
+                    end
+                end
+                local x, y, w, h = c:shown_view():box_to_screen_rect({ pic.x, pic.y, pic.x + pic.width,
+                    pic.y + pic.height })
+                T.truthy(y >= top - 1 and x < 100 and x + w > 500, "the picture is in the pane, as wide as it")
+                bottom = y + h
+                -- Ink across the picture.
+                local from = #m.updates + 1
+                local mid = math.floor(y + h / 2)
+                Env.stroke({ 150, mid, 250, mid + 20, 350, mid })
+                Env.advance(2)
+                T.eq(last_kind(m, from, "clean"), "glrc16", "ink over the picture")
+            end
+            -- Black ink in the pane well below the picture: the plain clean
+            -- refresh, though the header or the pane shows a picture.
+            local y = math.floor(bottom + 60)
+            T.truthy(y + 40 < c.sh, "room below the picture")
+            local from = #m.updates + 1
+            Env.stroke({ 150, y, 250, y + 30, 350, y })
+            Env.advance(2)
+            T.eq(last_kind(m, from, "clean"), "glr16", "ink away from the picture")
+            clean(c, "after the ink")
+            -- A pan ends with the picture of the header or the pane on
+            -- screen: the colour clean refresh, no flash.
+            from = #m.updates + 1
+            c:onTouch()
+            for i = 1, 5 do
+                Env.advance(0.06)
+                c:onPan(nil, { relative = { x = 0, y = -4 * i } })
+            end
+            c:onPanRelease()
+            Env.advance(1)
+            T.eq(last_kind(m, from, "clean"), "glrc16", "the pan ends in colour")
+            T.eq(last_kind(m, from, "full"), nil, "no flash")
+            clean(c, "after the pan")
+            local v = m:collisions()
+            T.eq(#v, 0, table.concat(v, "\n"))
+        end)
+        m:detach()
+        c:on_button("close")
+        Env.tick()
+        if not ok then
+            Env.Screen.isColorEnabled = real_colour
+            error(err, 0)
+        end
+    end
+    Env.Screen.isColorEnabled = real_colour
     Env.check_errors()
 end)
 

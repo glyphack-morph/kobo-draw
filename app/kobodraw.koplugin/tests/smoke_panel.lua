@@ -32,16 +32,8 @@ local Model = dofile(tests_dir .. "/panel_model.lua")
 
 local plugin = KoboDraw:new{}
 local settings = plugin.shared.settings
+local full_render, pen_tap = Env.full_render, Env.pen_tap
 local verbose = os.getenv("SMOKE_VERBOSE")
-
-local function full_render(c)
-    local bb = Env.Blitbuffer.new(c.sw, c.sh, c.canvas_bb:getType())
-    local saved = c.canvas_bb
-    c.canvas_bb = bb
-    c:redraw_all()
-    c.canvas_bb = saved
-    return bb
-end
 
 -- Live ink that started over a running update other than live ink, per
 -- flow, for the report at the end.
@@ -76,13 +68,6 @@ local function delete_x(c)
     error("no Delete button on the top bar")
 end
 
-local function pen_tap(x, y)
-    Env.pen_down(x, y, 1000)
-    Env.advance(0.05)
-    Env.pen_up(x, y)
-    Env.tick()
-end
-
 -- A stroke in the middle of the page, the pen lifted and gone.
 local function write(after)
     Env.stroke({ 200, 400, 240, 420, 280, 400, 320, 430 }, { after = after or 0 })
@@ -90,10 +75,7 @@ end
 
 -- Holds the pen on the stroke until it is selected, then lifts it.
 local function hold_select(c)
-    Env.pen_down(240, 420, 1000)
-    Env.advance(0.7)
-    Env.pen_up(240, 420)
-    T.truthy(c.selection, "the hold selected")
+    Env.hold_select(c, 240, 420, 0)
 end
 
 local MOVES = {}
@@ -291,6 +273,50 @@ do
     c:onClose()
     Env.tick()
     settings:set("drag_refresh", "fast")
+end
+
+-- With colour on, as on the Libra Colour: the screen after a drag over a
+-- picture is GLRC16 (GCC16 when it flashes), which runs about twice as
+-- long as GLR16; nothing may start over it either, also with a second
+-- drag right after the first.
+local function png(w, h)
+    local function u32(v)
+        return string.char(math.floor(v / 16777216) % 256, math.floor(v / 65536) % 256, math.floor(v / 256) % 256,
+            v % 256)
+    end
+    return "\137PNG\r\n\26\n" .. u32(13) .. "IHDR" .. u32(w) .. u32(h) .. "\8\2\0\0\0" .. "fakepixels"
+end
+
+settings:set("cleanup_delay_ms", 600)
+plugin:new_note()
+Env.tick()
+do
+    local real_colour = Env.Screen.isColorEnabled
+    Env.Screen.isColorEnabled = function() return true end
+    local c = Canvas.current()
+    local m = Model.attach(Env, c)
+    Env.advance(3)
+    m:collisions()
+    T.case("colour on: the screens after drags over a picture are GLRC16 and nothing starts over them", function()
+        flow(m, "colour on, drags over a picture", function()
+            T.truthy(c:add_image(png(200, 100), { box = { 100, 300, 400, 450 } }))
+            Env.advance(1)
+            drag(c)
+            Env.advance(0.05)
+            drag(c)
+        end)
+        local kinds = {}
+        for _, u in ipairs(m.updates) do
+            kinds[u.kind] = (kinds[u.kind] or 0) + 1
+        end
+        T.truthy((kinds.glrc16 or 0) >= 2, "no GLRC16 after the drags")
+        T.falsy(kinds.gc16, "a GC16 with colour on")
+        T.falsy(kinds.glr16, "a GLR16 with colour on")
+    end)
+    m:detach()
+    Env.Screen.isColorEnabled = real_colour
+    c:onClose()
+    Env.tick()
 end
 
 if #live_over > 0 then

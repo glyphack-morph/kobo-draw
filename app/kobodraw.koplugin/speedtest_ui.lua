@@ -15,6 +15,10 @@ What it touches and how it puts it back:
 - the input phases open a throwaway note on a settings proxy that never
   writes the real settings;
 - standby is held off while the test runs.
+
+The picture speed test (picturebench_ui.lua) runs through the same
+runner: SpeedTestUI.start with its own kind, title and body, and uses the
+facts, the settings proxy and the throwaway canvases from here.
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -35,6 +39,7 @@ local logger = require("logger")
 local time = require("ui/time")
 local util = require("util")
 local _ = require("gettext")
+local T = require("ffi/util").template
 
 local Canvas = require("kobodraw.canvas_widget")
 local Geometry = require("kobodraw.geometry")
@@ -69,9 +74,11 @@ SpeedTestUI.COVER_PAUSE = 1.5
 -- a smaller one).
 SpeedTestUI.SYNTHETIC = { strokes = 2000, points = 60, shapes = 120 }
 
-local function clock()
+-- Seconds on a monotonic clock.
+function SpeedTestUI.clock()
     return time.to_s((time.monotonic or time.now)())
 end
+local clock = SpeedTestUI.clock
 
 local function read_file(path, limit)
     local f = io.open(path, "r")
@@ -89,7 +96,8 @@ end
 
 -- Facts.
 
-local function bb_type_name(t)
+-- The name of a BlitBuffer type, as "TYPE_BBRGB32".
+function SpeedTestUI.bb_type_name(t)
     for k, v in pairs(Blitbuffer) do
         if type(k) == "string" and k:sub(1, 5) == "TYPE_" and v == t then
             return k
@@ -97,6 +105,7 @@ local function bb_type_name(t)
     end
     return tostring(t)
 end
+local bb_type_name = SpeedTestUI.bb_type_name
 
 local function proc_line(path, pattern)
     local text = read_file(path)
@@ -170,6 +179,8 @@ local function facts(ctx)
     return out
 end
 
+SpeedTestUI.facts = facts
+
 -- Settings seen by the canvases the test opens: the real ones, with a few
 -- overridden, and writes kept here.
 local function settings_proxy(real, overrides)
@@ -190,6 +201,8 @@ local function settings_proxy(real, overrides)
         paired_macs = function() return real:paired_macs() end,
     }
 end
+
+SpeedTestUI.settings_proxy = settings_proxy
 
 -- A store that keeps nothing.
 local function null_store()
@@ -214,11 +227,14 @@ local function canvas_overrides(extra)
     return o
 end
 
-local function new_canvas(ctx, note, extra)
+-- A canvas for a throwaway note, on a store that keeps nothing unless
+-- `store` is given, never syncing, with the settings of `ctx` seen through
+-- a proxy that never writes them.
+local function new_canvas(ctx, note, extra, store)
     note.view = note.view or Geometry.Viewport.new(0, 0, 1)
     return Canvas:new{
         note = note,
-        store = null_store(),
+        store = store or null_store(),
         sync = nil,
         settings = settings_proxy(ctx.settings, canvas_overrides(extra)),
         on_exit = nil,
@@ -242,6 +258,9 @@ local function free_canvas(c)
         c.canvas_bb = nil
     end
 end
+
+SpeedTestUI.new_canvas = new_canvas
+SpeedTestUI.free_canvas = free_canvas
 
 -- Display calls stubbed while a CPU test runs, so it measures the work
 -- and not the panel; put back by unstub.
@@ -702,19 +721,27 @@ end
 
 -- opts: shared (settings, store, sync, net, macs), hub_target() ({ host,
 -- port } or nil, without telling the owner anything), reopen(id) (opens a
--- note again).
+-- note again). For another test on the same runner: kind (the report's
+-- kind and the start of its file name, "speed" when nil), title (shown on
+-- its messages and the report) and body(run, ui) (runs inside the
+-- coroutine and returns the report text, or false when the owner did not
+-- start it; the speed test when nil) and after(run) (called at the end,
+-- also after an error, before the report is saved).
 function SpeedTestUI.start(opts)
     if running then
-        UIManager:show(InfoMessage:new{ text = _("The speed test is already running."), timeout = 3 })
+        UIManager:show(InfoMessage:new{ text = T(_("%1 is already running."), running.title), timeout = 3 })
         return
     end
     local self = setmetatable({
         opts = opts,
+        kind = opts.kind or "speed",
+        title = opts.title or _("Speed test"),
         settings = opts.shared.settings,
         store = opts.shared.store,
         status = nil,
         held = nil,
         reports = nil,
+        cancelled = false,
     }, Run)
     running = self
     local open = Canvas.current()
@@ -756,13 +783,43 @@ end
 function Run:ui()
     local ui = {}
     function ui.say(text)
-        logger.info("kobodraw: speed test:", text)
+        logger.info("kobodraw:", self.title, text)
         if self.held then
             return
         end
         self:close_status()
-        self.status = InfoMessage:new{ text = _("Speed test") .. "\n\n" .. text, dismissable = false }
+        self.status = InfoMessage:new{ text = self.title .. "\n\n" .. text, dismissable = false }
         UIManager:show(self.status)
+    end
+    -- Shows `text` with a Cancel button and waits `sec` seconds so that
+    -- it can be tapped; ui.cancelled() is true from then on. The window
+    -- stays until the next ui.say, ui.progress or ui.close_status.
+    function ui.progress(text, sec)
+        logger.info("kobodraw:", self.title, text)
+        self:close_status()
+        local dialog
+        dialog = ButtonDialog:new{
+            title = self.title .. "\n\n" .. text,
+            title_align = "center",
+            dismissable = false,
+            modal = true,
+            buttons = { { { text = _("Cancel"), callback = function()
+                self.cancelled = true
+                if self.status == dialog then
+                    self.status = nil
+                end
+                UIManager:close(dialog)
+            end } } },
+        }
+        self.status = dialog
+        UIManager:show(dialog)
+        ui.sleep(sec or 0)
+    end
+    function ui.cancelled()
+        return self.cancelled
+    end
+    function ui.close_status()
+        self:close_status()
     end
     function ui.sleep(sec)
         local cb = self:waiter()
@@ -811,13 +868,14 @@ function Run:ui()
         UIManager:show(dialog)
         return coroutine.yield()
     end
-    function ui.start(text)
+    -- `cancel_text` names the button that does not start, Skip when nil.
+    function ui.start(text, cancel_text)
         self:close_status()
         local cb = self:waiter()
         UIManager:show(ConfirmBox:new{
             text = text,
             ok_text = _("Start"),
-            cancel_text = _("Skip"),
+            cancel_text = cancel_text or _("Skip"),
             ok_callback = function() later(SpeedTestUI.START_PAUSE, cb, true) end,
             cancel_callback = function() later(SpeedTestUI.START_PAUSE, cb, false) end,
         })
@@ -947,7 +1005,7 @@ function Run:phase(ui, opts)
         report_clock = self.report_times and (clock_kind == "unknown" and "arrival time"
             or ("kernel event time (" .. tostring(clock_kind) .. " clock)")) or nil,
         estimate = canvas.pacer and canvas.pacer.estimate,
-        broken = (canvas.pacer and canvas.pacer.broken) or (canvas.inflight and canvas.inflight.broken),
+        broken = canvas.inflight and canvas.inflight.broken,
         event_clock = clock_kind,
     }
     self.reports, self.report_times, self.report_perf = nil, nil, nil
@@ -986,6 +1044,10 @@ function Run:body()
     UIManager:preventStandby()
     self.standby_held = true
     local ui = self:ui()
+    if self.opts.body then
+        self:finish(self.opts.body(self, ui))
+        return
+    end
     ui.say(_("Starting."))
     ui.sleep(0.2)
     local report = SpeedTest.run(self:sys(ui), ui)
@@ -993,6 +1055,7 @@ function Run:body()
 end
 
 -- Saves, sends and shows the report, and gives back what the test took.
+-- `text` false: the owner did not start the test, only give back.
 function Run:finish(text, failure)
     if running ~= self then
         return
@@ -1016,9 +1079,28 @@ function Run:finish(text, failure)
     if self.hwtcon_cmd and self.hwtcon then
         self.hwtcon_cmd("log 0")
     end
-    text = text or ("kobo-draw speed test stopped by an error:\n" .. tostring(failure) .. "\n")
+    if self.opts.after then
+        local ok, err = pcall(self.opts.after, self)
+        if not ok then
+            logger.err("kobodraw:", self.title, "could not clean up:", err)
+            failure = (failure and (tostring(failure) .. "\n") or "") .. "clean up failed: " .. tostring(err)
+            if text then
+                text = text .. "Clean up failed: " .. tostring(err) .. "\n"
+            end
+        end
+    end
+    if text == false then
+        -- The owner did not start it: nothing to save, send or show.
+        if self.open_id and self.opts.reopen then
+            self.opts.reopen(self.open_id)
+        else
+            UIManager:setDirty("all", "full")
+        end
+        return
+    end
+    text = text or ("kobo-draw " .. self.title:lower() .. " stopped by an error:\n" .. tostring(failure) .. "\n")
     local lines = {}
-    local path, err = SpeedTestUI.save(text)
+    local path, err = SpeedTestUI.save(text, self.kind)
     lines[#lines + 1] = path and ("Saved on the tablet: " .. path) or ("Not saved: " .. tostring(err))
     lines[#lines + 1] = self:send(text)
     if self.open_id and self.opts.reopen then
@@ -1029,18 +1111,19 @@ function Run:finish(text, failure)
     -- Modal, or it would open underneath the note that was opened again:
     -- the canvas is modal and KOReader keeps modal widgets on top.
     UIManager:show(TextViewer:new{
-        title = _("Speed test"),
+        title = self.title,
         text = table.concat(lines, "\n") .. "\n\n" .. text,
         modal = true,
     })
 end
 
--- Writes the report to kobodraw/reports in KOReader's data folder.
--- Returns the path, or nil and why.
-function SpeedTestUI.save(text)
+-- Writes the report to kobodraw/reports in KOReader's data folder, as
+-- KIND-YYYYMMDD-HHMMSS.txt (kind "speed" when nil). Returns the path, or
+-- nil and why.
+function SpeedTestUI.save(text, kind)
     local dir = DataStorage:getDataDir() .. "/kobodraw/reports"
     util.makePath(dir)
-    local path = dir .. "/speed-" .. os.date("%Y%m%d-%H%M%S") .. ".txt"
+    local path = dir .. "/" .. (kind or "speed") .. "-" .. os.date("%Y%m%d-%H%M%S") .. ".txt"
     local ok, err = Store.write_atomic(path, text)
     if not ok then
         return nil, err
@@ -1065,7 +1148,7 @@ function Run:send(text)
     end
     local result = SyncClient.send_report{
         net = s.net, host = target.host, port = target.port, macs = s.macs, timeout = 3,
-        now = clock, kind = "speed", text = text,
+        now = clock, kind = self.kind, text = text,
     }
     if result.ok then
         return string.format("Sent to %s, saved there as %s", result.mac and result.mac.hub or "the Mac",

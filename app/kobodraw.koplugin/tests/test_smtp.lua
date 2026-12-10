@@ -1,5 +1,6 @@
 local T = require("helper")
 local Smtp = require("kobodraw.smtp")
+local VerifiedTls = require("kobodraw.verified_tls")
 local MailMime = require("kobodraw.mail_mime")
 local ImageFiles = require("kobodraw.image_files")
 local FakeSmtp = require("fake_smtp")
@@ -68,36 +69,6 @@ local function no_secret(result, log)
         end
     end
 end
-
-T.case("certificate names cover a host exactly or by one wildcard label", function()
-    T.truthy(Smtp.name_matches("smtp.gmail.com", "smtp.gmail.com"))
-    T.truthy(Smtp.name_matches("SMTP.Gmail.com.", "smtp.gmail.com"))
-    T.truthy(Smtp.name_matches("smtp.gmail.com", "*.gmail.com"))
-    T.falsy(Smtp.name_matches("gmail.com", "*.gmail.com"))
-    T.falsy(Smtp.name_matches("a.smtp.gmail.com", "*.gmail.com"))
-    T.falsy(Smtp.name_matches("smtp.gmail.com", "*.com"))
-    T.falsy(Smtp.name_matches("smtp.gmail.com", "smtp*.gmail.com"))
-    T.falsy(Smtp.name_matches("smtp.gmail.com", "*.*.com"))
-    T.falsy(Smtp.name_matches("smtp.gmail.com.evil.net", "smtp.gmail.com"))
-    T.falsy(Smtp.name_matches("smtp.gmail.com", ""))
-    T.truthy(Smtp.host_matches("smtp.gmail.com", { "mx.google.com", "smtp.gmail.com" }))
-    T.falsy(Smtp.host_matches("smtp.gmail.com", { "mx.google.com" }))
-    T.falsy(Smtp.host_matches("smtp.gmail.com", nil))
-    T.truthy(Smtp.host_matches("192.0.2.7", { "192.0.2.7" }, { "192.0.2.7" }))
-    T.falsy(Smtp.host_matches("192.0.2.7", { "192.0.2.7" }, {}), "an IP host needs an IP name")
-end)
-
-T.case("the CA bundle is KOReader's, else the first one found", function()
-    T.eq(Smtp.find_cafile({ get_system_ca = function() return "data/ca-bundle.crt" end }), "data/ca-bundle.crt")
-    local asked = {}
-    local found = Smtp.find_cafile({}, function(p)
-        asked[#asked + 1] = p
-        return p == "/etc/ssl/certs/ca-certificates.crt"
-    end)
-    T.eq(found, "/etc/ssl/certs/ca-certificates.crt")
-    T.eq(asked[1], "data/ca-bundle.crt")
-    T.eq(Smtp.find_cafile({ get_system_ca = function() return nil end }, function() return false end), nil)
-end)
 
 T.case("SSL/TLS: TLS before the greeting, AUTH PLAIN, the whole message", function()
     local msg = message()
@@ -338,11 +309,11 @@ T.case("missing settings, TLS or CA bundle fail before connecting", function()
     result = Smtp.send({ net = { socket = fake.net.socket }, host = "smtp.example.com", port = 465,
         security = "ssl", user = USER, password = PASSWORD, from = USER, to = { USER }, message = message() })
     T.eq(result.kind, "no_tls")
-    local saved = Smtp.CA_PATHS
-    Smtp.CA_PATHS = { "/nonexistent/ca.pem" }
+    local saved = VerifiedTls.CA_PATHS
+    VerifiedTls.CA_PATHS = { "/nonexistent/ca.pem" }
     result = Smtp.send({ net = fake.net, host = "smtp.example.com", port = 465,
         security = "ssl", user = USER, password = PASSWORD, from = USER, to = { USER }, message = message() })
-    Smtp.CA_PATHS = saved
+    VerifiedTls.CA_PATHS = saved
     T.eq(result.kind, "no_ca")
     T.eq(fake.connected_to, nil)
 end)

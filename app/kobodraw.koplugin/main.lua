@@ -51,6 +51,7 @@ local Scroll = require("kobodraw.scroll")
 local Settings = require("kobodraw.settings")
 local ShareUI = require("kobodraw.share_ui")
 local Store = require("kobodraw.store")
+local Stretch = require("kobodraw.stretch")
 local SyncClient = require("kobodraw.sync")
 local SyncNow = require("kobodraw.sync_now")
 local Tls = require("kobodraw.tls")
@@ -88,6 +89,7 @@ local function apply_painting(settings)
     local safe = settings:get("safe_painting") == true
     Raster.safe = safe
     Scroll.safe = safe
+    Stretch.safe = safe
 end
 
 local function shared()
@@ -767,12 +769,11 @@ function KoboDraw:show_home()
     UIManager:show(dialog)
 end
 
--- Runs the speed test (speedtest_ui.lua). A note that is open closes for
--- it and opens again at the end.
-function KoboDraw:speed_test()
+-- What the speed tests need from the plugin: the shared state, where the
+-- hub is and how to open a note again.
+function KoboDraw:test_opts()
     local s = self.shared
-    -- Loaded on first use, so plugin start does not pay for it.
-    require("kobodraw.speedtest_ui").start{
+    return {
         shared = s,
         hub_target = function()
             local host = s.settings:get("hub_host")
@@ -787,6 +788,25 @@ function KoboDraw:speed_test()
             end
         end,
     }
+end
+
+-- Runs the speed test (speedtest_ui.lua). A note that is open closes for
+-- it and opens again at the end.
+function KoboDraw:speed_test()
+    -- Loaded on first use, so plugin start does not pay for it.
+    require("kobodraw.speedtest_ui").start(self:test_opts())
+end
+
+-- Runs the picture speed test (picturebench_ui.lua), the same way.
+function KoboDraw:picture_test()
+    require("kobodraw.picturebench_ui").start(self:test_opts())
+end
+
+-- Draw > Update (update_ui.lua): checks GitHub for the latest release
+-- and installs it when asked. Only on this tap: nothing checks at plugin
+-- start or in the background. Loaded on first use.
+function KoboDraw:update()
+    require("kobodraw.update_ui").start({ net = self.shared.net })
 end
 
 function KoboDraw:show_help()
@@ -844,9 +864,17 @@ function KoboDraw:draw_menu()
             callback = function() self:speed_test() end,
         }
         items[#items + 1] = {
+            text = _("Picture speed test"),
+            callback = function() self:picture_test() end,
+        }
+        items[#items + 1] = {
             text = _("Help"),
             keep_menu_open = true,
             callback = function() self:show_help() end,
+        }
+        items[#items + 1] = {
+            text = _("Update"),
+            callback = function() self:update() end,
         }
         return items
     end
@@ -1504,7 +1532,7 @@ function KoboDraw:settings_menu()
         self:toggle_item(_("Boost CPU while drawing"), "cpu_boost"),
         self:toggle_item(_("Safe painting (slower)"), "safe_painting", {
             changed = apply_painting,
-            help = _("Paints strokes only through KOReader's own drawing calls instead of writing into screen memory. Slower; turn it on only if drawing crashes KOReader or paints wrong pixels."),
+            help = _("Paints strokes only through KOReader's own drawing calls instead of writing into screen memory, and shows pictures as outlines while you pinch. Slower; turn it on only if drawing crashes KOReader or paints wrong pixels."),
         }),
         self:toggle_item(_("Screen updates through KOReader (slower)"), "koreader_updates", {
             help = _("Sends every screen update through KOReader instead of straight to the display driver. Slower; turn it on only if the screen does not show what you did, and tell the developer. With a note open it takes effect there at once."),

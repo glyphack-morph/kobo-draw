@@ -48,6 +48,14 @@ T.case("edges stand for the roundness field", function()
     T.eq(Style.of(box("ellipse")).edges, nil)
 end)
 
+T.case("a lassoed picture keeps its own colours", function()
+    T.falsy(Style.applies("image", "strokeColor"))
+    T.truthy(Style.applies("text", "strokeColor"))
+    T.truthy(Style.applies("freedraw", "strokeColor"))
+    local pic = { id = "p1", type = "image", strokeColor = "transparent", version = 1 }
+    T.eq(Style.restyled(pic, "strokeColor", "#e03131", 2000), nil)
+end)
+
 T.case("restyling gives a newer copy only when something changes", function()
     local r = box()
     T.eq(Style.restyled(r, "opacity", 100, 2000), nil)
@@ -74,6 +82,13 @@ T.case("a fill counts as colour and makes the inside of a shape hit", function()
     d.backgroundColor = "#ffec99"
     T.truthy(Ink.element_hit(d, 50, 30, 2))
     T.falsy(Ink.element_hit(d, 5, 5, 2))
+end)
+
+T.case("a picture counts as colour, whatever its strokeColor", function()
+    local pic = X.image("i1", string.rep("ab", 20), 0, 0, 100, 50, 1, 1000)
+    T.truthy(Style.has_color(pic))
+    pic.strokeColor = Ink.BLACK
+    T.truthy(Style.has_color(pic))
 end)
 
 T.case("dashes cut a line into pieces with gaps", function()

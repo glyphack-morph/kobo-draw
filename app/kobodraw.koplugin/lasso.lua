@@ -8,13 +8,17 @@ element is inside when:
 
 - a pen stroke, line or arrow: at least half of its points lie inside
   (judged by at most SAMPLES of them, spread along it, ends included);
-- anything else (rectangle, diamond, ellipse, text, image): the middle of
-  its box lies inside.
+- a picture (an image element): all four corners of its box lie inside,
+  turned with the picture when it has an angle, so a loop drawn on a
+  screen picture never takes the picture along;
+- anything else (rectangle, diamond, ellipse, text): the middle of its box
+  lies inside.
 
-Locked elements are never picked. Text inside a shape is never picked on
-its own; the shape is picked by its own middle and brings its text along
-in the selection. The selection adds the rest of each picked element's
-group (selection.lua).
+The pictures in the header of a book card and the other locked elements
+are never picked (Selection.picture, Selection.selectable). Text inside a
+shape is never picked on its own; the shape is picked by its own middle
+and brings its text along in the selection. The selection adds the rest of
+each picked element's group (selection.lua).
 
 No KOReader requires.
 ]]
@@ -22,6 +26,7 @@ No KOReader requires.
 local BoundText = require("kobodraw.boundtext")
 local Geometry = require("kobodraw.geometry")
 local Ink = require("kobodraw.ink")
+local Selection = require("kobodraw.selection")
 
 local ceil, max, min = math.ceil, math.max, math.min
 local point_in_polygon = Geometry.point_in_polygon
@@ -38,6 +43,16 @@ local LINEAR = { freedraw = true, line = true, arrow = true }
 -- True when an element is inside the loop through the first n points of xs
 -- and ys.
 function Lasso.encloses(el, xs, ys, n, measure_text)
+    if el.type == "image" then
+        local cx, cy = Geometry.turned_corners(el.x, el.y, tonumber(el.width) or 0, tonumber(el.height) or 0,
+            el.angle)
+        for i = 1, 4 do
+            if not point_in_polygon(cx[i], cy[i], xs, ys, n) then
+                return false
+            end
+        end
+        return true
+    end
     if LINEAR[el.type] then
         local pts, ox, oy = el.points, el.x, el.y
         local count = #pts
@@ -78,7 +93,7 @@ function Lasso.pick(note, xs, ys, n)
     end
     local ids = {}
     for __, el in ipairs(note:elements_in_box({ x1, y1, x2, y2 })) do
-        if el.locked ~= true and not BoundText.container_of(note, el)
+        if Selection.keeps(el) and not BoundText.container_of(note, el)
             and Lasso.encloses(el, xs, ys, n, note.measure_text) then
             ids[#ids + 1] = el.id
         end
