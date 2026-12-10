@@ -156,8 +156,8 @@ A note, or the selection of an open note, goes out as one email with two attachm
 
 1. When email is not set up (mail server, port, account or app password missing), a question says so and offers the email settings, as a list over the note.
 2. A window shows To, filled in from Send to. Change it for this one email, or type several addresses with commas, then tap Send. Something that is not an address is said and the window stays.
-3. When Wi-Fi is off it is turned on first, with KOReader's own message.
-4. "Sending to ..." shows and is painted, then the screen waits while the picture, the file and the message are made and sent. Every network step waits at most 20 seconds (the name lookup of the mail server is the system's and has no timeout of its own).
+3. When Wi-Fi is off, a window "Waiting for Wi-Fi to send to ..." with Cancel shows while KOReader turns Wi-Fi on (its own "Connecting to Wi-Fi" message shows on top, and the pen may close that one). The window keeps the pen off the note, so nothing is drawn while it waits and the sending never starts in the middle of a stroke; only Cancel closes it, and after Cancel nothing is sent even when Wi-Fi comes up later. When KOReader is still busy with an earlier connection, or Wi-Fi does not come on, one message says so (KOReader's own when it gave one).
+4. "Sending to ..." shows and is painted, then the screen waits while the picture, the file and the message are made and sent. Every network step waits at most 20 seconds, except the server's replies to DATA and to the end of the message, which may take 2 minutes since the server may check the whole message first (the name lookup of the mail server is the system's and has no timeout of its own).
 5. A message says it was sent (it goes after 4 seconds) or exactly what went wrong: server not found, no connection, no answer in time, Security not matching the port, a certificate not trusted or not for that name, account or app password refused (Gmail's "app password required" told apart), an address refused, the email too large, or no confirmation after the message went (then it may or may not have been sent).
 
 What is sent:
