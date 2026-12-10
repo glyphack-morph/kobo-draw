@@ -95,23 +95,19 @@ function CanvasPictures.install(Canvas, helpers)
         end
     end
 
-    -- Elements a query found, reused.
+    -- Elements a query found, reused: the next query trims what this one
+    -- left.
     local found = {}
 
     -- True when a picture lies in the screen rect (x, y, w, h) of `view`.
     local function pictures_in(note, view, x, y, w, h)
         local list = note:elements_in_box(view:screen_rect_to_box(x, y, w, h), found)
-        local hit = false
         for i = 1, #list do
             if list[i].type == "image" then
-                hit = true
-                break
+                return true
             end
         end
-        for i = #list, 1, -1 do
-            list[i] = nil
-        end
-        return hit
+        return false
     end
 
     -- True when a picture lies in the screen rect (x, y, w, h) as the
@@ -161,9 +157,9 @@ function CanvasPictures.install(Canvas, helpers)
     -- The topmost picture at a canvas point that the eraser may remove
     -- (Selection.picture: not one in a card header), or nil.
     function Canvas:picture_at(cx, cy)
-        local found = self.note:elements_in_box({ cx, cy, cx, cy })
-        for i = #found, 1, -1 do
-            local el = found[i]
+        local hits = self.note:elements_in_box({ cx, cy, cx, cy })
+        for i = #hits, 1, -1 do
+            local el = hits[i]
             if Selection.picture(el) and Geometry.in_turned_box(cx, cy, el.x, el.y, tonumber(el.width) or 0,
                     tonumber(el.height) or 0, el.angle) then
                 return el
