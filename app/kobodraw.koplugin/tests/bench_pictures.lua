@@ -5,14 +5,11 @@ screen like the Kobo Libra Colour's, and prints the report. Usage, from
 the plugin folder:
 
   luajit tests/bench_pictures.lua [--pictures DIR] [--out FILE] [--quick]
-      [--unlock-pictures]
 
 --pictures DIR measures the PNG and JPEG files in DIR as "your pictures"
 (read where they are, never copied); --out FILE also writes the report
 there; --quick runs only the baseline and one picture, to see that it
-works; --unlock-pictures adds pictures unlocked, so that the lasso can
-pick them and the move and resize of a picture are measured on a build
-that cannot select pictures yet (the report says so). Set
+works. Set
 KOBODRAW_LIBBLITBUFFER to a libblitbuffer.so built from
 vendor/koreader/base/blitbuffer.c (gcc -O2 -shared -fPIC) to use the C
 blitter as the device does; without it the Lua blitter runs, much slower.
@@ -52,8 +49,8 @@ do
         if a == "--pictures" or a == "--out" then
             opts[a:sub(3)] = arg[i + 1]
             i = i + 2
-        elseif a == "--quick" or a == "--unlock-pictures" then
-            opts[a:sub(3):gsub("-", "_")] = true
+        elseif a == "--quick" then
+            opts.quick = true
             i = i + 1
         else
             io.stderr:write("unknown argument ", a, "\n")
@@ -250,15 +247,6 @@ if opts.quick then
     PictureBench.COUNTS = { 0, 1 }
     PictureBench.MIXED = {}
 end
-if opts.unlock_pictures then
-    local Excalidraw = require("kobodraw.excalidraw")
-    local image = Excalidraw.image
-    Excalidraw.image = function(...)
-        local el = image(...)
-        el.locked = false
-        return el
-    end
-end
 PictureBenchUI.clock = virtual_clock
 PictureBenchUI.measure_panel = false
 if opts.pictures then
@@ -275,9 +263,6 @@ PictureBenchUI.header = {
     "  display: the panel model of tests/panel_model.lua (Libra Colour update times); the clock moves with",
     "  the real work plus the modelled panel waits; panel done: n/a; memory: this LuaJIT process's",
 }
-if opts.unlock_pictures then
-    table.insert(PictureBenchUI.header, "  pictures added UNLOCKED (--unlock-pictures), so the lasso can pick them on this build")
-end
 
 -- The panel model on each canvas the test opens, and the updates that
 -- started over a running one (on the device: redrawn later with a slow

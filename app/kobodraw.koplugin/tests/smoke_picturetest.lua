@@ -154,12 +154,17 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
         "pinch zoom in to 2x: ", "pinch zoom out to 1x: ",
         "zoom button in (1.25x): redraw", "zoom button out (back to 1x): redraw",
         "move a picture: skipped, no picture",
-        "move a picture: skipped: this build cannot select pictures",
+        "move a picture: lasso around text screenshot (synthetic), ",
+        "lasso: pen lift to the selection shown: ", "move: preview per pen move: median ",
+        "move: during the drag ", "move: pen lift to the final screen: drop: ",
+        "resize by a corner: preview per pen move: median ", "resize by a corner: pen lift to the final screen: drop: ",
         "frames with outlines instead of pictures: ",
         "memory: ", "Summary", "End",
     }) do
         T.truthy(text:find(line, 1, true), "missing line " .. line .. "\n" .. text)
     end
+    T.falsy(text:find("cannot select pictures", 1, true), text)
+    if os.getenv("SMOKE_VERBOSE") then print(text) end
     T.truthy(text:find("broken.jpg", 1, true) == nil, "a file name is in the report")
     T.truthy(text:find("Screen Shot", 1, true) == nil, "a file name is in the report")
     T.truthy(text:find("parts skipped: 1\n", 1, true), "skipped parts\n" .. text)
@@ -193,33 +198,6 @@ T.case("the picture speed test can be cancelled between steps and cleans up", fu
     T.truthy(text:find("Run 2 of 6: 1 text screenshot", 1, true))
     T.falsy(text:find("Run 3 of 6", 1, true))
     T.truthy(text:find("Summary", 1, true))
-    T.falsy(exists(work_dir), "the work folder is still there")
-end)
-
-T.case("where the lasso can select pictures, the move and the resize are measured", function()
-    -- As on a build whose lasso picks pictures: they are not locked.
-    local Excalidraw = require("kobodraw.excalidraw")
-    local real_image, real_counts = Excalidraw.image, PictureBench.COUNTS
-    Excalidraw.image = function(...)
-        local el = real_image(...)
-        el.locked = false
-        return el
-    end
-    PictureBench.COUNTS = { 1 }
-    local ok, viewer = pcall(run_test, { cancel_at = "Run 2 of" })
-    Excalidraw.image, PictureBench.COUNTS = real_image, real_counts
-    T.truthy(ok, tostring(viewer))
-    Env.check_errors()
-    local text = viewer.text
-    for _, line in ipairs({ "move a picture: lasso around text screenshot (synthetic), ",
-        "lasso: pen lift to the selection shown: ", "move: preview per pen move: median ",
-        "move: during the drag ", "move: pen lift to the final screen: drop: ",
-        "resize by a corner: preview per pen move: median ", "resize by a corner: pen lift to the final screen: drop: " }) do
-        T.truthy(text:find(line, 1, true), "missing line " .. line .. "\n" .. text)
-    end
-    if os.getenv("SMOKE_VERBOSE") then print(text) end
-    T.falsy(text:find("cannot select pictures", 1, true), text)
-    T.falsy(text:find("error:", 1, true), text)
     T.falsy(exists(work_dir), "the work folder is still there")
 end)
 
