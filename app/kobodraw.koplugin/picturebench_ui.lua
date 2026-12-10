@@ -50,6 +50,7 @@ local Perf = require("kobodraw.perf")
 local PictureBench = require("kobodraw.picturebench")
 local SpeedTestUI = require("kobodraw.speedtest_ui")
 local Store = require("kobodraw.store")
+local Style = require("kobodraw.style")
 
 require("ffi/linux_input_h")
 
@@ -770,6 +771,15 @@ function Session:instrument()
         entry.outlines = d.outlines
         entry.draws = d.draws
         entry.estimate = c.pacer and c.pacer.estimate
+        -- What the painter's stretching did in this frame (images.lua).
+        local images = c.images
+        local lf = images and images.last_frame
+        if lf then
+            entry.stretched, entry.stretch_ms, entry.stretch_off = lf.stretched, lf.ms, lf.off
+            images.last_frame = nil
+        end
+        local st = images and images.stretching
+        entry.stretch_budget = st and st.budget
         self:note_peaks()
     end
     c.perf = perf
@@ -1006,6 +1016,85 @@ function Session:pan_pair(dy, seconds)
     second.gap = (second.t0 - first.lift.at) * 1000
     second.after = sent and { kind = sent.kind, ago = (second.t0 - sent.t) * 1000 } or nil
     return second
+end
+
+-- A screen rect of w by h pixels inside the drawable area where neither a
+-- picture nor coloured ink lies, with ALIGN pixels around it (the clean
+-- refresh of ink covers its rects aligned to 16 pixels), or nil.
+function Session:clear_spot(w, h)
+    local c = self.canvas
+    local pad = 16 + c.renderer:widest(c.view.scale)
+    local left = max(c:drawable_left(), 0) + 100
+    local top = max(c:drawable_top(), 160) + 40
+    for y = top, c.sh - h - 40, 40 do
+        for x = left, c.sw - w - 40, 40 do
+            local px, py, pw, ph = x - pad, y - pad, w + 2 * pad, h + 2 * pad
+            local clear = true
+            -- Pictures count as colour (Style.has_color).
+            for _, el in ipairs(c.note:elements_in_box(c.view:screen_rect_to_box(px, py, pw, ph))) do
+                if el.type == "image" or Style.has_color(el) then
+                    clear = false
+                    break
+                end
+            end
+            if clear then
+                return x, y
+            end
+        end
+    end
+    return nil
+end
+
+-- Black ink where no picture and no coloured ink lies, then a pan by dy
+-- started as soon as the ink's clean refresh went out (BACK_TO_BACK
+-- later), while the panel still runs it, then a settled pan back. Returns
+-- the first pan's record with clean = { kind, at (ms from the pen lift
+-- until it went out) } or nil when none came, gap (ms from the pen lift to
+-- the touch) and after = { kind, ago } as pan_pair gives; or nil and why.
+function Session:ink_pair(dy, seconds)
+    self:settle()
+    local c = self.canvas
+    local w, h = 240, 80
+    local x, y = self:clear_spot(w, h)
+    if not x then
+        return nil, "no spot without pictures and coloured ink on the screen"
+    end
+    local points = {}
+    for i = 0, 24 do
+        points[#points + 1] = { x + floor(w * i / 24), y + (i % 2 == 0 and 0 or h) }
+    end
+    local ui, p = self.ui, PictureBenchUI.PRESSURE
+    self:pen_sample(points[1][1], points[1][2], p)
+    for i = 2, #points do
+        ui.sleep(PictureBenchUI.INPUT_INTERVAL)
+        self:pen_sample(points[i][1], points[i][2], p)
+    end
+    ui.sleep(PictureBenchUI.INPUT_INTERVAL)
+    local from = #self.updates + 1
+    local lifted = clock()
+    self:pen_up(points[#points][1], points[#points][2])
+    local updates = self.updates
+    local start = canvas_now()
+    local sent
+    while not sent and canvas_now() - start < PictureBenchUI.MAX_WAIT do
+        for i = from, #updates do
+            local kind = updates[i].kind
+            if kind == "clean" or kind == "clean_color" or kind == "gentle" or kind == "koreader" then
+                sent = updates[i]
+                break
+            end
+        end
+        if not sent then
+            ui.sleep(PictureBenchUI.POLL)
+        end
+    end
+    ui.sleep(PictureBenchUI.BACK_TO_BACK)
+    local pan = self:pan(dy, seconds, { settle = false })
+    pan.clean = sent and { kind = sent.kind, at = (sent.t - lifted) * 1000 } or nil
+    pan.gap = (pan.t0 - lifted) * 1000
+    pan.after = sent and { kind = sent.kind, ago = (pan.t0 - sent.t) * 1000 } or nil
+    self:pan(-dy, seconds)
+    return pan
 end
 
 function Session:pinch(ratio, seconds)
@@ -1367,7 +1456,7 @@ end
 -- The text of the question before the test starts; %1 is the folder of
 -- the owner's pictures.
 PictureBenchUI.START_TEXT = [[
-The picture speed test measures how fast notes with pictures add, open, pan, zoom and move, and how much memory the pictures take. It runs by itself for about eight minutes, about two more with pictures of your own: do not touch the screen while it runs. A Cancel button shows between the steps.
+The picture speed test measures how fast notes with pictures add, open, pan, zoom and move, and how much memory the pictures take. It runs by itself for about ten minutes, about two more with pictures of your own: do not touch the screen while it runs. A Cancel button shows between the steps.
 
 It works on throwaway notes in a folder of its own, which it deletes at the end, and never touches your notes. PNG and JPEG files you put into %1 are measured too.
 

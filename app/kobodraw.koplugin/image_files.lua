@@ -212,16 +212,6 @@ function ImageFiles.with_role(note, role)
     return out
 end
 
--- True while any element of the note is a picture.
-function ImageFiles.has_pictures(note)
-    for _, el in ipairs(note.elements) do
-        if el.type == "image" then
-            return true
-        end
-    end
-    return false
-end
-
 -- The files map entry of a new picture.
 function ImageFiles.meta(file_id, mime, now_ms)
     return { mimeType = mime, id = file_id, created = now_ms, lastRetrieved = now_ms }

@@ -152,11 +152,13 @@ local function lift(ms, panel)
         panel = panel }
 end
 
-local function gesture()
+local function gesture(stretch)
     return {
         frames = {
-            { 0, 20000, 15000, 4000, 5000, outlines = 1, draws = 2, estimate = 0.13 },
-            { 130000, 150000, 145000, 134000, 135000, outlines = 0, draws = 2, estimate = 0.13 },
+            { 0, 20000, 15000, 4000, 5000, outlines = stretch and 0 or 1, draws = 2, estimate = 0.13,
+                stretched = stretch and 2 or 0, stretch_ms = stretch and 4 or 0, stretch_budget = 0.026 },
+            { 130000, 150000, 145000, 134000, 135000, outlines = stretch and 2 or 0, draws = 2, estimate = 0.13,
+                stretched = 0, stretch_ms = 0, stretch_off = stretch, stretch_budget = 0.026 },
         },
         moves = 150, seconds = 1.5, first_frame = 11,
         during = { decodes = 0, decode = 0, scales = 0, scale = 0, evicted_decoded = 0, evicted_copies = 1 },
@@ -214,8 +216,17 @@ local function fake_sys(opts)
             return g
         end
         function s.pinch()
-            local g = gesture()
+            local g = gesture(true)
             g.lift.evicted_decoded, g.lift.evicted_copies, g.lift.panel = 2, 1, 700
+            return g
+        end
+        function s.ink_pair()
+            if opts.no_spot then
+                return nil, "no spot without pictures and coloured ink on the screen"
+            end
+            local g = gesture()
+            g.first_frame, g.gap = 280, 400
+            g.clean, g.after = { kind = "clean", at = 350 }, { kind = "clean", ago = 50 }
             return g
         end
         function s.zoom_button() return lift(20) end
@@ -282,7 +293,7 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
         local ui = fake_ui()
         local text = PictureBench.run(sys, ui):text()
         for _, line in ipairs({
-            "kobo-draw picture speed test, version 2", "HEADER LINE", "device model: fake tablet",
+            "kobo-draw picture speed test, version 3", "HEADER LINE", "device model: fake tablet",
             "text screenshot (synthetic): 1280x326 PNG, 2 KB; generated in 10.0 ms, encoded in 20.0 ms",
             "  decode: median 3.00 ms, p95 4.00, max 4.00, min 3.00, n 3  (into BBRGB24, 1.2 MB)",
             "  scaled copy at its size in a note, 1011x258: 5.00 ms, 1.0 MB",
@@ -308,6 +319,13 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
             "  during the gesture: no decode, no scale; cache evictions: 0 decoded, 1 copies",
             "  lift to the final screen: redraw: 2.00 ms (no decode, no scale); first full screen update after 90.0 ms",
             "pan back up to the start: ", "pinch zoom in to 2x: ", "pinch zoom out to 1x: ",
+            "pan down 1.5 screens at 2x: ", "pan back up at 2x: ",
+            "  frames with pictures stretched from a copy at another size: 0 of 2 (0 stretches); fallback to outlines: no",
+            "pinch zoom in to 2x: 2 frames in 1.50 s (7.69 per s), 150 finger moves\n  first frame sent 11.0 ms after the fingers started",
+            "  frames with pictures stretched from a copy at another size: 1 of 2 (2 stretches); fallback to outlines: yes, at frame 2 of 2 (budget 26.0 ms a frame)",
+            "  stretch per frame: median 4.00 ms, p95 4.00, max 4.00, min 4.00, n 1  (budget 26.0 ms a frame)",
+            "black ink away from the pictures and from coloured ink, then a pan 0.5 screens down as soon as its clean refresh went out: the clean refresh (clean) went out 350 ms after the pen lift, the touch came 50.0 ms after it",
+            "pan right after the ink: 2 frames in 1.50 s (7.69 per s), 150 finger moves\n  first frame sent 280 ms after the fingers started",
             "  lift to the final screen: redraw: 2.00 ms (no decode, no scale; cache evictions: 2 decoded, 1 copies); first full",
             "back to back: pan down 1.5 screens again, then back up as soon as the screen after it went out: the second touch 120 ms after the lift, 60.0 ms after that update (flash_color)",
             "pan back up right after: 2 frames in 1.50 s (7.69 per s), 150 finger moves\n  first frame sent 560 ms after the fingers started",
@@ -320,7 +338,7 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
             "  peak decoded 2.0 MB, peak copies 4.0 MB; evictions 0 decoded, 1 copies",
             "== Summary ==", "picture caches: peak decoded 2.0 MB, peak copies 4.0 MB", "parts skipped: 2",
             "8 Mac screen captures      0       -       -       -       -        -       -       -       -       -",
-            "8 Mac screen captures      0       -        -        -        -      -",
+            "8 Mac screen captures      0       -           -       -      -      -        -        -        -      -",
         }) do
             has(text, line)
         end
@@ -361,8 +379,8 @@ T.case("a picture that can be selected gets its lasso, move and resize reported"
             "resize by a corner: preview per pen move: median 6.00 ms",
             "run                        N     add    open  o.done     pan outlines    lift  l.done    zoom  z.done",
             "1 text screenshot          1    12.0    30.0     n/a    10.0      1/2    90.0     n/a    90.0     700",
-            "run                        N     b2b     move   resize  evicted  VmRSS",
-            "1 text screenshot          1     560     1.00     6.00        0     50",
+            "run                        N     b2b         ink   i.b2b  pinch  z.pan     move   resize  evicted  VmRSS",
+            "1 text screenshot          1     560       clean     280    1/2    0/2     1.00     6.00        0     50",
         }) do
             has(text, line)
         end
@@ -376,6 +394,7 @@ T.case("a step that fails is reported and the run goes on, and the note is still
         local text = PictureBench.run(sys, fake_ui()):text()
         has(text, "pan down: skipped, error: the pan broke")
         has(text, "pan up: skipped, error: the pan broke")
+        has(text, "zoomed pan down: skipped, error: the pan broke")
         has(text, "pinch zoom in to 2x: ")
         has(text, "== Summary ==")
         T.eq(#log.deleted, 8)
@@ -409,6 +428,15 @@ T.case("a failure inside a run closes and deletes its note", function()
         has(text, "no pictures (baseline): skipped, error: no memory left")
         T.eq(#log.deleted, 8)
         T.eq(log.closed, 16)
+    end)
+end)
+
+T.case("black ink without a clear spot is skipped and the run goes on", function()
+    with_small_ink(function()
+        local sys = fake_sys({ no_spot = true })
+        local text = PictureBench.run(sys, fake_ui()):text()
+        has(text, "black ink away from the pictures, then a pan: skipped, no spot without pictures and coloured ink on the screen")
+        has(text, "pan back up to the start: ")
     end)
 end)
 

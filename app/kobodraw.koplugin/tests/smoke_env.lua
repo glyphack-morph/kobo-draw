@@ -425,14 +425,15 @@ end
 
 Env.sysfs = {}
 
-local function new_screen(w, h)
+local function new_screen(w, h, bb_type)
+    local bb = Blitbuffer.new(w, h, bb_type or Blitbuffer.TYPE_BBRGB32)
     local Screen = {
-        bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB32),
+        bb = bb,
         marker = 0,
         refreshes = {},
         night_mode = false,
         rotation = 0,
-        fb_bpp = 32,
+        fb_bpp = bb:getBpp(),
     }
     Screen.bb:fill(Blitbuffer.COLOR_WHITE)
     function Screen:getWidth() return self.bb:getWidth() end
@@ -582,7 +583,10 @@ local function setup_modules(opts)
     preload("ui/event", Event)
     preload("libs/libkoreader-lfs", require("lfs"))
 
-    Env.Screen = new_screen(opts.w or 300, opts.h or 400)
+    -- opts.bb_type: the name of the framebuffer's BlitBuffer type, "BBRGB32"
+    -- by default as on the Libra Colour, "BB8" as on a grey Kobo.
+    Env.Screen = new_screen(opts.w or 300, opts.h or 400,
+        opts.bb_type and assert(Blitbuffer["TYPE_" .. opts.bb_type], opts.bb_type))
     Env.input = new_input()
     local Device = {
         screen = Env.Screen, input = Env.input,

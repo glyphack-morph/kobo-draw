@@ -51,7 +51,7 @@ Settings.DEFAULTS = {
     koreader_updates = false,
     -- Paint only through KOReader's own BlitBuffer calls, never straight
     -- into buffer memory: slower, a way out if the fast painter misbehaves
-    -- on a device (raster.lua, scroll.lua).
+    -- on a device (raster.lua, scroll.lua, stretch.lua).
     safe_painting = false,
     -- Open a note with the toolbar shown instead of collapsed to its dot.
     show_toolbar = false,

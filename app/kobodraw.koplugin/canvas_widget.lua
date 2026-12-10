@@ -105,6 +105,15 @@ local NO_PRESSURE_SAMPLES = 40
 local FRAME_TIME = 0.29
 -- The shortest time to wait for the panel.
 local FRAME_TIME_LOW = 0.06
+-- Share of the time between two drag or zoom frames (Canvas:frame_time)
+-- the pictures of one frame may take to stretch (images.lua). A frame's
+-- work starts when the panel should be done with the one before, so
+-- stretching adds to the time between frames: on the Libra Colour about
+-- 135 to 140 ms of A2 plus some 22 ms of other work, and a fifth of the
+-- frame time (28 ms with A2, about 48 ms with DU, 58 ms through KOReader) keeps
+-- that at most about a sixth longer. A gesture whose frame needs more
+-- draws outlines from then on.
+local STRETCH_SHARE = 0.2
 -- Bounds for the adapted time of every kind of update (inflight.lua).
 local UPDATE_TIME_LOW, UPDATE_TIME_HIGH = 0.06, 1.5
 -- A drag or zoom with no frame for this long is treated as ended.
@@ -1682,7 +1691,7 @@ end
 -- clean ("partial") refresh of the whole screen.
 function Canvas:full_repaint(mode)
     local colored = self:redraw_all()
-    self:show_canvas(mode == "full", colored or self:shows_pictures(), mode)
+    self:show_canvas(mode == "full", colored, mode)
 end
 
 -- Refresh.
@@ -1895,7 +1904,7 @@ function Canvas:cleanup_refresh()
     end
     if not self:on_top() then
         local x, y, w, h, colored = self:take_cleanup_area()
-        local mode = (colored or self:shows_pictures()) and "full" or r.cleanup_mode
+        local mode = (colored or self:shows_pictures(x, y, w, h)) and "full" or r.cleanup_mode
         if mode ~= "off" then
             UIManager:setDirty(self, mode == "gentle" and "ui" or "partial", region(x, y, w, h))
         end
@@ -1908,7 +1917,7 @@ function Canvas:cleanup_refresh()
     end
     now = self.inflight:settle(r.cx, r.cy, r.cw, r.ch, now)
     local x, y, w, h, colored = self:take_cleanup_area()
-    colored = colored or self:shows_pictures()
+    colored = colored or self:shows_pictures(x, y, w, h)
     -- Colour only shows with the full refresh. With "off", plain black ink
     -- keeps what the fast refresh drew: pure black for Excalidraw's near
     -- black #1e1e1e when live ink is pure black, which looks the same.
@@ -3469,6 +3478,20 @@ function Canvas:due_frame()
     end
 end
 
+-- Seconds between two frames of a drag or zoom once it runs: the estimate
+-- of the frames' own kind (inflight.lua) when the display driver says when
+-- an update is done, FRAME_TIME otherwise. Known before the first frame,
+-- unlike the pacer's, so the first gesture gets the same budget as later
+-- ones.
+function Canvas:frame_time()
+    local inflight = self.inflight
+    if self.hwtcon and inflight and inflight:can_wait() then
+        local kind = self.refresh.drag_mode == "a2_fast" and "frame_a2" or "frame_du"
+        return inflight.estimate[kind] or FRAME_TIME
+    end
+    return FRAME_TIME
+end
+
 -- One drag or zoom frame: brings the canvas buffer to the current view in
 -- rough mode (black ink, no fills) and sends it with the drag refresh.
 -- While only the position changes, the picture already in the buffer is
@@ -3481,6 +3504,13 @@ function Canvas:drag_frame()
     local g = self.gesture
     local view, shown = self.view, g.frame_view
     local renderer = self.renderer
+    local images = self.images
+    if images then
+        if g.frames == 0 then
+            images:begin_gesture(STRETCH_SHARE * self:frame_time())
+        end
+        images:begin_frame()
+    end
     renderer.rough = true
     local changed = true
     if shown and shown.scale == view.scale and Scroll.can_shift(self.canvas_bb) then
@@ -3503,6 +3533,9 @@ function Canvas:drag_frame()
         self:paint_diag()
     end
     renderer.rough = false
+    if images and changed then
+        images:end_frame()
+    end
     if changed then
         local top, band = self:drag_band()
         local copy = perf and perf.clock()
@@ -3623,9 +3656,10 @@ end
 -- Ends a drag or zoom: renders the note at the new view and refreshes the
 -- whole screen once the last drag frame is done (show_canvas), without
 -- blocking, so the pen can go on at once. The refresh flashes unless the
--- setting asks for a partial one or the note holds a picture. Both drive
+-- setting asks for a partial one or a picture shows on screen. Both drive
 -- every pixel: the driver sends REAGL and Kaleido waveforms as FULL
--- updates, so the clean one also wipes what the fast frames left.
+-- updates, so the clean one also wipes what the fast frames left. Colour
+-- waveforms only when the screen shows colour: coloured ink or a picture.
 function Canvas:gesture_end()
     self:constrain_view()
     UIManager:unschedule(self.settle_fn)
@@ -3636,11 +3670,16 @@ function Canvas:gesture_end()
     g.frame_view = nil
     g.frames = 0
     self.renderer.rough = false
+    if self.images then
+        self.images:end_gesture()
+    end
+    local before = self.renderer.pictures
     local colored = self:redraw_all()
     local partial = self.refresh.gesture_end_mode == "partial"
-    local has_background = self:shows_pictures()
+    -- A picture on screen: the colour clean refresh, never a flash.
+    local shows_picture = self.renderer.pictures > before
     self.pacer:reset()
-    self:show_canvas(not partial and not has_background, colored or has_background, partial and "partial" or "full")
+    self:show_canvas(not partial and not shows_picture, colored, partial and "partial" or "full")
     if self.sync then
         self.sync:send_view(self.note, true)
     end

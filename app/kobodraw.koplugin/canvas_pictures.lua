@@ -16,6 +16,13 @@ when a delete, undo, redo, a held eraser or the hub adds or removes it.
 
 The eraser held still on a picture for the hold time removes it
 (erase_hold), unless that contact erased something already.
+
+A refresh needs the colour waveforms only where a picture shows: the
+renderer reports a picture it painted as colour (render.lua), and
+shows_pictures answers for an area refreshed without being drawn again,
+such as the clean refresh after live ink, with one query of the note's
+spatial index. A note whose pictures lie off screen refreshes like one
+without pictures.
 ]]
 
 local InfoMessage = require("ui/widget/infomessage")
@@ -88,10 +95,45 @@ function CanvasPictures.install(Canvas, helpers)
         end
     end
 
-    -- True while the note holds any picture: refreshes then show colour
-    -- and gestures end without a flash.
-    function Canvas:shows_pictures()
-        return ImageFiles.has_pictures(self.note)
+    -- Elements a query found, reused.
+    local found = {}
+
+    -- True when a picture lies in the screen rect (x, y, w, h) of `view`.
+    local function pictures_in(note, view, x, y, w, h)
+        local list = note:elements_in_box(view:screen_rect_to_box(x, y, w, h), found)
+        local hit = false
+        for i = 1, #list do
+            if list[i].type == "image" then
+                hit = true
+                break
+            end
+        end
+        for i = #list, 1, -1 do
+            list[i] = nil
+        end
+        return hit
+    end
+
+    -- True when a picture lies in the screen rect (x, y, w, h) as the
+    -- screen shows it: its clean refresh then needs the colour waveforms.
+    -- On the card screen the header rows show the note with their own
+    -- view. One query of the note's spatial index, never a walk over the
+    -- whole note.
+    function Canvas:shows_pictures(x, y, w, h)
+        if not (w and h and w > 0 and h > 0) then
+            return false
+        end
+        local c = self.card
+        if not c then
+            return pictures_in(self.note, self:shown_view(), x, y, w, h)
+        end
+        local top = c.layout.pane[2]
+        local hx, hy, hw, hh = Geometry.rect_clip(x, y, w, h, 0, 0, self.sw, top)
+        if hx and pictures_in(self.note, c.hview, hx, hy, hw, hh) then
+            return true
+        end
+        local px, py, pw, ph = Geometry.rect_clip(x, y, w, h, 0, top, self.sw, self.sh - top)
+        return px ~= nil and pictures_in(self.note, self:shown_view(), px, py, pw, ph)
     end
 
     function Canvas:has_screen_picture()
@@ -231,8 +273,7 @@ function CanvasPictures.install(Canvas, helpers)
         self:sync_effects(effects)
         self:after_change()
         self:check_selection()
-        self:redraw_all()
-        self:show_canvas(false, true, "full")
+        self:show_canvas(false, self:redraw_all(), "full")
     end
 
     -- The hub adds new elements on top; a snapshot tells it a picture went
@@ -280,8 +321,7 @@ function CanvasPictures.install(Canvas, helpers)
             UIManager:scheduleIn(PEN_WAIT, function() self:on_picture_file(note_id, file_id) end)
             return
         end
-        self:redraw_all()
-        self:show_canvas(false, true, "ui")
+        self:show_canvas(false, self:redraw_all(), "ui")
     end
 
     -- Mac screen picture.
