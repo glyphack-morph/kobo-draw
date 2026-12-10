@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>web page</title><link rel="stylesheet" href="style.css">
+<script src="content.js"></script><script src="widgets.js"></script></head>
+<!-- The same documentation site with the Reports part of server/README.md,
+     saved as JPEG. -->
+<body style="width:1440px;height:900px">
+<script>
+build(docsPage({
+  navTitle: 'Hub protocol',
+  nav: [['Protocol decisions'], ['Pictures'], ['Reports', true], ['Clips'], ['Discovery'], ['Books'], ['HTTP API'], ['The live page'],
+    ['Pick the export folder'], ['Obsidian'], ['Start the hub at login'], ['Test without the tablet']],
+  toc: ['Reports', 'Sending a report', 'Kinds and limits', 'Where it is saved', 'The answer', 'Welcome'],
+  crumbs: 'Guide &#x203A; Hub &#x203A; Protocol &#x203A; Reports',
+  md: EXCERPTS.MD_REPORTS.replace(/^(### Reports\n\n[^\n]*)/, '$1'),
+  extra: '<div class="callout warn"><b>Note.</b> A report is plain text and never touches your notes. The hub keeps the 50 newest.</div>',
+}).replace('<h2>Reports</h2>', '<h1>Reports</h1><div class="callout">Sent by the Speed test and the Picture speed test when a paired Mac answers.</div>'));
+</script></body></html>

@@ -1,0 +1,60 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Mac screen, 16 inch</title><link rel="stylesheet" href="style.css">
+<script src="content.js"></script><script src="widgets.js"></script></head>
+<!-- A whole 16 inch MacBook Pro screen, 1728 x 1117 points at 2x, with a
+     plain colour wallpaper: the live page of the hub in a browser (a whiteboard with handwriting, shapes and
+     a pasted screenshot), the notes list, a terminal with the hub's log and
+     the dock. -->
+<body style="width:1728px;height:1117px">
+<script>
+// A plain colour wallpaper, one of the colours macOS offers: a dithered
+// gradient behind this larger screen would make the file twice as large.
+const wallpaper = '#1d4e5f';
+const rnd = rng(17);
+const ink = '#1e1e1e';
+let svg = '';
+// A title, three boxes with notes, arrows between them, an ellipse.
+svg += handwritingBlock(3, 70, 120, 420, 1, 20, ink, 3);
+svg += sketchRect(rnd, 60, 190, 330, 190, '#1971c2', '#e7f5ff');
+svg += handwritingBlock(4, 80, 236, 290, 5, 10, ink);
+svg += sketchRect(rnd, 470, 190, 330, 190, '#2f9e44', '#ebfbee');
+svg += handwritingBlock(5, 490, 236, 290, 5, 10, ink);
+svg += sketchRect(rnd, 880, 190, 160, 110, '#e8590c', '#fff4e6');
+svg += handwritingBlock(6, 896, 232, 130, 3, 9, ink);
+svg += sketchArrow(rnd, 392, 285, 466, 285, ink);
+svg += sketchArrow(rnd, 802, 250, 876, 245, ink);
+svg += sketchEllipse(rnd, 960, 470, 90, 54, '#c2255c');
+svg += handwritingBlock(7, 900, 462, 120, 2, 9, '#c2255c');
+svg += sketchArrow(rnd, 958, 302, 958, 412, '#c2255c');
+// Notes in pen under the boxes, a highlight and a few corrections in red.
+svg += handwritingBlock(8, 70, 470, 760, 9, 12, ink);
+svg += `<path d="M66 524 L520 519" stroke="rgba(255,212,59,0.55)" stroke-width="20" stroke-linecap="round"/>`;
+svg += handwritingBlock(9, 560, 700, 260, 3, 10, '#e03131');
+svg += sketchArrow(rnd, 555, 702, 470, 650, '#e03131');
+// A pasted screenshot of the note in an editor, and its caption.
+const pasted = `<div class="pasted" style="left:860px;top:600px;width:320px;height:82px">
+  <div style="transform:scale(0.5);transform-origin:0 0;width:640px;height:163px"><style>.pasted .editor{font-size:12.5px;line-height:17px}</style>${editor(noteLines(NOTE_MD), { first: 1, current: 8, cursor: 41, cls: 'light' })}</div></div>`;
+svg += handwritingBlock(10, 862, 712, 300, 1, 9, '#495057', 1.8);
+const tools = ['lock', 'hand', 'rect', 'diamond', 'ellipse', 'arrow', 'line', 'pen', 'text', 'image', 'eraser']
+  .map((t, i) => `<div class="tool${t === 'pen' ? ' on' : ''}">${icon(t, 18, t === 'pen' ? '#4a47b1' : '#3d3d45')}</div>`).join('');
+const board = `<div class="board">
+  <svg class="ink" width="1200" height="900" viewBox="0 0 1200 900">${svg}</svg>${pasted}
+  <div class="panel" style="left:50%;top:12px;transform:translateX(-50%)">${tools}</div>
+  <div class="panel" style="left:12px;top:12px"><div class="tool">${icon('list', 18, '#3d3d45')}</div></div>
+  <div class="panel" style="right:12px;top:12px"><div class="btn">Notes</div><div class="btn">Edit copy</div><div class="btn primary">Follow tablet</div></div>
+  <div class="panel" style="left:12px;bottom:12px"><div class="btn">&#x2212;</div><div class="btn">100%</div><div class="btn">+</div></div>
+  <div class="panel" style="right:12px;bottom:12px"><div class="btn">.excalidraw</div><div class="btn">.svg</div></div>
+</div>`;
+const thumbs = NOTE_LIST.map((n, i) => {
+  const t = `<svg class="thumb" viewBox="0 0 128 92">${handwritingBlock(40 + i, 10, 22, 108, 4, 5, '#333', 1.6)}</svg>`;
+  return `<div class="item${i === 0 ? ' on' : ''}">${t}<div><div class="name">${n[0]}</div><div class="meta">${n[1]} &#xB7; ${n[2]}</div></div></div>`;
+}).join('');
+const notes = `<div class="notes"><div class="head"><span class="field">${icon('search', 14, '#8a9098')}&nbsp;Search notes</span>${icon('plus', 18, '#57606a')}</div>${thumbs}</div>`;
+build(`<div class="desktop" style="background:${wallpaper}">
+  ${menuBar('Browser', ['File', 'Edit', 'View', 'History', 'Bookmarks', 'Window', 'Help'], 'Thu 10 Dec 09:16')}
+  ${macWindow({ x: 36, y: 44, w: 1200, h: 940, bar: 'browser', z: 2, toolbar: browserBar('localhost:8787'), body: board })}
+  ${macWindow({ x: 1190, y: 110, w: 500, h: 560, title: 'Notes', z: 3, body: notes })}
+  ${macWindow({ x: 940, y: 720, w: 740, h: 290, cls: 'dark', title: 'server - kobodraw-hub - 104x17', z: 4, body: terminal(TERMINAL_HUB) })}
+  ${dock(15, 9, 56)}
+</div>`);
+</script></body></html>

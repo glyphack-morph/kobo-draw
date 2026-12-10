@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>documentation page</title><link rel="stylesheet" href="style.css">
+<script src="content.js"></script><script src="widgets.js"></script></head>
+<!-- A documentation site in a 1440 x 900 browser viewport at 1x, showing
+     the Pictures part of app/README.md. -->
+<body style="width:1440px;height:900px">
+<script>
+build(docsPage({
+  navTitle: 'Tablet plugin',
+  nav: [['Install'], ['Use'], ['Notes for books'], ['Mac screen picture'], ['Pictures', true], ['Set the hub address and pair'],
+    ['Send notes without opening them'], ['Share by email'], ['Settings'], ['Where things are stored'], ['Run the tests on a Mac'],
+    ['Measured on a Kobo Libra Colour'], ['Speed test'], ['Picture speed test'], ['How to test on the device']],
+  toc: ['Pictures', 'Drawing', 'Locked pictures', 'The held eraser', 'Sync', 'Deleting', 'Export', 'For code inside the plugin'],
+  crumbs: 'Guide &#x203A; Tablet plugin &#x203A; Pictures',
+  md: EXCERPTS.MD_PICTURES,
+}));
+</script></body></html>

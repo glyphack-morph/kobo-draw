@@ -4,12 +4,11 @@ run.lua. Runs the whole test as the Draw menu does, on a 1264 x 1680
 screen like the Kobo Libra Colour's, and prints the report. Usage, from
 the plugin folder:
 
-  luajit tests/bench_pictures.lua [--pictures DIR] [--out FILE] [--quick]
+  luajit tests/bench_pictures.lua [--out FILE] [--quick]
 
---pictures DIR measures the PNG and JPEG files in DIR as "your pictures"
-(read where they are, never copied); --out FILE also writes the report
-there; --quick runs only the baseline and one picture, to see that it
-works. Set
+--out FILE also writes the report there; --quick runs only the baseline
+and one picture, to see that it works. The pictures are the plugin's own
+(benchmark-pictures), the same bytes the tablet decodes. Set
 KOBODRAW_LIBBLITBUFFER to a libblitbuffer.so built from
 vendor/koreader/base/blitbuffer.c (gcc -O2 -shared -fPIC) to use the C
 blitter as the device does; without it the Lua blitter runs, much slower.
@@ -18,15 +17,15 @@ What is real here and what stands in (the report's header says it too):
 
 - the canvas, the picture painter (images.lua), KOReader's BlitBuffer and
   the JIT are the real ones; CPU times are this machine's, not a Kobo's;
-- PNG files are decoded and encoded by libpng through the FFI, into the
-  buffer types MuPDF gives on the device (RGB into BBRGB24, RGBA into
-  BBRGB32); the device decodes with MuPDF and encodes with lodepng;
+- PNG files are decoded by libpng through the FFI, into the buffer types
+  MuPDF gives on the device (RGB into BBRGB24, RGBA into BBRGB32); the
+  device decodes with MuPDF;
 - scaled copies are made by a box filter in Lua (FFI, compiled by the
   JIT) standing in for MuPDF's fz_scale_pixmap: the same kind of work,
   not the same code;
-- JPEG is neither encoded nor decoded: the made up JPEG is a header with
-  its size and decodes into a grey buffer, so JPEG sizes and decode
-  times mean nothing;
+- JPEG is not decoded: a grey 24 bit buffer of the picture's size stands
+  in (the device decodes with TurboJPEG), so JPEG decode times mean
+  nothing, while the scaled copies of a JPEG are real work;
 - the display is the panel model of tests/panel_model.lua, which knows
   how long each kind of update runs on the Libra Colour, with colour on
   as the owner's tablet has it, so the screens after a change to
@@ -50,7 +49,7 @@ do
     local i = 1
     while arg and arg[i] do
         local a = arg[i]
-        if a == "--pictures" or a == "--out" then
+        if a == "--out" then
             opts[a:sub(3)] = arg[i + 1]
             i = i + 2
         elseif a == "--quick" then
@@ -97,8 +96,6 @@ int png_image_begin_read_from_memory(kd_png_image *image, const void *memory, si
 int png_image_finish_read(kd_png_image *image, const void *background, void *buffer, int32_t row_stride,
     void *colormap);
 void png_image_free(kd_png_image *image);
-int png_image_write_to_memory(kd_png_image *image, void *memory, size_t *memory_bytes, int convert_to_8_bit,
-    const void *buffer, int32_t row_stride, const void *colormap);
 ]]
 local png
 for _, name in ipairs({ "libpng16.so.16", "png16", "/opt/homebrew/lib/libpng16.dylib", "/usr/local/lib/libpng16.dylib" }) do
@@ -132,27 +129,6 @@ local function png_decode(data)
         return nil
     end
     return bb
-end
-
-local function png_encode_file(filename, mem, w, h, n)
-    local formats = { [1] = 0, [2] = PNG_ALPHA, [3] = PNG_COLOR, [4] = PNG_COLOR + PNG_ALPHA }
-    local img = ffi.new("kd_png_image")
-    img.version, img.width, img.height, img.format = 1, w, h, formats[n]
-    local size = ffi.new("size_t[1]")
-    if png.png_image_write_to_memory(img, nil, size, 0, mem, 0, nil) == 0 then
-        return false, ffi.string(img.message)
-    end
-    local out = ffi.new("uint8_t[?]", size[0])
-    if png.png_image_write_to_memory(img, out, size, 0, mem, 0, nil) == 0 then
-        return false, ffi.string(img.message)
-    end
-    local f = io.open(filename, "wb")
-    if not f then
-        return false, "could not open " .. filename
-    end
-    f:write(ffi.string(out, size[0]))
-    f:close()
-    return true
 end
 
 -- A box filter: each target pixel is the mean of the source pixels it
@@ -237,9 +213,6 @@ RenderImage.scaleBlitBuffer = function(_, bb, w, h, free_orig)
     end
     return scaled
 end
-if png then
-    require("ffi/png").encodeToFile = png_encode_file
-end
 
 local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
 local PictureBenchUI = require("kobodraw.picturebench_ui")
@@ -264,17 +237,14 @@ PictureBenchUI.measure_panel = false
 -- A colour screen with colour on, as the Libra Colour's: coloured content
 -- and pictures get the colour waveforms, GLRC16 and GCC16.
 Env.Screen.isColorEnabled = function() return true end
-if opts.pictures then
-    PictureBenchUI.folder = function() return opts.pictures end
-end
 PictureBenchUI.header = {
     "",
     "SIMULATOR RUN (tests/bench_pictures.lua), not a Kobo. CPU times are those of this machine: " .. machine() .. ".",
     "  blitter: " .. (Env.libblitbuffer and "C (libblitbuffer.so built from KOReader's blitbuffer.c)" or "Lua"),
-    png and "  PNG decode and encode: libpng through the FFI (the device decodes with MuPDF, encodes with lodepng)"
-        or "  PNG: no libpng found, decode and encode are stand-ins: picture sizes and codec numbers mean nothing",
+    png and "  PNG decode: libpng through the FFI (the device decodes with MuPDF)"
+        or "  PNG: no libpng found, decode is a stand-in: PNG decode times mean nothing",
     "  scaled copies: a box filter in Lua standing in for MuPDF's scaler (same kind of work, not its code)",
-    "  JPEG: neither encoded nor decoded, a grey stand-in: JPEG sizes and decode times mean nothing",
+    "  JPEG: not decoded, a grey buffer of its size stands in: JPEG decode times mean nothing",
     "  display: the panel model of tests/panel_model.lua (Libra Colour update times, colour on, so pictures",
     "  get GLRC16 and GCC16 of about 0.65 s); the clock moves with the real work plus the modelled panel waits;",
     "  panel done: when the model's last update since the action ended; memory: this LuaJIT process's",
