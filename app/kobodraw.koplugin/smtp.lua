@@ -32,22 +32,7 @@ Smtp.TIMEOUT = 20
 -- up to 10 minutes for the last one).
 Smtp.DATA_TIMEOUT = 120
 
--- Where to look for a CA bundle when LuaSec cannot say, and the settings
--- for ssl.wrap: the shared ones of verified_tls.lua.
-Smtp.CA_PATHS = VerifiedTls.CA_PATHS
-Smtp.PARAMS = VerifiedTls.PARAMS
-
 local HIDDEN = "(hidden)"
-
--- The CA bundle to verify against: the one KOReader's LuaSec found, else
--- the first of Smtp.CA_PATHS that exists. nil when there is none.
-function Smtp.find_cafile(ssl, exists)
-    return VerifiedTls.find_cafile(ssl, exists, Smtp.CA_PATHS)
-end
-
--- Host name checks against the certificate, see verified_tls.lua.
-Smtp.name_matches = VerifiedTls.name_matches
-Smtp.host_matches = VerifiedTls.host_matches
 
 --[[
 One SMTP session. Fails by raising a result table { kind, error, code,
@@ -388,7 +373,7 @@ Sends a message. opts:
   user       account name, password its password
   from       sender address, to a list of addresses
   message    { chunks, size } from MailMime.build
-  cafile     CA bundle (default: Smtp.find_cafile)
+  cafile     CA bundle (default: VerifiedTls.find_cafile)
   timeout    seconds per step (default Smtp.TIMEOUT)
   data_timeout  seconds for the replies to DATA and to the closing dot
              (default Smtp.DATA_TIMEOUT)
@@ -414,7 +399,7 @@ function Smtp.send(opts)
     if not (opts.net and opts.net.ssl and opts.net.ssl.wrap) then
         return failure("no_tls")
     end
-    local cafile = opts.cafile or Smtp.find_cafile(opts.net.ssl)
+    local cafile = opts.cafile or VerifiedTls.find_cafile(opts.net.ssl)
     if not cafile then
         return failure("no_ca")
     end

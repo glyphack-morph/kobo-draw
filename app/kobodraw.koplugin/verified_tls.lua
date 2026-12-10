@@ -40,9 +40,8 @@ VerifiedTls.PARAMS = {
 }
 
 -- The CA bundle to verify against: the one KOReader's LuaSec found, else
--- the first of `paths` (default CA_PATHS) that exists. nil when there is
--- none.
-function VerifiedTls.find_cafile(ssl, exists, paths)
+-- the first of CA_PATHS that exists. nil when there is none.
+function VerifiedTls.find_cafile(ssl, exists)
     if ssl and type(ssl.get_system_ca) == "function" then
         local ok, path = pcall(ssl.get_system_ca)
         if ok and type(path) == "string" and path ~= "" then
@@ -57,7 +56,7 @@ function VerifiedTls.find_cafile(ssl, exists, paths)
         end
         return false
     end
-    for _, path in ipairs(paths or VerifiedTls.CA_PATHS) do
+    for _, path in ipairs(VerifiedTls.CA_PATHS) do
         if exists(path) then
             return path
         end

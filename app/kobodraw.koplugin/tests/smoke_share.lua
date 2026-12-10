@@ -48,7 +48,7 @@ local Excalidraw = require("kobodraw.excalidraw")
 local FakeSmtp = require("fake_smtp")
 local Share = require("kobodraw.share")
 local SharePng = require("kobodraw.share_png")
-local Smtp = require("kobodraw.smtp")
+local VerifiedTls = require("kobodraw.verified_tls")
 local codec = require("kobodraw.jsoncodec")
 local ffi = require("ffi")
 
@@ -59,7 +59,7 @@ local hold_select, pen_tap, press_top = Env.hold_select, Env.pen_tap, Env.press_
 
 -- The fake TLS layer checks nothing; any readable file stands in for the
 -- CA bundle.
-Smtp.CA_PATHS = { tests_dir .. "/png_writer.lua" }
+VerifiedTls.CA_PATHS = { tests_dir .. "/png_writer.lua" }
 
 local ACCOUNT = "tablet@example.com"
 local PASSWORD = "Sentinel-App-Pw-7731"
