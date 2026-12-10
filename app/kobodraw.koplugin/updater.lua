@@ -166,29 +166,26 @@ function Updater.compare(a, b)
     return compare_pre(pa.pre, pb.pre)
 end
 
--- The version stamped into a version.lua (return "v0.10.0"), or nil for
--- a development build (return nil) and anything that is not a stamp.
+-- True for a tag a version can be: letters, digits and . - + _, at most
+-- 64 of them.
+local function valid_tag(tag)
+    return type(tag) == "string" and #tag <= 64 and tag:match("^[%w%.%-%+_]+$") ~= nil
+end
+
+-- The version stamped into a version.lua (comment lines, then return
+-- "v0.10.0"), or nil for a development build (return nil) and anything
+-- that is not a stamp.
 function Updater.read_stamp(text)
     if type(text) ~= "string" then
         return nil
     end
-    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
-        if not line:match("^%s*%-%-") then
-            local value = line:match('^%s*return%s+"([^"]*)"%s*$')
-            if value then
-                if #value > 0 and #value <= 64 and value:match("^[%w%.%-%+_]+$") then
-                    return value
-                end
-                return nil
-            end
-        end
-    end
-    return nil
+    local value = ("\n" .. text):gsub("\n%s*%-%-[^\n]*", ""):match('^%s*return%s+"([^"]*)"%s*$')
+    return valid_tag(value) and value or nil
 end
 
--- The installed version, nil for a development build.
-function Updater.installed_version(fs, plugin_dir)
-    return Updater.read_stamp(fs.read(plugin_dir .. "/version.lua", 4096))
+-- The version stamped in a plugin folder, nil for a development build.
+local function stamp_of(fs, dir)
+    return Updater.read_stamp(fs.read(dir .. "/version.lua", 4096))
 end
 
 -- URLs and the release.
@@ -215,10 +212,6 @@ function Updater.allowed_url(url)
     return Updater.allowed(target)
 end
 
-local function is_string(v)
-    return type(v) == "string" and v ~= ""
-end
-
 --[[
 Reads GitHub's answer about the latest release. Returns { tag, zip = {
 url, size }, sum = { url, size } }, or nil, a failure kind and details:
@@ -232,13 +225,13 @@ function Updater.parse_release(text)
         return nil, "bad_json", "the answer is not JSON"
     end
     local tag = doc.tag_name
-    if not is_string(tag) or #tag > 64 or not tag:match("^[%w%.%-%+_]+$") then
+    if not valid_tag(tag) then
         return nil, "no_tag", "the release has no usable tag"
     end
     local assets = type(doc.assets) == "table" and doc.assets or {}
     local zip, sum
     for _, a in ipairs(assets) do
-        if type(a) == "table" and is_string(a.browser_download_url) then
+        if type(a) == "table" and type(a.browser_download_url) == "string" and a.browser_download_url ~= "" then
             if a.name == Updater.ZIP then
                 zip = { url = a.browser_download_url, size = tonumber(a.size) }
             elseif a.name == Updater.SUM then
@@ -354,7 +347,7 @@ function Updater.paths(plugin_dir, cwd)
     if plugins_name ~= "plugins" then
         return nil, dir .. " is not in a plugins folder"
     end
-    local work = (parent == "" and "" or parent) .. "/" .. Updater.WORK
+    local work = parent .. "/" .. Updater.WORK
     return {
         plugin = dir,
         plugins = plugins,
@@ -460,7 +453,7 @@ function Updater.check(ctx)
     if not release then
         return failure(kind, { stage = "check", error = err, tag = tag })
     end
-    local installed = Updater.installed_version(ctx.fs, paths.plugin)
+    local installed = stamp_of(ctx.fs, paths.plugin)
     local relation
     local order = Updater.compare(installed, release.tag)
     if order == nil then
@@ -492,7 +485,7 @@ function Updater.check_folder(fs, dir, tag)
     if not meta:find('name%s*=%s*"kobodraw"') then
         return nil, "content", "_meta.lua is not Draw's"
     end
-    local stamp = Updater.read_stamp(fs.read(dir .. "/version.lua", 4096))
+    local stamp = stamp_of(fs, dir)
     if stamp ~= tag then
         return nil, "version", stamp or "no version"
     end
@@ -579,9 +572,7 @@ local function fetch_and_swap(ctx, release, paths, progress)
 
     -- The swap. The new files go to storage first, so a power cut after
     -- it does not leave a half written plugin in place.
-    if fs.sync then
-        fs.sync()
-    end
+    fs.sync()
     ok, err = fs.rename(paths.plugin, paths.old)
     if not ok then
         return failure("swap_aside", { stage = "swap", error = tostring(err), path = paths.plugin })
@@ -595,9 +586,7 @@ local function fetch_and_swap(ctx, release, paths, progress)
         return failure("swap_lost", { stage = "swap", error = tostring(err), back_error = tostring(berr),
             path = paths.plugin, old = paths.old })
     end
-    if fs.sync_dir then
-        fs.sync_dir(paths.plugins)
-    end
+    fs.sync_dir(paths.plugins)
     local cleaned, clean_err = fs.remove_tree(paths.work)
     return { ok = true, tag = release.tag, leftover = not cleaned and paths.work or nil,
         cleanup_error = not cleaned and tostring(clean_err) or nil }
@@ -663,23 +652,10 @@ The file operations install() uses, on the real file system:
 function Updater.real_fs()
     local lfs = require("libs/libkoreader-lfs")
     local link_attributes = lfs.symlinkattributes or lfs.attributes
-    local fs = {}
+    -- lfs.mkdir and os.rename already return true, or nil and an error.
+    local fs = { mkdir = lfs.mkdir, rename = os.rename }
     function fs.mode(path)
         return lfs.attributes(path, "mode")
-    end
-    function fs.mkdir(path)
-        local ok, err = lfs.mkdir(path)
-        if ok then
-            return true
-        end
-        return nil, err
-    end
-    function fs.rename(from, to)
-        local ok, err = os.rename(from, to)
-        if ok then
-            return true
-        end
-        return nil, err
     end
     local function remove_tree(path)
         local mode = link_attributes(path, "mode")
@@ -704,11 +680,7 @@ function Updater.real_fs()
                 end
             end
         end
-        local ok, err = os.remove(path)
-        if not ok then
-            return nil, err
-        end
-        return true
+        return os.remove(path)
     end
     fs.remove_tree = remove_tree
     function fs.write_open(path)
@@ -730,11 +702,10 @@ function Updater.real_fs()
             ffi.C.sync()
         end)
     end
+    -- In a pcall with the require: the swap is done by now, and a
+    -- KOReader without this must not turn it into a failure.
     function fs.sync_dir(path)
-        local ok, util = pcall(require, "ffi/util")
-        if ok and type(util) == "table" and util.fsyncDirectory then
-            pcall(util.fsyncDirectory, path)
-        end
+        pcall(function() require("ffi/util").fsyncDirectory(path) end)
     end
     return fs
 end

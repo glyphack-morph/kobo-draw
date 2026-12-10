@@ -32,6 +32,7 @@ function FakeFs.new()
     self.write_open = function(path) return fs:op_write_open(path) end
     self.read = function(path, max) return fs:op_read(path, max) end
     self.sync = function() fs.synced = (fs.synced or 0) + 1 end
+    self.sync_dir = function() end
     return self
 end
 
