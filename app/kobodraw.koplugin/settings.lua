@@ -112,6 +112,39 @@ Settings.DEFAULTS = {
     -- paired_macs moves it into pairings and deletes it.
     pairing = nil,
     last_note = nil,
+    -- Share by email (share_ui.lua). Every field is set by hand: the mail
+    -- server is never guessed from an address. email_security is "ssl"
+    -- (TLS from the start, usually port 465) or "starttls" (usually port
+    -- 587); there is no unencrypted choice. An empty email_from sends from
+    -- the account. email_to is the recipient the Share dialog starts with.
+    email_server = "",
+    email_port = 465,
+    email_security = "ssl",
+    email_account = "",
+    email_from = "",
+    -- The app password, stored in this settings file on the tablet. Never
+    -- shown, logged, reported or sent anywhere but to the mail server.
+    email_password = "",
+    email_to = "",
+}
+
+-- Settings that never leave the tablet in a report (the Speed test report
+-- goes to the hub and the log): addresses, pairings, folders and the
+-- email account with its password.
+Settings.PRIVATE = {
+    hub_host = true,
+    hub_history = true,
+    pairings = true,
+    pairing = true,
+    last_note = true,
+    export_dir = true,
+    email_server = true,
+    email_port = true,
+    email_security = true,
+    email_account = true,
+    email_from = true,
+    email_password = true,
+    email_to = true,
 }
 
 -- Stored values of older versions and what they read as now: the drag

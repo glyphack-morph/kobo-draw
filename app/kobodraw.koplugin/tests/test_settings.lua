@@ -119,3 +119,18 @@ T.case("a broken single pairing from before is dropped", function()
     T.truthy(macs:is_empty())
     T.eq(file.values.pairing, nil)
 end)
+
+T.case("email settings start empty and stay private", function()
+    local s = Settings.new(fake_file())
+    T.eq(s:get("email_server"), "")
+    T.eq(s:get("email_port"), 465)
+    T.eq(s:get("email_security"), "ssl")
+    T.eq(s:get("email_password"), "")
+    for k in pairs(Settings.DEFAULTS) do
+        if k:find("^email_") then
+            T.truthy(Settings.PRIVATE[k], k .. " is not private")
+        end
+    end
+    T.truthy(Settings.PRIVATE.email_password)
+    T.truthy(Settings.PRIVATE.hub_host)
+end)

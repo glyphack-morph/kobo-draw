@@ -55,10 +55,6 @@ local Screen = Device.screen
 
 local SpeedTestUI = {}
 
--- Settings that are private or say nothing about speed.
-local PRIVATE_SETTINGS = { hub_host = true, hub_history = true, pairings = true, pairing = true,
-    last_note = true, export_dir = true }
-
 -- How long an input phase waits for the first touch, in seconds.
 SpeedTestUI.PHASE_TIMEOUT = 40
 
@@ -162,7 +158,7 @@ local function facts(ctx)
     local settings = ctx.settings
     local keys = {}
     for k in pairs(Settings.DEFAULTS) do
-        if not PRIVATE_SETTINGS[k] then
+        if not Settings.PRIVATE[k] then
             keys[#keys + 1] = k
         end
     end
