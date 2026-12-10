@@ -106,19 +106,16 @@ local function listing(dir)
     return table.concat(lines, "\n")
 end
 
--- Unpacks the stand-in zips onto the real file system, checking the
--- entries first as Updater.unpack_zip does.
-Updater.unpack_zip = function(zip, dest)
+-- Lists and unpacks the stand-in zips on the real file system.
+Updater.list_zip = function(zip)
     local data = read(zip)
     if not data or data:sub(1, 9) ~= "FAKEZIP1\n" then
         return nil, "Unrecognized archive format"
     end
-    local entries = codec.decode(data:sub(10))
-    local ok, why = Updater.check_entries(entries)
-    if not ok then
-        return nil, why, "content"
-    end
-    for _, e in ipairs(entries) do
+    return codec.decode(data:sub(10))
+end
+Updater.extract_zip = function(zip, dest)
+    for _, e in ipairs(assert(Updater.list_zip(zip))) do
         local path = dest .. "/" .. e.path:gsub("/$", "")
         if e.mode == "directory" then
             os.execute("mkdir -p '" .. path .. "'")

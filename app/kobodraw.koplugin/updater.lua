@@ -33,8 +33,9 @@ Everything outside comes in through `ctx`, so tests can pass fakes:
   fs          file operations, see Updater.real_fs
   sha256()    a new SHA-256: feed(chunk) for each piece, feed() gives
               the hex digest (KOReader's ffi/sha2)
-  unpack(zip, dest)  unpacks the zip into dest: true, or nil, the error
-              and "content" when the zip holds what it must not
+  list(zip)   the entries of the zip ({ path, mode, size } each), or nil
+              and the error; install() checks them before extract runs
+  extract(zip, dest)  unpacks the zip into dest: true, or nil and the error
   plugin_dir  the plugin folder (relative to cwd, as KOReader gives it, or
               absolute)
   cwd         the working directory, for a relative plugin_dir
@@ -561,9 +562,17 @@ local function fetch_and_swap(ctx, release, paths, progress)
     if not ok then
         return failure("work", { stage = "unpack", error = tostring(err), path = paths.unpacked })
     end
-    local unpacked, uerr, ukind = ctx.unpack(paths.download, paths.unpacked)
+    local entries, lerr = ctx.list(paths.download)
+    if not entries then
+        return failure("unpack", { stage = "unpack", error = tostring(lerr) })
+    end
+    local fine, why = Updater.check_entries(entries)
+    if not fine then
+        return failure("content", { stage = "unpack", error = why })
+    end
+    local unpacked, uerr = ctx.extract(paths.download, paths.unpacked)
     if not unpacked then
-        return failure(ukind == "content" and "content" or "unpack", { stage = "unpack", error = tostring(uerr) })
+        return failure("unpack", { stage = "unpack", error = tostring(uerr) })
     end
     local good, kind, detail = Updater.check_folder(fs, paths.new, release.tag)
     if not good then
@@ -732,13 +741,9 @@ function Updater.real_fs()
     return fs
 end
 
---[[
-Unpacks the zip into dest with KOReader's ffi/archiver (libarchive): the
-entries are listed and checked (check_entries) before anything is
-written, then each is unpacked to dest/<its path>. Returns true, or nil,
-the error and "content" when an entry is refused.
-]]
-function Updater.unpack_zip(zip, dest)
+-- The zip opened with KOReader's unzip (ffi/archiver, libarchive), or nil
+-- and why.
+local function open_zip(zip)
     local loaded, Archiver = pcall(require, "ffi/archiver")
     if not loaded then
         return nil, "KOReader's unzip cannot be loaded: " .. tostring(Archiver)
@@ -747,21 +752,36 @@ function Updater.unpack_zip(zip, dest)
     if not arc:open(zip) then
         return nil, arc.err or "the zip cannot be opened"
     end
+    return arc
+end
+
+-- ctx.list: the entries of the zip, { path, mode, size } each, or nil and
+-- the error.
+function Updater.list_zip(zip)
+    local arc, err = open_zip(zip)
+    if not arc then
+        return nil, err
+    end
     local entries = {}
     for entry in arc:iterate() do
         entries[#entries + 1] = { path = entry.path, mode = entry.mode, size = tonumber(entry.size) }
     end
-    if arc.err then
-        local err = arc.err
-        arc:close()
+    err = arc.err
+    arc:close()
+    if err then
         return nil, err
     end
-    local ok, why = Updater.check_entries(entries)
-    if not ok then
-        arc:close()
-        return nil, why, "content"
+    return entries
+end
+
+-- ctx.extract: unpacks every entry of the zip to dest/<its path>. Runs
+-- only after its entries passed check_entries. Returns true, or nil and
+-- the error.
+function Updater.extract_zip(zip, dest)
+    local arc, err = open_zip(zip)
+    if not arc then
+        return nil, err
     end
-    local err
     for entry in arc:iterate() do
         if not arc:extractToPath(entry.path, dest .. "/" .. entry.path) then
             err = arc.err or ("cannot unpack " .. entry.path)

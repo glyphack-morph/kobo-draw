@@ -9,7 +9,7 @@ is KOReader's libarchive, which plain LuaJIT does not have).
   fs:listing("/a")                         -- "/a/b.lua=return 1" lines
   local zip = FakeFs.zip({ { path = "x/", mode = "directory" },
                            { path = "x/main.lua", data = "..." } })
-  local unpack = FakeFs.unpacker(fs)       -- as ctx.unpack
+  local list, extract = FakeFs.unzip(fs)   -- as ctx.list, ctx.extract
 ]]
 
 local codec = require("kobodraw.jsoncodec")
@@ -212,21 +212,19 @@ function FakeFs.zip(entries)
     return "FAKEZIP1\n" .. codec.encode(list)
 end
 
--- ctx.unpack for stand-in zips in this file system: checks the entries
--- with Updater.check_entries first, as Updater.unpack_zip does.
-function FakeFs.unpacker(fs)
-    local Updater = require("kobodraw.updater")
-    return function(zip, dest)
+-- ctx.list and ctx.extract for stand-in zips in this file system.
+-- fs.extracts counts the zips extracted.
+function FakeFs.unzip(fs)
+    local function list(zip)
         local data = fs.read(zip)
         if not data or data:sub(1, 9) ~= "FAKEZIP1\n" then
             return nil, "Unrecognized archive format"
         end
-        local entries = codec.decode(data:sub(10))
-        local ok, why = Updater.check_entries(entries)
-        if not ok then
-            return nil, why, "content"
-        end
-        for _, e in ipairs(entries) do
+        return codec.decode(data:sub(10))
+    end
+    local function extract(zip, dest)
+        fs.extracts = (fs.extracts or 0) + 1
+        for _, e in ipairs(assert(list(zip))) do
             local path = dest .. "/" .. e.path:gsub("/$", "")
             if e.mode == "directory" then
                 fs:add_dir(path)
@@ -236,6 +234,7 @@ function FakeFs.unpacker(fs)
         end
         return true
     end
+    return list, extract
 end
 
 return FakeFs

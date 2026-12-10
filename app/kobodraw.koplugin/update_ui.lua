@@ -63,7 +63,8 @@ function UpdateUI.context(opts)
         net = opts.net,
         fs = Updater.real_fs(),
         sha256 = function() return require("ffi/sha2").sha256() end,
-        unpack = function(zip, dest) return Updater.unpack_zip(zip, dest) end,
+        list = Updater.list_zip,
+        extract = Updater.extract_zip,
         plugin_dir = opts.plugin_dir or require("kobodraw.plugin_dir"),
         cwd = lfs.currentdir(),
     }

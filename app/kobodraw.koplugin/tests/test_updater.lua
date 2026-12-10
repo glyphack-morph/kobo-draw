@@ -26,11 +26,13 @@ local function installed(version)
 end
 
 local function context(fs, web)
+    local list, extract = FakeFs.unzip(fs)
     return {
         net = web.net,
         fs = fs,
         sha256 = function() return sha2().sha256() end,
-        unpack = FakeFs.unpacker(fs),
+        list = list,
+        extract = extract,
         plugin_dir = PLUGIN,
         cafile = "/test/ca.pem",
     }
@@ -397,14 +399,18 @@ T.case("a zip that does not unpack, or holds something else, leaves the plugin",
         unchanged(fs, label)
         return result
     end
+    -- Entries that must not be there are refused before anything is
+    -- unpacked.
     local files = release_files("v0.10.0")
     files[#files + 1] = { path = "kobodraw.koplugin/../escape.lua", data = "x" }
     r = with(files, "escape")
     T.eq(r.kind, "content")
+    T.eq(r.error, "a path that leaves its folder: kobodraw.koplugin/../escape.lua")
     files = release_files("v0.10.0")
     files[#files + 1] = { path = "kobodraw.koplugin/link", mode = "link" }
     r = with(files, "link")
     T.eq(r.kind, "content")
+    T.eq(fs.extracts, nil, "nothing was unpacked")
     files = release_files("v0.10.0")
     table.remove(files, 2)
     r = with(files, "no main.lua")
@@ -548,15 +554,20 @@ T.case("real_fs on a temporary folder: links are deleted, not followed (needs Lu
     T.eq(fs.mode(base), nil)
 end)
 
-T.case("unpack_zip without KOReader's unzip says so instead of raising", function()
+T.case("without KOReader's unzip, listing and unpacking say so instead of raising", function()
     local saved_loaded = package.loaded["ffi/archiver"]
     local saved_preload = package.preload["ffi/archiver"]
     package.loaded["ffi/archiver"] = nil
     package.preload["ffi/archiver"] = function() error("libarchive.so.13: cannot open shared object file") end
-    local ok, err = Updater.unpack_zip("/nowhere/kobodraw.koplugin.zip", "/nowhere/unpacked")
+    local listed, lerr = Updater.list_zip("/nowhere/kobodraw.koplugin.zip")
+    package.loaded["ffi/archiver"] = nil
+    local ok, err = Updater.extract_zip("/nowhere/kobodraw.koplugin.zip", "/nowhere/unpacked")
     package.loaded["ffi/archiver"] = saved_loaded
     package.preload["ffi/archiver"] = saved_preload
+    T.eq(listed, nil)
     T.eq(ok, nil)
-    T.truthy(err:find("KOReader's unzip cannot be loaded", 1, true), err)
-    T.truthy(err:find("libarchive.so.13", 1, true), err)
+    for _, e in ipairs({ lerr, err }) do
+        T.truthy(e:find("KOReader's unzip cannot be loaded", 1, true), e)
+        T.truthy(e:find("libarchive.so.13", 1, true), e)
+    end
 end)
