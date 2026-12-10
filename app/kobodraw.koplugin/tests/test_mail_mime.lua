@@ -154,6 +154,37 @@ T.case("names in other scripts come back exactly, long ones in RFC 2231 sections
     T.eq((r.body:gsub("\r?\n$", "")), persian)
 end)
 
+T.case("a 2000 character name folds in the subject and keeps body lines short", function()
+    local Messages = require("kobodraw.messages")
+    local ascii = string.rep("Long plan ", 200)
+    local other = string.rep("Caf\195\169 \232\138\177", 400)
+    T.eq(#ascii, 2000)
+    T.eq(MailMime.subject_header("Short"), "Subject: Short\r\n")
+    T.eq(MailMime.subject_header(string.rep("x", 69)), "Subject: " .. string.rep("x", 69) .. "\r\n")
+    T.truthy(MailMime.subject_header(string.rep("x", 70)):find("=?UTF-8?B?", 1, true), "a long ASCII subject is encoded")
+    for _, name in ipairs({ ascii, other }) do
+        local subject = Messages.share_subject(name, true)
+        local body = Messages.share_body(name, "2026-12-10 14:03", true)
+        local msg = MailMime.build({
+            from = "tablet@example.com", to = { "me@example.com" }, subject = subject, body = body,
+            attachments = { { name = "a.png", mime = "image/png", data = "png" } },
+            time = 1796911200, offset = 0,
+        })
+        local text = table.concat(msg.chunks)
+        for line in text:gmatch("([^\r\n]*)\r\n") do
+            T.truthy(#line <= MailMime.MAX_LINE, "a line of " .. #line)
+        end
+        local r = python_check(text)
+        T.same(r.defects, {})
+        T.truthy(r.longest_line <= 78, "every line is short: " .. r.longest_line)
+        T.eq(r.subject, subject)
+        T.eq((r.body:gsub("\r?\n$", "")), body)
+    end
+    -- A short ASCII body stays readable as it is.
+    local msg = MailMime.build({ from = "tablet@example.com", to = { "me@example.com" }, subject = "s", body = "Hello" })
+    T.truthy(table.concat(msg.chunks):find("Content-Transfer-Encoding: 7bit\r\n\r\nHello\r\n", 1, true))
+end)
+
 T.case("the encoded length is exact", function()
     for _, n in ipairs({ 0, 1, 2, 3, 56, 57, 58, 1000, 12345 }) do
         local data = random_bytes(n, n)

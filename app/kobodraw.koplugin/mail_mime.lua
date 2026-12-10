@@ -29,6 +29,9 @@ local MailMime = {}
 -- message, encoded attachments included.
 MailMime.MAX_BYTES = 24 * 1024 * 1024
 MailMime.LINE = 76
+-- SMTP's longest line, CRLF left out. A text body with a longer line goes
+-- as base64.
+MailMime.MAX_LINE = 998
 
 local CRLF = "\r\n"
 
@@ -132,12 +135,13 @@ local function utf8_pieces(s, max)
     return out
 end
 
--- The Subject header line, folded, CRLF included. Plain ASCII stays as
--- it is; anything else goes as UTF-8 base64 encoded words of at most 75
--- characters, one per line.
+-- The Subject header line, folded, CRLF included. Plain ASCII that fits
+-- on one line of 78 characters stays as it is; anything else, a long
+-- subject too, goes as UTF-8 base64 encoded words of at most 75
+-- characters, one per line, so no line comes near SMTP's limit of 998.
 function MailMime.subject_header(subject)
     subject = one_line(subject)
-    if is_ascii(subject) then
+    if is_ascii(subject) and #subject <= 78 - #"Subject: " then
         return "Subject: " .. subject .. CRLF
     end
     -- 45 bytes make 60 base64 characters; with "=?UTF-8?B?" and "?="
@@ -242,6 +246,17 @@ local function crlf_lines(text)
     return (text:gsub("\n", CRLF))
 end
 
+-- The length of the longest line of CRLF text, CRLF left out.
+local function longest_line(text)
+    local longest = 0
+    for line in text:gmatch("([^\r\n]*)\r\n") do
+        if #line > longest then
+            longest = #line
+        end
+    end
+    return longest
+end
+
 -- The exact length of n bytes as base64 lines of MailMime.LINE.
 function MailMime.encoded_length(n)
     if n == 0 then
@@ -291,7 +306,7 @@ function MailMime.build(opts)
 
     local body = crlf_lines(opts.body)
     local body_head
-    if is_ascii(body) then
+    if is_ascii(body) and longest_line(body) <= MailMime.MAX_LINE then
         body_head = "Content-Type: text/plain; charset=UTF-8" .. CRLF
             .. "Content-Transfer-Encoding: 7bit" .. CRLF
     else
