@@ -69,14 +69,14 @@ T.case("runs go from no pictures to ten, then mixed kinds, Mac screen captures a
     end
     T.same(labels, { "no pictures (baseline)", "1 text screenshot", "3 text screenshots", "6 text screenshots",
         "10 text screenshots", "mixed kinds, 4 pictures", "8 Mac screen captures", "1 of your pictures",
-        "3 of your pictures", "6 of your pictures", "10 of your pictures" })
+        "10 of your pictures" })
     T.eq(#runs[5].pictures, 10)
     T.eq(runs[5].pictures[10], text)
     -- The mixed run takes the kinds that could be made, in its order.
     T.same(runs[6].pictures, { text, mac, jpeg, text })
     T.same(runs[7].pictures, { mac, mac, mac, mac, mac, mac, mac, mac })
     -- The owner's pictures in turn.
-    T.same(runs[9].pictures, { mine[1], mine[2], mine[1] })
+    T.same(runs[9].pictures, { mine[1], mine[2], mine[1], mine[2], mine[1], mine[2], mine[1], mine[2], mine[1], mine[2] })
     T.falsy(runs[2].missing)
     T.falsy(runs[7].missing)
 end)
@@ -290,17 +290,17 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
             "Mac screen capture (synthetic): skipped, error: not enough memory",
             "your picture 1: 800x600 JPEG, 1 KB; read in 3.00 ms",
             "your pictures: 1 PNG or JPEG files in /folder",
-            "Run 1 of 11: no pictures (baseline)", "Run 5 of 11: 10 text screenshots",
-            "Run 6 of 11: mixed kinds, 2 pictures", "Run 7 of 11: 8 Mac screen captures",
+            "Run 1 of 9: no pictures (baseline)", "Run 5 of 9: 10 text screenshots",
+            "Run 6 of 9: mixed kinds, 2 pictures", "Run 7 of 9: 8 Mac screen captures",
             "8 Mac screen captures: skipped, the Mac screen capture could not be made",
-            "Run 8 of 11: 1 of your pictures", "Run 11 of 11: 10 of your pictures",
+            "Run 8 of 9: 1 of your pictures", "Run 9 of 9: 10 of your pictures",
             "large Mac screen capture (synthetic): 3456x2234 PNG, 3 KB; generated in 10.0 ms, encoded in 20.0 ms; timed here only, in no run",
             "5 on the first screen, 5 just below it",
             "add 1 (text screenshot (synthetic), on screen): 12.0 ms = write 1.00 + decode 1 picture 3.00 ms, scale 1 copy 5.00 ms + paint 2.00; first full screen update after 12.0 ms",
             "add 10 (text screenshot (synthetic), below the screen): ",
             "open: first full paint after 30.0 ms: load 10.0, canvas set up with the first render 14.0 (decode 1 picture 3.00 ms, scale 1 copy 5.00 ms), painted by KOReader after 30.0",
             "pan down 1.5 screens, bringing in the pictures below: 2 frames in 1.50 s (7.69 per s), 150 finger moves",
-            "== Run 1 of 11: no pictures (baseline) ==\n  ink: 4 pen strokes of 5 points and 2 shapes over three screens\nopen: ",
+            "== Run 1 of 9: no pictures (baseline) ==\n  ink: 4 pen strokes of 5 points and 2 shapes over three screens\nopen: ",
             "\npan down 1.5 screens: 2 frames in 1.50 s",
             "  first frame sent 11.0 ms after the fingers started",
             "  frames with outlines instead of pictures: 1 of 2 (1 outline drawn); pictures drawn per frame: median 2.00, max 2.00",
@@ -325,17 +325,16 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
             has(text, line)
         end
         -- Every note is closed, opened again, closed and deleted.
-        T.eq(log.notes, 10)
-        T.same(log.deleted, { "note1", "note2", "note3", "note4", "note5", "note6", "note7", "note8", "note9",
-            "note10" })
+        T.eq(log.notes, 8)
+        T.same(log.deleted, { "note1", "note2", "note3", "note4", "note5", "note6", "note7", "note8" })
         T.same(log.opened, log.deleted)
-        T.eq(log.closed, 20)
-        -- 0 + 1 + 3 + 6 + 10 text screenshots, 2 mixed, 1 + 3 + 6 + 10 of
-        -- the owner's one picture.
-        T.eq(#log.added, 42)
+        T.eq(log.closed, 16)
+        -- 0 + 1 + 3 + 6 + 10 text screenshots, 2 mixed, 1 + 10 of the
+        -- owner's one picture.
+        T.eq(#log.added, 33)
         T.eq(log.elements, 4 + 2)
         -- The first picture of each run is the one moved, in its box.
-        T.eq(#log.moved, 9)
+        T.eq(#log.moved, 7)
         T.eq(log.moved[1].el_id, "img1")
         T.same(log.moved[1].box, log.added[1].box)
         T.falsy(text:find("\226\128\148", 1, true), "an em dash in the report")
@@ -379,7 +378,7 @@ T.case("a step that fails is reported and the run goes on, and the note is still
         has(text, "pan up: skipped, error: the pan broke")
         has(text, "pinch zoom in to 2x: ")
         has(text, "== Summary ==")
-        T.eq(#log.deleted, 10)
+        T.eq(#log.deleted, 8)
     end)
 end)
 
@@ -389,9 +388,9 @@ T.case("cancel between runs ends with the summary of the runs done", function()
         local ui = fake_ui("Run 3 of")
         local text = PictureBench.run(sys, ui):text()
         has(text, "== Cancelled ==")
-        has(text, "cancelled by the owner before run 3 of 11")
-        has(text, "Run 2 of 11: 1 text screenshot")
-        T.falsy(text:find("Run 3 of 11: 3", 1, true))
+        has(text, "cancelled by the owner before run 3 of 9")
+        has(text, "Run 2 of 9: 1 text screenshot")
+        T.falsy(text:find("Run 3 of 9: 3", 1, true))
         has(text, "== Summary ==")
         T.same(log.deleted, { "note1", "note2" })
     end)
@@ -408,8 +407,8 @@ T.case("a failure inside a run closes and deletes its note", function()
         end
         local text = PictureBench.run(sys, fake_ui()):text()
         has(text, "no pictures (baseline): skipped, error: no memory left")
-        T.eq(#log.deleted, 10)
-        T.eq(log.closed, 20)
+        T.eq(#log.deleted, 8)
+        T.eq(log.closed, 16)
     end)
 end)
 

@@ -95,8 +95,9 @@ PictureBench.VERSION = 2
 
 -- Pictures per run of text screenshots.
 PictureBench.COUNTS = { 0, 1, 3, 6, 10 }
--- Pictures per run of the owner's own pictures.
-PictureBench.FOLDER_COUNTS = { 1, 3, 6, 10 }
+-- Pictures per run of the owner's own pictures: one, and as many as the
+-- most text screenshots (the runs of those show the steps between).
+PictureBench.FOLDER_COUNTS = { 1, 10 }
 -- The mixed run: three kinds on the first screen and three below it.
 PictureBench.MIXED = { "text", "mac", "alpha", "photo", "jpeg", "text" }
 -- Mac screen captures in the run that overfills the cache of decoded
@@ -459,8 +460,8 @@ end
 -- pictures by kind.
 local function part_pictures(sys, report, ui, ctx)
     report:heading("Pictures")
-    report:note("Generated on the tablet into a buffer and written as PNG by KOReader; generating and")
-    report:note("encoding are timed apart and are not part of any number below.")
+    report:note("Generated on the tablet into a buffer and written as PNG or JPEG by KOReader; generating")
+    report:note("and encoding are timed apart and are not part of any number below.")
     local made = sys.pictures(ui.say)
     for _, line in ipairs(made.notes or {}) do
         report:note(line)
