@@ -1,0 +1,26 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Mac screen</title><link rel="stylesheet" href="style.css">
+<script src="content.js"></script><script src="widgets.js"></script></head>
+<!-- A whole Mac screen of 1280 x 800 points at 2x: a gradient wallpaper,
+     the menu bar, a code editor, a browser with documentation, a terminal
+     in front and the dock. -->
+<body style="width:1280px;height:800px">
+<script>
+const wallpaper = 'radial-gradient(ellipse 60% 70% at 18% 28%, rgba(110,150,230,0.95), rgba(110,150,230,0) 70%),' +
+  'radial-gradient(ellipse 55% 60% at 85% 75%, rgba(225,120,160,0.9), rgba(225,120,160,0) 70%),' +
+  'radial-gradient(ellipse 50% 45% at 65% 8%, rgba(245,200,140,0.85), rgba(245,200,140,0) 70%),' +
+  'linear-gradient(160deg, #1f2d6b 0%, #3b2170 55%, #5a1f5e 100%)';
+build(`<div class="desktop" style="background:${wallpaper}">
+  ${menuBar('Code', ['File', 'Edit', 'Selection', 'View', 'Go', 'Run', 'Terminal', 'Window', 'Help'], 'Thu 10 Dec 14:32')}
+  ${macWindow({ x: 28, y: 42, w: 760, h: 500, cls: 'dark', title: 'picturebench.lua - kobo-draw', z: 2,
+    body: codeEditor({ code: EXCERPTS.LUA_LAYOUT, first: EXCERPTS.LUA_LAYOUT_LINE, current: EXCERPTS.LUA_LAYOUT_LINE + 21,
+      cursor: 30, tabs: ['picturebench.lua', 'images.lua'], crumb: 'PictureBench.layout' }).replace('images.lua\', \'active\'', '') })}
+  ${macWindow({ x: 520, y: 92, w: 730, h: 570, bar: 'browser', z: 3, toolbar: browserBar('localhost:8000/guide/plugin/pictures'),
+    body: docsPage({ cls: 'narrow', navTitle: 'Tablet plugin',
+      nav: [['Install'], ['Use'], ['Notes for books'], ['Mac screen picture'], ['Pictures', true], ['Pair'], ['Share by email'], ['Settings'],
+        ['Speed test'], ['Picture speed test']],
+      toc: [], crumbs: 'Guide &#x203A; Tablet plugin &#x203A; Pictures', md: EXCERPTS.MD_PICTURES }) })}
+  ${macWindow({ x: 150, y: 452, w: 600, h: 270, cls: 'dark', title: 'kobo-draw - zsh - 84x16', z: 4, body: terminal(TERMINAL_TESTS) })}
+  ${dock(13, 5, 46)}
+</div>`);
+</script></body></html>

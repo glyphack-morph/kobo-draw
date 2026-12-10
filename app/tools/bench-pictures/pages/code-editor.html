@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>code editor</title><link rel="stylesheet" href="style.css">
+<script src="content.js"></script><script src="widgets.js"></script></head>
+<!-- A dark code editor filling a 1280 x 800 window at 1x, showing
+     images.lua. -->
+<body style="width:1280px;height:800px">
+<script>
+build(macWindow({ x: 0, y: 0, w: 1280, h: 800, cls: 'dark', square: true, title: 'images.lua - kobo-draw',
+  body: codeEditor({ code: EXCERPTS.LUA_DRAW, first: EXCERPTS.LUA_DRAW_LINE, current: EXCERPTS.LUA_DRAW_LINE + 20,
+    cursor: 23, tabs: ['images.lua', 'render.lua', 'picturebench.lua'], crumb: 'Images:draw' }) }));
+</script></body></html>
