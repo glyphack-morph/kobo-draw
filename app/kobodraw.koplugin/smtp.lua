@@ -178,7 +178,10 @@ local function failure(kind, fields)
     return setmetatable(fields, { __tostring = function(r) return "smtp " .. r.kind .. ": " .. tostring(r.error) end })
 end
 
+-- Fails at the session's stage unless fields name another.
 function Session:fail(kind, fields)
+    fields = fields or {}
+    fields.stage = fields.stage or self.stage
     error(failure(kind, fields), 0)
 end
 
@@ -217,7 +220,7 @@ function Session:write(line, shown)
     self:log("C: " .. (shown or line))
     local ok, err = self.conn:send(line .. "\r\n")
     if not ok then
-        self:fail(io_kind(err), { error = tostring(err), stage = self.stage })
+        self:fail(io_kind(err), { error = tostring(err) })
     end
 end
 
@@ -228,20 +231,20 @@ function Session:read()
     for _ = 1, 200 do
         local line, err = self.conn:receive("*l")
         if not line then
-            self:fail(io_kind(err), { error = tostring(err), stage = self.stage })
+            self:fail(io_kind(err), { error = tostring(err) })
         end
         line = line:gsub("\r$", "")
         self:log("S: " .. line)
         local code, sep, text = line:match("^(%d%d%d)([ %-]?)(.*)$")
         if not code then
-            self:fail("server", { error = "unexpected reply", reply = self:scrub(line), stage = self.stage })
+            self:fail("server", { error = "unexpected reply", reply = self:scrub(line) })
         end
         lines[#lines + 1] = text
         if sep ~= "-" then
             return tonumber(code), self:scrub(table.concat(lines, " ")), lines
         end
     end
-    self:fail("server", { error = "reply too long", stage = self.stage })
+    self:fail("server", { error = "reply too long" })
 end
 
 -- Runs read with the socket waiting up to `seconds`, then puts the step
@@ -257,7 +260,7 @@ end
 function Session:expect(wanted)
     local code, text, lines = self:read()
     if code ~= wanted then
-        self:fail("server", { code = code, reply = text, stage = self.stage })
+        self:fail("server", { code = code, reply = text })
     end
     return code, text, lines
 end
@@ -285,7 +288,7 @@ function Session:connect()
     tcp:settimeout(self.timeout)
     local ok, err = tcp:connect(ip, self.port)
     if not ok then
-        self:fail(err == "timeout" and "timeout" or "connect", { error = tostring(err), stage = "connect" })
+        self:fail(err == "timeout" and "timeout" or "connect", { error = tostring(err) })
     end
     if tcp.getsockname then
         local local_ip = tcp:getsockname()
@@ -309,7 +312,7 @@ function Session:start_tls()
     params.cafile = self.cafile
     local conn, werr = self.net.ssl.wrap(tcp, params)
     if not conn then
-        self:fail("tls", { error = tostring(werr), stage = "tls" })
+        self:fail("tls", { error = tostring(werr) })
     end
     self.conn = conn
     if not is_ip(self.host) and conn.sni then
@@ -325,18 +328,18 @@ function Session:start_tls()
         elseif herr == "timeout" or herr == "wantread" or herr == "wantwrite" then
             kind = "timeout"
         end
-        self:fail(kind, { error = text, stage = "tls" })
+        self:fail(kind, { error = text })
     end
     if type(conn.getpeerverification) ~= "function" then
-        self:fail("cert", { error = "this LuaSec cannot report the certificate check", stage = "tls" })
+        self:fail("cert", { error = "this LuaSec cannot report the certificate check" })
     end
     local verified, errs = conn:getpeerverification()
     if not verified then
-        self:fail("cert", { error = verification_text(errs), stage = "tls" })
+        self:fail("cert", { error = verification_text(errs) })
     end
     local cert = conn:getpeercertificate()
     if not cert then
-        self:fail("cert", { error = "the server sent no certificate", stage = "tls" })
+        self:fail("cert", { error = "the server sent no certificate" })
     end
     local dns, ips = cert_names(cert)
     if not Smtp.host_matches(self.host, dns, ips) then
@@ -344,7 +347,7 @@ function Session:start_tls()
         for _, n in ipairs(dns) do
             names[#names + 1] = n
         end
-        self:fail("hostname", { error = "certificate is for " .. (#names > 0 and table.concat(names, ", ") or "another name"), stage = "tls" })
+        self:fail("hostname", { error = "certificate is for " .. (#names > 0 and table.concat(names, ", ") or "another name") })
     end
 end
 
@@ -410,14 +413,14 @@ function Session:auth_reply(wanted)
     if code == wanted then
         return
     end
-    self:fail(self:auth_failed_kind(code, text), { code = code, reply = text, stage = "auth" })
+    self:fail(self:auth_failed_kind(code, text), { code = code, reply = text })
 end
 
 function Session:auth()
     self.stage = "auth"
     local mechs = self.ext.AUTH
     if not mechs then
-        self:fail("no_auth", { error = "the server offers no login", stage = "auth" })
+        self:fail("no_auth", { error = "the server offers no login" })
     end
     local b64 = ImageFiles.base64
     if has(mechs, "PLAIN") then
@@ -431,7 +434,7 @@ function Session:auth()
         self:write(b64(self.password), HIDDEN)
         self:auth_reply(235)
     else
-        self:fail("no_auth", { error = "the server offers only " .. table.concat(mechs, " "), stage = "auth" })
+        self:fail("no_auth", { error = "the server offers only " .. table.concat(mechs, " ") })
     end
 end
 
@@ -442,7 +445,7 @@ function Session:write_data(message)
     local function put(data)
         local ok, err = conn:send(data)
         if not ok then
-            self:fail(io_kind(err), { error = tostring(err), stage = "data" })
+            self:fail(io_kind(err), { error = tostring(err) })
         end
     end
     for _, chunk in ipairs(message.chunks) do
@@ -476,7 +479,7 @@ function Session:run(message)
         self:expect(220)
         self:ehlo()
         if not self.ext.STARTTLS then
-            self:fail("no_starttls", { stage = "ehlo" })
+            self:fail("no_starttls")
         end
         self.stage = "starttls"
         self:write("STARTTLS")
@@ -489,14 +492,14 @@ function Session:run(message)
     self.stage = "mail"
     local size_limit = self.ext.SIZE and tonumber(self.ext.SIZE[1])
     if size_limit and size_limit > 0 and message.size > size_limit then
-        self:fail("too_large", { error = "the server takes at most " .. size_limit .. " bytes", limit = size_limit, stage = "mail" })
+        self:fail("too_large", { error = "the server takes at most " .. size_limit .. " bytes", limit = size_limit })
     end
     local size_param = self.ext.SIZE and (" SIZE=" .. message.size) or ""
     self:write("MAIL FROM:<" .. self.from .. ">" .. size_param)
     local mcode, mtext = self:read()
     if mcode ~= 250 then
         local kind = mcode == 552 and "too_large" or (mcode >= 500 and "sender" or "server")
-        self:fail(kind, { code = mcode, reply = mtext, address = self.from, stage = "mail" })
+        self:fail(kind, { code = mcode, reply = mtext, address = self.from })
     end
 
     self.stage = "rcpt"
@@ -505,7 +508,7 @@ function Session:run(message)
         local code, text = self:read()
         if code ~= 250 and code ~= 251 then
             local kind = code == 552 and "too_large" or (code >= 500 and "recipient" or "server")
-            self:fail(kind, { code = code, reply = text, address = address, stage = "rcpt" })
+            self:fail(kind, { code = code, reply = text, address = address })
         end
     end
 
@@ -516,7 +519,7 @@ function Session:run(message)
     self.stage = "sent"
     local code, text = self:slow(self.data_timeout, self.read_final)
     if code ~= 250 then
-        self:fail(code == 552 and "too_large" or "server", { code = code, reply = text, stage = "sent" })
+        self:fail(code == 552 and "too_large" or "server", { code = code, reply = text })
     end
     self.stage = "quit"
     pcall(function()
@@ -534,7 +537,7 @@ function Session:read_final()
     end
     local err = code
     if type(err) == "table" and (err.kind == "timeout" or err.kind == "lost") then
-        self:fail("unsure", { error = err.error, stage = "sent" })
+        self:fail("unsure", { error = err.error })
     end
     error(err, 0)
 end
