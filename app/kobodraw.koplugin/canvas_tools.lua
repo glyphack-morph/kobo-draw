@@ -58,8 +58,9 @@ end
 
 local Tools = {}
 
--- The topmost element that is not locked within `reach` canvas units of a
--- canvas point, or nil.
+-- The topmost element within `reach` canvas units of a canvas point that
+-- the pen selects by resting on it (Selection.selectable: not a picture,
+-- not locked), or nil.
 function Tools:element_at(cx, cy, reach)
     local hits = self.note:hit_test(cx, cy, reach)
     for i = #hits, 1, -1 do

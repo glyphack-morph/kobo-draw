@@ -69,31 +69,93 @@ T.case("a stroke needs half of its points inside", function()
     T.falsy(Lasso.encloses(quarter, xs, ys, n))
 end)
 
-T.case("a box, a text and an image count by the middle of their box", function()
+T.case("a box and a text count by the middle of their box", function()
     local note = new_note()
     local r = box(note, 100, 100, 300, 200)
     local t = add(note, X.text(note:next_id("text"), "#1e1e1e", 400, 100, "hello", 20, 1, clock()))
-    local img = add(note, X.complete({ id = "i1", type = "image", x = 100, y = 300, width = 100, height = 100 }))
     -- A loop around the left half of the rectangle misses its middle.
     T.same(Lasso.pick(note, { 90, 190, 190, 90 }, { 90, 90, 210, 210 }, 4), {})
     -- A loop over its middle only picks it.
     T.same(Lasso.pick(note, { 180, 220, 220, 180 }, { 130, 130, 170, 170 }, 4), { r.id })
     local tx, ty, tn = loop(380, 80, 500, 140)
     T.same(Lasso.pick(note, tx, ty, tn), { t.id })
-    T.same(Lasso.pick(note, { 120, 180, 180, 120 }, { 320, 320, 380, 380 }, 4), { img.id })
 end)
 
-T.case("locked elements are never picked, by the lasso or through their group", function()
+-- A picture as the tablet stores it: locked, customData `custom`.
+local function picture(note, x, y, w, h, custom, groups)
+    return add(note, X.image(note:next_id("image"), "0123456789abcdef0123456789abcdef01234567", x, y, w, h, 1,
+        clock(), custom), groups)
+end
+
+T.case("a picture is picked only when the loop goes round all of it", function()
     local note = new_note()
-    local img = add(note, X.complete({ id = "i1", type = "image", x = 100, y = 100, width = 50, height = 50,
-        locked = true }), { "g" })
+    local img = picture(note, 100, 300, 100, 100)
+    T.truthy(img.locked, "stored locked")
+    -- Round its middle only, as a box would be picked.
+    T.same(Lasso.pick(note, { 120, 180, 180, 120 }, { 320, 320, 380, 380 }, 4), {})
+    -- Round three of its corners.
+    T.same(Lasso.pick(note, { 90, 210, 210, 150, 90 }, { 290, 290, 410, 410, 350 }, 5), {})
+    -- Round all of it, just outside its edges.
+    T.same(Lasso.pick(note, { 99, 201, 201, 99 }, { 299, 299, 401, 401 }, 4), { img.id })
+    local xs, ys, n = loop(60, 260, 240, 440)
+    T.same(Lasso.pick(note, xs, ys, n), { img.id })
+    -- An open loop is closed with a straight line, as for ink.
+    T.same(Lasso.pick(note, { 90, 210, 210, 90 }, { 290, 290, 410, 410 }, 4), { img.id })
+    T.truthy(img.locked, "the flag stays")
+    -- The Mac screen picture and a picture drawn on in a card are pictures
+    -- like any other.
+    local screen = picture(note, 500, 300, 100, 60, { kobodraw_role = "screen" })
+    T.same(Lasso.pick(note, { 490, 610, 610, 490 }, { 290, 290, 370, 370 }, 4), { screen.id })
+end)
+
+T.case("a turned picture needs its turned corners inside", function()
+    local note = new_note()
+    -- 200 by 20, turned a quarter: it stands 20 wide and 200 high round
+    -- its middle (200, 110).
+    local img = picture(note, 100, 100, 200, 20)
+    img.angle = math.pi / 2
+    note.boxes[img] = nil
+    note.index = nil
+    -- Round the box it has unturned: its turned ends stick out.
+    T.same(Lasso.pick(note, { 95, 305, 305, 95 }, { 95, 95, 125, 125 }, 4), {})
+    -- Round where it shows turned.
+    T.same(Lasso.pick(note, { 185, 215, 215, 185 }, { 5, 5, 215, 215 }, 4), { img.id })
+end)
+
+T.case("card headers and other locked elements are never picked, by the lasso or through their group", function()
+    local note = new_note()
+    local header = picture(note, 100, 100, 50, 50, { kobodraw_card = { id = "c1", part = "picture" } }, { "g" })
+    local label = add(note, X.text(note:next_id("text"), "#868e96", 100, 20, "Ch. 1, p. 4", 20, 1, clock()), { "g" })
+    label.locked = true
     local s = stroke(note, { 100, 150 }, { 200, 220 }, { "g" })
     local xs, ys, n = loop(0, 0, 400, 400)
     T.same(Lasso.pick(note, xs, ys, n), { s.id })
     T.same(Selection.new(note, { s.id }).ids, { s.id })
-    T.same(Selection.new(note, { img.id }).ids, { s.id })
-    T.falsy(Selection.selectable(img))
-    T.truthy(Selection.selectable(s))
+    T.same(Selection.new(note, { header.id, label.id }).ids, { s.id })
+    T.falsy(Selection.keeps(header))
+    T.falsy(Selection.keeps(label))
+    T.truthy(Selection.keeps(s))
+end)
+
+T.case("a picture comes along with its group; a pen hold never selects one", function()
+    local note = new_note()
+    local img = picture(note, 100, 100, 50, 50, nil, { "g" })
+    local s = stroke(note, { 300, 350 }, { 200, 220 }, { "g" })
+    -- A loop round the stroke alone selects the group, picture included.
+    local xs, ys, n = loop(280, 180, 370, 240)
+    T.same(Lasso.pick(note, xs, ys, n), { s.id })
+    T.same(ids_of(Selection.new(note, { s.id }).ids), ids_of({ img.id, s.id }))
+    T.falsy(Selection.selectable(img), "not by a resting pen or a tap")
+    T.truthy(Selection.picture(img))
+    T.truthy(Selection.keeps(img))
+    -- An image the Mac added without the flag follows the same rules.
+    local open = add(note, X.complete({ id = "i9", type = "image", x = 500, y = 100, width = 50, height = 50,
+        fileId = "0123456789abcdef0123456789abcdef01234567" }))
+    T.falsy(open.locked)
+    T.falsy(Selection.selectable(open))
+    T.same(Lasso.pick(note, { 520, 530, 530, 520 }, { 120, 120, 130, 130 }, 4), {})
+    T.same(Lasso.pick(note, { 490, 560, 560, 490 }, { 90, 90, 160, 160 }, 4), { open.id })
+    T.falsy(Ink.element_hit(open, 525, 125, 10), "the eraser passes through it")
 end)
 
 T.case("text inside a shape comes with its shape, never alone", function()

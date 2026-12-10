@@ -63,15 +63,36 @@ for __, c in ipairs(CORNERS) do
     CORNER_BY_NAME[c.name] = c
 end
 
--- True when an element may be selected: everything but a locked element.
+-- True when the pen selects an element by resting on it, or by a tap with
+-- Select: anything but a picture and a locked element.
 function Selection.selectable(el)
-    return el.locked ~= true
+    return el.locked ~= true and el.type ~= "image"
+end
+
+-- True for a picture (an image element) that a selection may hold: any
+-- picture but those in the header of a book card (cards.lua). The tablet
+-- stores its pictures locked and leaves the flag as it is; the rule is the
+-- tablet's own. The lasso picks a picture only when it goes round all of
+-- it (lasso.lua), and a picture comes along when its group is selected.
+function Selection.picture(el)
+    if el.type ~= "image" then
+        return false
+    end
+    local data = el.customData
+    return not (type(data) == "table" and data.kobodraw_card ~= nil)
+end
+
+-- True when a selection may hold an element: what the pen selects and the
+-- pictures above.
+function Selection.keeps(el)
+    return Selection.selectable(el) or Selection.picture(el)
 end
 
 -- The ids of the elements with the given ids and of every other member of
 -- their outermost groups. The id of a text inside a shape stands for the
--- shape. Locked elements are left out, also when their group is selected.
--- Each element is kept once; ids not in the note are kept as they are.
+-- shape. Elements a selection may not hold (Selection.keeps) are left out,
+-- also when their group is selected. Each element is kept once; ids not in
+-- the note are kept as they are.
 function Selection.expand(note, ids)
     local found, missing = {}, {}
     for __, id in ipairs(ids) do
@@ -91,7 +112,7 @@ function Selection.expand(note, ids)
     end
     for __, el in ipairs(Groups.expand(note, found)) do
         local owner = BoundText.owner(note, el)
-        if Selection.selectable(owner) then
+        if Selection.keeps(owner) then
             add(owner.id)
         end
     end
