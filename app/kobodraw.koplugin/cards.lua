@@ -5,8 +5,9 @@ Card k is a column of its own: it starts at y = 0 and grows downward, at
 its own x range, with a gap to the next column, so every card can grow
 without meeting another. Its header sits at the top of the column: a small
 label (chapter and page) and the quote wrapped to the column width, or a
-picture of the page in place of the quote. The header elements are locked
-and each carries
+picture of the page in place of the quote. The header elements are locked,
+never selected nor removed by the eraser, a header picture included
+(Selection.picture), and each carries
   customData.kobodraw_card = { id, x, w, part, hl }
     id    the card's id
     x, w  the column's left edge and width in canvas units, fixed when

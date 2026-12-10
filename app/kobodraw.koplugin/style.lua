@@ -59,7 +59,9 @@ local APPLIES = {
     roughness = OUTLINES,
     edges = { rectangle = true, diamond = true, line = true, arrow = true },
     opacity = true,
-    strokeColor = true,
+    -- A picture keeps its own colours.
+    strokeColor = { freedraw = true, rectangle = true, diamond = true, ellipse = true, line = true, arrow = true,
+        text = true },
     strokeWidth = { freedraw = true, rectangle = true, diamond = true, ellipse = true, line = true, arrow = true },
     fontSize = { text = true },
     -- Excalidraw only draws and offers arrowheads on arrows.

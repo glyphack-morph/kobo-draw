@@ -446,6 +446,12 @@ local function new_pen_state()
         stroke_width = 0, pixel_w = 1, top = 0, left = 0,
         last_redraw = 0, preview_x = 0, preview_y = 0, preview_w = 0, preview_h = 0,
         erase_cx = 0, erase_cy = 0,
+        -- True once the eraser erased something in this contact, so a held
+        -- eraser removes no picture any more (erase_hold).
+        erased = false,
+        -- The selection Delete in its menu removes when the pen lifts
+        -- (delete_from_menu), or nil.
+        delete_on_lift = nil,
     }
 end
 
@@ -2333,6 +2339,7 @@ function Canvas:pen_down(sx, sy, p, wanted, now)
     pen.down = true
     pen.moved = false
     pen.holdable = true
+    pen.erased = false
     pen.down_at = now
     pen.start_sx, pen.start_sy = sx, sy
     pen.last_sx, pen.last_sy = sx, sy
@@ -2340,8 +2347,9 @@ function Canvas:pen_down(sx, sy, p, wanted, now)
     self:begin_pen_mode(sx, sy, p, now)
     UIManager:unschedule(self.hold_fn)
     -- Write in box mode never selects, so a resting pen keeps writing. A
-    -- pen held on a toolbar button may still long press it.
-    if (HOLD_MODES[pen.mode] and not self.writing) or pen.mode == "toolbar" then
+    -- pen held on a toolbar button may still long press it, and a held
+    -- eraser may remove a picture (erase_hold).
+    if (HOLD_MODES[pen.mode] and not self.writing) or pen.mode == "toolbar" or pen.mode == "erase" then
         UIManager:scheduleIn(HOLD_TIME, self.hold_fn)
     end
 end
@@ -2636,6 +2644,15 @@ function Canvas:pen_up(now)
             UIManager:nextTick(self.open_selection_menu, self)
         end
     end
+    -- Delete in the selection's menu, pressed while the pen was down
+    -- (delete_from_menu). A drag has landed by now.
+    local doomed = pen.delete_on_lift
+    if doomed then
+        pen.delete_on_lift = nil
+        if self.selection == doomed then
+            self:delete_selection()
+        end
+    end
     if self.toolbar_dirty then
         self.toolbar_dirty = false
         self:repaint_toolbar()
@@ -2736,6 +2753,8 @@ function Canvas:erase_step(cx, cy)
     if not changes then
         return nil
     end
+    -- A held eraser no longer removes a picture in this contact.
+    self.pen.erased = true
     self:sync_effects(changes)
     return note:effects_box(changes)
 end
@@ -2937,10 +2956,13 @@ function Canvas:paint_selection(bb, view)
     view = view or self.view
     local colored = false
     if sel.preview then
+        -- A picture follows the pen with the copy it has ready (images.lua).
+        r.dragging = true
         for __, el in ipairs(sel.preview.elements) do
             r:draw_element(bb, el, view)
             colored = colored or Style.has_color(el)
         end
+        r.dragging = false
     end
     local x, y, w, h = sel:frame(view)
     if not x then
@@ -3041,11 +3063,13 @@ function Canvas:check_selection()
 end
 
 -- Runs when the pen has rested on one spot for HOLD_TIME: selects the top
--- element under it that is not locked and turns the contact into a move of that element, even
--- when the pen rests near a corner of a small selection. What the pen was
--- doing until now is dropped. A pen resting on a toolbar button that has
--- a long press (the sync cell) does that instead; lifting it then does
--- nothing more.
+-- element under it that is neither a picture nor locked and turns the
+-- contact into a move of that element, even when the pen rests near a
+-- corner of a small selection. What the pen was doing until now is
+-- dropped. A pen resting on a toolbar button that has a long press (the
+-- sync cell) does that instead; lifting it then does nothing more. A
+-- resting eraser removes the picture under it (erase_hold). The timer
+-- fires even when the pen sends no samples while it rests.
 function Canvas:on_hold()
     local pen = self.pen
     if not pen.down or not pen.holdable then
@@ -3057,6 +3081,10 @@ function Canvas:on_hold()
             pen.mode = "held"
             self:long_press(id)
         end
+        return
+    end
+    if pen.mode == "erase" then
+        self:erase_hold()
         return
     end
     if not HOLD_MODES[pen.mode] then
@@ -4208,6 +4236,7 @@ function Canvas:show_effects(effects, x, y, w, h)
     self:show_box(box)
     self:show_rect(x, y, w, h)
     self:check_selection()
+    self:check_background()
 end
 
 function Canvas:undo()
@@ -4274,6 +4303,7 @@ function Canvas:on_remote(msg)
     self:show_box(box)
     self:show_rect(fx, fy, fw, fh)
     self:check_selection()
+    self:check_background()
 end
 
 function Canvas:redo()

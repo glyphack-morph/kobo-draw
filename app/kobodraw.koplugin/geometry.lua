@@ -341,6 +341,36 @@ function Geometry.point_in_polygon(px, py, xs, ys, n)
     return inside
 end
 
+-- The four corners of the box (x, y, w, h) turned by `angle` radians
+-- (clockwise on screen, as Excalidraw turns elements) around its middle,
+-- as lists xs and ys, top left first.
+function Geometry.turned_corners(x, y, w, h, angle)
+    local xs, ys = { x, x + w, x + w, x }, { y, y, y + h, y + h }
+    angle = tonumber(angle) or 0
+    if angle ~= 0 then
+        local cx, cy = x + w / 2, y + h / 2
+        local c, s = math.cos(angle), math.sin(angle)
+        for i = 1, 4 do
+            local dx, dy = xs[i] - cx, ys[i] - cy
+            xs[i], ys[i] = cx + dx * c - dy * s, cy + dx * s + dy * c
+        end
+    end
+    return xs, ys
+end
+
+-- True when a point lies inside the box (x, y, w, h) turned by `angle`
+-- radians around its middle.
+function Geometry.in_turned_box(px, py, x, y, w, h, angle)
+    angle = tonumber(angle) or 0
+    if angle ~= 0 then
+        local cx, cy = x + w / 2, y + h / 2
+        local c, s = math.cos(-angle), math.sin(-angle)
+        local dx, dy = px - cx, py - cy
+        px, py = cx + dx * c - dy * s, cy + dx * s + dy * c
+    end
+    return px >= x and px <= x + w and py >= y and py <= y + h
+end
+
 -- True when a point lies inside a rectangle, diamond or ellipse that fills
 -- the box (x, y, w, h).
 function Geometry.inside_shape(shape, x, y, w, h, px, py)

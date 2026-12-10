@@ -1,9 +1,11 @@
 --[[
-Smoke test of the selection's menu button and Send to computer: loads the
-real main.lua and canvas_widget.lua over the stand-ins of
+Smoke test of the selection's menu button, Send to computer and Delete:
+loads the real main.lua and canvas_widget.lua over the stand-ins of
 tests/smoke_env.lua. Covers where the button goes, that whatever wipes the
 selection frame wipes the button too, how the pen and a finger open the
-menu, and the clip request and its answer. Run on its own:
+menu, the clip request and its answer, and Delete in the menu: what it
+removes, one undo, the sync, the panel after the menu closes, and a finger
+pressing it while the pen is still down. Run on its own:
 
   luajit tests/smoke_clip.lua
 
@@ -327,9 +329,10 @@ T.case("a pen tap on the button opens the menu above the note; the selection sta
     T.truthy(menu, "a menu opened")
     T.eq(Env.top(), menu, "on top of the canvas")
     T.truthy(menu.modal, "modal, so it shows above the modal canvas")
-    T.eq(#menu.buttons, 2)
+    T.eq(#menu.buttons, 3)
     T.eq(menu.buttons[1][1].text, "Send to computer")
     T.eq(menu.buttons[2][1].text, "Share by email")
+    T.eq(menu.buttons[3][1].text, "Delete")
     T.truthy(c.selection, "the selection stays")
     T.eq(#c.note.elements, n, "no ink, no move")
     Env.dismiss("buttons")
@@ -558,6 +561,277 @@ T.case("no answer in time", function()
     T.truthy(said and said:find("did not answer", 1, true), tostring(said))
     Env.dismiss("info")
     restore()
+    Env.check_errors()
+end)
+
+-- Delete in the menu.
+
+local BoundText = require("kobodraw.boundtext")
+local Excalidraw = require("kobodraw.excalidraw")
+local Ink = require("kobodraw.ink")
+local UIManager = Env.UIManager
+
+-- Presses the button labelled `text` on the top widget, the only widget
+-- ever pressed, and repaints at once after its callback the way
+-- KOReader's Button does.
+local function press_top(text)
+    local top = Env.top()
+    assert(top, "nothing is shown")
+    for _, row in ipairs(top.buttons or {}) do
+        for _, b in ipairs(row) do
+            if b.text == text then
+                b.callback()
+                UIManager:forceRePaint()
+                Env.tick()
+                return top
+            end
+        end
+    end
+    error("no button " .. text .. " on top (" .. tostring(top.kind) .. ")", 2)
+end
+
+-- The stand-in of ButtonDialog paints nothing. This one paints and
+-- refreshes like KOReader's: a grey box in the middle of the screen,
+-- shown with a "ui" refresh, and a "flashui" refresh of its area when it
+-- closes, so a leftover of it would show in the checks.
+local function paint_like_koreader(c, menu)
+    local area = { x = math.floor(c.sw / 4), y = math.floor(c.sh / 3), w = math.floor(c.sw / 2),
+        h = math.floor(c.sh / 4) }
+    function menu.paintTo(_, bb)
+        bb:paintRect(area.x, area.y, area.w, area.h, Env.Blitbuffer.COLOR_GRAY)
+    end
+    function menu.onCloseWidget()
+        UIManager:setDirty(nil, function() return "flashui", area end)
+    end
+    UIManager:setDirty(menu, "ui", area)
+    Env.tick()
+    T.truthy(differing(full_render(c), Env.Screen.bb, area.x, area.y, area.w, area.h) > 0,
+        "the menu shows on the screen")
+    return area
+end
+
+-- Opens the menu with the pen or a finger on the menu button, and returns
+-- it painted like KOReader's.
+local function open_menu(c, how)
+    local b = button(c)
+    local from = #Env.widgets + 1
+    if how == "finger" then
+        finger_tap(c, b[1] + b[3] / 2, b[2] + b[4] / 2)
+    else
+        pen_tap(b[1] + b[3] / 2, b[2] + b[4] / 2)
+    end
+    local menu = Env.top()
+    T.eq(Env.widgets_of("buttons", from)[1], menu, "the menu is on top")
+    T.eq(menu.buttons[#menu.buttons][1].text, "Delete", "Delete is the last entry")
+    paint_like_koreader(c, menu)
+    return menu
+end
+
+-- A rectangle drawn with the rectangle tool between two screen points,
+-- with a text inside it. Returns both.
+local function boxed_text(c, x1, y1, x2, y2, words)
+    c:deselect()
+    c:on_button("rectangle")
+    Env.stroke({ x1, y1, (x1 + x2) / 2, (y1 + y2) / 2, x2, y2 })
+    c:on_button("pen")
+    local rect = c.note.elements[#c.note.elements]
+    T.eq(rect.type, "rectangle")
+    local now = c.note:now_ms()
+    local text = BoundText.new_text(c.note:next_id("text"), rect, words, 20, "#1e1e1e", 1, now)
+    BoundText.center(rect, text)
+    local linked = Excalidraw.revised(rect, now)
+    linked.boundElements = BoundText.links(rect, text.id)
+    c.note:apply(Ink.change({ rect }, { linked, text }))
+    c:full_repaint("partial")
+    Env.advance(1)
+    return linked, text
+end
+
+-- Puts elements in one group, as one change.
+local function group(c, els, id)
+    local now = c.note:now_ms()
+    local copies = {}
+    for i, el in ipairs(els) do
+        copies[i] = Excalidraw.revised(el, now)
+        copies[i].groupIds = { id }
+    end
+    c.note:apply(Ink.change(els, copies))
+    return copies
+end
+
+-- The ids of the elements in a list, sorted.
+local function sorted_ids(els)
+    local ids = {}
+    for i, el in ipairs(els) do
+        ids[i] = el.id
+    end
+    table.sort(ids)
+    return ids
+end
+
+-- The ids the delete messages in the sync queue name, sorted.
+local function deleted_ids(sync)
+    local ids = {}
+    for _, m in ipairs(sync.queue) do
+        if m.t == "delete" then
+            for _, id in ipairs(m.ids) do
+                ids[#ids + 1] = id
+            end
+        end
+    end
+    table.sort(ids)
+    return ids
+end
+
+-- Presses Delete in an open menu and checks that the elements are gone
+-- with the frame and the menu, that the hub was told, and that one undo
+-- brings them all back.
+local function delete_and_undo(c, label, doomed, kept)
+    local sync = c.sync
+    sync.queue = {}
+    local ids = sorted_ids(doomed)
+    panel_check(c, label, function() press_top("Delete") end)
+    T.eq(Env.top(), c, label .. ": the menu closed")
+    T.falsy(c.selection, label .. ": the selection is gone")
+    for _, id in ipairs(ids) do
+        T.falsy(c.note.by_id[id], label .. ": deleted " .. id)
+    end
+    for _, el in ipairs(kept) do
+        T.truthy(c.note.by_id[el.id], label .. ": kept " .. el.id)
+    end
+    T.same(deleted_ids(sync), ids, label .. ": the hub is told")
+    shows_full_render(c, label)
+    sync.queue = {}
+    panel_check(c, label .. ", undo", function() c:on_button("undo") end)
+    for _, id in ipairs(ids) do
+        T.truthy(c.note.by_id[id], label .. ": back after one undo " .. id)
+    end
+    local added = {}
+    for _, m in ipairs(sync.queue) do
+        if m.t == "add" then
+            added[#added + 1] = m.el
+        end
+    end
+    T.same(sorted_ids(added), ids, label .. ": the hub gets them back")
+    shows_full_render(c, label .. ", undo")
+end
+
+T.case("Delete in the menu, opened with the pen, removes a lasso selection with texts and groups", function()
+    -- A new note, so the loop goes around nothing from the cases above.
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    local rect, text = boxed_text(c, 120, 230, 260, 330, "Hi")
+    local a = fresh_stroke(c, { 300, 240, 340, 260, 380, 240 })
+    local b = fresh_stroke(c, { 450, 600, 490, 620, 530, 600 })
+    local lone = fresh_stroke(c, { 300, 320, 340, 340, 380, 320 })
+    local other = fresh_stroke(c, { 450, 700, 490, 720, 530, 700 })
+    -- a and b are a group; the loop goes around a only.
+    a, b = unpack(group(c, { a, b }, "g1"))
+    c:on_button("select")
+    Env.stroke({ 100, 210, 420, 210, 420, 360, 100, 360, 100, 210 })
+    c:on_button("pen")
+    T.truthy(c.selection, "the lasso selected")
+    T.same(sorted_ids(c.selection:with_text()), sorted_ids({ rect, text, a, b, lone }),
+        "the shape with its text, the whole group and the stroke")
+    local restore = connect(c)
+    local ok, err = pcall(function()
+        local menu = open_menu(c, "pen")
+        T.eq(#menu.buttons, 3)
+        delete_and_undo(c, "lasso", { rect, text, a, b, lone }, { other })
+    end)
+    restore()
+    if not ok then
+        error(err, 0)
+    end
+    Env.check_errors()
+end)
+
+T.case("Delete in the menu, opened with a finger, removes a held shape and the text inside it", function()
+    local c = canvas()
+    local rect, text = boxed_text(c, 200, 480, 380, 580, "Box")
+    hold_select(c, 200, 530)
+    T.same(sorted_ids(c.selection:with_text()), sorted_ids({ rect, text }))
+    local restore = connect(c)
+    local ok, err = pcall(function()
+        open_menu(c, "finger")
+        delete_and_undo(c, "held", { rect, text }, {})
+    end)
+    restore()
+    if not ok then
+        error(err, 0)
+    end
+    Env.check_errors()
+end)
+
+T.case("a finger presses Delete while the pen is down: the selection goes when the pen lifts", function()
+    local c = canvas()
+    c:deselect()
+    local el = fresh_stroke(c, { 150, 650, 200, 670, 250, 650 })
+    hold_select(c, 200, 670)
+    local b = button(c)
+    local fx, fy, fw, fh = c.selection:frame(c.view)
+    local mx, my = fx + fw / 2, fy + fh / 2
+    -- The pen lifts on the button and, in the same batch of input
+    -- events, goes down again inside the frame, before the tick that
+    -- opens the menu.
+    Env.pen_down(b[1] + b[3] / 2, b[2] + b[4] / 2, 1000)
+    Env.advance(0.05)
+    Env.pen_up(b[1] + b[3] / 2, b[2] + b[4] / 2)
+    Env.pen_down(mx, my, 1000)
+    T.eq(c.pen.mode, "move")
+    Env.tick()
+    local menu = Env.top()
+    T.eq(menu.kind, "buttons", "the menu opened")
+    T.truthy(c.pen.down, "with the pen down")
+    paint_like_koreader(c, menu)
+    local restore = connect(c)
+    local ok, err = pcall(function()
+        panel_check(c, "finger on Delete", function()
+            press_top("Delete")
+            T.eq(Env.top(), c, "the menu closed")
+            T.truthy(c.note.by_id[el.id], "kept while the pen is down")
+            T.truthy(c.selection, "still selected")
+            -- The pen drags the selection on and lifts: the move lands,
+            -- then the selection goes.
+            Env.pen_move(mx + 20, my - 30, 1000)
+            Env.pen_move(mx + 40, my - 60, 1000)
+            Env.pen_up(mx + 40, my - 60)
+        end)
+        T.falsy(c.note.by_id[el.id], "deleted once the pen lifted")
+        T.falsy(c.selection)
+        T.same(deleted_ids(c.sync), { el.id }, "the hub is told")
+        shows_full_render(c, "after the pen lifted")
+        c:on_button("undo")
+        Env.advance(1)
+        local back = c.note.by_id[el.id]
+        T.truthy(back, "one undo brings it back")
+        T.truthy(back and back.x > el.x, "where the drag left it")
+        shows_full_render(c, "after the undo")
+    end)
+    restore()
+    if not ok then
+        error(err, 0)
+    end
+    Env.check_errors()
+end)
+
+T.case("Delete does nothing when the selection changed before it was pressed", function()
+    local c = canvas()
+    c:deselect()
+    local el = fresh_stroke(c, { 150, 120, 200, 140, 250, 120 })
+    hold_select(c, 200, 140)
+    open_menu(c, "pen")
+    -- The hub deletes the element while the menu is open.
+    c:on_remote({ t = "delete", note = c.note.id, ids = { el.id } })
+    T.falsy(c.selection, "the selection went with it")
+    local other = fresh_stroke(c, { 350, 120, 400, 140, 450, 120 })
+    local n = #c.note.elements
+    press_top("Delete")
+    T.eq(#c.note.elements, n, "nothing else deleted")
+    T.truthy(c.note.by_id[other.id])
+    Env.advance(1)
+    shows_full_render(c, "after the menu closed")
     Env.check_errors()
 end)
 

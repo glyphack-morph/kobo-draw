@@ -58,8 +58,9 @@ end
 
 local Tools = {}
 
--- The topmost element that is not locked within `reach` canvas units of a
--- canvas point, or nil.
+-- The topmost element within `reach` canvas units of a canvas point that
+-- the pen selects by resting on it (Selection.selectable: not a picture,
+-- not locked), or nil.
 function Tools:element_at(cx, cy, reach)
     local hits = self.note:hit_test(cx, cy, reach)
     for i = #hits, 1, -1 do
@@ -146,7 +147,8 @@ function Tools:lasso_end(reach)
 end
 
 -- Removes the selected elements and the texts inside them as one undo
--- step.
+-- step. A Mac screen picture among them takes Hide screen off the side
+-- bar.
 function Tools:delete_selection()
     local sel = self.selection
     if not sel or self.pen.down then
@@ -163,6 +165,7 @@ function Tools:delete_selection()
     end
     self:show_rect(x, y, w, h)
     self:selection_changed()
+    self:check_background()
 end
 
 -- Gives the note another page pattern and repaints the whole screen.

@@ -66,6 +66,24 @@ T.case("references to elements left out are dropped from the copies", function()
     T.eq(#note.by_id.r1.boundElements, 2)
 end)
 
+T.case("pictures are unlocked in the copies, the note keeps them locked", function()
+    local note = sample_note()
+    for _, list in ipairs({ Share.elements(note, nil), Share.elements(note, { "i1", "f1" }) }) do
+        for _, el in ipairs(list) do
+            if el.type == "image" then
+                T.eq(el.locked, false, el.id)
+                T.truthy(note.by_id[el.id] ~= el)
+            else
+                T.eq(el.locked, note.by_id[el.id].locked, el.id)
+            end
+        end
+    end
+    T.eq(note.by_id.i1.locked, true)
+    T.eq(note.by_id.i2.locked, true)
+    local doc = codec.decode(Share.document(Share.elements(note, { "i1" }), {}))
+    T.eq(doc.elements[1].locked, false)
+end)
+
 T.case("the whole note keeps every element and reference", function()
     local note = sample_note()
     local els = Share.elements(note, nil)

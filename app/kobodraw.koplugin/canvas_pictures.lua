@@ -10,7 +10,12 @@ to wait while the pen is near).
 The Mac screen picture is an ordinary locked image element with
 customData.kobodraw_role = "screen", placed below everything over the
 canvas area the screen showed when it was asked for. A new one replaces
-the earlier one in the same undoable step.
+the earlier one in the same undoable step. Hide screen shows on the side
+bar while the note holds one; check_background lays the bar out again
+when a delete, undo, redo, a held eraser or the hub adds or removes it.
+
+The eraser held still on a picture for the hold time removes it
+(erase_hold), unless that contact erased something already.
 ]]
 
 local InfoMessage = require("ui/widget/infomessage")
@@ -19,12 +24,14 @@ local logger = require("logger")
 local _ = require("gettext")
 
 local Excalidraw = require("kobodraw.excalidraw")
+local Geometry = require("kobodraw.geometry")
 local ImageFiles = require("kobodraw.image_files")
 local Images = require("kobodraw.images")
 local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
 local Pairing = require("kobodraw.pairing")
 local Protocol = require("kobodraw.protocol")
+local Selection = require("kobodraw.selection")
 
 local CanvasPictures = {}
 
@@ -89,6 +96,64 @@ function CanvasPictures.install(Canvas, helpers)
 
     function Canvas:has_screen_picture()
         return #ImageFiles.with_role(self.note, ImageFiles.SCREEN) > 0
+    end
+
+    -- Repaints the open bars when the note gained or lost its Mac screen
+    -- picture since they were painted, so Hide screen comes or goes and
+    -- the side bar is laid out again. While the pen is down that waits
+    -- until it lifts. Called after a change that may have added or
+    -- removed one other than through remove_pictures and add_image, which
+    -- repaint everything: Delete, undo and redo, a held eraser, a change
+    -- from the hub.
+    function Canvas:check_background()
+        if not self.state.side_open or self:has_screen_picture() == (self.state.has_background == true) then
+            return
+        end
+        if self.pen.down then
+            self.toolbar_dirty = true
+            return
+        end
+        self:repaint_toolbar()
+    end
+
+    -- The topmost picture at a canvas point that the eraser may remove
+    -- (Selection.picture: not one in a card header), or nil.
+    function Canvas:picture_at(cx, cy)
+        local found = self.note:elements_in_box({ cx, cy, cx, cy })
+        for i = #found, 1, -1 do
+            local el = found[i]
+            if Selection.picture(el) and Geometry.in_turned_box(cx, cy, el.x, el.y, tonumber(el.width) or 0,
+                    tonumber(el.height) or 0, el.angle) then
+                return el
+            end
+        end
+        return nil
+    end
+
+    -- The eraser rested for the hold time on a picture: removes the
+    -- topmost picture under where it touched down as one undo step of its
+    -- own and tells the hub, unless this contact erased something
+    -- already. Only the picture's area is drawn again. The eraser goes on
+    -- erasing ink if it moves on afterwards, in a step after this one.
+    function Canvas:erase_hold()
+        local pen, note = self.pen, self.note
+        if pen.erased then
+            return
+        end
+        local cx, cy = self.view:to_canvas(pen.start_sx, pen.start_sy)
+        local pic = self:picture_at(cx, cy)
+        if not pic then
+            return
+        end
+        local box = note:bbox(pic)
+        note:end_group()
+        self:sync_effects({ note:apply(Ink.change({ pic }, {})) })
+        note:begin_group()
+        pen.erased = true
+        self:dbgf("kobodraw: held eraser removed picture %s", pic.id)
+        self:after_change()
+        self:show_rect(self:box_rect(box))
+        self:check_background()
     end
 
     -- Adds a picture from PNG or JPEG bytes as one undoable change that

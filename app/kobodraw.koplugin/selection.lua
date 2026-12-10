@@ -5,9 +5,10 @@ corner, and the drag that moves or resizes them.
 
 While nothing is dragged, a small button with three dots sits beside the
 frame, above its top right corner or, without room there, below its bottom
-right corner. It opens the menu of the selection (Send to computer). Where
-it may go depends on the screen: the caller passes the drawable area and
-the rects to keep clear of as `bounds` (see Selection:button).
+right corner. It opens the menu of the selection (Send to computer, Share
+by email, Delete; canvas_clip.lua). Where it may go depends on the screen:
+the caller passes the drawable area and the rects to keep clear of as
+`bounds` (see Selection:button).
 
 A shape and the text inside it act as one: the selection holds the shape,
 and its text follows every move and resize. Text inside a shape is never
@@ -16,6 +17,14 @@ selected on its own.
 Elements in a group act as one as well, the way Excalidraw does it: the
 selection holds every element of the outermost group of each element it
 was made from, so a move, a resize and a new style apply to all of them.
+
+Holding the pen never selects a picture nor another locked element
+(Selection.selectable). The lasso may pick a picture (Selection.picture:
+any image element outside a card header, locked or not), and the
+selection keeps it, also when it comes along with its group
+(Selection.keeps). While the selection holds a picture, a corner drag
+scales everything evenly from the opposite corner, so the picture keeps
+its proportions (scaled_box).
 
 While a drag runs, `preview` holds moved or resized copies of the selected
 elements and their texts, and the box around them. The note itself changes
@@ -62,15 +71,36 @@ for __, c in ipairs(CORNERS) do
     CORNER_BY_NAME[c.name] = c
 end
 
--- True when an element may be selected: everything but a locked element.
+-- True when the pen selects an element by resting on it, or by a tap with
+-- Select: anything but a picture and a locked element.
 function Selection.selectable(el)
-    return el.locked ~= true
+    return el.locked ~= true and el.type ~= "image"
+end
+
+-- True for a picture (an image element) that a selection may hold: any
+-- picture but those in the header of a book card (cards.lua). The tablet
+-- stores its pictures locked and leaves the flag as it is; the rule is the
+-- tablet's own. The lasso picks a picture only when it goes round all of
+-- it (lasso.lua), and a picture comes along when its group is selected.
+function Selection.picture(el)
+    if el.type ~= "image" then
+        return false
+    end
+    local data = el.customData
+    return not (type(data) == "table" and data.kobodraw_card ~= nil)
+end
+
+-- True when a selection may hold an element: what the pen selects and the
+-- pictures above.
+function Selection.keeps(el)
+    return Selection.selectable(el) or Selection.picture(el)
 end
 
 -- The ids of the elements with the given ids and of every other member of
 -- their outermost groups. The id of a text inside a shape stands for the
--- shape. Locked elements are left out, also when their group is selected.
--- Each element is kept once; ids not in the note are kept as they are.
+-- shape. Elements a selection may not hold (Selection.keeps) are left out,
+-- also when their group is selected. Each element is kept once; ids not in
+-- the note are kept as they are.
 function Selection.expand(note, ids)
     local found, missing = {}, {}
     for __, id in ipairs(ids) do
@@ -90,7 +120,7 @@ function Selection.expand(note, ids)
     end
     for __, el in ipairs(Groups.expand(note, found)) do
         local owner = BoundText.owner(note, el)
-        if Selection.selectable(owner) then
+        if Selection.keeps(owner) then
             add(owner.id)
         end
     end
@@ -324,7 +354,9 @@ function Selection:begin_drag(part, cx, cy)
     local originals = self:elements()
     local from, start_box
     local followers = {}
+    local uniform = false
     for i, el in ipairs(originals) do
+        uniform = uniform or el.type == "image"
         from = Geometry.box_union(from, Ink.element_frame(el, note.measure_text))
         start_box = Geometry.box_union(start_box, note:bbox(el))
         local text = BoundText.text_of(note, el)
@@ -335,9 +367,11 @@ function Selection:begin_drag(part, cx, cy)
     end
     -- `from` is the box around the geometry of the elements, without their
     -- stroke widths; a resize maps it onto the stretched box. `start_box`
-    -- is the box around everything drawn, which a move only shifts.
+    -- is the box around everything drawn, which a move only shifts. With a
+    -- picture among the elements a resize keeps the proportions
+    -- (`uniform`), so the picture never stretches.
     self.drag = { part = part, cx = cx, cy = cy, from = from, start_box = start_box,
-        originals = originals, followers = followers, now_ms = nil }
+        originals = originals, followers = followers, now_ms = nil, uniform = uniform }
     self.preview = nil
 end
 
@@ -360,6 +394,33 @@ local function stretched_box(from, corner, dx, dy, min_side)
     return to
 end
 
+-- The box the dragged handle scales the selection to, keeping its
+-- proportions: the corner opposite the handle stays, and the scale is the
+-- one that brings the dragged corner closest to where the pen pulls it.
+-- The shorter side stays at least `min_side` long, or as long as it was
+-- when that is shorter.
+local function scaled_box(from, corner, dx, dy, min_side)
+    local w, h = from[3] - from[1], from[4] - from[2]
+    if w <= 0 or h <= 0 then
+        return stretched_box(from, corner, dx, dy, min_side)
+    end
+    local nw = w + (corner.west and -dx or dx)
+    local nh = h + (corner.north and -dy or dy)
+    local k = max((nw * w + nh * h) / (w * w + h * h), min(1, min_side / min(w, h)))
+    local to = { from[1], from[2], from[3], from[4] }
+    if corner.west then
+        to[1] = from[3] - w * k
+    else
+        to[3] = from[1] + w * k
+    end
+    if corner.north then
+        to[2] = from[4] - h * k
+    else
+        to[4] = from[2] + h * k
+    end
+    return to
+end
+
 -- Moves the drag to a canvas point and rebuilds the preview. `min_side` is
 -- the shortest side a resize leaves, in canvas units. A move shifts the
 -- box it started with; a resize measures every copy again. The texts of
@@ -373,7 +434,7 @@ function Selection:drag_to(cx, cy, min_side, now_ms)
     local measure = self.note.measure_text
     local dx, dy = cx - drag.cx, cy - drag.cy
     local corner = CORNER_BY_NAME[drag.part]
-    local to = corner and stretched_box(drag.from, corner, dx, dy, min_side)
+    local to = corner and (drag.uniform and scaled_box or stretched_box)(drag.from, corner, dx, dy, min_side)
     local elements, box = {}, nil
     local n = #drag.originals
     for i, el in ipairs(drag.originals) do

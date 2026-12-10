@@ -958,9 +958,10 @@ end
 
 -- True when the eraser circle (cx, cy, r) touches the element's geometry:
 -- its outline, or its inside when it has a fill.
--- A locked element, such as a picture, is never hit.
+-- A locked element and a picture, locked or not, are never hit: erasing and
+-- a resting pen pass through pictures.
 function Ink.element_hit(el, cx, cy, r, measure_text)
-    if el.locked == true then
+    if el.locked == true or el.type == "image" then
         return false
     end
     local t = el.type
