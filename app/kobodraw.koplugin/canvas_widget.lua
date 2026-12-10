@@ -3533,10 +3533,10 @@ function Canvas:drag_frame()
         self:paint_diag()
     end
     renderer.rough = false
-    if images and changed then
-        images:end_frame()
-    end
     if changed then
+        if images then
+            images:end_frame()
+        end
         local top, band = self:drag_band()
         local copy = perf and perf.clock()
         Screen.bb:blitFrom(self.canvas_bb, 0, top, 0, top, self.sw, band)
