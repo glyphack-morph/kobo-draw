@@ -293,6 +293,50 @@ do
     settings:set("drag_refresh", "fast")
 end
 
+-- With colour on, as on the Libra Colour: the screen after a drag over a
+-- picture is GLRC16 (GCC16 when it flashes), which runs about twice as
+-- long as GLR16; nothing may start over it either, also with a second
+-- drag right after the first.
+local function png(w, h)
+    local function u32(v)
+        return string.char(math.floor(v / 16777216) % 256, math.floor(v / 65536) % 256, math.floor(v / 256) % 256,
+            v % 256)
+    end
+    return "\137PNG\r\n\26\n" .. u32(13) .. "IHDR" .. u32(w) .. u32(h) .. "\8\2\0\0\0" .. "fakepixels"
+end
+
+settings:set("cleanup_delay_ms", 600)
+plugin:new_note()
+Env.tick()
+do
+    local real_colour = Env.Screen.isColorEnabled
+    Env.Screen.isColorEnabled = function() return true end
+    local c = Canvas.current()
+    local m = Model.attach(Env, c)
+    Env.advance(3)
+    m:collisions()
+    T.case("colour on: the screens after drags over a picture are GLRC16 and nothing starts over them", function()
+        flow(m, "colour on, drags over a picture", function()
+            T.truthy(c:add_image(png(200, 100), { box = { 100, 300, 400, 450 } }))
+            Env.advance(1)
+            drag(c)
+            Env.advance(0.05)
+            drag(c)
+        end)
+        local kinds = {}
+        for _, u in ipairs(m.updates) do
+            kinds[u.kind] = (kinds[u.kind] or 0) + 1
+        end
+        T.truthy((kinds.glrc16 or 0) >= 2, "no GLRC16 after the drags")
+        T.falsy(kinds.gc16, "a GC16 with colour on")
+        T.falsy(kinds.glr16, "a GLR16 with colour on")
+    end)
+    m:detach()
+    Env.Screen.isColorEnabled = real_colour
+    c:onClose()
+    Env.tick()
+end
+
 if #live_over > 0 then
     io.write("  live ink that started over a running update other than live ink (allowed by design):\n    ",
         table.concat(live_over, "\n    "), "\n")
