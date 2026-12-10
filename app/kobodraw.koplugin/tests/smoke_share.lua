@@ -11,9 +11,10 @@ long press in the notes list), that every dialog shows above the note and
 only the top widget is ever pressed, that "Sending..." is painted before
 the picture is made and the server is reached, the email settings panel
 when email is not set up, Wi-Fi turned on first, failure messages (a
-refused login, too large, an error while preparing), Send test email, that the password shows nowhere, and the picture itself:
-bounds, scale cap, drawing order and colour order on a screen that takes
-red, green, blue and one that takes blue, green, red. Run on its own:
+refused login, too large, an error while preparing), Send test email,
+that the password shows nowhere, and the picture itself: bounds, scale
+cap, drawing order and colour order on a screen that takes red, green,
+blue and one that takes blue, green, red. Run on its own:
 
   luajit tests/smoke_share.lua
 
