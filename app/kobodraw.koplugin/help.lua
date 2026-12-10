@@ -237,7 +237,7 @@ Mail server: the address of the mail service's sending server, for Gmail smtp.gm
 Port and Security: SSL/TLS goes with port 465, STARTTLS with port 587. Both are encrypted, and the tablet checks the server's certificate before it sends anything; there is no unencrypted choice.
 Account: the name you log in with, for Gmail the full email address.
 From address: the sender shown on the email. Leave it empty to send from the account.
-App password: the password the tablet logs in with. The menu only says whether one is set; it never shows it. It is stored on this tablet in KOReader's settings, which is why a separate email account for the tablet is the safest choice.
+App password: the password the tablet logs in with. The menu only says whether one is set; it never shows it. It is stored on this tablet in KOReader's settings, which is why a separate email account for the tablet is the safest choice. Turn KOReader's debug logging off while you type it (file browser top menu, Tools, More tools, Developer options, Enable debug logging): while it is on, KOReader's keyboard writes every key you type to its log.
 Send to: where shared notes go unless you change it when sharing.
 Send test email: sends a short email without files to Send to and says whether it worked, or exactly what went wrong.
 
