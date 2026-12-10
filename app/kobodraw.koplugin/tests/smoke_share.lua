@@ -131,6 +131,17 @@ local function press_top(text)
     error("no button " .. text .. " on top (" .. tostring(top.kind) .. ": " .. table.concat(texts, ", ") .. ")", 2)
 end
 
+-- A tap outside the top dialog, as KOReader's ButtonDialog takes it
+-- (onTapClose, onClose): its tap_close_callback, then it closes.
+local function tap_outside_top()
+    local top = Env.top()
+    if top.tap_close_callback then
+        top.tap_close_callback()
+    end
+    UIManager:close(top)
+    Env.tick()
+end
+
 -- Fails unless the canvas lies under the top widget.
 local function above_canvas(c, label)
     local stack = UIManager._window_stack
@@ -390,6 +401,19 @@ T.case("without email set up the settings open above the note, the password mask
     T.eq(shared.settings:get("email_port"), 587)
     press_top("Security: SSL/TLS (usually port 465)")
     press_top("STARTTLS (usually port 587)")
+    T.eq(shared.settings:get("email_security"), "starttls")
+    -- A tap outside the choice brings the panel back once, unchanged.
+    press_top("Security: STARTTLS (usually port 587)")
+    T.eq(Env.top().title, "Security")
+    tap_outside_top()
+    T.eq(Env.top().title, "Email settings", "back at the panel after a tap outside")
+    local panels = 0
+    for _, entry in ipairs(UIManager._window_stack) do
+        if entry.widget.title == "Email settings" then
+            panels = panels + 1
+        end
+    end
+    T.eq(panels, 1, "one panel")
     T.eq(shared.settings:get("email_security"), "starttls")
     press_top("App password: not set")
     local pw = Env.top()

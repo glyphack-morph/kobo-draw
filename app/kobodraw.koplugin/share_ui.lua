@@ -109,8 +109,18 @@ end
 -- Edits one setting in a dialog. after() runs when the dialog closes,
 -- saved or not.
 function ShareUI.edit_field(settings, field, after)
-    after = after or function() end
     if field.choices then
+        -- after() runs once, whichever way the dialog closes: a choice,
+        -- Cancel, or a tap outside it (tap_close_callback).
+        local done = false
+        local function finish()
+            if not done then
+                done = true
+                if after then
+                    after()
+                end
+            end
+        end
         local dialog
         local buttons = {}
         for __, c in ipairs(field.choices) do
@@ -119,7 +129,7 @@ function ShareUI.edit_field(settings, field, after)
                 callback = function()
                     UIManager:close(dialog)
                     settings:set(field.key, c[1])
-                    after()
+                    finish()
                 end,
             } }
         end
@@ -127,13 +137,20 @@ function ShareUI.edit_field(settings, field, after)
             text = _("Cancel"),
             callback = function()
                 UIManager:close(dialog)
-                after()
+                finish()
             end,
         } }
-        dialog = ButtonDialog:new{ title = field.label, title_align = "center", modal = true, buttons = buttons }
+        dialog = ButtonDialog:new{
+            title = field.label,
+            title_align = "center",
+            modal = true,
+            buttons = buttons,
+            tap_close_callback = finish,
+        }
         UIManager:show(dialog)
         return
     end
+    after = after or function() end
     local dialog
     local function close()
         UIManager:close(dialog)
