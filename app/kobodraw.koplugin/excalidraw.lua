@@ -221,8 +221,10 @@ function Excalidraw.text(id, color, x, y, text, font_size, seed, now_ms)
 end
 
 -- Picture of the file `file_id` stretched over the canvas box (x, y, w, h).
--- It is locked, so the erasers and selection leave it alone. `custom`
--- holds extra customData fields, such as kobodraw_role.
+-- It is locked, as Excalidraw keeps a background picture: eraser strokes
+-- and a resting pen pass through it, and only the lasso round all of it
+-- or the eraser held still on it acts on it (lasso.lua, canvas_pictures.lua).
+-- `custom` holds extra customData fields, such as kobodraw_role.
 function Excalidraw.image(id, file_id, x, y, w, h, seed, now_ms, custom)
     local el = owned(id, "image", x, y, "transparent", 2, seed, now_ms)
     el.width, el.height = w, h

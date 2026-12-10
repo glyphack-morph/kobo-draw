@@ -18,6 +18,14 @@ Elements in a group act as one as well, the way Excalidraw does it: the
 selection holds every element of the outermost group of each element it
 was made from, so a move, a resize and a new style apply to all of them.
 
+Holding the pen never selects a picture nor another locked element
+(Selection.selectable). The lasso may pick a picture (Selection.picture:
+any image element outside a card header, locked or not), and the
+selection keeps it, also when it comes along with its group
+(Selection.keeps). While the selection holds a picture, a corner drag
+scales everything evenly from the opposite corner, so the picture keeps
+its proportions (scaled_box).
+
 While a drag runs, `preview` holds moved or resized copies of the selected
 elements and their texts, and the box around them. The note itself changes
 only when the caller applies the pairs that end_drag returns.

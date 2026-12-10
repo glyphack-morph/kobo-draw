@@ -10,7 +10,12 @@ to wait while the pen is near).
 The Mac screen picture is an ordinary locked image element with
 customData.kobodraw_role = "screen", placed below everything over the
 canvas area the screen showed when it was asked for. A new one replaces
-the earlier one in the same undoable step.
+the earlier one in the same undoable step. Hide screen shows on the side
+bar while the note holds one; check_background lays the bar out again
+when a delete, undo, redo, a held eraser or the hub adds or removes it.
+
+The eraser held still on a picture for the hold time removes it
+(erase_hold), unless that contact erased something already.
 ]]
 
 local InfoMessage = require("ui/widget/infomessage")
