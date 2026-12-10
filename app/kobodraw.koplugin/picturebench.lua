@@ -589,8 +589,8 @@ local function part_run(sys, report, ui, ctx, run, index, count)
         local dy = floor(PictureBench.PAN_SCREENS * sh)
         guarded(report, "pan down", function()
             local g = session:pan(-dy, PictureBench.PAN_SECONDS)
-            local f = PictureBench.report_gesture(report, string.format("pan down %g screens, bringing in the pictures below",
-                PictureBench.PAN_SCREENS), g)
+            local f = PictureBench.report_gesture(report, string.format("pan down %g screens%s",
+                PictureBench.PAN_SCREENS, #layout > shown and ", bringing in the pictures below" or ""), g)
             row.pan = Stats.summary(f.work)
             row.pan_outlines = string.format("%d/%d", f.outline_frames, f.n)
             row.pan_lift = g.lift and (g.lift.last or g.lift.shown)
