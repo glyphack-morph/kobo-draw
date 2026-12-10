@@ -60,18 +60,21 @@ ShareUI.FIELDS = {
         help = _("Where shared notes go unless you type another address when sharing. Separate several addresses with commas.") },
 }
 
-local function tell(text, timeout)
+-- Shows a message, for `timeout` seconds or until tapped.
+function ShareUI.tell(text, timeout)
     UIManager:show(InfoMessage:new{ text = text, timeout = timeout })
 end
+local tell = ShareUI.tell
 
 -- Shows a message and paints it at once, since the screen waits right
--- after.
-local function show_now(text)
+-- after. Returns it, for closing.
+function ShareUI.show_now(text)
     local info = InfoMessage:new{ text = text }
     UIManager:show(info)
     UIManager:forceRePaint()
     return info
 end
+local show_now = ShareUI.show_now
 
 local function trim(s)
     return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))

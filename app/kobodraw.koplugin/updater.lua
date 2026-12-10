@@ -39,8 +39,6 @@ Everything outside comes in through `ctx`, so tests can pass fakes:
   plugin_dir  the plugin folder (relative to cwd, as KOReader gives it, or
               absolute)
   cwd         the working directory, for a relative plugin_dir
-  on_stage(name)  optional, told when the download of the zip starts
-              ("download") and when unpacking starts ("unpack")
   cafile      the CA bundle, for tests (default: the one KOReader uses)
 ]]
 
@@ -215,7 +213,7 @@ end
 --[[
 Reads GitHub's answer about the latest release. Returns { tag, zip = {
 url, size }, sum = { url, size } }, or nil, a failure kind and details:
-bad_json (not the answer expected), no_tag, no_zip, no_checksum,
+bad_json (not the answer expected, or no usable tag), no_zip, no_checksum,
 bad_url (an asset link that is not on GitHub), too_large (the zip is
 over MAX_ZIP_BYTES). The tag comes along with the failures after it.
 ]]
@@ -226,7 +224,7 @@ function Updater.parse_release(text)
     end
     local tag = doc.tag_name
     if not valid_tag(tag) then
-        return nil, "no_tag", "the release has no usable tag"
+        return nil, "bad_json", "the release has no usable tag"
     end
     local assets = type(doc.assets) == "table" and doc.assets or {}
     local zip, sum
@@ -492,17 +490,9 @@ function Updater.check_folder(fs, dir, tag)
     return true
 end
 
--- Tells ctx.on_stage, when there is one, what comes next: download (the
--- zip) or unpack (unpacking, checking and swapping).
-local function stage(ctx, name)
-    if ctx.on_stage then
-        ctx.on_stage(name)
-    end
-end
-
 -- Downloads, checks, unpacks and swaps, in the work folder made by
 -- install().
-local function fetch_and_swap(ctx, release, paths, progress)
+local function fetch_and_swap(ctx, release, paths, report)
     local fs = ctx.fs
     local sum = get(ctx, { url = release.sum.url, max_bytes = Updater.MAX_SUM_BYTES, deadline = Updater.CHECK_DEADLINE })
     if not sum.ok then
@@ -513,7 +503,7 @@ local function fetch_and_swap(ctx, release, paths, progress)
         return failure("bad_checksum", { stage = "checksum" })
     end
 
-    stage(ctx, "download")
+    report("download")
     local file, ferr = fs.write_open(paths.download)
     if not file then
         return failure("write", { stage = "download", error = tostring(ferr), path = paths.download })
@@ -531,7 +521,7 @@ local function fetch_and_swap(ctx, release, paths, progress)
             hash(chunk)
             return true
         end,
-        progress = progress,
+        progress = function(bytes, total) report("download", bytes, total) end,
     })
     local closed, cerr = file:close()
     if not r.ok then
@@ -548,7 +538,7 @@ local function fetch_and_swap(ctx, release, paths, progress)
         return failure("checksum", { stage = "download", expected = expected, got = got, bytes = r.bytes })
     end
 
-    stage(ctx, "unpack")
+    report("unpack")
     local ok, err = fs.mkdir(paths.unpacked)
     if not ok then
         return failure("work", { stage = "unpack", error = tostring(err), path = paths.unpacked })
@@ -593,8 +583,10 @@ local function fetch_and_swap(ctx, release, paths, progress)
 end
 
 --[[
-Installs a release from check(): see the top of this file. progress(bytes,
-total) follows the download of the zip. Returns { ok = true, tag,
+Installs a release from check(): see the top of this file. report(stage,
+bytes, total), when given, hears what comes next: "download" (the zip),
+again with bytes and total (nil when unknown) as it comes in, and
+"unpack" (unpacking, checking and swapping). Returns { ok = true, tag,
 leftover (the work folder when it could not be deleted; the next update
 deletes it) }, or a failure { ok = false, kind, stage, error, ... }: the
 kinds of HttpsGet.get, rate_limited, not_plugins, plugin_missing (the
@@ -607,7 +599,7 @@ the release's: found), swap_aside, swap_in (the installed folder was put
 back), swap_lost (neither folder in place: old says where the installed
 one is). For every kind but swap_lost the installed plugin is as it was.
 ]]
-function Updater.install(ctx, release, progress)
+function Updater.install(ctx, release, report)
     local paths, why = Updater.paths(ctx.plugin_dir, ctx.cwd)
     if not paths then
         return failure("not_plugins", { error = why })
@@ -626,7 +618,7 @@ function Updater.install(ctx, release, progress)
     if not ok then
         return failure("work", { error = tostring(err), path = paths.work })
     end
-    local result = fetch_and_swap(ctx, release, paths, progress)
+    local result = fetch_and_swap(ctx, release, paths, report or function() end)
     if not result.ok and result.kind ~= "swap_lost" then
         -- Best effort; whatever stays is deleted by the next update.
         fs.remove_tree(paths.work)

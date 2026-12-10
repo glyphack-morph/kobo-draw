@@ -422,9 +422,9 @@ end)
 T.case("every failure kind has its own text, without an em dash", function()
     local UpdateUI = require("kobodraw.update_ui")
     local kinds = { "no_tls", "no_ca", "resolve", "connect", "timeout", "lost", "tls", "cert", "hostname", "refused",
-        "redirects", "bad_reply", "status", "too_large", "sink", "rate_limited", "no_release", "bad_json", "no_tag",
-        "no_zip", "no_checksum", "bad_url", "not_plugins", "plugin_missing", "cleanup", "work", "bad_checksum",
-        "write", "checksum", "unpack", "content", "version", "swap_aside", "swap_in", "swap_lost", "bug" }
+        "redirects", "bad_reply", "status", "too_large", "rate_limited", "no_release", "bad_json", "no_zip",
+        "no_checksum", "bad_url", "not_plugins", "plugin_missing", "cleanup", "work", "bad_checksum", "write",
+        "checksum", "unpack", "content", "version", "swap_aside", "swap_in", "swap_lost", "bug" }
     local seen = {}
     for _, kind in ipairs(kinds) do
         for _, stage in ipairs({ "check", "download" }) do

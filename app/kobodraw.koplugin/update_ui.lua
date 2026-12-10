@@ -21,7 +21,6 @@ email does.
 ]]
 
 local ConfirmBox = require("ui/widget/confirmbox")
-local InfoMessage = require("ui/widget/infomessage")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local T = require("ffi/util").template
@@ -38,9 +37,7 @@ local UpdateUI = {}
 UpdateUI.PROGRESS_SECONDS = 1
 UpdateUI.PROGRESS_STEP = 10
 
-local function tell(text)
-    UIManager:show(InfoMessage:new{ text = text })
-end
+local tell = ShareUI.tell
 
 -- A size as KB or MB.
 function UpdateUI.size_text(bytes)
@@ -70,25 +67,19 @@ function UpdateUI.context(opts)
     }
 end
 
---[[
-A message that stays while the screen waits and can change its text:
-show(text) replaces it and paints it at once, close() takes it away.
-]]
+-- A message that stays while the screen waits and can change its text:
+-- show(text) replaces it and paints it at once, close() takes it away.
 local function status()
     local s = {}
-    function s.show(text)
-        if s.info then
-            UIManager:close(s.info)
-        end
-        s.info = InfoMessage:new{ text = text, dismissable = false }
-        UIManager:show(s.info)
-        UIManager:forceRePaint()
-    end
     function s.close()
         if s.info then
             UIManager:close(s.info)
             s.info = nil
         end
+    end
+    function s.show(text)
+        s.close()
+        s.info = ShareUI.show_now(text)
     end
     return s
 end
@@ -109,54 +100,28 @@ end
 local NOTHING_CHANGED = _("Nothing was changed.")
 local UNCHANGED = _("The installed Draw is unchanged.")
 
--- Texts of the failures, by kind. Each gets the failure and returns the
--- text; check failures start with "Draw could not check for an update",
--- install failures with "Draw was not updated".
+-- Texts of the failures, by kind: a text with %1 for r.error, or a
+-- function of the failure that returns the text. Check failures start
+-- with "Draw could not check for an update", install failures with "Draw
+-- was not updated".
 local REASONS = {
-    no_tls = function()
-        return _("this KOReader has no TLS support (LuaSec), so Draw cannot reach GitHub safely. Update KOReader.")
-    end,
-    no_ca = function()
-        return _("this KOReader has no list of trusted certificates (data/ca-bundle.crt in KOReader's folder), so GitHub's certificate cannot be checked and Draw did not connect.")
-    end,
-    resolve = function(r)
-        return T(_("GitHub's address was not found (%1). Check that the Wi-Fi reaches the internet."), r.error)
-    end,
-    connect = function(r)
-        return T(_("no connection to GitHub (%1)."), r.error)
-    end,
-    timeout = function(r)
-        return T(_("GitHub did not answer in time (%1)."), r.error)
-    end,
-    lost = function(r)
-        return T(_("the connection to GitHub broke (%1)."), r.error)
-    end,
-    tls = function(r)
-        return T(_("the secure connection to GitHub failed (%1)."), r.error)
-    end,
-    cert = function(r)
-        return T(_("the server's certificate could not be verified (%1), so Draw stopped before sending anything. A Wi-Fi that intercepts secure connections, or a wrong date on the tablet, can cause this."), r.error)
-    end,
-    hostname = function(r)
-        return T(_("the server's certificate is not for the name Draw asked for (%1), so Draw stopped before sending anything."), r.error)
-    end,
-    refused = function(r)
-        return T(_("the download was sent elsewhere than GitHub (%1), so Draw stopped."), r.error)
-    end,
-    redirects = function(r)
-        return T(_("GitHub sent the download on too often (%1), so Draw stopped."), r.error)
-    end,
-    bad_reply = function(r)
-        return T(_("GitHub's answer could not be read (%1)."), r.error)
-    end,
+    no_tls = _("this KOReader has no TLS support (LuaSec), so Draw cannot reach GitHub safely. Update KOReader."),
+    no_ca = _("this KOReader has no list of trusted certificates (data/ca-bundle.crt in KOReader's folder), so GitHub's certificate cannot be checked and Draw did not connect."),
+    resolve = _("GitHub's address was not found (%1). Check that the Wi-Fi reaches the internet."),
+    connect = _("no connection to GitHub (%1)."),
+    timeout = _("GitHub did not answer in time (%1)."),
+    lost = _("the connection to GitHub broke (%1)."),
+    tls = _("the secure connection to GitHub failed (%1)."),
+    cert = _("the server's certificate could not be verified (%1), so Draw stopped before sending anything. A Wi-Fi that intercepts secure connections, or a wrong date on the tablet, can cause this."),
+    hostname = _("the server's certificate is not for the name Draw asked for (%1), so Draw stopped before sending anything."),
+    refused = _("the download was sent elsewhere than GitHub (%1), so Draw stopped."),
+    redirects = _("GitHub sent the download on too often (%1), so Draw stopped."),
+    bad_reply = _("GitHub's answer could not be read (%1)."),
     status = function(r)
         return T(_("GitHub answered with an error (HTTP %1). Try again later."), r.status)
     end,
     too_large = function(r)
         return T(_("the download is larger than %1, so Draw stopped."), UpdateUI.size_text(r.limit or Updater.MAX_ZIP_BYTES))
-    end,
-    sink = function(r)
-        return T(_("the download could not be saved (%1)."), r.error)
     end,
     rate_limited = function(r)
         local minutes = r.wait and math.max(1, math.ceil(r.wait / 60))
@@ -165,15 +130,8 @@ local REASONS = {
         end
         return _("GitHub answers at most 60 update checks an hour from one network without a GitHub account, and they are used up. Try again within the hour.")
     end,
-    no_release = function()
-        return _("there is no release on GitHub yet.")
-    end,
-    bad_json = function(r)
-        return T(_("GitHub's answer about the latest release could not be read (%1)."), r.error)
-    end,
-    no_tag = function(r)
-        return T(_("GitHub's answer about the latest release could not be read (%1)."), r.error)
-    end,
+    no_release = _("there is no release on GitHub yet."),
+    bad_json = _("GitHub's answer about the latest release could not be read (%1)."),
     no_zip = function(r)
         return T(_("the latest release, %1, has no %2."), r.tag, Updater.ZIP)
     end,
@@ -183,9 +141,7 @@ local REASONS = {
     bad_url = function(r)
         return T(_("a file of the latest release, %1, is not on GitHub (%2), so Draw stopped."), r.tag, r.error)
     end,
-    not_plugins = function(r)
-        return T(_("Draw cannot update itself here: %1."), r.error)
-    end,
+    not_plugins = _("Draw cannot update itself here: %1."),
     plugin_missing = function(r)
         return T(_("Draw's folder %1 is missing. An earlier update left the installed version in %2: copy it back to %1 over USB."), r.path, r.old)
     end,
@@ -195,37 +151,21 @@ local REASONS = {
     work = function(r)
         return T(_("the work folder %1 could not be made (%2). Is the storage full?"), r.path, r.error)
     end,
-    bad_checksum = function()
-        return T(_("the checksum file of the release (%1) holds no checksum."), Updater.SUM)
-    end,
-    write = function(r)
-        return T(_("the download could not be saved (%1). Is the storage full?"), r.error)
-    end,
-    checksum = function()
-        return _("the download does not match its checksum: it is damaged or incomplete. Try again.")
-    end,
-    unpack = function(r)
-        return T(_("the download could not be unpacked (%1)."), r.error)
-    end,
-    content = function(r)
-        return T(_("the download is not the Draw plugin as expected (%1)."), r.error)
-    end,
+    bad_checksum = T(_("the checksum file of the release (%1) holds no checksum."), Updater.SUM),
+    write = _("the download could not be saved (%1). Is the storage full?"),
+    checksum = _("the download does not match its checksum: it is damaged or incomplete. Try again."),
+    unpack = _("the download could not be unpacked (%1)."),
+    content = _("the download is not the Draw plugin as expected (%1)."),
     version = function(r)
         return T(_("the download says it is %1, not the release's %2."), r.found, r.tag)
     end,
-    swap_aside = function(r)
-        return T(_("the installed plugin could not be moved aside (%1)."), r.error)
-    end,
-    swap_in = function(r)
-        return T(_("the new plugin could not be put in place (%1), so the installed one was put back."), r.error)
-    end,
+    swap_aside = _("the installed plugin could not be moved aside (%1)."),
+    swap_in = _("the new plugin could not be put in place (%1), so the installed one was put back."),
     swap_lost = function(r)
         return T(_("the new plugin could not be put in place (%1) and the installed one could not be put back (%2). Draw's folder %3 is missing now; the installed version is in %4. Copy that folder back to %3 over USB before KOReader restarts, or Draw is gone after the restart."),
             r.error, r.back_error, r.path, r.old)
     end,
-    bug = function(r)
-        return T(_("an error in Draw: %1"), r.error)
-    end,
+    bug = _("an error in Draw: %1"),
 }
 
 -- Kinds after which the installed plugin is not as it was, or never was.
@@ -236,7 +176,14 @@ local NO_FOOTER = { swap_lost = true, plugin_missing = true }
 function UpdateUI.failure_text(r, tag)
     r.tag = r.tag or tag
     local reason = REASONS[r.kind]
-    local text = reason and reason(r) or T(_("an unknown failure (%1)."), tostring(r.kind))
+    local text
+    if type(reason) == "string" then
+        text = T(reason, r.error)
+    elseif reason then
+        text = reason(r)
+    else
+        text = T(_("an unknown failure (%1)."), tostring(r.kind))
+    end
     if r.stage == "check" or r.kind == "not_plugins" then
         return T(_("Draw could not check for an update: %1"), text) .. "\n\n" .. NOTHING_CHANGED
     end
@@ -287,11 +234,7 @@ function UpdateUI.ask_restart(tag)
         end
         UIManager:close(open)
     end
-    if UIManager.askForRestart then
-        UIManager:askForRestart(UpdateUI.restart_text(tag))
-    else
-        tell(UpdateUI.restart_text(tag))
-    end
+    UIManager:askForRestart(UpdateUI.restart_text(tag))
 end
 
 -- Downloads and installs the release, then asks to restart.
@@ -302,14 +245,14 @@ function UpdateUI.install(ctx, release)
     local downloading = T(_("Downloading Draw %1 (%2) from GitHub…"), tag, UpdateUI.size_text(total))
     local shown_at, shown_percent = -math.huge, 0
     local clock = ctx.net.socket.gettime or os.time
-    ctx.on_stage = function(stage)
-        if stage == "download" then
-            msg.show(downloading)
-        elseif stage == "unpack" then
+    local function report(stage, bytes, size)
+        if stage == "unpack" then
             msg.show(T(_("Checking and installing Draw %1…"), tag))
+            return
+        elseif not bytes then
+            msg.show(downloading)
+            return
         end
-    end
-    local function progress(bytes, size)
         size = size or total
         if not (size and size > 0) then
             return
@@ -322,8 +265,7 @@ function UpdateUI.install(ctx, release)
         end
     end
     msg.show(T(_("Getting the checksum of Draw %1 from GitHub…"), tag))
-    local result = blocking(msg, function() return Updater.install(ctx, release, progress) end)
-    ctx.on_stage = nil
+    local result = blocking(msg, function() return Updater.install(ctx, release, report) end)
     if not result.ok then
         logger.warn("kobodraw: update to", tag, "failed:", result.kind, result.stage, result.error)
         tell(UpdateUI.failure_text(result, tag))

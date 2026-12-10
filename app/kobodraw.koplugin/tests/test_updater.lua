@@ -40,13 +40,13 @@ end
 
 -- Checks and installs; returns the install result (or the check's
 -- failure) and the check.
-local function update(fs, web, progress)
+local function update(fs, web, report)
     local ctx = context(fs, web)
     local check = Updater.check(ctx)
     if not check.ok then
         return check
     end
-    return Updater.install(ctx, check.release, progress), check
+    return Updater.install(ctx, check.release, report), check
 end
 
 local INSTALLED = nil
@@ -138,9 +138,9 @@ T.case("parse_release finds the zip and its checksum, and says what is missing",
     _, kind = Updater.parse_release(doc({}))
     T.eq(kind, "no_zip")
     _, kind = Updater.parse_release(doc({ zip, sum }, { tag_name = codec.null }))
-    T.eq(kind, "no_tag")
+    T.eq(kind, "bad_json")
     _, kind = Updater.parse_release(doc({ zip, sum }, { tag_name = "v1; rm -rf" }))
-    T.eq(kind, "no_tag")
+    T.eq(kind, "bad_json")
     local off = { name = "kobodraw.koplugin.zip", size = 1, browser_download_url = "https://evil.test/kobodraw.koplugin.zip" }
     _, kind, detail = Updater.parse_release(doc({ off, sum }))
     T.eq(kind, "bad_url")
@@ -151,7 +151,7 @@ T.case("parse_release finds the zip and its checksum, and says what is missing",
     _, kind = Updater.parse_release("<html>rate limited</html>")
     T.eq(kind, "bad_json")
     _, kind = Updater.parse_release("[1, 2]")
-    T.eq(kind, "no_tag")
+    T.eq(kind, "bad_json")
     _, kind = Updater.parse_release(nil)
     T.eq(kind, "bad_json")
 end)
@@ -277,7 +277,14 @@ T.case("install: checksum, then the zip through the redirect, checked, unpacked,
     local fs = installed("v0.9.0")
     local web = github()
     local seen = {}
-    local r, check = update(fs, web, function(bytes, total) seen[#seen + 1] = { bytes, total } end)
+    local stages = {}
+    local r, check = update(fs, web, function(stage, bytes, total)
+        if bytes then
+            seen[#seen + 1] = { bytes, total }
+        else
+            stages[#stages + 1] = stage
+        end
+    end)
     T.truthy(r.ok, tostring(r.kind) .. " " .. tostring(r.error))
     T.eq(check.relation, "older")
     T.eq(r.tag, "v0.10.0")
@@ -305,6 +312,7 @@ T.case("install: checksum, then the zip through the redirect, checked, unpacked,
     }, "\n"))
     T.eq(fs.mode(WORK), nil, "the work folder and the old plugin are gone")
     T.eq(fs.synced, 1, "written to storage before the swap")
+    T.same(stages, { "download", "unpack" })
     T.truthy(#seen >= 1)
     T.eq(seen[#seen][1], seen[#seen][2])
     -- Checked again, it is the latest now.
