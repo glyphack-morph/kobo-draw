@@ -3594,16 +3594,16 @@ function Canvas:send_rough_frame()
         self.frame_send_start = self.perf.clock()
     end
     local hw = self.hwtcon
-    local sent, kind = false, "du"
+    local sent, kind = false, "frame_du"
     if hw and (r.drag_mode == "fast" or r.drag_mode == "a2_fast") then
         self:wake_display(now, 0)
         if r.drag_mode == "a2_fast" and g.frames > 0 then
-            sent, kind = hw:send_a2(0, top, self.sw, band), "a2"
+            sent, kind = hw:send_a2(0, top, self.sw, band), "frame_a2"
             if not sent then
                 logger.warn("kobodraw: direct A2 drag frame rejected, using fast drag frames from now on")
                 r.drag_mode = "fast"
                 self.pacer.estimate = max(self.pacer.estimate, FRAME_TIME.fast)
-                kind = "du"
+                kind = "frame_du"
             end
         end
         if not sent and not hw.no_skip then

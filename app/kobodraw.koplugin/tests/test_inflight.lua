@@ -133,6 +133,19 @@ T.case("a wait that returns at once lowers the estimate below the time asked", f
     T.near(f.estimate.a2, 0.12 * (1 - Inflight.SHRINK), 1e-9)
 end)
 
+T.case("drag frames keep their own estimates apart from live ink", function()
+    local clock = { t = 0 }
+    local f = Inflight.new{ clock = function() return clock.t end,
+        wait = function() clock.t = clock.t + 0.2 return true end }
+    -- Ink that overlapped the ink before it ran long.
+    f:sent_update(0, 0, 10, 10, 0, 1, "du")
+    clock.t = Inflight.GUESS.du
+    f:settle(0, 0, 10, 10, clock.t)
+    T.near(f.estimate.du, Inflight.GUESS.du + 0.2, 1e-9)
+    T.eq(f.estimate.frame_du, Inflight.GUESS.frame_du)
+    T.eq(f.estimate.frame_a2, Inflight.GUESS.frame_a2)
+end)
+
 T.case("estimates stay inside their bounds", function()
     local clock = { t = 0 }
     local f = Inflight.new{ low = 0.1, high = 0.5, clock = function() return clock.t end,

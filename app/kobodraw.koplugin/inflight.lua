@@ -58,6 +58,13 @@ Inflight.GUESS = {
     du = 0.24,
     -- A2 partial.
     a2 = 0.14,
+    -- Drag and zoom frames, DU and A2 over the drag band, apart from live
+    -- ink. A frame never starts over a running update, so the driver's
+    -- answer is the waveform's own time. Live ink does, and the driver
+    -- redraws the overlapped pixels after the running update, so an ink
+    -- update can take longer; on the kinds above it would slow drags.
+    frame_du = 0.24,
+    frame_a2 = 0.14,
     -- AUTO partial: the gentle clean refresh, toolbar repaints, KOReader's
     -- "ui" refresh.
     gentle = 0.33,
