@@ -3503,10 +3503,12 @@ function Canvas:drag_frame()
     renderer.rough = false
     if changed then
         local top, band = self:drag_band()
+        local copy = perf and perf.clock()
         Screen.bb:blitFrom(self.canvas_bb, 0, top, 0, top, self.sw, band)
+        local copied = perf and perf.clock()
         self:send_rough_frame()
         if perf then
-            perf:frame_sent(start, self.frame_send_start)
+            perf:frame_sent(start, self.frame_send_start, copy, copied)
         end
     end
 end

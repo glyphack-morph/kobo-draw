@@ -75,6 +75,10 @@ function Images.new(opts)
         -- so the file is not read again on every frame.
         failed = {},
         ticks = 0,
+        -- Entries freed to keep within the budgets, counted for the
+        -- picture speed test.
+        evicted_decoded = 0,
+        evicted_copies = 0,
     }, Images)
     return self
 end
@@ -110,8 +114,10 @@ function Images:tick()
 end
 
 -- Frees the least recently used entries of `cache` until `total` fits the
--- budget, keeping `keep`. Returns the new total.
+-- budget, keeping `keep`. Returns the new total and how many entries were
+-- freed.
 local function evict(cache, total, budget, keep)
+    local freed = 0
     while total > budget do
         local oldest_key, oldest
         for key, entry in pairs(cache) do
@@ -125,8 +131,9 @@ local function evict(cache, total, budget, keep)
         oldest.bb:free()
         cache[oldest_key] = nil
         total = total - oldest.bytes
+        freed = freed + 1
     end
-    return total
+    return total, freed
 end
 
 -- The decoded picture of a file id, or nil while it has no usable bytes.
@@ -154,7 +161,9 @@ function Images:decoded_bb(file_id)
     end
     entry = { bb = bb, bytes = bb_bytes(bb), used = self:tick() }
     self.decoded[file_id] = entry
-    self.decoded_bytes = evict(self.decoded, self.decoded_bytes + entry.bytes, self.decoded_budget, entry)
+    local freed
+    self.decoded_bytes, freed = evict(self.decoded, self.decoded_bytes + entry.bytes, self.decoded_budget, entry)
+    self.evicted_decoded = self.evicted_decoded + freed
     return bb
 end
 
@@ -197,7 +206,9 @@ function Images:make_copy(el, src, W, H, ox, oy, w, h, bb_type)
         W = W, H = H, ox = ox, oy = oy, w = w, h = h }
     self:drop_copy(el.id)
     self.copies[el.id] = entry
-    self.copy_bytes = evict(self.copies, self.copy_bytes + entry.bytes, self.copy_budget, entry)
+    local freed
+    self.copy_bytes, freed = evict(self.copies, self.copy_bytes + entry.bytes, self.copy_budget, entry)
+    self.evicted_copies = self.evicted_copies + freed
     return entry
 end
 
