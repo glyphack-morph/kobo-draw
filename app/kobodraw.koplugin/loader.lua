@@ -48,6 +48,7 @@ local MODULES = {
     "settings",
     "share",
     "share_png",
+    "share_ui",
     "smtp",
     "spatial",
     "speedtest",

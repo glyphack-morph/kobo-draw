@@ -58,6 +58,7 @@ opts (all optional):
   san_dns, san_ip     the certificate's subject alternative names
   no_verification     the TLS object has no getpeerverification
   send_error          error conn:send returns once the message starts
+  on_connect(server)  called when the client connects
 ]]
 function FakeSmtp.new(opts)
     opts = opts or {}
@@ -264,6 +265,9 @@ function Server:socket_module()
         local tcp = endpoint(server, false)
         function tcp:connect(ip, port)
             server.connected_to = { ip = ip, port = port }
+            if server.opts.on_connect then
+                server.opts.on_connect(server)
+            end
             if server.opts.connect_error then
                 return nil, server.opts.connect_error
             end

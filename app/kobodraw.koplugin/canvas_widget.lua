@@ -397,6 +397,10 @@ local Canvas = InputContainer:extend{
     on_exit = nil,
     -- Opens KOReader's top menu, or nil when there is none.
     on_menu = nil,
+    -- on_share(note, ids): shares the note, or the elements with the ids,
+    -- by email (share_ui.lua); nil hides Share on the side bar and in the
+    -- selection's menu.
+    on_share = nil,
     -- pick_mac(after): with more than one paired Mac, asks which one to use,
     -- calls after() once picked and returns true; false otherwise. A long
     -- press on the sync cell uses it.
@@ -1440,6 +1444,7 @@ function Canvas:toolbar_state()
     s.connected = is_connected(s.sync)
     s.mouse_shown = s.connected or s.mouse
     s.can_delete_note = self.on_notes ~= nil and not self.card
+    s.can_share = self.on_share ~= nil and not self.card
     s.has_selection = self.selection ~= nil
     s.paper = Paper.of(self.note)
     s.paper_on = s.paper ~= "none"
@@ -3974,6 +3979,7 @@ local ACTION_BUTTONS = {
     clear = function(self) self:confirm_clear() end,
     delete_note = function(self) self:confirm_delete_note() end,
     notes = function(self) self:leave_for_notes() end,
+    share = function(self) self:share_note() end,
     sync = function(self) self:sync_now() end,
     clean = function(self) self:full_repaint("full") end,
     screenshot = function(self) self:request_screenshot() end,
@@ -4075,6 +4081,17 @@ function Canvas:close_for_list()
     self.keep_rotation = true
     UIManager:close(self, "full")
     return self.rotation_before
+end
+
+-- Shares the whole note by email (share_ui.lua) with its latest strokes:
+-- open_koreader_ui saves first, and the note in memory is what is sent.
+-- Whatever KOReader shows on the way, such as the Wi-Fi messages, shows
+-- above the note.
+function Canvas:share_note()
+    if not self.on_share then
+        return
+    end
+    self:open_koreader_ui(function() self.on_share(self.note, nil) end)
 end
 
 -- Closes the note and shows the notes list.

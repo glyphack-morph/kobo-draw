@@ -1,10 +1,11 @@
 """Parses an e-mail message with Python's email package and prints what it
 found as JSON, for tests/test_mail_mime.lua and the end-to-end check.
 
-    python3 -I check_mime.py MESSAGE [NAME=EXPECTED_FILE ...]
+    python3 -I check_mime.py MESSAGE [--dump DIR] [NAME=EXPECTED_FILE ...]
 
 For each NAME=EXPECTED_FILE the attachment called NAME must hold exactly the
-bytes of EXPECTED_FILE; "same" in the output says whether it does.
+bytes of EXPECTED_FILE; "same" in the output says whether it does. With
+--dump every attachment is also written to DIR under its index (1, 2, ...).
 """
 
 import json
@@ -16,8 +17,12 @@ from email.utils import parsedate_to_datetime, getaddresses
 
 def main():
     path = sys.argv[1]
+    args = sys.argv[2:]
+    dump = None
+    if args[:1] == ["--dump"]:
+        dump, args = args[1], args[2:]
     expected = {}
-    for arg in sys.argv[2:]:
+    for arg in args:
         name, _, file_path = arg.partition("=")
         with open(file_path, "rb") as f:
             expected[name] = f.read()
@@ -47,6 +52,9 @@ def main():
         if name in expected:
             item["same"] = data == expected[name]
         attachments.append(item)
+        if dump:
+            with open("%s/%d" % (dump, len(attachments)), "wb") as f:
+                f.write(data)
 
     out = {
         "subject": str(msg["Subject"]),
