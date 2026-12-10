@@ -96,20 +96,15 @@ local DIAG_HEIGHT = 20
 -- Samples with a contact id but no pressure ever reported before contact
 -- detection switches to the id.
 local NO_PRESSURE_SAMPLES = 40
--- First guesses, in seconds, of the time between two full screen frames
--- while the page is dragged or zoomed, by drag refresh: from the start of
--- one send call until the panel is done, as measured on a Libra Colour.
--- "fast" is DU with CFA_SKIP (232 ms, the send call returns in 3 ms),
--- "du" KOReader's DU (291 ms, of which 66 ms colour processing inside the
--- send call), "a2_fast" A2 with CFA_SKIP after a first DU frame (A2 took
--- 197 ms with the colour processing; without it about 135 to 140 ms are
--- expected, never measured, but on the device the mode felt faster than
--- "fast"). The pacer (pacing.lua) adapts them to the
--- panel; a frame sent while the one before is still being shown mixes the
--- two on screen.
-local FRAME_TIME = { fast = 0.235, du = 0.29, a2_fast = 0.14 }
--- Bounds for the adapted frame time.
-local FRAME_TIME_LOW, FRAME_TIME_HIGH = 0.06, 0.8
+-- Seconds between two full screen drag or zoom frames when the display
+-- driver cannot say when an update is done (Screen updates through
+-- KOReader, other devices): KOReader's DU took 291 ms a frame on a Libra
+-- Colour, of which 66 ms colour processing inside the send call. With the
+-- driver's wait, frames follow the estimates of inflight.lua instead, one
+-- per kind of frame (pacing.lua).
+local FRAME_TIME = 0.29
+-- The shortest time to wait for the panel.
+local FRAME_TIME_LOW = 0.06
 -- Bounds for the adapted time of every kind of update (inflight.lua).
 local UPDATE_TIME_LOW, UPDATE_TIME_HIGH = 0.06, 1.5
 -- A drag or zoom with no frame for this long is treated as ended.
@@ -1105,28 +1100,15 @@ end
 -- refresh_chrome and chrome_changed, which hand the repaint to UIManager
 -- while the menu is on top, so the menu stays intact.
 
--- True while the page is dragged or zoomed, by finger or pen key.
-function Canvas:dragging()
-    local g = self.gesture
-    return g.pan_start ~= nil or g.zoom_start ~= nil or g.rough
-        or (self.pen.down and self.pen.mode == "pan")
-end
-
 -- A refresh setting: read again into the refresh state, which keeps the
 -- pending ink, the area to clean and what waits for the panel.
 function Canvas:apply_refresh_setting(key)
     local r = self.refresh
-    local drag_mode = r.drag_mode
     self:read_refresh_settings(r, key)
     if key == "refresh_mode" then
         -- A2 pen mode chosen again is tried again.
         self.diag.a2_rejected = false
         self.diag.version = self.diag.version + 1
-    elseif key == "drag_refresh" then
-        -- The pacer's first guess of the frame time depends on the mode.
-        if r.drag_mode ~= drag_mode and not self:dragging() then
-            self.pacer = self:new_pacer()
-        end
     elseif key == "display_pwrdown_delay" then
         self:restore_powerdown_delay()
         self:raise_powerdown_delay()
@@ -1140,10 +1122,10 @@ end
 
 -- Screen updates through KOReader, switched either way: the display
 -- driver is let go of (its power down delay put back) or opened again. The
--- driver waits for the updates the tracker and the pacer remember, so both
--- start afresh, and the refresh settings are read again since the A2 pen
--- mode needs the driver. What waited for the panel is dropped and the
--- whole canvas shown again instead.
+-- tracker waits for its updates through the driver and the pacer times
+-- frames by the tracker, so both start afresh, and the refresh settings
+-- are read again since the A2 pen mode needs the driver. What waited for
+-- the panel is dropped and the whole canvas shown again instead.
 function Canvas:apply_driver_setting()
     local direct = not self.settings:get("koreader_updates")
     if direct == (self.hwtcon ~= nil) then
@@ -3439,19 +3421,10 @@ function Canvas:settle()
     self:gesture_end()
 end
 
--- The pacer of drag and zoom frames (pacing.lua). On MTK Kobos it waits
--- for the driver to finish the frame before.
+-- The pacer of drag and zoom frames (pacing.lua). On MTK Kobos the frames
+-- follow the tracker's estimates and the driver's waits (inflight.lua).
 function Canvas:new_pacer()
-    local hw = self.hwtcon
-    -- Without direct driver access "fast" frames are DU frames.
-    local mode = hw and self.refresh.drag_mode or "du"
-    return Pacing.new{
-        estimate = FRAME_TIME[mode] or FRAME_TIME.du,
-        low = FRAME_TIME_LOW,
-        high = FRAME_TIME_HIGH,
-        wait = hw and function(marker) return hw:wait_complete(marker) end or nil,
-        clock = now_s,
-    }
+    return Pacing.new{ estimate = FRAME_TIME }
 end
 
 -- The view the canvas buffer shows: during a drag the view of the last
@@ -3473,7 +3446,8 @@ function Canvas:request_frame()
     end
     local now = now_s()
     local top, band = self:drag_band()
-    local delay = max(self.pacer:delay(now), self.inflight:free_at(0, top, self.sw, band, now) - now)
+    local inflight = self.inflight
+    local delay = self.pacer:delay(now, inflight:free_at(0, top, self.sw, band, now), inflight:can_wait())
     if delay <= 0 then
         self:drag_frame()
         return
@@ -3594,16 +3568,15 @@ function Canvas:send_rough_frame()
         self.frame_send_start = self.perf.clock()
     end
     local hw = self.hwtcon
-    local sent, kind = false, "du"
+    local sent, kind = false, "frame_du"
     if hw and (r.drag_mode == "fast" or r.drag_mode == "a2_fast") then
         self:wake_display(now, 0)
         if r.drag_mode == "a2_fast" and g.frames > 0 then
-            sent, kind = hw:send_a2(0, top, self.sw, band), "a2"
+            sent, kind = hw:send_a2(0, top, self.sw, band), "frame_a2"
             if not sent then
                 logger.warn("kobodraw: direct A2 drag frame rejected, using fast drag frames from now on")
                 r.drag_mode = "fast"
-                self.pacer.estimate = max(self.pacer.estimate, FRAME_TIME.fast)
-                kind = "du"
+                kind = "frame_du"
             end
         end
         if not sent and not hw.no_skip then
@@ -3619,16 +3592,14 @@ function Canvas:send_rough_frame()
         if not sent then
             logger.warn("kobodraw: direct drag frame rejected, using KOReader's DU for drags from now on")
             r.drag_mode = "du"
-            self.pacer.estimate = max(self.pacer.estimate, FRAME_TIME.du)
         end
     end
     if not sent then
         Screen:refreshFast(0, top, self.sw, band)
     end
-    local marker = Screen.marker
     now = self:note_sent(kind, 0, top, self.sw, band)
     g.frames = g.frames + 1
-    self.pacer:sent(now, marker)
+    self.pacer:sent(now)
     self:mark_rough()
     if self.sync then
         self.sync:send_view(self.note, false)
