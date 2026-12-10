@@ -84,6 +84,13 @@ T.case("a fill counts as colour and makes the inside of a shape hit", function()
     T.falsy(Ink.element_hit(d, 5, 5, 2))
 end)
 
+T.case("a picture counts as colour, whatever its strokeColor", function()
+    local pic = X.image("i1", string.rep("ab", 20), 0, 0, 100, 50, 1, 1000)
+    T.truthy(Style.has_color(pic))
+    pic.strokeColor = Ink.BLACK
+    T.truthy(Style.has_color(pic))
+end)
+
 T.case("dashes cut a line into pieces with gaps", function()
     local d = G.dashes({ 0, 0, 10, 0, 10, 10 }, 4, 2)
     T.same(d, { 0, 0, 4, 0, 6, 0, 10, 0, 10, 2, 10, 6, 10, 8, 10, 10 })

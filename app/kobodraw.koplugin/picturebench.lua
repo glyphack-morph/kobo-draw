@@ -4,9 +4,11 @@ The picture speed test: how fast the canvas handles notes with pictures
 memory the pictures take. It writes a plain text report like the speed
 test (speedtest.lua), whose statistics and report builder it uses.
 
-For each run (no pictures, 1, 3, 6 and 10 text screenshots, a mix of
-kinds, 8 Mac screen captures, more than the cache of decoded pictures
-holds, and the owner's own pictures when there are any) a throwaway note
+The pictures are the plugin's own (PictureBench.PICTURES, in its
+benchmark-pictures folder, made by app/tools/bench-pictures): the same
+files on every tablet and in the simulator. For each run (no pictures, 1,
+3, 6 and 10 text editor screenshots, a mix of kinds, 8 Mac screen captures,
+more than the cache of decoded pictures holds) a throwaway note
 with ink and shapes gets its pictures one by one (1. add), is closed and
 opened again (2. open), is dragged down and back up with a finger, each
 drag from a still screen, then once more with the drag back up started as
@@ -24,11 +26,10 @@ KOReader and the tests from fakes:
   sys.facts()           list of { label, value }
   sys.memory()          { rss_kb, hwm_kb, heap_kb } of the process
   sys.screen_size()     sw, sh
-  sys.pictures(say)     { list = { picture, ... }, notes = { text, ... } };
-                        a picture is { label, kind (a key of KIND_LABELS),
-                        w, h, mime, bytes, gen_ms, encode_ms, read_ms
-                        (folder), costs_only (timed in the Pictures part
-                        only) } or { label, kind, error }
+  sys.pictures(say)     { list = { picture, ... }, notes = { text, ... } }:
+                        the built-in pictures in the order of PICTURES; a
+                        picture is { file, kind, name, w, h, mime, bytes,
+                        read_ms } or { file, kind, name, error }
   sys.costs(picture, boxes)  the picture decoded and scaled outside any
                         note: { decode = { ms, ... }, decoded_type,
                         decoded_bytes, copies = { { w, h, ms, bytes } } }
@@ -56,6 +57,12 @@ A session (one open canvas) has session.id and:
                         record as pan, with gap (ms from the first lift to
                         the second touch) and after = { kind, ago } (the
                         update after the lift, ms before the touch) or nil
+  session:ink_pair(dy, seconds)  black ink where no picture and no
+                        coloured ink lies, a pan by dy as soon as the
+                        ink's clean refresh went out, and a pan back: the
+                        first pan's record as pan_pair's, with clean =
+                        { kind, at (ms from the pen lift) } or nil; or nil
+                        and why when the screen has no such spot
   session:zoom_button(id)    "zoom_in" or "zoom_out": a lift record
   session:move(el_id, box)   lasso around the picture, move, resize:
                         { selected = false, others (elements the lasso
@@ -91,18 +98,37 @@ local floor, max, min = math.floor, math.max, math.min
 
 local PictureBench = {}
 
-PictureBench.VERSION = 2
+PictureBench.VERSION = 3
 
 -- Pictures per run of text screenshots.
 PictureBench.COUNTS = { 0, 1, 3, 6, 10 }
--- Pictures per run of the owner's own pictures: one, and as many as the
--- most text screenshots (the runs of those show the steps between).
-PictureBench.FOLDER_COUNTS = { 1, 10 }
--- The mixed run: three kinds on the first screen and three below it.
-PictureBench.MIXED = { "text", "mac", "alpha", "photo", "jpeg", "text" }
+-- The built-in pictures, in the plugin's benchmark-pictures folder (made by
+-- app/tools/bench-pictures, see its README): the file, the kind the runs
+-- ask for and the name the report gives it, with its size and format
+-- ("text editor 1280x326 PNG"). The text editor screenshot is the typical
+-- picture; the larger Mac screen capture is only timed in the Pictures
+-- part, as no run uses its kind.
+PictureBench.PICTURES = {
+    { file = "text-editor.png", kind = "text", name = "text editor" },
+    { file = "code-editor.png", kind = "code", name = "code editor" },
+    { file = "terminal.png", kind = "terminal", name = "terminal" },
+    { file = "docs-page.png", kind = "docs", name = "docs page" },
+    { file = "mac-screen.png", kind = "mac", name = "Mac screen" },
+    { file = "mac-screen-16in.png", kind = "mac_large", name = "Mac screen 16 inch" },
+    { file = "window-shadow.png", kind = "alpha", name = "window with shadow" },
+    { file = "photo.jpg", kind = "photo", name = "photo" },
+    { file = "web-page.jpg", kind = "web_jpeg", name = "web page" },
+}
+-- The most bytes the built-in pictures may take together: the plugin
+-- ships them.
+PictureBench.PICTURES_MAX_BYTES = 4 * 1024 * 1024
+-- The mixed run: four kinds on the first screen (with the window that has
+-- a see-through shadow and the JPEG photo) and four below it.
+PictureBench.MIXED = { "text", "mac", "alpha", "photo", "code", "terminal", "docs", "web_jpeg" }
 -- Mac screen captures in the run that overfills the cache of decoded
 -- pictures: half of them on the first screen, the pan brings three more
--- into view, and seven take more than its 64 MB.
+-- into view, and seven take more than its 64 MB. Each is added as a file
+-- of its own with a new file id, so the cache keeps them apart.
 PictureBench.MAC_RUN = 8
 -- The ink and shapes of every note, over three screens.
 PictureBench.INK = { strokes = 300, points = 40, shapes = 30, seed = 7 }
@@ -118,20 +144,95 @@ PictureBench.PAN_SCREENS = 1.5
 PictureBench.PAN_SECONDS = 1.5
 -- The pinch zoom: in seconds.
 PictureBench.PINCH_SECONDS = 0.8
+-- The pan right after black ink: screens and seconds.
+PictureBench.INK_PAN_SCREENS = 0.5
+PictureBench.INK_PAN_SECONDS = 0.75
 -- Seconds the window with Cancel shows between steps.
 PictureBench.PROGRESS = 1.5
 -- Decodes per picture in the picture costs.
 PictureBench.DECODES = 3
 
-PictureBench.KIND_LABELS = {
-    text = "text screenshot",
-    mac = "Mac screen capture",
-    mac_large = "large Mac screen capture",
-    photo = "photo-like picture",
-    alpha = "Mac window capture with a see-through shadow",
-    jpeg = "photo-like picture as JPEG",
-    folder = "your picture",
-}
+-- Pictures.
+
+-- "text editor 1280x326 PNG"; the name alone while its size is unknown.
+function PictureBench.label(p)
+    if not (p.w and p.h) then
+        return p.name
+    end
+    return string.format("%s %dx%d %s", p.name, p.w, p.h, p.mime == "image/jpeg" and "JPEG" or "PNG")
+end
+
+local PNG_COLOUR = { [0] = "grey", [2] = "RGB", [3] = "palette", [4] = "grey with alpha", [6] = "RGBA" }
+
+-- The colour type of PNG or JPEG bytes as the file stores it: "RGB",
+-- "RGBA", "palette" (with " 16 bit" and so on when not 8 bits a sample),
+-- "YCbCr 4:2:0" (the chroma sampling) or "grey" for a JPEG; nil when the
+-- bytes say nothing.
+function PictureBench.colour_type(data)
+    if not data then
+        return nil
+    end
+    if data:sub(1, 8) == "\137PNG\r\n\26\n" and data:sub(13, 16) == "IHDR" and #data >= 26 then
+        local depth, ct = data:byte(25), data:byte(26)
+        local name = PNG_COLOUR[ct]
+        if not name then
+            return nil
+        end
+        return depth == 8 and name or string.format("%s %d bit", name, depth)
+    end
+    if data:byte(1) ~= 0xFF or data:byte(2) ~= 0xD8 then
+        return nil
+    end
+    local i = 3
+    while i + 9 <= #data do
+        if data:byte(i) ~= 0xFF then
+            return nil
+        end
+        local marker = data:byte(i + 1)
+        if marker == 0xFF then
+            i = i + 1
+        elseif marker == 0x01 or (marker >= 0xD0 and marker <= 0xD8) then
+            i = i + 2
+        else
+            if marker >= 0xC0 and marker <= 0xCF and marker ~= 0xC4 and marker ~= 0xC8 and marker ~= 0xCC then
+                local n = data:byte(i + 9)
+                local progressive = (marker == 0xC2 or marker == 0xC6) and ", progressive" or ""
+                if n == 1 then
+                    return "grey" .. progressive
+                elseif n == 4 then
+                    return "CMYK" .. progressive
+                elseif n ~= 3 or i + 11 > #data then
+                    return nil
+                end
+                local f = data:byte(i + 11)
+                local h, v = floor(f / 16), f % 16
+                local sampling = (h == 2 and v == 2) and "4:2:0" or (h == 2 and v == 1) and "4:2:2"
+                    or (h == 1 and v == 1) and "4:4:4" or string.format("%dx%d", h, v)
+                return "YCbCr " .. sampling .. progressive
+            end
+            i = i + 2 + data:byte(i + 2) * 256 + data:byte(i + 3)
+        end
+    end
+    return nil
+end
+
+-- The kinds of picture the runs use: the others are only timed in the
+-- Pictures part.
+function PictureBench.run_kinds()
+    local kinds = {}
+    for _, n in ipairs(PictureBench.COUNTS) do
+        if n > 0 then
+            kinds.text = true
+        end
+    end
+    for _, kind in ipairs(PictureBench.MIXED) do
+        kinds[kind] = true
+    end
+    if PictureBench.MAC_RUN > 0 then
+        kinds.mac = true
+    end
+    return kinds
+end
 
 -- Layout.
 
@@ -212,8 +313,8 @@ function PictureBench.move_targets(pictures, layout)
     return big and { big, 1 } or { 1 }
 end
 
--- The runs: lists of pictures by kind. `pics` maps a kind to its picture
--- (folder: a list). A run whose pictures are missing carries `missing`.
+-- The runs: lists of pictures by kind. `pics` maps a kind to its picture.
+-- A run whose pictures are missing carries `missing`.
 function PictureBench.runs(pics)
     local runs = {}
     local function add(label, list, missing)
@@ -225,7 +326,7 @@ function PictureBench.runs(pics)
             list[i] = pics.text
         end
         local label = n == 0 and "no pictures (baseline)" or string.format("%d text screenshot%s", n, n == 1 and "" or "s")
-        add(label, list, n > 0 and not pics.text and "the text screenshot could not be made" or nil)
+        add(label, list, n > 0 and not pics.text and "the text editor screenshot could not be read" or nil)
     end
     local mixed = {}
     for _, kind in ipairs(PictureBench.MIXED) do
@@ -235,7 +336,7 @@ function PictureBench.runs(pics)
     end
     if #PictureBench.MIXED > 0 then
         add(string.format("mixed kinds, %d pictures", #mixed), mixed,
-            #mixed == 0 and "no synthetic picture could be made" or nil)
+            #mixed == 0 and "no built-in picture could be read" or nil)
     end
     local n = PictureBench.MAC_RUN
     if n > 0 then
@@ -244,17 +345,7 @@ function PictureBench.runs(pics)
             macs[i] = pics.mac
         end
         add(string.format("%d Mac screen captures", n), macs,
-            not pics.mac and "the Mac screen capture could not be made" or nil)
-    end
-    local folder = pics.folder or {}
-    if #folder > 0 then
-        for _, n in ipairs(PictureBench.FOLDER_COUNTS) do
-            local list = {}
-            for i = 1, n do
-                list[i] = folder[(i - 1) % #folder + 1]
-            end
-            add(string.format("%d of your pictures", n), list)
-        end
+            not pics.mac and "the Mac screen capture could not be read" or nil)
     end
     return runs
 end
@@ -268,13 +359,17 @@ end
 -- Summary of the frames of a gesture. Each frame is { start, sent, send,
 -- copy, copied } in microseconds (perf.lua; send, copy and copied may be
 -- false) plus the counts the session added: outlines (pictures drawn as an
--- outline), draws (pictures painted, from a copy or as an outline) and
--- estimate (the pacer's frame time in seconds when it was sent). Returns
--- lists in ms (render, copy, wait, send, work, interval) and counts:
--- n, outline_frames, outlines, draws (a list), late, fps, estimate.
+-- outline), draws (pictures painted, from a copy or as an outline),
+-- estimate (the pacer's frame time in seconds when it was sent),
+-- stretched (pictures stretched from a copy at another size), stretch_ms,
+-- stretch_off (stretching had stopped for the rest of the gesture) and
+-- stretch_budget (seconds). Returns lists in ms (render, copy, wait, send,
+-- work, interval, stretch) and counts: n, outline_frames, outlines, draws
+-- (a list), late, fps, estimate, stretch_frames, stretches, fallback_at
+-- (the first frame painted after stretching stopped, or nil) and budget.
 function PictureBench.frame_summary(frames)
     local out = { n = #frames, render = {}, copy = {}, wait = {}, send = {}, work = {}, interval = {},
-        draws = {}, outline_frames = 0, outlines = 0, late = 0 }
+        draws = {}, outline_frames = 0, outlines = 0, late = 0, stretch = {}, stretch_frames = 0, stretches = 0 }
     local sum = 0
     for i, f in ipairs(frames) do
         local start, sent, send, copy, copied = f[1], f[2], f[3], f[4], f[5]
@@ -297,6 +392,15 @@ function PictureBench.frame_summary(frames)
             out.outlines = out.outlines + f.outlines
         end
         out.draws[#out.draws + 1] = f.draws or 0
+        if (f.stretched or 0) > 0 then
+            out.stretch_frames = out.stretch_frames + 1
+            out.stretches = out.stretches + f.stretched
+            out.stretch[#out.stretch + 1] = f.stretch_ms or 0
+        end
+        if f.stretch_off and not out.fallback_at then
+            out.fallback_at = i
+        end
+        out.budget = f.stretch_budget or out.budget
         if i > 1 then
             local g = ms(sent - frames[i - 1][2])
             out.interval[#out.interval + 1] = g
@@ -324,13 +428,7 @@ local function plural(n, word, words)
     return string.format("%d %s", n, n == 1 and word or (words or word .. "s"))
 end
 
-local function guarded(report, label, fn, ...)
-    local ok, err = pcall(fn, ...)
-    if not ok then
-        report:skip(label, "error: " .. tostring(err))
-    end
-    return ok, err
-end
+local guarded = SpeedTest.guarded
 
 -- "decode 1 picture 40 ms, scale 2 copies 30 ms", or "no decode, no
 -- scale".
@@ -395,6 +493,14 @@ function PictureBench.report_gesture(report, what, g)
         draws and string.format("median %s, max %s", num(draws.median), num(draws.max)) or "none"))
     report:add(string.format("  late frames (work longer than the pacer's frame time): %d of %d; pacer frame time %s ms",
         f.late, f.n, num(f.estimate and f.estimate * 1000)))
+    report:add(string.format("  frames with pictures stretched from a copy at another size: %d of %d (%s); fallback to outlines: %s",
+        f.stretch_frames, f.n, plural(f.stretches, "stretch", "stretches"),
+        f.fallback_at and string.format("yes, at frame %d of %d (budget %s ms a frame)", f.fallback_at, f.n,
+            num(f.budget and f.budget * 1000)) or "no"))
+    if #f.stretch > 0 then
+        report:stats("  stretch per frame", f.stretch, "ms", string.format("budget %s ms a frame",
+            num(f.budget and f.budget * 1000)))
+    end
     local d = g.during or {}
     report:add(string.format("  during the gesture: %s; cache evictions: %d decoded, %d copies",
         codec_text(d), d.evicted_decoded or 0, d.evicted_copies or 0))
@@ -456,30 +562,29 @@ local function part_facts(sys, report)
     end
 end
 
--- Makes the pictures and times them outside any note. Returns the
--- pictures by kind.
+-- Reads the built-in pictures and times them outside any note. Returns
+-- the pictures by kind.
 local function part_pictures(sys, report, ui, ctx)
     report:heading("Pictures")
-    report:note("Generated on the tablet into a buffer and written as PNG or JPEG by KOReader; generating")
-    report:note("and encoding are timed apart and are not part of any number below.")
-    local made = sys.pictures(ui.say)
-    for _, line in ipairs(made.notes or {}) do
+    report:note("The plugin's own pictures (its benchmark-pictures folder), the same files on every tablet")
+    report:note("and in the simulator. Reading a file is timed apart and is not part of any number below.")
+    local read = sys.pictures(ui.say)
+    for _, line in ipairs(read.notes or {}) do
         report:note(line)
     end
-    local pics = { folder = {} }
+    local pics = {}
+    local used = PictureBench.run_kinds()
     local sw, sh = ctx.sw, ctx.sh
-    for _, p in ipairs(made.list or {}) do
+    for _, p in ipairs(read.list or {}) do
+        p.label = PictureBench.label(p)
         if p.error then
-            report:skip(p.label, tostring(p.error))
+            report:skip(string.format("%s (%s)", p.label, tostring(p.file)), tostring(p.error))
         else
-            local made_how = p.kind == "folder" and string.format("read in %s ms", num(p.read_ms))
-                or string.format("generated in %s ms, encoded in %s ms", num(p.gen_ms), num(p.encode_ms))
-            report:add(string.format("%s: %dx%d %s, %s; %s%s", p.label, p.w, p.h,
-                p.mime == "image/jpeg" and "JPEG" or "PNG", kb(#p.bytes), made_how,
+            p.costs_only = not used[p.kind]
+            report:add(string.format("%s: %s, %s; read in %s ms%s", p.label, kb(#p.bytes),
+                PictureBench.colour_type(p.bytes) or "colour type n/a", num(p.read_ms),
                 p.costs_only and "; timed here only, in no run" or ""))
-            if p.kind == "folder" then
-                pics.folder[#pics.folder + 1] = p
-            elseif not p.costs_only then
+            if not p.costs_only then
                 pics[p.kind] = p
             end
             local bw, bh = PictureBench.fit_size(p.w, p.h, sw, sh)
@@ -597,6 +702,21 @@ local function part_run(sys, report, ui, ctx, run, index, count)
             row.pan_lift = g.lift and (g.lift.last or g.lift.shown)
             row.pan_done = g.lift and g.lift.panel
         end)
+        guarded(report, "ink then pan", function()
+            local g, why = session:ink_pair(-floor(PictureBench.INK_PAN_SCREENS * sh), PictureBench.INK_PAN_SECONDS)
+            if not g then
+                report:add("black ink away from the pictures, then a pan: skipped, " .. tostring(why))
+                return
+            end
+            report:add(string.format("black ink away from the pictures and from coloured ink, then a pan %g screens down as soon as its clean refresh went out: %s",
+                PictureBench.INK_PAN_SCREENS, g.clean and string.format(
+                    "the clean refresh (%s) went out %s ms after the pen lift, the touch came %s ms after it",
+                    tostring(g.clean.kind), num(g.clean.at), num(g.after and g.after.ago)) or
+                    string.format("no clean refresh came; the touch %s ms after the pen lift", num(g.gap))))
+            PictureBench.report_gesture(report, "pan right after the ink", g)
+            row.ink_kind = g.clean and g.clean.kind
+            row.ink_b2b = g.first_frame
+        end)
         guarded(report, "pan up", function()
             local g = session:pan(dy, PictureBench.PAN_SECONDS)
             PictureBench.report_gesture(report, "pan back up to the start", g)
@@ -613,9 +733,20 @@ local function part_run(sys, report, ui, ctx, run, index, count)
         -- 4. Zoom.
         guarded(report, "pinch zoom in", function()
             local g = session:pinch(2, PictureBench.PINCH_SECONDS)
-            PictureBench.report_gesture(report, "pinch zoom in to 2x", g)
+            local f = PictureBench.report_gesture(report, "pinch zoom in to 2x", g)
+            row.pinch = string.format("%d/%d", f.stretch_frames, f.n)
             row.zoom = g.lift and (g.lift.last or g.lift.shown)
             row.zoom_done = g.lift and g.lift.panel
+        end)
+        guarded(report, "zoomed pan down", function()
+            local g = session:pan(-dy, PictureBench.PAN_SECONDS)
+            PictureBench.report_gesture(report, string.format("pan down %g screens at 2x", PictureBench.PAN_SCREENS), g)
+            local f = PictureBench.frame_summary(g.frames or {})
+            row.zpan = string.format("%d/%d", f.stretch_frames, f.n)
+        end)
+        guarded(report, "zoomed pan up", function()
+            local g = session:pan(dy, PictureBench.PAN_SECONDS)
+            PictureBench.report_gesture(report, "pan back up at 2x", g)
         end)
         guarded(report, "pinch zoom out", function()
             local g = session:pinch(0.5, PictureBench.PINCH_SECONDS)
@@ -714,11 +845,16 @@ local function part_summary(report, rows, ctx, sys)
     end
     report:add("")
     report:note("b2b: ms to the first frame of a pan started while the screen after the last pan still runs;")
-    report:note("move, resize: median ms per preview of the largest picture moved; evicted: decoded pictures")
-    report:note("freed to keep the cache within its budget; VmRSS: MB after the run.")
-    report:add(string.format("%-24s %3s %7s %8s %8s %8s %6s", "run", "N", "b2b", "move", "resize", "evicted", "VmRSS"))
+    report:note("ink: the clean refresh after black ink away from the pictures; i.b2b: ms to the first frame of")
+    report:note("a pan started as soon as it went out; pinch, z.pan: frames with pictures stretched of all frames")
+    report:note("of the pinch zoom in and of the pan down at 2x; move, resize: median ms per preview of the")
+    report:note("largest picture moved; evicted: decoded pictures freed to keep the cache within its budget;")
+    report:note("VmRSS: MB after the run.")
+    report:add(string.format("%-24s %3s %7s %11s %7s %6s %6s %8s %8s %8s %6s", "run", "N", "b2b", "ink", "i.b2b",
+        "pinch", "z.pan", "move", "resize", "evicted", "VmRSS"))
     for _, r in ipairs(rows) do
-        report:add(string.format("%-24s %3d %7s %8s %8s %8s %6s", r.label:sub(1, 24), r.n or 0, summary_value(r.b2b),
+        report:add(string.format("%-24s %3d %7s %11s %7s %6s %6s %8s %8s %8s %6s", r.label:sub(1, 24), r.n or 0,
+            summary_value(r.b2b), r.ink_kind or "-", summary_value(r.ink_b2b), r.pinch or "-", r.zpan or "-",
             summary_value(r.move), summary_value(r.move ~= "skipped" and r.resize or r.move),
             r.evicted and tostring(r.evicted) or "-", r.rss and string.format("%.0f", r.rss / 1024) or "-"))
     end
@@ -745,7 +881,7 @@ function PictureBench.run(sys, ui)
     ctx.sw, ctx.sh = sys.screen_size()
     guarded(report, "facts", part_facts, sys, report)
     ctx.mem0 = sys.memory()
-    ui.say("Making the pictures.")
+    ui.say("Reading the pictures.")
     local ok, pics = guarded(report, "pictures", part_pictures, sys, report, ui, ctx)
     if not ok then
         pics = {}

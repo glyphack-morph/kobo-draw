@@ -32,16 +32,8 @@ local Model = dofile(tests_dir .. "/panel_model.lua")
 
 local plugin = KoboDraw:new{}
 local settings = plugin.shared.settings
+local full_render, pen_tap = Env.full_render, Env.pen_tap
 local verbose = os.getenv("SMOKE_VERBOSE")
-
-local function full_render(c)
-    local bb = Env.Blitbuffer.new(c.sw, c.sh, c.canvas_bb:getType())
-    local saved = c.canvas_bb
-    c.canvas_bb = bb
-    c:redraw_all()
-    c.canvas_bb = saved
-    return bb
-end
 
 -- Live ink that started over a running update other than live ink, per
 -- flow, for the report at the end.
@@ -76,13 +68,6 @@ local function delete_x(c)
     error("no Delete button on the top bar")
 end
 
-local function pen_tap(x, y)
-    Env.pen_down(x, y, 1000)
-    Env.advance(0.05)
-    Env.pen_up(x, y)
-    Env.tick()
-end
-
 -- A stroke in the middle of the page, the pen lifted and gone.
 local function write(after)
     Env.stroke({ 200, 400, 240, 420, 280, 400, 320, 430 }, { after = after or 0 })
@@ -90,10 +75,7 @@ end
 
 -- Holds the pen on the stroke until it is selected, then lifts it.
 local function hold_select(c)
-    Env.pen_down(240, 420, 1000)
-    Env.advance(0.7)
-    Env.pen_up(240, 420)
-    T.truthy(c.selection, "the hold selected")
+    Env.hold_select(c, 240, 420, 0)
 end
 
 local MOVES = {}

@@ -18,8 +18,9 @@ arrows the tablet draws.
 ]]
 
 local codec = require("kobodraw.jsoncodec")
+local rotate = require("kobodraw.geometry").rotate
 
-local acos, cos, sin, sqrt, tan = math.acos, math.cos, math.sin, math.sqrt, math.tan
+local acos, sin, sqrt, tan = math.acos, math.sin, math.sqrt, math.tan
 local huge, max, min, rad = math.huge, math.max, math.min, math.rad
 
 local Arrowhead = {}
@@ -175,13 +176,6 @@ function Arrowhead.drawn_size(el, position, kind)
         size = min(full, max(size, Arrowhead.size_beyond_last_segment(el, position, kind)))
     end
     return size
-end
-
--- Turns (x, y) around (cx, cy) by `a` radians.
-local function rotate(x, y, cx, cy, a)
-    local c, s = cos(a), sin(a)
-    local dx, dy = x - cx, y - cy
-    return cx + dx * c - dy * s, cy + dx * s + dy * c
 end
 
 --[[

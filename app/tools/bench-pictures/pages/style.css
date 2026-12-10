@@ -1,0 +1,158 @@
+/* Shared look of the pages. Fonts are the free ones of a Linux system:
+   DejaVu Sans Mono (Bitstream Vera licence) for code, Noto Sans (SIL OFL)
+   for everything else. */
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; overflow: hidden; }
+body { font-family: 'Noto Sans', 'DejaVu Sans', sans-serif; -webkit-font-smoothing: antialiased; }
+.mono, .editor, .term, code, pre { font-family: 'DejaVu Sans Mono', monospace; }
+
+/* Editors. */
+.editor { display: flex; font-size: 13px; line-height: 19px; }
+.editor .gutter { text-align: right; padding: 0 14px 0 10px; user-select: none; }
+.editor .code { flex: 1; white-space: pre; position: relative; }
+.editor .line { position: relative; padding-left: 6px; }
+.caret { position: absolute; top: 2px; bottom: 2px; width: 2px; margin-left: 6px; }
+
+.editor.dark { background: #1e1e1e; color: #d4d4d4; }
+.editor.dark .gutter { color: #6e7681; min-width: 56px; }
+.editor.dark .gutter .cur { color: #c6c6c6; }
+.editor.dark .line.cur { background: #282828; outline: 1px solid #303030; }
+.editor.dark .caret { background: #aeafad; }
+.editor.dark .kw { color: #569cd6; } .editor.dark .kc { color: #c586c0; }
+.editor.dark .st { color: #ce9178; } .editor.dark .cm { color: #6a9955; }
+.editor.dark .nu { color: #b5cea8; } .editor.dark .fn { color: #dcdcaa; }
+.editor.dark .va { color: #9cdcfe; } .editor.dark .bi, .editor.dark .ty { color: #4ec9b0; }
+
+.editor.light { background: #ffffff; color: #1f2328; }
+.editor.light .gutter { color: #8c959f; min-width: 44px; }
+.editor.light .gutter .cur { color: #1f2328; }
+.editor.light .line.cur { background: #f3f6fa; }
+.editor.light .caret { background: #1f2328; }
+.md-punct { color: #8250df; } .md-key { color: #116329; } .md-val { color: #0a3069; }
+.md-head { color: #0550ae; font-weight: bold; }
+.sq-red, .sq-yellow, .sq-blue { text-decoration-line: underline; text-decoration-style: wavy; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
+.sq-red { text-decoration-color: #e51400; }
+.sq-yellow { text-decoration-color: #bf8803; }
+.sq-blue { text-decoration-color: #1a85ff; }
+
+/* The code editor window. */
+.ide { position: absolute; inset: 0; display: grid; grid-template-columns: 48px 230px 1fr; grid-template-rows: 1fr 22px; background: #1e1e1e; color: #cccccc; font-size: 13px; }
+.activity { background: #333333; display: flex; flex-direction: column; align-items: center; padding-top: 6px; }
+.act { width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; border-left: 2px solid transparent; }
+.act.on { border-left-color: #d7d7d7; }
+.act.bottom { margin-top: auto; }
+.sidebar { background: #252526; overflow: hidden; font-size: 13px; }
+.side-title { font-size: 11px; letter-spacing: 0.5px; padding: 10px 20px; color: #bbbbbb; }
+.row { height: 22px; line-height: 22px; white-space: nowrap; color: #cccccc; }
+.row.active { background: #37373d; outline: 1px solid #007fd4; outline-offset: -1px; }
+.chev { display: inline-block; width: 16px; color: #c5c5c5; font-weight: normal; }
+.fi { display: inline-block; width: 14px; height: 14px; margin-right: 6px; font: bold 9px/14px 'DejaVu Sans', sans-serif; text-align: center; border-radius: 3px; color: #fff; background: #6c6c6c; font-style: normal; vertical-align: -2px; }
+.fi.lua { background: #2c6fb7; } .fi.md { background: #3d8a5a; }
+.main { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+.tabs { display: flex; background: #252526; height: 35px; flex: none; }
+.tab { padding: 0 12px; line-height: 35px; color: #969696; background: #2d2d2d; border-right: 1px solid #252526; white-space: nowrap; }
+.tab.active { background: #1e1e1e; color: #ffffff; border-top: 1px solid #3794ff; }
+.tab .x { margin-left: 10px; font-size: 11px; }
+.crumbs { height: 22px; line-height: 22px; padding-left: 16px; color: #a9a9a9; font-size: 12.5px; flex: none; }
+.editor-wrap { position: relative; flex: 1; display: flex; overflow: hidden; }
+.editor-wrap .editor { flex: 1; overflow: hidden; }
+.minimap { flex: none; background: #1e1e1e; opacity: 0.55; box-shadow: -1px 0 0 #2a2a2a; }
+.statusbar { grid-column: 1 / 4; background: #3a3d8f; color: #ffffff; font-size: 12px; line-height: 22px; display: flex; gap: 16px; padding: 0 10px; }
+.statusbar .right { margin-left: auto; }
+
+/* Terminals. */
+.term { position: absolute; inset: 0; background: #1d1f21; color: #c5c8c6; font-size: 11.5px; line-height: 15px; padding: 6px 8px; white-space: pre; overflow: hidden; }
+.t-g { color: #8fc66a; } .t-r { color: #f2777a; } .t-y { color: #e6c07b; } .t-b { color: #6cb6ff; }
+.t-c { color: #66d9e0; } .t-m { color: #d39bf0; } .t-d { color: #7c8187; } .t-B { color: #ffffff; font-weight: bold; }
+.t-cursor { background: #c5c8c6; }
+
+/* Mac windows. */
+.win { position: absolute; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 0.5px rgba(0,0,0,0.45), 0 18px 50px rgba(0,0,0,0.42); background: #fff; display: flex; flex-direction: column; }
+.titlebar { height: 28px; flex: none; display: flex; align-items: center; position: relative; background: #ececec; border-bottom: 1px solid #d6d6d6; font-size: 13px; color: #4d4d4d; }
+.win.dark .titlebar { background: #2b2b2b; border-bottom-color: #1a1a1a; color: #b8b8b8; }
+.lights { display: flex; gap: 8px; padding-left: 12px; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; display: block; box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.25); }
+.l-r { background: #fe5f57; } .l-y { background: #febc2e; } .l-g { background: #28c840; }
+.title { position: absolute; left: 0; right: 0; text-align: center; pointer-events: none; font-weight: 600; }
+.winbody { position: relative; flex: 1; overflow: hidden; }
+
+/* Documentation pages. */
+.docs { position: absolute; inset: 0; background: #ffffff; color: #1f2328; font-size: 15px; line-height: 1.6; }
+.topbar { height: 56px; display: flex; align-items: center; gap: 28px; padding: 0 24px; border-bottom: 1px solid #e4e7eb; }
+.brand { font-weight: 700; font-size: 18px; display: flex; align-items: center; gap: 10px; }
+.mark { width: 24px; height: 24px; border-radius: 6px; background: linear-gradient(135deg, #2f80ed, #56ccf2); position: relative; }
+.mark::after { content: ''; position: absolute; left: 6px; top: 6px; width: 12px; height: 12px; border: 2px solid #fff; border-radius: 3px; transform: rotate(45deg) scale(0.8); }
+.links { display: flex; gap: 22px; color: #57606a; font-size: 14px; }
+.links .on { color: #0969da; font-weight: 600; }
+.search { margin-left: auto; width: 260px; height: 34px; border: 1px solid #d0d7de; border-radius: 8px; color: #8c959f; font-size: 13px; display: flex; align-items: center; padding: 0 10px; }
+.search kbd { margin-left: auto; border: 1px solid #d0d7de; border-radius: 4px; padding: 0 6px; font-size: 11px; }
+.cols { display: grid; grid-template-columns: 250px 1fr 220px; position: absolute; top: 56px; bottom: 0; left: 0; right: 0; }
+.nav { border-right: 1px solid #eaeef2; padding: 20px 12px; font-size: 14px; overflow: hidden; }
+.nav-title { font-size: 12px; font-weight: 700; color: #57606a; text-transform: uppercase; letter-spacing: 0.6px; margin: 4px 10px 8px; }
+.nav-item { padding: 4px 10px; border-radius: 6px; color: #424a53; }
+.nav-item.on { background: #ddf4ff; color: #0969da; font-weight: 600; }
+.page { padding: 26px 44px; overflow: hidden; }
+.page h1 { font-size: 32px; line-height: 1.25; margin: 6px 0 16px; font-weight: 700; }
+.page h2 { font-size: 22px; margin: 24px 0 10px; }
+.page p { margin: 0 0 14px; }
+.page ul { margin: 0 0 14px; padding-left: 24px; }
+.page li { margin: 4px 0; }
+.page code { background: #eff1f3; border-radius: 4px; padding: 1px 5px; font-size: 13px; }
+.crumbs2 { color: #57606a; font-size: 13px; }
+.toc { border-left: 1px solid #eaeef2; padding: 26px 18px; font-size: 13px; color: #57606a; }
+.toc div { padding: 3px 0; }
+.toc .on { color: #0969da; font-weight: 600; }
+.toc-title { font-weight: 700; color: #1f2328; margin-bottom: 6px; }
+.callout { border-left: 4px solid #2f80ed; background: #f1f8ff; padding: 10px 14px; border-radius: 0 6px 6px 0; margin: 0 0 16px; }
+.callout.warn { border-left-color: #d4a72c; background: #fff8c5; }
+pre.block { background: #f6f8fa; border: 1px solid #e4e7eb; border-radius: 8px; padding: 12px 14px; font-size: 13px; line-height: 1.5; margin: 0 0 16px; }
+
+/* The Mac desktop. */
+.desktop { position: absolute; inset: 0; overflow: hidden; }
+.menubar { position: absolute; left: 0; right: 0; top: 0; height: 24px; display: flex; align-items: center; gap: 18px; padding: 0 14px; font-size: 13px; color: #fff; background: rgba(20, 30, 60, 0.35); backdrop-filter: blur(20px); z-index: 50; }
+.menubar b { font-weight: 700; }
+.apple { width: 13px; height: 13px; border-radius: 50%; border: 2px solid #fff; }
+.status { margin-left: auto; display: flex; gap: 16px; align-items: center; }
+.dock { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); display: flex; gap: 6px; align-items: flex-end; padding: 6px 8px; border-radius: 18px; background: rgba(255, 255, 255, 0.28); box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.5), 0 0 0 0.5px rgba(0,0,0,0.2); backdrop-filter: blur(20px); z-index: 60; }
+.dock-icon { position: relative; display: block; }
+.dock-icon svg { display: block; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,0.3)); }
+.run-dot { position: absolute; left: 50%; bottom: -5px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: rgba(0,0,0,0.6); }
+.dock-sep { width: 1px; align-self: stretch; background: rgba(0,0,0,0.25); margin: 4px 4px; }
+
+/* Terminals keep their last lines in view, as after scrolling. */
+.term { display: flex; flex-direction: column; justify-content: flex-end; }
+
+/* A narrow documentation page, in a browser window on the desktop. */
+.docs.narrow { font-size: 13px; line-height: 1.55; }
+.docs.narrow .cols { grid-template-columns: 180px 1fr; }
+.docs.narrow .toc, .docs.narrow .links span:nth-child(n+4), .docs.narrow .search { display: none; }
+.docs.narrow .page { padding: 18px 26px; }
+.docs.narrow .page h1 { font-size: 26px; }
+.docs.narrow .nav { padding: 14px 8px; font-size: 12.5px; }
+
+/* A browser window's toolbar. */
+.titlebar.browser { height: 40px; background: #f2f2f4; }
+.addr { position: absolute; left: 50%; transform: translateX(-50%); width: 46%; height: 26px; border-radius: 7px; background: #e3e3e6; font-size: 12.5px; color: #3c3c43; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.tb-icons { display: flex; gap: 10px; margin-left: 22px; }
+.tb-right { margin-left: auto; margin-right: 12px; display: flex; gap: 12px; }
+
+/* The live page: a whiteboard with floating tool panels. */
+.board { position: absolute; inset: 0; background: #ffffff; }
+.board svg.ink { position: absolute; left: 0; top: 0; }
+.panel { position: absolute; background: #fff; border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,0.12), 0 0 0 1px rgba(0,0,0,0.05); display: flex; align-items: center; gap: 4px; padding: 4px; font-size: 13px; color: #1b1b1f; }
+.panel .tool { width: 34px; height: 34px; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
+.panel .tool.on { background: #e0dfff; }
+.panel .btn { padding: 7px 12px; border-radius: 8px; }
+.panel .btn.primary { background: #6965db; color: #fff; }
+.pasted { position: absolute; box-shadow: 0 0 0 1px #d0d7de; background: #fff; overflow: hidden; }
+
+/* The notes list. */
+.notes { position: absolute; inset: 0; background: #fbfbfc; font-size: 13px; color: #1f2328; }
+.notes .head { display: flex; align-items: center; padding: 10px 14px; gap: 10px; border-bottom: 1px solid #e6e8eb; }
+.notes .field { flex: 1; height: 26px; border-radius: 7px; background: #eceef1; color: #8a9098; display: flex; align-items: center; padding: 0 10px; }
+.notes .item { display: flex; gap: 12px; padding: 9px 14px; border-bottom: 1px solid #eef0f2; align-items: center; }
+.notes .item.on { background: #e8f0fe; }
+.notes .thumb { width: 64px; height: 46px; border-radius: 4px; background: #fff; box-shadow: 0 0 0 1px #dde1e5; flex: none; }
+.notes .name { font-weight: 600; }
+.notes .meta { color: #6e7781; font-size: 12px; }

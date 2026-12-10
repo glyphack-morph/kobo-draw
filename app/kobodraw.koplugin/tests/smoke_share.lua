@@ -55,6 +55,7 @@ local ffi = require("ffi")
 local plugin = KoboDraw:new{}
 local shared = plugin.shared
 local UIManager = Env.UIManager
+local hold_select, pen_tap, press_top = Env.hold_select, Env.pen_tap, Env.press_top
 
 -- The fake TLS layer checks nothing; any readable file stands in for the
 -- CA bundle.
@@ -94,42 +95,6 @@ local function new_server(opts)
     server = FakeSmtp.new(opts)
     shared.net = server.net
     return server
-end
-
--- The button labelled `text` on the top widget, which is the only widget
--- ever pressed. A ConfirmBox's ok and cancel count as buttons.
-local function press_top(text)
-    local top = Env.top()
-    assert(top, "nothing is shown")
-    if top.kind == "confirm" then
-        if (top.ok_text or "OK") == text then
-            if top.ok_callback then top.ok_callback() end
-            UIManager:close(top)
-            Env.tick()
-            return top
-        elseif (top.cancel_text or "Cancel") == text then
-            if top.cancel_callback then top.cancel_callback() end
-            UIManager:close(top)
-            Env.tick()
-            return top
-        end
-    end
-    for _, row in ipairs(top.buttons or {}) do
-        for _, b in ipairs(row) do
-            if b.text == text then
-                b.callback()
-                Env.tick()
-                return top
-            end
-        end
-    end
-    local texts = {}
-    for _, row in ipairs(top.buttons or {}) do
-        for _, b in ipairs(row) do
-            texts[#texts + 1] = b.text
-        end
-    end
-    error("no button " .. text .. " on top (" .. tostring(top.kind) .. ": " .. table.concat(texts, ", ") .. ")", 2)
 end
 
 -- A tap outside the top dialog, as KOReader's ButtonDialog takes it
@@ -217,21 +182,6 @@ local function tap_side(c, id)
     c:onTouch()
     c:onTap(nil, { pos = { x = 30, y = r[2] + r[4] / 2 } })
     Env.tick()
-end
-
-local function pen_tap(x, y)
-    Env.pen_down(x, y, 1000)
-    Env.advance(0.05)
-    Env.pen_up(x, y)
-    Env.tick()
-end
-
-local function hold_select(c, x, y)
-    Env.pen_down(x, y, 1000)
-    Env.advance(0.7)
-    Env.pen_up(x, y)
-    Env.advance(1.5)
-    T.truthy(c.selection, "the hold selected")
 end
 
 -- Checks a received share: the subject, the two attachments and their

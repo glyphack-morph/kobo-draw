@@ -51,6 +51,7 @@ local Scroll = require("kobodraw.scroll")
 local Settings = require("kobodraw.settings")
 local ShareUI = require("kobodraw.share_ui")
 local Store = require("kobodraw.store")
+local Stretch = require("kobodraw.stretch")
 local SyncClient = require("kobodraw.sync")
 local SyncNow = require("kobodraw.sync_now")
 local Tls = require("kobodraw.tls")
@@ -88,6 +89,7 @@ local function apply_painting(settings)
     local safe = settings:get("safe_painting") == true
     Raster.safe = safe
     Scroll.safe = safe
+    Stretch.safe = safe
 end
 
 local function shared()
@@ -1530,7 +1532,7 @@ function KoboDraw:settings_menu()
         self:toggle_item(_("Boost CPU while drawing"), "cpu_boost"),
         self:toggle_item(_("Safe painting (slower)"), "safe_painting", {
             changed = apply_painting,
-            help = _("Paints strokes only through KOReader's own drawing calls instead of writing into screen memory. Slower; turn it on only if drawing crashes KOReader or paints wrong pixels."),
+            help = _("Paints strokes only through KOReader's own drawing calls instead of writing into screen memory, and shows pictures as outlines while you pinch. Slower; turn it on only if drawing crashes KOReader or paints wrong pixels."),
         }),
         self:toggle_item(_("Screen updates through KOReader (slower)"), "koreader_updates", {
             help = _("Sends every screen update through KOReader instead of straight to the display driver. Slower; turn it on only if the screen does not show what you did, and tell the developer. With a note open it takes effect there at once."),

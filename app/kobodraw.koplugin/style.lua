@@ -159,9 +159,12 @@ function Style.restyled(el, key, value, now_ms)
     return copy
 end
 
--- True when an element is drawn with a colour other than black.
+-- True when an element is drawn with a colour other than black. A picture
+-- always counts as colour here, whatever its strokeColor; the renderer
+-- (Renderer:draw) counts one as colour only when it painted the picture
+-- itself, not its outline.
 function Style.has_color(el)
-    if el.strokeColor ~= Ink.BLACK then
+    if el.type == "image" or el.strokeColor ~= Ink.BLACK then
         return true
     end
     local fill = el.backgroundColor

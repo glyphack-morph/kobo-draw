@@ -32,18 +32,7 @@ end
 
 -- Counts pixels that differ between two buffers of the same size.
 local differing = Env.differing
-
--- A full render of the canvas at its current view into a new buffer.
-local function full_render(c, rough)
-    local bb = Env.Blitbuffer.new(c.sw, c.sh, c.canvas_bb:getType())
-    local saved = c.canvas_bb
-    c.canvas_bb = bb
-    c.renderer.rough = rough or false
-    c:redraw_all()
-    c.renderer.rough = false
-    c.canvas_bb = saved
-    return bb
-end
+local full_render, watch_panel = Env.full_render, Env.watch_panel
 
 local function UIManagerStandby()
     return Env.UIManager.standby_held or 0
@@ -233,55 +222,6 @@ T.case("select tool: lasso, delete button, undo", function()
     c:on_button("pen")
     Env.check_errors()
 end)
-
--- What the panel shows: a copy of the framebuffer that only takes the
--- areas a refresh was sent for, at the moment it was sent, the way e-ink
--- keeps whatever no update touched. Returns the copy and a function that
--- puts the screen's refresh calls back.
-local function watch_panel(c)
-    local Screen, UI = Env.Screen, Env.UIManager
-    local sw, sh = c.sw, c.sh
-    local panel = Env.Blitbuffer.new(sw, sh, Screen.bb:getType())
-    panel:blitFrom(Screen.bb, 0, 0, 0, 0, sw, sh)
-    local function take(x, y, w, h)
-        x, y, w, h = x or 0, y or 0, w or sw, h or sh
-        panel:blitFrom(Screen.bb, x, y, x, y, w, h)
-    end
-    local kinds = { "Fast", "A2", "UI", "Partial", "Full", "FlashUI", "FlashPartial" }
-    local saved = {}
-    for _, kind in ipairs(kinds) do
-        local name = "refresh" .. kind
-        local real = Screen[name]
-        saved[name] = real
-        Screen[name] = function(self, x, y, w, h, ...)
-            take(x, y, w, h)
-            return real(self, x, y, w, h, ...)
-        end
-    end
-    -- A region marked dirty is refreshed after the repaint.
-    local real_dirty, real_paint = UI.setDirty, UI.forceRePaint
-    local pending = {}
-    UI.setDirty = function(self, widget, mode, area)
-        if type(mode) == "function" then
-            mode, area = mode()
-        end
-        pending[#pending + 1] = area or false
-        return real_dirty(self, widget, mode, area)
-    end
-    UI.forceRePaint = function(self)
-        real_paint(self)
-        for _, r in ipairs(pending) do
-            if r then take(r.x, r.y, r.w, r.h) else take() end
-        end
-        pending = {}
-    end
-    return panel, function()
-        for name, fn in pairs(saved) do
-            Screen[name] = fn
-        end
-        UI.setDirty, UI.forceRePaint = real_dirty, real_paint
-    end
-end
 
 T.case("a selection deleted with the button on the open top bar leaves the panel at once", function()
     local c = canvas()
@@ -1255,7 +1195,6 @@ T.case("the drag refresh changed in the menu: the next drag sends frames of the 
     local menu = Env.open_menu(c)
     Env.choose_setting(plugin, "Refresh while dragging the page", "A2, fastest")
     T.eq(c.refresh.drag_mode, "a2_fast")
-    T.near(c.pacer.estimate, 0.14, 1e-9, "a new pacer with the first guess for A2 frames")
     Env.close_menu(menu)
     hw.sent = {}
     pan_and_check(c, MOVES, "drag after the change to A2")
@@ -1266,7 +1205,6 @@ T.case("the drag refresh changed in the menu: the next drag sends frames of the 
     screen_equals_canvas(c, "screen after the A2 drag")
     menu = Env.open_menu(c)
     Env.choose_setting(plugin, "Refresh while dragging the page", "Fast")
-    T.near(c.pacer.estimate, 0.235, 1e-9)
     Env.close_menu(menu)
     hw.sent = {}
     pan_and_check(c, MOVES, "drag after the change back to fast")

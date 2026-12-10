@@ -159,35 +159,9 @@ local function new_github(opts)
     return web
 end
 
--- The button labelled `text` on the top widget, which is the only widget
--- ever pressed. A ConfirmBox's ok and cancel count as buttons.
-local function press_top(text)
-    local top = Env.top()
-    assert(top, "nothing is shown")
-    if top.kind == "confirm" then
-        if (top.ok_text or "OK") == text then
-            if top.ok_callback then top.ok_callback() end
-            UIManager:close(top)
-            Env.tick()
-            return top
-        elseif (top.cancel_text or "Cancel") == text then
-            if top.cancel_callback then top.cancel_callback() end
-            UIManager:close(top)
-            Env.tick()
-            return top
-        end
-    end
-    for _, row in ipairs(top.buttons or {}) do
-        for _, b in ipairs(row) do
-            if b.text == text then
-                b.callback()
-                Env.tick()
-                return top
-            end
-        end
-    end
-    error("no button " .. text .. " on top (" .. tostring(top.kind) .. ": " .. tostring(top.text or top.title) .. ")", 2)
-end
+-- The button labelled `text` on the top widget, the only widget ever
+-- pressed (smoke_env.lua).
+local press_top = Env.press_top
 
 -- Closes the message on top, as a tap would.
 local function dismiss_top()

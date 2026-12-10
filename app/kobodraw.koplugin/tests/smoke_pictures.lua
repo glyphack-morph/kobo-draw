@@ -36,110 +36,11 @@ local plugin = KoboDraw:new{}
 local shared = plugin.shared
 local UIManager = Env.UIManager
 local differing = Env.differing
+local full_render, shows_full_render, panel_check = Env.full_render, Env.shows_full_render, Env.panel_check
+local add_picture, scalings, press_top = Env.add_picture, Env.scalings, Env.press_top
 
 local function canvas()
     return Canvas.current()
-end
-
--- A full render of the canvas at its current view into a new buffer.
-local function full_render(c)
-    local bb = Env.Blitbuffer.new(c.sw, c.sh, c.canvas_bb:getType())
-    local saved = c.canvas_bb
-    c.canvas_bb = bb
-    c:redraw_all()
-    c.canvas_bb = saved
-    return bb
-end
-
--- The canvas buffer and the framebuffer both equal a full render.
-local function shows_full_render(c, label)
-    local ref = full_render(c)
-    T.eq(differing(ref, c.canvas_bb, 0, 0, c.sw, c.sh), 0, label .. ": the canvas buffer")
-    T.eq(differing(ref, Env.Screen.bb, 0, 0, c.sw, c.sh), 0, label .. ": the screen")
-    ref:free()
-end
-
--- What the panel shows: a copy of the framebuffer that only takes the
--- areas a refresh was sent for, at the moment it was sent. Returns the
--- copy and a function that puts the screen's refresh calls back.
-local function watch_panel(c)
-    local Screen = Env.Screen
-    local sw, sh = c.sw, c.sh
-    local panel = Env.Blitbuffer.new(sw, sh, Screen.bb:getType())
-    panel:blitFrom(Screen.bb, 0, 0, 0, 0, sw, sh)
-    local function take(x, y, w, h)
-        x, y, w, h = x or 0, y or 0, w or sw, h or sh
-        panel:blitFrom(Screen.bb, x, y, x, y, w, h)
-    end
-    local saved = {}
-    for _, kind in ipairs({ "Fast", "A2", "UI", "Partial", "Full", "FlashUI", "FlashPartial" }) do
-        local name = "refresh" .. kind
-        local real = Screen[name]
-        saved[name] = real
-        Screen[name] = function(self, x, y, w, h, ...)
-            take(x, y, w, h)
-            return real(self, x, y, w, h, ...)
-        end
-    end
-    local real_dirty, real_paint = UIManager.setDirty, UIManager.forceRePaint
-    local pending = {}
-    UIManager.setDirty = function(self, widget, mode, area)
-        if type(mode) == "function" then
-            mode, area = mode()
-        end
-        pending[#pending + 1] = area or false
-        return real_dirty(self, widget, mode, area)
-    end
-    UIManager.forceRePaint = function(self)
-        real_paint(self)
-        for _, r in ipairs(pending) do
-            if r then take(r.x, r.y, r.w, r.h) else take() end
-        end
-        pending = {}
-    end
-    return panel, function()
-        for name, fn in pairs(saved) do
-            Screen[name] = fn
-        end
-        UIManager.setDirty, UIManager.forceRePaint = real_dirty, real_paint
-    end
-end
-
--- Runs `fn` while watching the panel, then checks that the panel, the
--- canvas buffer and the framebuffer show a full render once the clean
--- refresh has run.
-local function panel_check(c, label, fn)
-    local panel, restore = watch_panel(c)
-    local ok, err = pcall(function()
-        fn()
-        Env.advance(6)
-        shows_full_render(c, label)
-        T.eq(differing(full_render(c), panel, 0, 0, c.sw, c.sh), 0, label .. ": the panel")
-    end)
-    restore()
-    panel:free()
-    if not ok then
-        error(err, 0)
-    end
-end
-
--- A picture of w by h pixels stretched over the screen rect from (x1, y1)
--- to (x2, y2), added the way code adds one (canvas_pictures.lua). `opts`
--- go to add_image.
-local function add_picture(c, x1, y1, x2, y2, opts)
-    local Blitbuffer = Env.Blitbuffer
-    local pic = Blitbuffer.new(160, 80, Blitbuffer.TYPE_BBRGB32)
-    pic:fill(Blitbuffer.ColorRGB32(0x30, 0x60, 0x90, 0xFF))
-    local cx1, cy1 = c.view:to_canvas(x1, y1)
-    local cx2, cy2 = c.view:to_canvas(x2, y2)
-    local o = { box = { cx1, cy1, cx2, cy2 } }
-    for k, v in pairs(opts or {}) do
-        o[k] = v
-    end
-    local el = assert(c:add_image_bb(pic, o))
-    pic:free()
-    Env.advance(2)
-    return el
 end
 
 -- A loop drawn with the Select tool through the corners of a screen rect.
@@ -178,23 +79,6 @@ local function handle(c, name)
     end
 end
 
--- Counts the scalings of pictures while `fn` runs.
-local function scalings(c, fn)
-    local images = c.images
-    local real = images.scale
-    local n = 0
-    images.scale = function(...)
-        n = n + 1
-        return real(...)
-    end
-    local ok, err = pcall(fn)
-    images.scale = real
-    if not ok then
-        error(err, 0)
-    end
-    return n
-end
-
 -- The shared sync client as if connected to a hub, with the queue
 -- cleared, while `fn` runs. Returns the messages queued.
 local function connected(c, fn)
@@ -219,23 +103,6 @@ local function messages(queue, t, id)
         end
     end
     return out
-end
-
--- Presses the button labelled `text` on the top widget, the only widget
--- ever pressed, and repaints after its callback as KOReader's Button does.
-local function press_top(text)
-    local top = Env.top()
-    for _, row in ipairs(top.buttons or {}) do
-        for _, b in ipairs(row) do
-            if b.text == text then
-                b.callback()
-                UIManager:forceRePaint()
-                Env.tick()
-                return
-            end
-        end
-    end
-    error("no button " .. text .. " on top", 2)
 end
 
 local function ids(list)

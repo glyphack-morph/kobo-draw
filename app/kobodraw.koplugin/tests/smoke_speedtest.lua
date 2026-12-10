@@ -29,14 +29,7 @@ SpeedTestUI.SYNTHETIC = { strokes = 60, points = 20, shapes = 10 }
 
 local plugin = KoboDraw:new{}
 local shared = plugin.shared
-
-local function settings_snapshot()
-    local out = {}
-    for k, v in pairs(Env.settings_files[next(Env.settings_files)] or {}) do
-        out[k] = v
-    end
-    return out
-end
+local settings_snapshot = Env.settings_snapshot
 
 -- A stand-in for the kernel side of the display driver: the command file
 -- (only the log level matters) and the kernel log, a ring of at most

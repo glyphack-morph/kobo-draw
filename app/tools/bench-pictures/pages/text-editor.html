@@ -1,0 +1,10 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>text editor</title><link rel="stylesheet" href="style.css">
+<script src="content.js"></script><script src="widgets.js"></script></head>
+<!-- A part of a light editor window, as a Retina screenshot of an area
+     (640 x 163 points): a Markdown note with YAML front matter and three
+     squiggly underlines. -->
+<body style="width:640px;height:163px;background:#fff">
+<script>
+build(`<div style="position:absolute;inset:0;padding-top:3px;background:#fff"><style>.editor{font-size:12.5px;line-height:17px}</style>${editor(noteLines(NOTE_MD), { first: 1, current: 8, cursor: 41, cls: 'light' })}</div>`);
+</script></body></html>

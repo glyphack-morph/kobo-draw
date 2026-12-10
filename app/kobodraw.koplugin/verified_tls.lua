@@ -13,6 +13,8 @@ LuaSocket and LuaSec come in as a `net` table { socket, ssl }, so tests can
 pass fakes.
 ]]
 
+local Tls = require("kobodraw.tls")
+
 local VerifiedTls = {}
 
 -- Where KOReader keeps its CA bundle (relative to its folder, which is the
@@ -36,11 +38,6 @@ VerifiedTls.PARAMS = {
     verifyext = { "lsec_continue" },
     options = { "all", "no_sslv2", "no_sslv3", "no_tlsv1" },
 }
-
-function VerifiedTls.is_ip(host)
-    return host:match("^%d+%.%d+%.%d+%.%d+$") ~= nil or host:find(":", 1, true) ~= nil
-end
-local is_ip = VerifiedTls.is_ip
 
 -- The CA bundle to verify against: the one KOReader's LuaSec found, else
 -- the first of `paths` (default CA_PATHS) that exists. nil when there is
@@ -98,7 +95,7 @@ end
 -- True when the certificate's subject alternative names cover the host:
 -- a DNS name for a host name, an IP address for an IP address.
 function VerifiedTls.host_matches(host, dns_names, ip_names)
-    if is_ip(host) then
+    if Tls.is_ip(host) then
         for _, ip in ipairs(ip_names or {}) do
             if tostring(ip):lower() == host:lower() then
                 return true
@@ -171,7 +168,7 @@ function VerifiedTls.wrap(net, tcp, host, cafile, timeout)
     if not conn then
         return nil, "tls", tostring(werr)
     end
-    if not is_ip(host) and conn.sni then
+    if not Tls.is_ip(host) and conn.sni then
         conn:sni(host)
     end
     conn:settimeout(timeout)
@@ -181,7 +178,7 @@ function VerifiedTls.wrap(net, tcp, host, cafile, timeout)
         local kind = "tls"
         if text:find("certificate", 1, true) then
             kind = "cert"
-        elseif herr == "timeout" or herr == "wantread" or herr == "wantwrite" then
+        elseif not Tls.is_fatal(herr) then
             kind = "timeout"
         end
         return nil, kind, text, conn
@@ -199,11 +196,7 @@ function VerifiedTls.wrap(net, tcp, host, cafile, timeout)
     end
     local dns, ips = cert_names(cert)
     if not VerifiedTls.host_matches(host, dns, ips) then
-        local names = {}
-        for _, n in ipairs(dns) do
-            names[#names + 1] = n
-        end
-        return nil, "hostname", "certificate is for " .. (#names > 0 and table.concat(names, ", ") or "another name"), conn
+        return nil, "hostname", "certificate is for " .. (#dns > 0 and table.concat(dns, ", ") or "another name"), conn
     end
     return conn
 end
