@@ -55,10 +55,6 @@ Smtp.PARAMS = {
 
 local HIDDEN = "(hidden)"
 
-local function is_ip(host)
-    return host:match("^%d+%.%d+%.%d+%.%d+$") ~= nil or host:find(":", 1, true) ~= nil
-end
-
 -- The CA bundle to verify against: the one KOReader's LuaSec found, else
 -- the first of CA_PATHS that exists. nil when there is none.
 function Smtp.find_cafile(ssl, exists)
@@ -114,7 +110,7 @@ end
 -- True when the certificate's subject alternative names cover the host:
 -- a DNS name for a host name, an IP address for an IP address.
 function Smtp.host_matches(host, dns_names, ip_names)
-    if is_ip(host) then
+    if Tls.is_ip(host) then
         for _, ip in ipairs(ip_names or {}) do
             if tostring(ip):lower() == host:lower() then
                 return true
@@ -210,10 +206,7 @@ end
 
 -- A socket error as a failure kind: timeout, or lost for a broken link.
 local function io_kind(err)
-    if err == "timeout" or err == "wantread" or err == "wantwrite" then
-        return "timeout"
-    end
-    return "lost"
+    return Tls.is_fatal(err) and "lost" or "timeout"
 end
 
 function Session:write(line, shown)
@@ -315,7 +308,7 @@ function Session:start_tls()
         self:fail("tls", { error = tostring(werr) })
     end
     self.conn = conn
-    if not is_ip(self.host) and conn.sni then
+    if not Tls.is_ip(self.host) and conn.sni then
         conn:sni(self.host)
     end
     conn:settimeout(self.timeout)
@@ -325,7 +318,7 @@ function Session:start_tls()
         local kind = "tls"
         if text:find("certificate", 1, true) then
             kind = "cert"
-        elseif herr == "timeout" or herr == "wantread" or herr == "wantwrite" then
+        elseif not Tls.is_fatal(herr) then
             kind = "timeout"
         end
         self:fail(kind, { error = text })
@@ -343,11 +336,7 @@ function Session:start_tls()
     end
     local dns, ips = cert_names(cert)
     if not Smtp.host_matches(self.host, dns, ips) then
-        local names = {}
-        for _, n in ipairs(dns) do
-            names[#names + 1] = n
-        end
-        self:fail("hostname", { error = "certificate is for " .. (#names > 0 and table.concat(names, ", ") or "another name") })
+        self:fail("hostname", { error = "certificate is for " .. (#dns > 0 and table.concat(dns, ", ") or "another name") })
     end
 end
 
@@ -399,13 +388,11 @@ local function has(list, word)
     return false
 end
 
-local AUTH_KINDS = { [535] = "auth", [534] = "auth_other", [530] = "auth_other", [538] = "auth_other" }
-
 function Session:auth_failed_kind(code, text)
     if code == 534 and text:lower():find("application%-specific password") then
         return "app_password"
     end
-    return AUTH_KINDS[code] or "auth_other"
+    return code == 535 and "auth" or "auth_other"
 end
 
 function Session:auth_reply(wanted)
@@ -467,6 +454,12 @@ function Session:write_data(message)
     self:write(".")
 end
 
+-- The failure kind of a MAIL or RCPT refusal: too_large, `who` (sender
+-- or recipient) for any other permanent one, else server.
+local function refused(code, who)
+    return code == 552 and "too_large" or (code >= 500 and who or "server")
+end
+
 function Session:run(message)
     self:connect()
     if self.security == "ssl" then
@@ -498,8 +491,7 @@ function Session:run(message)
     self:write("MAIL FROM:<" .. self.from .. ">" .. size_param)
     local mcode, mtext = self:read()
     if mcode ~= 250 then
-        local kind = mcode == 552 and "too_large" or (mcode >= 500 and "sender" or "server")
-        self:fail(kind, { code = mcode, reply = mtext, address = self.from })
+        self:fail(refused(mcode, "sender"), { code = mcode, reply = mtext, address = self.from })
     end
 
     self.stage = "rcpt"
@@ -507,8 +499,7 @@ function Session:run(message)
         self:write("RCPT TO:<" .. address .. ">")
         local code, text = self:read()
         if code ~= 250 and code ~= 251 then
-            local kind = code == 552 and "too_large" or (code >= 500 and "recipient" or "server")
-            self:fail(kind, { code = code, reply = text, address = address })
+            self:fail(refused(code, "recipient"), { code = code, reply = text, address = address })
         end
     end
 

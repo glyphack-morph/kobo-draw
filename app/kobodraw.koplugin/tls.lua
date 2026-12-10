@@ -83,7 +83,8 @@ function Tls.peer_fingerprint(conn)
     return fp
 end
 
-local function is_ip(host)
+-- True when the host is written as an IPv4 or IPv6 address.
+function Tls.is_ip(host)
     return host:match("^%d+%.%d+%.%d+%.%d+$") ~= nil or host:find(":", 1, true) ~= nil
 end
 
@@ -94,7 +95,7 @@ function Tls.resolve(socket, host)
     if type(host) ~= "string" or host == "" then
         return nil, "no address"
     end
-    if is_ip(host) then
+    if Tls.is_ip(host) then
         return host
     end
     local dns = socket.dns
