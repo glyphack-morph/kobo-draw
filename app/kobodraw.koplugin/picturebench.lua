@@ -94,6 +94,8 @@ local PictureBench = {}
 
 PictureBench.VERSION = 3
 
+-- Pictures per run of text screenshots.
+PictureBench.COUNTS = { 0, 1, 3, 6, 10 }
 -- The built-in pictures, in the plugin's benchmark-pictures folder (made by
 -- app/tools/bench-pictures, see its README): the file, the kind the runs
 -- ask for and the name the report gives it, with its size and format
@@ -114,9 +116,6 @@ PictureBench.PICTURES = {
 -- The most bytes the built-in pictures may take together: the plugin
 -- ships them.
 PictureBench.PICTURES_MAX_BYTES = 4 * 1024 * 1024
-
--- Pictures per run of text editor screenshots.
-PictureBench.COUNTS = { 0, 1, 3, 6, 10 }
 -- The mixed run: four kinds on the first screen (with the window that has
 -- a see-through shadow and the JPEG photo) and four below it.
 PictureBench.MIXED = { "text", "mac", "alpha", "photo", "code", "terminal", "docs", "web_jpeg" }
