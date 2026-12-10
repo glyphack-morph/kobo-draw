@@ -89,7 +89,7 @@ local function drag(p, pacer, inflight, frames, draw)
         local now = p.now
         p.now = now + pacer:delay(now, inflight:free_at(0, 0, W, H, now), inflight:can_wait())
         p.now = p.now + (draw and draw(k) or 0.01)
-        p.now = pacer:ready(p.now)
+        pacer:ready(p.now)
         p.now = inflight:settle(0, 0, W, H, p.now)
         local kind = k == 1 and "frame_du" or "frame_a2"
         local marker = p:send(kind)

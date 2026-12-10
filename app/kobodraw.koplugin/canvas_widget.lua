@@ -3485,7 +3485,7 @@ end
 -- ones.
 function Canvas:frame_time()
     local inflight = self.inflight
-    if self.hwtcon and inflight and inflight:can_wait() then
+    if inflight:can_wait() then
         local kind = self.refresh.drag_mode == "a2_fast" and "frame_a2" or "frame_du"
         return inflight.estimate[kind] or FRAME_TIME
     end
@@ -3587,7 +3587,8 @@ function Canvas:send_rough_frame()
     local r = self.refresh
     local g = self.gesture
     local top, band = self:drag_band()
-    local now = self.pacer:ready(now_s())
+    local now = now_s()
+    self.pacer:ready(now)
     now = self.inflight:settle(0, top, self.sw, band, now)
     if g.frames == 0 then
         r.waiting:clear()

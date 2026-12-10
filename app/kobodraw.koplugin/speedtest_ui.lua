@@ -1001,7 +1001,7 @@ function Run:phase(ui, opts)
         report_clock = self.report_times and (clock_kind == "unknown" and "arrival time"
             or ("kernel event time (" .. tostring(clock_kind) .. " clock)")) or nil,
         estimate = canvas.pacer and canvas.pacer.estimate,
-        broken = (canvas.pacer and canvas.pacer.broken) or (canvas.inflight and canvas.inflight.broken),
+        broken = canvas.inflight and canvas.inflight.broken,
         event_clock = clock_kind,
     }
     self.reports, self.report_times, self.report_perf = nil, nil, nil

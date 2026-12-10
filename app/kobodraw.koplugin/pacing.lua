@@ -85,7 +85,7 @@ function Pacing:delay(now, free_at, waits)
 end
 
 -- Call when the frame is drawn, right before the wait for the panel and the
--- send: measures how long it took to draw. Returns `now`.
+-- send: measures how long it took to draw.
 function Pacing:ready(now)
     local due = self.due
     if due then
@@ -94,7 +94,6 @@ function Pacing:ready(now)
         self.took = took
         self.due = nil
     end
-    return now
 end
 
 -- Records a frame whose send call returned at `now`.
