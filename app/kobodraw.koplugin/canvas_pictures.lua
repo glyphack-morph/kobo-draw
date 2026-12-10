@@ -19,12 +19,14 @@ local logger = require("logger")
 local _ = require("gettext")
 
 local Excalidraw = require("kobodraw.excalidraw")
+local Geometry = require("kobodraw.geometry")
 local ImageFiles = require("kobodraw.image_files")
 local Images = require("kobodraw.images")
 local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
 local Pairing = require("kobodraw.pairing")
 local Protocol = require("kobodraw.protocol")
+local Selection = require("kobodraw.selection")
 
 local CanvasPictures = {}
 
@@ -107,6 +109,46 @@ function CanvasPictures.install(Canvas, helpers)
             return
         end
         self:repaint_toolbar()
+    end
+
+    -- The topmost picture at a canvas point that the eraser may remove
+    -- (Selection.picture: not one in a card header), or nil.
+    function Canvas:picture_at(cx, cy)
+        local found = self.note:elements_in_box({ cx, cy, cx, cy })
+        for i = #found, 1, -1 do
+            local el = found[i]
+            if Selection.picture(el) and Geometry.in_turned_box(cx, cy, el.x, el.y, tonumber(el.width) or 0,
+                    tonumber(el.height) or 0, el.angle) then
+                return el
+            end
+        end
+        return nil
+    end
+
+    -- The eraser rested for the hold time on a picture: removes the
+    -- topmost picture under where it touched down as one undo step of its
+    -- own and tells the hub, unless this contact erased something
+    -- already. Only the picture's area is drawn again. The eraser goes on
+    -- erasing ink if it moves on afterwards, in a step after this one.
+    function Canvas:erase_hold()
+        local pen, note = self.pen, self.note
+        if pen.erased then
+            return
+        end
+        local cx, cy = self.view:to_canvas(pen.start_sx, pen.start_sy)
+        local pic = self:picture_at(cx, cy)
+        if not pic then
+            return
+        end
+        local box = note:bbox(pic)
+        note:end_group()
+        self:sync_effects({ note:apply(Ink.change({ pic }, {})) })
+        note:begin_group()
+        pen.erased = true
+        self:dbgf("kobodraw: held eraser removed picture %s", pic.id)
+        self:after_change()
+        self:show_rect(self:box_rect(box))
+        self:check_background()
     end
 
     -- Adds a picture from PNG or JPEG bytes as one undoable change that
