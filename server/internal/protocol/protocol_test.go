@@ -216,7 +216,7 @@ func TestReportRoundTrip(t *testing.T) {
 }
 
 func TestValidReportKind(t *testing.T) {
-	for _, kind := range []string{"speed", "a", "Speed_test-2", strings.Repeat("x", 32)} {
+	for _, kind := range []string{"speed", "pictures", "a", "Speed_test-2", strings.Repeat("x", 32)} {
 		if !ValidReportKind(kind) {
 			t.Errorf("%q refused", kind)
 		}

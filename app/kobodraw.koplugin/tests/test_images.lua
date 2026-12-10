@@ -157,6 +157,9 @@ T.case("caches stay inside their budgets and free() frees all", function()
     T.truthy(first.freed)
     T.eq(images.copies.a, nil)
     T.truthy(images.decoded_bytes <= 500)
+    -- Counted for the picture speed test.
+    T.eq(images.evicted_decoded, 1)
+    T.eq(images.evicted_copies, 1)
     local last = images.copies.b.bb
     images:free()
     T.truthy(last.freed)

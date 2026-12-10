@@ -377,7 +377,14 @@ local function load_blitbuffer()
     pcall(ffi.cdef, "void *malloc(size_t); void *calloc(size_t, size_t); void free(void *);")
     pcall(ffi.cdef, "void *memmove(void *dest, const void *src, size_t n);")
     pcall(ffi.cdef, "int memcmp(const void *a, const void *b, size_t n);")
-    ffi.loadlib = function() error("no C blitter in the smoke harness") end
+    -- The Lua blitter, unless a benchmark set Env.libblitbuffer to a
+    -- libblitbuffer.so built from KOReader's blitbuffer.c.
+    ffi.loadlib = function(name)
+        if name == "blitbuffer" and Env.libblitbuffer then
+            return ffi.load(Env.libblitbuffer)
+        end
+        error("no C blitter in the smoke harness")
+    end
     -- PNG: a real signature and IHDR with the size, then the raw pixels'
     -- first byte, enough for image_files.lua and the fake decoder.
     preload("ffi/png", {
@@ -440,6 +447,12 @@ local function new_input()
     function input:registerStylusCallback(fn) self.stylus_callback = fn end
     function input:unregisterStylusCallback() self.stylus_callback = nil end
     function input:registerEventAdjustHook(hook) self.hooks[#self.hooks + 1] = hook end
+    -- KOReader chains the registered hooks into this one method.
+    function input:eventAdjustHook(ev)
+        for _, hook in ipairs(self.hooks) do
+            hook(self, ev)
+        end
+    end
     return input
 end
 

@@ -767,12 +767,11 @@ function KoboDraw:show_home()
     UIManager:show(dialog)
 end
 
--- Runs the speed test (speedtest_ui.lua). A note that is open closes for
--- it and opens again at the end.
-function KoboDraw:speed_test()
+-- What the speed tests need from the plugin: the shared state, where the
+-- hub is and how to open a note again.
+function KoboDraw:test_opts()
     local s = self.shared
-    -- Loaded on first use, so plugin start does not pay for it.
-    require("kobodraw.speedtest_ui").start{
+    return {
         shared = s,
         hub_target = function()
             local host = s.settings:get("hub_host")
@@ -787,6 +786,18 @@ function KoboDraw:speed_test()
             end
         end,
     }
+end
+
+-- Runs the speed test (speedtest_ui.lua). A note that is open closes for
+-- it and opens again at the end.
+function KoboDraw:speed_test()
+    -- Loaded on first use, so plugin start does not pay for it.
+    require("kobodraw.speedtest_ui").start(self:test_opts())
+end
+
+-- Runs the picture speed test (picturebench_ui.lua), the same way.
+function KoboDraw:picture_test()
+    require("kobodraw.picturebench_ui").start(self:test_opts())
 end
 
 function KoboDraw:show_help()
@@ -842,6 +853,10 @@ function KoboDraw:draw_menu()
         items[#items + 1] = {
             text = _("Speed test"),
             callback = function() self:speed_test() end,
+        }
+        items[#items + 1] = {
+            text = _("Picture speed test"),
+            callback = function() self:picture_test() end,
         }
         items[#items + 1] = {
             text = _("Help"),

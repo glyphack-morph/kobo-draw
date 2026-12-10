@@ -104,13 +104,24 @@ The screen waits while the notes go, with a message that names the Mac. Notes on
     {
         "Speed test",
         [[
-Measures how fast the tablet and this app are, and writes a plain text report. It is in the Draw menu above Help and in the dialog shown when a note closes; from an open note, open the menu over it. An open note closes for the test and opens again at the end.
+Measures how fast the tablet and this app are, and writes a plain text report. It is near the end of the Draw menu and in the dialog shown when a note closes; from an open note, open the menu over it. An open note closes for the test and opens again at the end.
 
 The whole test takes about seven minutes. It runs in parts and asks before each one, so any part can be skipped. First it times drawing work without the screen. Then it times every kind of screen update; the screen shows flashing boxes for about three minutes, so do not touch it until it asks a question. It asks ten: four after experiments where updates overlap on a square near the top (is the square gone and the screen all white, or is a small black box there), then six about a black square sent with different settings. Then a blank note opens three times, once per live ink refresh mode (DU, A2, A2 pen mode): scribble with the pen for 5 seconds each time, then say whether ink appeared under the pen (sharp, faint or broken, or not at all). Last, a dense note opens three times, once per drag refresh mode (fast, A2 fast, DU): drag it with one finger for 5 seconds each time, then say whether the page followed your finger (and looked right, or with marks or missing parts, or stood still). Nothing is drawn into your notes and no setting changes. The experiments, the new modes and the questions are new in version 3 of the report and not yet tried on the tablet.
 
 The report shows on the screen at the end. It is saved in the kobodraw/reports folder of KOReader's data folder, and when Wi-Fi is on and a paired Mac is reachable it also goes to the Mac, which saves it and says where.
 
 If the test ever stops with nothing to tap, hold the power button for about three seconds until the tablet says Powered off, then turn it on again. Only that run's report is lost.]],
+    },
+    {
+        "Picture speed test",
+        [[
+Measures how the tablet handles notes with pictures, and writes a plain text report like the Speed test. It is in the Draw menu next to Speed test. An open note closes for the test and opens again at the end.
+
+After you tap Start it runs by itself for about five minutes: do not touch the screen. It makes a few pictures (a text editor screenshot, a large Mac screen capture and a photo like picture), then on throwaway notes with ink and shapes it adds 0, 1, 3, 6 and 10 pictures, opens the note again, drags it with a made up finger, zooms it, tries to select a picture with the lasso and move and resize it, and reads how much memory the pictures take. Between steps a window with Cancel shows for a moment; tap Cancel to stop early and get the report of what was done. While pictures cannot be selected, the report says the move was skipped.
+
+To measure your own pictures too, put PNG or JPEG files into the kobodraw/benchmark folder of KOReader's data folder (on the Kobo .adds/koreader/kobodraw/benchmark, over USB): at most 10 files and 64 MB together. They add about three minutes. The report calls them your picture 1, 2 and so on, never by file name.
+
+The throwaway notes are kept apart from yours and deleted at the end; no setting changes. The report shows on the screen, is saved in the kobodraw/reports folder of KOReader's data folder as a pictures file, and when Wi-Fi is on and a paired Mac is reachable it also goes to the Mac.]],
     },
     {
         "Live ink refresh",

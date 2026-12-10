@@ -59,8 +59,9 @@ end
 
 -- Keeps every value from now on, for the speed test: lists of samples
 -- (event time, handler start, handler end, touching), updates (sent at,
--- oldest and newest event) and frames (start, sent at, send call start or
--- false).
+-- oldest and newest event) and frames (start, sent at, send call start,
+-- copy start and copy end, each or false). Perf.on_frame, when set, is
+-- called with each frame's entry as it is recorded.
 function Perf:record()
     self.rec = {
         samples = {}, updates = {}, frames = {},
@@ -169,7 +170,10 @@ end
 -- began to be drawn, `send` (optional) when the display update was asked
 -- for, after the frame was rendered and copied: the frame's time splits
 -- into render and copy (start to send) and the send call (send to now).
-function Perf:frame_sent(start, send)
+-- `copy` and `copied` (optional) are when the copy to the framebuffer
+-- began and ended, so that render, copy and the wait for the panel before
+-- the send can be told apart (the picture speed test).
+function Perf:frame_sent(start, send, copy, copied)
     local now = self.clock()
     local cpu = now - start
     if self.frames == 0 then
@@ -184,7 +188,11 @@ function Perf:frame_sent(start, send)
     local rec = self.rec
     if rec then
         local f = rec.frames
-        f[#f + 1] = { start, now, send or false }
+        local entry = { start, now, send or false, copy or false, copied or false }
+        f[#f + 1] = entry
+        if self.on_frame then
+            self.on_frame(entry)
+        end
     end
 end
 

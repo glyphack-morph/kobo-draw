@@ -39,6 +39,8 @@ local MODULES = {
     "pairing",
     "paper",
     "perf",
+    "picturebench",
+    "picturebench_ui",
     "protocol",
     "raster",
     "render",
