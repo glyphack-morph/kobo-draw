@@ -3,8 +3,11 @@ Smoke test of the picture speed test: runs it from the Draw menu over the
 stand-ins of tests/smoke_env.lua, with a note open, pressing only what
 lies on top of the screen, and checks that the report is complete, saved
 and shown, that the throwaway notes and their pictures are gone, and that
-the owner's note, settings and screen are as they were. Small pictures
-and few runs, since the harness runs without the JIT. Run on its own:
+the owner's note, settings and screen are as they were. Small stand-ins
+for the built-in pictures (an eighth of their size, as the harness's
+decoder only reads their headers) and few runs, since the harness runs
+without the JIT; tests/test_picturebench.lua checks the real files. Run on
+its own:
 
   luajit tests/smoke_picturetest.lua
 
@@ -31,16 +34,12 @@ local lfs = require("lfs")
 
 -- Small: the harness runs without the JIT.
 PictureBench.COUNTS = { 0, 1, 3 }
-PictureBench.FOLDER_COUNTS = { 1, 3 }
 PictureBench.INK = { strokes = 30, points = 10, shapes = 5, seed = 7 }
 PictureBench.PAN_SECONDS = 0.4
 PictureBench.PINCH_SECONDS = 0.3
 PictureBench.PROGRESS = 0.2
 PictureBench.DECODES = 1
 PictureBench.MAC_RUN = 4
-for _, m in ipairs(PictureBenchUI.MAKERS) do
-    m.w, m.h = math.floor(m.w / 8), math.floor(m.h / 8)
-end
 
 local plugin = KoboDraw:new{}
 local shared = plugin.shared
@@ -62,9 +61,21 @@ local function u32(v)
         v % 256)
 end
 
--- A PNG the stand-in decoder takes: a signature and an IHDR with the size.
-local function fake_png(w, h)
-    return "\137PNG\r\n\26\n" .. u32(13) .. "IHDR" .. u32(w) .. u32(h) .. "\8\2\0\0\0" .. "fakepixels"
+-- A PNG the stand-in decoder takes: a signature and an IHDR with the size
+-- and colour type.
+local function fake_png(w, h, colour_type)
+    return "\137PNG\r\n\26\n" .. u32(13) .. "IHDR" .. u32(w) .. u32(h) .. "\8" .. string.char(colour_type)
+        .. "\0\0\0" .. "fakepixels"
+end
+
+local function u16(v)
+    return string.char(math.floor(v / 256) % 256, v % 256)
+end
+
+-- A JPEG the stand-in decoder takes: a start of frame with the size and
+-- 4:2:0 chroma.
+local function fake_jpeg(w, h)
+    return "\255\216" .. "\255\192" .. u16(17) .. "\8" .. u16(h) .. u16(w) .. "\3\1\34\0\2\17\1\3\17\1" .. "\255\217"
 end
 
 local function write(path, data)
@@ -99,8 +110,7 @@ local function run_test(opts)
                 return nil, asked
             end
             T.eq(top.cancel_text, "Cancel")
-            T.truthy(tostring(top.text):find(Env.data_dir .. "/kobodraw/benchmark", 1, true),
-                "the start question names the folder of the owner's pictures")
+            T.truthy(tostring(top.text):find("pictures that come with the plugin", 1, true), tostring(top.text))
             top.ok_callback()
             Env.UIManager:close(top)
             Env.advance(SpeedTestUI.START_PAUSE + 0.1)
@@ -118,13 +128,24 @@ local function run_test(opts)
 end
 
 local work_dir = Env.data_dir .. "/kobodraw/picture-test"
-local folder = Env.data_dir .. "/kobodraw/benchmark"
+
+-- The built-in pictures ship in the plugin folder; the test reads small
+-- stand-ins with the same names instead.
+T.eq(PictureBenchUI.pictures_dir(), Env.plugin_dir .. "/benchmark-pictures")
+local stand_ins = Env.data_dir .. "/stand-in-pictures"
+os.execute('mkdir -p "' .. stand_ins .. '"')
+local SIZES = { ["text-editor.png"] = { 1280, 326, 2 }, ["code-editor.png"] = { 1280, 800, 2 },
+    ["terminal.png"] = { 1280, 800, 2 }, ["docs-page.png"] = { 1440, 900, 2 }, ["mac-screen.png"] = { 2560, 1600, 2 },
+    ["mac-screen-16in.png"] = { 3456, 2234, 2 }, ["window-shadow.png"] = { 1600, 1100, 6 },
+    ["photo.jpg"] = { 1600, 1200 }, ["web-page.jpg"] = { 1440, 900 } }
+for _, p in ipairs(PictureBench.PICTURES) do
+    local s = SIZES[p.file]
+    local w, h = math.floor(s[1] / 8), math.floor(s[2] / 8)
+    write(stand_ins .. "/" .. p.file, s[3] and fake_png(w, h, s[3]) or fake_jpeg(w, h))
+end
+PictureBenchUI.pictures_dir = function() return stand_ins end
 
 T.case("the picture speed test runs with a note open, reports, saves, cleans up and opens the note again", function()
-    os.execute('mkdir -p "' .. folder .. '"')
-    write(folder .. "/Screen Shot 1.PNG", fake_png(200, 50))
-    write(folder .. "/notes.txt", "not a picture")
-    write(folder .. "/broken.jpg", "not a jpeg")
     plugin:new_note()
     Env.tick()
     local c0 = Canvas.current()
@@ -141,21 +162,22 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
     T.truthy(text:find("Saved on the tablet: " .. Env.data_dir .. "/kobodraw/reports/pictures-", 1, true), text)
     T.truthy(text:find("Not sent to a Mac: no hub address is set.", 1, true))
     for _, line in ipairs({
-        "kobo-draw picture speed test, version 2",
+        "kobo-draw picture speed test, version 3",
         "Device and settings", "picture caches: decoded pictures at most 64 MB, scaled copies at most 48 MB",
-        "Pictures", "text screenshot (synthetic): 160x40 PNG", "Mac screen capture (synthetic): 320x200 PNG",
-        "photo-like picture (synthetic): 200x150 PNG", "your picture 1: 200x50 PNG",
-        "large Mac screen capture (synthetic): 432x279 PNG", "; timed here only, in no run",
-        "Mac window capture with a see-through shadow (synthetic): 200x137 PNG",
-        "photo-like picture as JPEG (synthetic): 200x150 JPEG",
-        "your pictures: 2 PNG or JPEG files in " .. folder,
-        "Run 1 of 7: no pictures (baseline)", "Run 2 of 7: 1 text screenshot", "Run 3 of 7: 3 text screenshots",
-        "Run 4 of 7: mixed kinds, 6 pictures", "Run 5 of 7: 4 Mac screen captures", "Run 6 of 7: 1 of your pictures",
-        "Run 7 of 7: 3 of your pictures",
-        "add 3 (Mac window capture with a see-through shadow (synthetic), on screen): ",
-        "add 5 (photo-like picture as JPEG (synthetic), below the screen): ",
-        "add 1 (text screenshot (synthetic), on screen): ",
-        "add 3 (text screenshot (synthetic), below the screen): ",
+        "Pictures", "9 pictures in " .. stand_ins,
+        "text editor 160x40 PNG: 0 KB, RGB; read in ", "code editor 160x100 PNG: 0 KB, RGB; read in ",
+        "terminal 160x100 PNG: 0 KB, RGB; read in ", "docs page 180x112 PNG: 0 KB, RGB; read in ",
+        "Mac screen 320x200 PNG: 0 KB, RGB; read in ", "Mac screen 16 inch 432x279 PNG: 0 KB, RGB; read in ",
+        "; timed here only, in no run", "window with shadow 200x137 PNG: 0 KB, RGBA; read in ",
+        "photo 200x150 JPEG: 0 KB, YCbCr 4:2:0; read in ", "web page 180x112 JPEG: 0 KB, YCbCr 4:2:0; read in ",
+        "  decode: median ", "  scaled copy at its size in a note, ",
+        "Run 1 of 5: no pictures (baseline)", "Run 2 of 5: 1 text screenshot", "Run 3 of 5: 3 text screenshots",
+        "Run 4 of 5: mixed kinds, 8 pictures", "Run 5 of 5: 4 Mac screen captures",
+        "add 3 (window with shadow 200x137 PNG, on screen): ",
+        "add 4 (photo 200x150 JPEG, on screen): ",
+        "add 8 (web page 180x112 JPEG, below the screen): ",
+        "add 1 (text editor 160x40 PNG, on screen): ",
+        "add 3 (text editor 160x40 PNG, below the screen): ",
         "open: first full paint after ",
         "pan down 1.5 screens, bringing in the pictures below: ",
         "pan back up to the start: ",
@@ -164,8 +186,8 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
         "pinch zoom in to 2x: ", "pinch zoom out to 1x: ",
         "zoom button in (1.25x): redraw", "zoom button out (back to 1x): redraw",
         "move a picture: skipped, no picture",
-        "move a picture: lasso around text screenshot (synthetic), ",
-        "move a picture: lasso around Mac screen capture (synthetic), ",
+        "move a picture: lasso around text editor 160x40 PNG, ",
+        "move a picture: lasso around Mac screen 320x200 PNG, ",
         "lasso: pen lift to the selection shown: ", "move: preview per pen move: median ",
         "move: during the drag ", "move: pen lift to the final screen: drop: ",
         "move: time between display updates: median ", "resize by a corner: time between display updates: ",
@@ -177,10 +199,8 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
     end
     T.falsy(text:find("cannot select pictures", 1, true), text)
     if os.getenv("SMOKE_VERBOSE") then print(text) end
-    T.truthy(text:find("broken.jpg", 1, true) == nil, "a file name is in the report")
-    T.truthy(text:find("Screen Shot", 1, true) == nil, "a file name is in the report")
-    T.truthy(text:find("parts skipped: 1\n", 1, true), "skipped parts\n" .. text)
-    T.truthy(text:find("your picture 2: skipped", 1, true), text)
+    T.falsy(text:find("your picture", 1, true), text)
+    T.truthy(text:find("parts skipped: 0\n", 1, true), "skipped parts\n" .. text)
     -- The saved file holds the report.
     local path = text:match("Saved on the tablet: (%S+)")
     local f = assert(io.open(path, "r"))
@@ -190,7 +210,7 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
     -- The throwaway notes and their pictures are gone, the owner's are
     -- not, and the painter is as it was.
     T.falsy(exists(work_dir), "the work folder is still there")
-    T.truthy(exists(folder .. "/Screen Shot 1.PNG"), "an owner's picture was deleted")
+    T.truthy(exists(stand_ins .. "/mac-screen.png"), "a built-in picture was deleted")
     T.truthy(Images.decode == real_decode and Images.make_copy == real_copy, "the painter is still wrapped")
     T.truthy(rawget(Env.Screen, "afterPaint") == real_after_paint, "Screen.afterPaint is still wrapped")
     local c = Canvas.current()
@@ -207,9 +227,9 @@ T.case("the picture speed test can be cancelled between steps and cleans up", fu
     local viewer = run_test({ cancel_at = "Run 3 of" })
     Env.check_errors()
     local text = viewer.text
-    T.truthy(text:find("cancelled by the owner before run 3 of 7", 1, true), text)
-    T.truthy(text:find("Run 2 of 7: 1 text screenshot", 1, true))
-    T.falsy(text:find("Run 3 of 7", 1, true))
+    T.truthy(text:find("cancelled by the owner before run 3 of 5", 1, true), text)
+    T.truthy(text:find("Run 2 of 5: 1 text screenshot", 1, true))
+    T.falsy(text:find("Run 3 of 5", 1, true))
     T.truthy(text:find("Summary", 1, true))
     T.falsy(exists(work_dir), "the work folder is still there")
 end)

@@ -1,6 +1,8 @@
 local T = require("helper")
 local PictureBench = require("kobodraw.picturebench")
 local Geometry = require("kobodraw.geometry")
+local ImageFiles = require("kobodraw.image_files")
+local Images = require("kobodraw.images")
 
 local SW, SH = 1264, 1680
 
@@ -59,35 +61,123 @@ end)
 
 -- Runs.
 
-T.case("runs go from no pictures to ten, then mixed kinds, Mac screen captures and the owner's pictures", function()
-    local text, mac, jpeg = { kind = "text" }, { kind = "mac" }, { kind = "jpeg" }
-    local mine = { { kind = "folder", n = 1 }, { kind = "folder", n = 2 } }
-    local runs = PictureBench.runs({ text = text, mac = mac, jpeg = jpeg, folder = mine })
+T.case("runs go from no pictures to ten, then mixed kinds and Mac screen captures", function()
+    local text, mac, photo, web = { kind = "text" }, { kind = "mac" }, { kind = "photo" }, { kind = "web_jpeg" }
+    local runs = PictureBench.runs({ text = text, mac = mac, photo = photo, web_jpeg = web, mac_large = { kind = "x" } })
     local labels = {}
     for i, r in ipairs(runs) do
         labels[i] = r.label
     end
     T.same(labels, { "no pictures (baseline)", "1 text screenshot", "3 text screenshots", "6 text screenshots",
-        "10 text screenshots", "mixed kinds, 4 pictures", "8 Mac screen captures", "1 of your pictures",
-        "10 of your pictures" })
+        "10 text screenshots", "mixed kinds, 4 pictures", "8 Mac screen captures" })
     T.eq(#runs[5].pictures, 10)
     T.eq(runs[5].pictures[10], text)
-    -- The mixed run takes the kinds that could be made, in its order.
-    T.same(runs[6].pictures, { text, mac, jpeg, text })
+    -- The mixed run takes the kinds that could be read, in its order.
+    T.same(runs[6].pictures, { text, mac, photo, web })
     T.same(runs[7].pictures, { mac, mac, mac, mac, mac, mac, mac, mac })
-    -- The owner's pictures in turn.
-    T.same(runs[9].pictures, { mine[1], mine[2], mine[1], mine[2], mine[1], mine[2], mine[1], mine[2], mine[1], mine[2] })
     T.falsy(runs[2].missing)
     T.falsy(runs[7].missing)
 end)
 
-T.case("runs whose pictures could not be made say why", function()
+T.case("runs whose pictures could not be read say why", function()
     local runs = PictureBench.runs({})
     T.eq(#runs, 7)
     T.falsy(runs[1].missing)
-    T.eq(runs[2].missing, "the text screenshot could not be made")
-    T.eq(runs[6].missing, "no synthetic picture could be made")
-    T.eq(runs[7].missing, "the Mac screen capture could not be made")
+    T.eq(runs[2].missing, "the text editor screenshot could not be read")
+    T.eq(runs[6].missing, "no built-in picture could be read")
+    T.eq(runs[7].missing, "the Mac screen capture could not be read")
+end)
+
+-- The built-in pictures.
+
+local function read(path)
+    local f = io.open(path, "rb")
+    if not f then
+        return nil
+    end
+    local data = f:read("*a")
+    f:close()
+    return data
+end
+
+T.case("every built-in picture is listed, readable, within the picture limits and the cap together", function()
+    local dir = require("kobodraw.plugin_dir") .. "/benchmark-pictures"
+    local listed, kinds, total = {}, {}, 0
+    for _, p in ipairs(PictureBench.PICTURES) do
+        T.falsy(listed[p.file], "listed twice: " .. p.file)
+        T.falsy(kinds[p.kind], "kind twice: " .. p.kind)
+        listed[p.file], kinds[p.kind] = true, p
+        local data = read(dir .. "/" .. p.file)
+        T.truthy(data, "cannot read " .. p.file)
+        local mime, why, w, h = ImageFiles.check(data)
+        T.truthy(mime, p.file .. ": " .. tostring(why))
+        T.eq(mime, p.file:match("%.jpg$") and ImageFiles.JPEG or ImageFiles.PNG, p.file)
+        T.truthy(#data <= ImageFiles.MAX_BYTES and w * h <= ImageFiles.MAX_PIXELS, p.file)
+        T.truthy(PictureBench.colour_type(data), p.file)
+        total = total + #data
+    end
+    T.truthy(total <= PictureBench.PICTURES_MAX_BYTES, string.format("%d bytes together", total))
+    -- Nothing in the folder that the list leaves out.
+    local p = io.popen('ls "' .. dir .. '"')
+    for name in p:lines() do
+        T.truthy(listed[name], "not in PictureBench.PICTURES: " .. name)
+    end
+    p:close()
+    -- Every kind a run asks for is there.
+    for kind in pairs(PictureBench.run_kinds()) do
+        T.truthy(kinds[kind], "no picture of kind " .. kind)
+    end
+end)
+
+T.case("the built-in pictures are the sizes and colour types the runs need", function()
+    local dir = require("kobodraw.plugin_dir") .. "/benchmark-pictures"
+    local want = {
+        text = { 1280, 326, "RGB" }, code = { 1280, 800, "RGB" }, terminal = { 1280, 800, "RGB" },
+        docs = { 1440, 900, "RGB" }, mac = { 2560, 1600, "RGB" }, mac_large = { 3456, 2234, "RGB" },
+        alpha = { 1600, 1100, "RGBA" }, photo = { 1600, 1200, "YCbCr 4:2:0" }, web_jpeg = { 1440, 900, "YCbCr 4:2:0" },
+    }
+    local mac
+    for _, p in ipairs(PictureBench.PICTURES) do
+        local data = read(dir .. "/" .. p.file)
+        local mime, _, w, h = ImageFiles.check(data)
+        T.same({ w, h, PictureBench.colour_type(data) }, want[p.kind], p.file)
+        if p.kind == "mac" then
+            mac = { w = w, h = h }
+        end
+        T.eq(PictureBench.label({ name = p.name, w = w, h = h, mime = mime }),
+            string.format("%s %dx%d %s", p.name, w, h, mime == ImageFiles.JPEG and "JPEG" or "PNG"))
+    end
+    -- The run of Mac screen captures takes more decoded bytes (24 bit) than
+    -- the cache holds, and fewer than all of them fit.
+    local bytes = mac.w * mac.h * 3
+    T.truthy(bytes * PictureBench.MAC_RUN > Images.DECODED_BUDGET)
+    T.truthy(bytes * 2 <= Images.DECODED_BUDGET)
+end)
+
+T.case("colour types come from the PNG header or the JPEG frame", function()
+    local function png(depth, ct)
+        return "\137PNG\r\n\26\n" .. "\0\0\0\13IHDR" .. "\0\0\1\0\0\0\0\200" .. string.char(depth, ct) .. "\0\0\0"
+    end
+    T.eq(PictureBench.colour_type(png(8, 2)), "RGB")
+    T.eq(PictureBench.colour_type(png(8, 6)), "RGBA")
+    T.eq(PictureBench.colour_type(png(16, 2)), "RGB 16 bit")
+    T.eq(PictureBench.colour_type(png(8, 3)), "palette")
+    T.eq(PictureBench.colour_type(png(8, 0)), "grey")
+    T.eq(PictureBench.colour_type(png(8, 5)), nil)
+    -- A start of image, an APP0 segment, then a start of frame.
+    local function jpeg(sof, comps)
+        local frame = string.char(8, 0, 150, 0, 200, #comps)
+        for i, f in ipairs(comps) do
+            frame = frame .. string.char(i, f, 0)
+        end
+        return "\255\216" .. "\255\224\0\4ab" .. "\255" .. string.char(sof, 0, #frame + 2) .. frame .. "\255\217"
+    end
+    T.eq(PictureBench.colour_type(jpeg(0xC0, { 0x22, 0x11, 0x11 })), "YCbCr 4:2:0")
+    T.eq(PictureBench.colour_type(jpeg(0xC0, { 0x21, 0x11, 0x11 })), "YCbCr 4:2:2")
+    T.eq(PictureBench.colour_type(jpeg(0xC2, { 0x11, 0x11, 0x11 })), "YCbCr 4:4:4, progressive")
+    T.eq(PictureBench.colour_type(jpeg(0xC0, { 0x11 })), "grey")
+    T.eq(PictureBench.colour_type("not a picture"), nil)
+    T.eq(PictureBench.colour_type(nil), nil)
 end)
 
 T.case("the largest picture on the first screen is moved first, then the first picture", function()
@@ -173,18 +263,22 @@ local function fake_sys(opts)
     function sys.memory() return { rss_kb = 51200, hwm_kb = 61440, heap_kb = 2048 } end
     function sys.screen_size() return SW, SH end
     function sys.pictures(say)
-        say("making")
+        say("reading")
+        local function png(ct, size)
+            local head = "\137PNG\r\n\26\n\0\0\0\13IHDR\0\0\5\0\0\0\1\70\8" .. string.char(ct)
+            return head .. string.rep("x", size - #head)
+        end
         return {
             list = {
-                { label = "text screenshot (synthetic)", kind = "text", w = 1280, h = 326, mime = "image/png",
-                    bytes = string.rep("x", 2048), gen_ms = 10, encode_ms = 20 },
-                { label = "Mac screen capture (synthetic)", kind = "mac", error = "error: not enough memory" },
-                { label = "large Mac screen capture (synthetic)", kind = "mac_large", w = 3456, h = 2234,
-                    mime = "image/png", bytes = string.rep("z", 3072), gen_ms = 10, encode_ms = 20, costs_only = true },
-                { label = "your picture 1", kind = "folder", w = 800, h = 600, mime = "image/jpeg",
+                { file = "text-editor.png", name = "text editor", kind = "text", w = 1280, h = 326,
+                    mime = "image/png", bytes = png(2, 2048), read_ms = 1.5 },
+                { file = "mac-screen.png", name = "Mac screen", kind = "mac", error = "could not be read from /dir" },
+                { file = "mac-screen-16in.png", name = "Mac screen 16 inch", kind = "mac_large", w = 3456, h = 2234,
+                    mime = "image/png", bytes = png(6, 3072), read_ms = 4 },
+                { file = "photo.jpg", name = "photo", kind = "photo", w = 800, h = 600, mime = "image/jpeg",
                     bytes = string.rep("y", 1024), read_ms = 3 },
             },
-            notes = { "your pictures: 1 PNG or JPEG files in /folder" },
+            notes = { "4 pictures in /dir" },
         }
     end
     function sys.costs(_, boxes)
@@ -282,25 +376,26 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
         local ui = fake_ui()
         local text = PictureBench.run(sys, ui):text()
         for _, line in ipairs({
-            "kobo-draw picture speed test, version 2", "HEADER LINE", "device model: fake tablet",
-            "text screenshot (synthetic): 1280x326 PNG, 2 KB; generated in 10.0 ms, encoded in 20.0 ms",
+            "kobo-draw picture speed test, version 3", "HEADER LINE", "device model: fake tablet",
+            "Pictures ==\n  The plugin's own pictures (its benchmark-pictures folder), the same files on every tablet",
+            "  4 pictures in /dir",
+            "text editor 1280x326 PNG: 2 KB, RGB; read in 1.50 ms\n  decode",
             "  decode: median 3.00 ms, p95 4.00, max 4.00, min 3.00, n 3  (into BBRGB24, 1.2 MB)",
             "  scaled copy at its size in a note, 1011x258: 5.00 ms, 1.0 MB",
             "  scaled copy zoom 2, 2022x516: 5.00 ms, 4.0 MB, the part on screen",
-            "Mac screen capture (synthetic): skipped, error: not enough memory",
-            "your picture 1: 800x600 JPEG, 1 KB; read in 3.00 ms",
-            "your pictures: 1 PNG or JPEG files in /folder",
-            "Run 1 of 9: no pictures (baseline)", "Run 5 of 9: 10 text screenshots",
-            "Run 6 of 9: mixed kinds, 2 pictures", "Run 7 of 9: 8 Mac screen captures",
-            "8 Mac screen captures: skipped, the Mac screen capture could not be made",
-            "Run 8 of 9: 1 of your pictures", "Run 9 of 9: 10 of your pictures",
-            "large Mac screen capture (synthetic): 3456x2234 PNG, 3 KB; generated in 10.0 ms, encoded in 20.0 ms; timed here only, in no run",
+            "Mac screen (mac-screen.png): skipped, could not be read from /dir",
+            "photo 800x600 JPEG: 1 KB, colour type n/a; read in 3.00 ms\n  decode",
+            "Run 1 of 7: no pictures (baseline)", "Run 5 of 7: 10 text screenshots",
+            "Run 6 of 7: mixed kinds, 2 pictures", "Run 7 of 7: 8 Mac screen captures",
+            "8 Mac screen captures: skipped, the Mac screen capture could not be read",
+            "Mac screen 16 inch 3456x2234 PNG: 3 KB, RGBA; read in 4.00 ms; timed here only, in no run",
             "5 on the first screen, 5 just below it",
-            "add 1 (text screenshot (synthetic), on screen): 12.0 ms = write 1.00 + decode 1 picture 3.00 ms, scale 1 copy 5.00 ms + paint 2.00; first full screen update after 12.0 ms",
-            "add 10 (text screenshot (synthetic), below the screen): ",
+            "add 1 (text editor 1280x326 PNG, on screen): 12.0 ms = write 1.00 + decode 1 picture 3.00 ms, scale 1 copy 5.00 ms + paint 2.00; first full screen update after 12.0 ms",
+            "add 10 (text editor 1280x326 PNG, below the screen): ",
+            "add 2 (photo 800x600 JPEG, below the screen): ",
             "open: first full paint after 30.0 ms: load 10.0, canvas set up with the first render 14.0 (decode 1 picture 3.00 ms, scale 1 copy 5.00 ms), painted by KOReader after 30.0",
             "pan down 1.5 screens, bringing in the pictures below: 2 frames in 1.50 s (7.69 per s), 150 finger moves",
-            "== Run 1 of 9: no pictures (baseline) ==\n  ink: 4 pen strokes of 5 points and 2 shapes over three screens\nopen: ",
+            "== Run 1 of 7: no pictures (baseline) ==\n  ink: 4 pen strokes of 5 points and 2 shapes over three screens\nopen: ",
             "\npan down 1.5 screens: 2 frames in 1.50 s",
             "  first frame sent 11.0 ms after the fingers started",
             "  frames with outlines instead of pictures: 1 of 2 (1 outline drawn); pictures drawn per frame: median 2.00, max 2.00",
@@ -325,16 +420,15 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
             has(text, line)
         end
         -- Every note is closed, opened again, closed and deleted.
-        T.eq(log.notes, 8)
-        T.same(log.deleted, { "note1", "note2", "note3", "note4", "note5", "note6", "note7", "note8" })
+        T.eq(log.notes, 6)
+        T.same(log.deleted, { "note1", "note2", "note3", "note4", "note5", "note6" })
         T.same(log.opened, log.deleted)
-        T.eq(log.closed, 16)
-        -- 0 + 1 + 3 + 6 + 10 text screenshots, 2 mixed, 1 + 10 of the
-        -- owner's one picture.
-        T.eq(#log.added, 33)
+        T.eq(log.closed, 12)
+        -- 0 + 1 + 3 + 6 + 10 text screenshots and 2 mixed.
+        T.eq(#log.added, 22)
         T.eq(log.elements, 4 + 2)
         -- The first picture of each run is the one moved, in its box.
-        T.eq(#log.moved, 7)
+        T.eq(#log.moved, 5)
         T.eq(log.moved[1].el_id, "img1")
         T.same(log.moved[1].box, log.added[1].box)
         T.falsy(text:find("\226\128\148", 1, true), "an em dash in the report")
@@ -351,7 +445,7 @@ T.case("a picture that can be selected gets its lasso, move and resize reported"
             move = drag(1), resize = drag(6) } })
         local text = PictureBench.run(sys, fake_ui()):text()
         for _, line in ipairs({
-            "move a picture: lasso around text screenshot (synthetic), 120 pen samples, 4 elements selected",
+            "move a picture: lasso around text editor 1280x326 PNG, 120 pen samples, 4 elements selected",
             "lasso: pen lift to the selection shown: 2.00 ms (no decode, no scale); first full screen update after 800 ms",
             "move: preview per pen move: median 1.00 ms, p95 2.00, max 2.00, min 1.00, n 3",
             "move: 3 display updates during the drag of 1.00 s (3.00 per s): du 1, pen 2",
@@ -378,7 +472,7 @@ T.case("a step that fails is reported and the run goes on, and the note is still
         has(text, "pan up: skipped, error: the pan broke")
         has(text, "pinch zoom in to 2x: ")
         has(text, "== Summary ==")
-        T.eq(#log.deleted, 8)
+        T.eq(#log.deleted, 6)
     end)
 end)
 
@@ -388,9 +482,9 @@ T.case("cancel between runs ends with the summary of the runs done", function()
         local ui = fake_ui("Run 3 of")
         local text = PictureBench.run(sys, ui):text()
         has(text, "== Cancelled ==")
-        has(text, "cancelled by the owner before run 3 of 9")
-        has(text, "Run 2 of 9: 1 text screenshot")
-        T.falsy(text:find("Run 3 of 9: 3", 1, true))
+        has(text, "cancelled by the owner before run 3 of 7")
+        has(text, "Run 2 of 7: 1 text screenshot")
+        T.falsy(text:find("Run 3 of 7: 3", 1, true))
         has(text, "== Summary ==")
         T.same(log.deleted, { "note1", "note2" })
     end)
@@ -407,8 +501,8 @@ T.case("a failure inside a run closes and deletes its note", function()
         end
         local text = PictureBench.run(sys, fake_ui()):text()
         has(text, "no pictures (baseline): skipped, error: no memory left")
-        T.eq(#log.deleted, 8)
-        T.eq(log.closed, 16)
+        T.eq(#log.deleted, 6)
+        T.eq(log.closed, 12)
     end)
 end)
 

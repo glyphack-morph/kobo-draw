@@ -24,10 +24,9 @@ What it touches and how it puts it back:
   through KOReader's event adjust hooks (pressure, tool type, slot) and the
   stylus callback, as a real pen does.
 
-The owner's pictures come from kobodraw/benchmark in KOReader's data
-folder (PictureBenchUI.folder()): every PNG and JPEG there, by name, at
-most MAX_FOLDER of them and MAX_FOLDER_BYTES together. The report names
-them only by number.
+The pictures are the plugin's own, PictureBench.PICTURES in its
+benchmark-pictures folder (PictureBenchUI.pictures_dir()), read as they
+are: nothing is made or encoded on the tablet.
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -40,7 +39,6 @@ local logger = require("logger")
 local time = require("ui/time")
 local util = require("util")
 local _ = require("gettext")
-local T = require("ffi/util").template
 
 local Canvas = require("kobodraw.canvas_widget")
 local ImageFiles = require("kobodraw.image_files")
@@ -59,9 +57,6 @@ local floor, max, min = math.floor, math.max, math.min
 
 local PictureBenchUI = {}
 
--- The owner's pictures: at most this many files and bytes together.
-PictureBenchUI.MAX_FOLDER = 10
-PictureBenchUI.MAX_FOLDER_BYTES = 64 * 1024 * 1024
 -- Seconds between made up finger moves and pen samples.
 PictureBenchUI.INPUT_INTERVAL = 0.01
 -- Seconds between looks at the screen while waiting for it to settle.
@@ -111,8 +106,9 @@ end
 
 -- The folders.
 
-function PictureBenchUI.folder()
-    return DataStorage:getDataDir() .. "/kobodraw/benchmark"
+-- The built-in pictures. A test may replace it.
+function PictureBenchUI.pictures_dir()
+    return require("kobodraw.plugin_dir") .. "/benchmark-pictures"
 end
 
 function PictureBenchUI.work_dir()
@@ -265,352 +261,6 @@ end
 
 -- Pictures.
 
--- Park and Miller's generator, so the same pictures come every time.
-local function generator(seed)
-    local state = seed
-    return function()
-        state = state * 16807 % 2147483647
-        return state / 2147483647
-    end
-end
-
--- A writer of pixels into a BBRGB24 buffer, or a BBRGB32 one with alpha
--- (a, 0 to 255, opaque when not given).
-local function painter(bb)
-    local p = ffi.cast("uint8_t *", bb.data)
-    local stride = tonumber(bb.stride)
-    local w, h = bb:getWidth(), bb:getHeight()
-    local n = bb:getType() == Blitbuffer.TYPE_BBRGB32 and 4 or 3
-    local pt = { w = w, h = h }
-    function pt.set(x, y, r, g, b, a)
-        if x >= 0 and y >= 0 and x < w and y < h then
-            local i = y * stride + x * n
-            p[i], p[i + 1], p[i + 2] = r, g, b
-            if n == 4 then
-                p[i + 3] = a or 255
-            end
-        end
-    end
-    function pt.rect(x, y, rw, rh, r, g, b, a)
-        local x1, y1 = max(0, floor(x)), max(0, floor(y))
-        local x2, y2 = min(w, floor(x + rw)), min(h, floor(y + rh))
-        for yy = y1, y2 - 1 do
-            local i = yy * stride + x1 * n
-            for __ = x1, x2 - 1 do
-                p[i], p[i + 1], p[i + 2] = r, g, b
-                if n == 4 then
-                    p[i + 3] = a or 255
-                end
-                i = i + n
-            end
-        end
-    end
-    return pt
-end
-
--- Glyph like marks: 8 by 14 masks of ink coverage 0 to 255 with soft
--- edges, made of stems, bars and bowls.
-local GW, GH = 8, 14
-local function make_glyphs(rnd)
-    local glyphs = {}
-    for g = 1, 96 do
-        local m = {}
-        for i = 0, GW * GH - 1 do
-            m[i] = 0
-        end
-        local function ink(x, y)
-            if x >= 0 and x < GW and y >= 0 and y < GH then
-                m[y * GW + x] = 255
-            end
-        end
-        local tall = rnd() < 0.3
-        local top = tall and 1 or 5
-        for __ = 1, 1 + floor(rnd() * 3) do
-            local kind = rnd()
-            if kind < 0.4 then
-                local x = 1 + floor(rnd() * 5)
-                for y = top, 12 do ink(x, y) end
-            elseif kind < 0.7 then
-                local y = top + floor(rnd() * (13 - top))
-                for x = 1, 6 do ink(x, y) end
-            else
-                local cx, cy, rx, ry = 3.5, (top + 12) / 2, 2.5, (12 - top) / 2
-                for k = 0, 23 do
-                    local a = k * math.pi / 12
-                    ink(floor(cx + rx * math.cos(a) + 0.5), floor(cy + ry * math.sin(a) + 0.5))
-                end
-            end
-        end
-        -- Soft edges: a 3 by 3 blur over the strokes, ink kept dark.
-        local soft = {}
-        for y = 0, GH - 1 do
-            for x = 0, GW - 1 do
-                local sum = 0
-                for dy = -1, 1 do
-                    for dx = -1, 1 do
-                        local xx, yy = x + dx, y + dy
-                        if xx >= 0 and xx < GW and yy >= 0 and yy < GH then
-                            sum = sum + m[yy * GW + xx]
-                        end
-                    end
-                end
-                soft[y * GW + x] = max(m[y * GW + x], min(255, floor(sum / 5)))
-            end
-        end
-        glyphs[g] = soft
-    end
-    return glyphs
-end
-
--- Paints one glyph at (x + f, y), f a fraction of a pixel, in colour
--- (r, g, b) over the background (br, bg, bb), with colour fringes at its
--- edges like subpixel smoothed text: the same letter looks a little
--- different at each place, as in a real screenshot.
-local function paint_glyph(pt, glyph, x, y, f, r, g, b, br, bg, bb)
-    local function cov(row, gx)
-        if gx < 0 or gx > GW then
-            return 0
-        end
-        local here = gx < GW and glyph[row + gx] or 0
-        local left = gx > 0 and glyph[row + gx - 1] or 0
-        return here * (1 - f) + left * f
-    end
-    for gy = 0, GH - 1 do
-        local row = gy * GW
-        for gx = 0, GW do
-            local c = cov(row, gx)
-            local l = cov(row, gx - 1)
-            local rr = cov(row, gx + 1)
-            if c > 0 or l > 0 or rr > 0 then
-                local cr = (l + 2 * c) / 3 / 255
-                local cg = c / 255
-                local cb = (2 * c + rr) / 3 / 255
-                pt.set(x + gx, y + gy, floor(br + (r - br) * cr), floor(bg + (g - bg) * cg), floor(bb + (b - bb) * cb))
-            end
-        end
-    end
-end
-
-local CODE_COLOURS = {
-    { 0x24, 0x29, 0x2e }, { 0x24, 0x29, 0x2e }, { 0x24, 0x29, 0x2e }, { 0x05, 0x50, 0xae },
-    { 0x82, 0x50, 0xdf }, { 0x11, 0x63, 0x29 }, { 0x95, 0x38, 0x00 }, { 0xcf, 0x22, 0x2e },
-}
-
--- Rows of code like text in the rect, on a background colour.
-local function paint_text(pt, glyphs, rnd, x0, y0, w, h, line_h, bg, colours)
-    local rows = floor(h / line_h)
-    for row = 0, rows - 1 do
-        local y = y0 + row * line_h + floor((line_h - GH) / 2)
-        local x = x0 + floor(rnd() * 5) * 2 * (GW + 1)
-        local stop = x0 + floor(w * (0.45 + 0.55 * rnd()))
-        while x < stop do
-            local col = colours[floor(rnd() * #colours) + 1]
-            local len = 2 + floor(rnd() * 9)
-            for __ = 1, len do
-                if x + GW + 1 > x0 + w then
-                    break
-                end
-                paint_glyph(pt, glyphs[floor(rnd() * #glyphs) + 1], x, y, rnd(), col[1], col[2], col[3], bg[1], bg[2],
-                    bg[3])
-                x = x + GW + 1
-            end
-            x = x + GW + 1
-        end
-    end
-end
-
--- (a) A screenshot of a text editor, the typical picture: white, a grey
--- gutter with line numbers, dense rows of code coloured by syntax, the
--- line of the cursor tinted, and wavy underlines under a few words.
-local function make_text(w, h)
-    local bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB24)
-    local pt = painter(bb)
-    local rnd = generator(11)
-    local glyphs = make_glyphs(rnd)
-    pt.rect(0, 0, w, h, 255, 255, 255)
-    local line_h = 18
-    pt.rect(0, 3 * line_h, w, line_h, 0xff, 0xf8, 0xc5)
-    pt.rect(0, 0, 56, h, 0xf6, 0xf8, 0xfa)
-    for row = 0, floor(h / line_h) - 1 do
-        local y = row * line_h + 4
-        for k = 0, 1 + row % 2 do
-            paint_glyph(pt, glyphs[(row * 3 + k) % #glyphs + 1], 12 + k * (GW + 1), y, 0, 0x6e, 0x77, 0x81, 0xf6, 0xf8,
-                0xfa)
-        end
-    end
-    paint_text(pt, glyphs, rnd, 70, 0, w - 80, h, line_h, { 255, 255, 255 }, CODE_COLOURS)
-    for k = 1, 4 do
-        local x = 80 + floor(rnd() * (w - 300))
-        local y = (1 + floor(rnd() * (floor(h / line_h) - 1))) * line_h - 3
-        local colour = k % 2 == 0 and { 0xcf, 0x22, 0x2e } or { 0xbf, 0x87, 0x00 }
-        for i = 0, 120 do
-            local dy = (floor(i / 3) % 2 == 0) and 0 or 1
-            pt.set(x + i, y + dy, colour[1], colour[2], colour[3])
-            pt.set(x + i, y + dy + 1, colour[1], colour[2], colour[3])
-        end
-    end
-    return bb
-end
-
--- (b) A large Mac screen capture: a wallpaper with a soft gradient, the
--- menu bar, three windows with title bars, toolbars, a sidebar and rows
--- of text (one dark code window), and the dock.
-local function make_mac(w, h)
-    local bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB24)
-    local pt = painter(bb)
-    local rnd = generator(23)
-    local glyphs = make_glyphs(rnd)
-    for y = 0, h - 1 do
-        for x = 0, w - 1 do
-            local t = (x / w + y / h) / 2
-            local n = floor(rnd() * 4)
-            pt.set(x, y, floor(40 + 90 * t) + n, floor(70 + 60 * t) + n, floor(140 - 40 * t) + n)
-        end
-    end
-    pt.rect(0, 0, w, 48, 0xec, 0xec, 0xec)
-    paint_text(pt, glyphs, rnd, 80, 10, 900, 30, 30, { 0xec, 0xec, 0xec }, { { 0x20, 0x20, 0x20 } })
-    local windows = {
-        { 120, 140, 1300, 900, false }, { 900, 420, 1400, 1000, true }, { 300, 700, 900, 700, false },
-    }
-    for i, win in ipairs(windows) do
-        local x, y, ww, wh, dark = win[1], win[2], win[3], win[4], win[5]
-        pt.rect(x + 12, y + 16, ww, wh, 0x30, 0x30, 0x40)
-        local bg = dark and { 0x1e, 0x1e, 0x1e } or { 0xff, 0xff, 0xff }
-        pt.rect(x, y, ww, wh, bg[1], bg[2], bg[3])
-        pt.rect(x, y, ww, 56, 0xe8, 0xe8, 0xe8)
-        for k, c in ipairs({ { 0xff, 0x5f, 0x57 }, { 0xfe, 0xbc, 0x2e }, { 0x28, 0xc8, 0x40 } }) do
-            pt.rect(x + 20 + (k - 1) * 34, y + 18, 22, 22, c[1], c[2], c[3])
-        end
-        pt.rect(x, y + 56, ww, 52, 0xf2, 0xf2, 0xf2)
-        for k = 0, 7 do
-            pt.rect(x + 24 + k * 70, y + 66, 44, 32, 0xd8, 0xd8, 0xd8)
-        end
-        local left = x
-        if i == 1 then
-            pt.rect(x, y + 108, 300, wh - 108, 0xf0, 0xf0, 0xf5)
-            paint_text(pt, glyphs, rnd, x + 20, y + 130, 260, wh - 150, 36, { 0xf0, 0xf0, 0xf5 }, { { 0x40, 0x40, 0x40 } })
-            left = x + 300
-        end
-        local colours = dark and { { 0xd4, 0xd4, 0xd4 }, { 0x56, 0x9c, 0xd6 }, { 0xc5, 0x86, 0xc0 }, { 0x6a, 0x99, 0x55 },
-            { 0xce, 0x91, 0x78 } } or CODE_COLOURS
-        paint_text(pt, glyphs, rnd, left + 30, y + 130, x + ww - left - 60, wh - 160, 24, bg, colours)
-    end
-    local dock_w = 1100
-    local dx, dy = floor((w - dock_w) / 2), h - 130
-    pt.rect(dx, dy, dock_w, 110, 0xdd, 0xdd, 0xe8)
-    for k = 0, 11 do
-        local r, g, b = floor(rnd() * 200) + 30, floor(rnd() * 200) + 30, floor(rnd() * 200) + 30
-        for yy = 0, 79 do
-            local f = 1 - yy / 160
-            pt.rect(dx + 24 + k * 88, dy + 15 + yy, 80, 1, floor(r * f), floor(g * f), floor(b * f))
-        end
-    end
-    return bb
-end
-
--- (c) A photo like picture: smooth colour fields with grain in every
--- pixel, the hardest case for PNG.
-local function make_photo(w, h)
-    local bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB24)
-    local pt = painter(bb)
-    local rnd = generator(37)
-    local sin = math.sin
-    for y = 0, h - 1 do
-        for x = 0, w - 1 do
-            local a = sin(x / 97) + sin(y / 61) + sin((x + y) / 151)
-            local b = sin(x / 43 - y / 79)
-            local n = rnd() * 48 - 24
-            pt.set(x, y, max(0, min(255, floor(128 + 40 * a + n))), max(0, min(255, floor(110 + 50 * b + n))),
-                max(0, min(255, floor(90 + 30 * (a - b) + n))))
-        end
-    end
-    return bb
-end
-
--- (d) A Mac window capture: a window with rounded corners and its soft
--- shadow on a see-through background, as macOS saves one window (PNG with
--- alpha, decoded into a 32 bit buffer and blended onto white).
-local function make_alpha(w, h)
-    local bb = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB32)
-    local pt = painter(bb)
-    local rnd = generator(41)
-    local glyphs = make_glyphs(rnd)
-    local m = floor(min(w, h) * 0.05)
-    local x1, y1, x2, y2 = m, floor(m * 0.7), w - m, h - floor(m * 1.3)
-    local drop = floor(m * 0.3)
-    local sqrt = math.sqrt
-    -- The shadow, darkest under the window and fading out over m pixels.
-    for y = 0, h - 1 do
-        local dy = max(y1 + drop - y, 0, y - (y2 + drop))
-        for x = 0, w - 1 do
-            local dx = max(x1 - x, 0, x - x2)
-            local d = sqrt(dx * dx + dy * dy)
-            pt.set(x, y, 0, 0, 0, d < m and floor(110 * (1 - d / m) ^ 2) or 0)
-        end
-    end
-    -- The window: title bar, sidebar and text.
-    pt.rect(x1, y1, x2 - x1, y2 - y1, 0xff, 0xff, 0xff)
-    pt.rect(x1, y1, x2 - x1, 56, 0xe8, 0xe8, 0xe8)
-    for k, c in ipairs({ { 0xff, 0x5f, 0x57 }, { 0xfe, 0xbc, 0x2e }, { 0x28, 0xc8, 0x40 } }) do
-        pt.rect(x1 + 20 + (k - 1) * 34, y1 + 18, 22, 22, c[1], c[2], c[3])
-    end
-    pt.rect(x1, y1 + 56, 260, y2 - y1 - 56, 0xf0, 0xf0, 0xf5)
-    paint_text(pt, glyphs, rnd, x1 + 20, y1 + 80, 220, y2 - y1 - 100, 36, { 0xf0, 0xf0, 0xf5 }, { { 0x40, 0x40, 0x40 } })
-    paint_text(pt, glyphs, rnd, x1 + 290, y1 + 80, x2 - x1 - 320, y2 - y1 - 100, 22, { 0xff, 0xff, 0xff }, CODE_COLOURS)
-    -- Rounded corners: outside the radius the shadow shows through.
-    local r = 20
-    for __, c in ipairs({ { x1, y1, 1, 1 }, { x2 - 1, y1, -1, 1 }, { x1, y2 - 1, 1, -1 }, { x2 - 1, y2 - 1, -1, -1 } }) do
-        for i = 0, r - 1 do
-            for j = 0, r - 1 do
-                local ddx, ddy = r - i - 0.5, r - j - 0.5
-                if ddx * ddx + ddy * ddy > r * r then
-                    pt.set(c[1] + c[3] * i, c[2] + c[4] * j, 0, 0, 0, 110)
-                end
-            end
-        end
-    end
-    return bb
-end
-
--- Writes a buffer as PNG with KOReader's encoder and reads the bytes back.
-local function encode_png(bb, dir)
-    local path = dir .. "/.encoded.png"
-    local ok, written, err = pcall(bb.writePNG, bb, path)
-    local data = ok and written and read_all(path)
-    os.remove(path)
-    if not data then
-        error("PNG encoding failed: " .. tostring(ok and err or written), 0)
-    end
-    return data
-end
-
--- JPEG quality of the made up photo, as a phone or a Mac saves one.
-PictureBenchUI.JPEG_QUALITY = 85
-
--- Writes a buffer as JPEG with KOReader's encoder (TurboJPEG) and reads
--- the bytes back.
-local function encode_jpeg(bb, dir)
-    local path = dir .. "/.encoded.jpg"
-    local ok, err = pcall(bb.writeJPG, bb, path, PictureBenchUI.JPEG_QUALITY)
-    local data = ok and read_all(path)
-    os.remove(path)
-    if not data or #data == 0 then
-        error("JPEG encoding failed: " .. tostring(ok and "no file written" or err), 0)
-    end
-    return data
-end
-
--- The made up pictures. A costs_only one is only decoded and scaled in the
--- Pictures part (the larger capture of a 16 inch MacBook Pro's screen).
-PictureBenchUI.MAKERS = {
-    { kind = "text", w = 1280, h = 326, make = make_text },
-    { kind = "mac", w = 2560, h = 1600, make = make_mac },
-    { kind = "mac_large", w = 3456, h = 2234, make = make_mac, costs_only = true },
-    { kind = "photo", w = 1600, h = 1200, make = make_photo },
-    { kind = "alpha", w = 1600, h = 1100, make = make_alpha },
-    { kind = "jpeg", w = 1600, h = 1200, make = make_photo, jpeg = true },
-}
-
 local function bb_type_name(t)
     for k, v in pairs(Blitbuffer) do
         if type(k) == "string" and k:sub(1, 5) == "TYPE_" and v == t then
@@ -620,77 +270,30 @@ local function bb_type_name(t)
     return tostring(t)
 end
 
--- The pictures: the made up ones, then the owner's.
-local function make_pictures(say, work)
-    local list, notes = {}, {}
-    for __, m in ipairs(PictureBenchUI.MAKERS) do
-        local label = PictureBench.KIND_LABELS[m.kind] .. " (synthetic)"
-        say(_("Making the pictures:") .. " " .. label)
-        local ok, err = pcall(function()
-            local t0 = clock()
-            local bb = m.make(m.w, m.h)
-            local t1 = clock()
-            local ok2, data = pcall(m.jpeg and encode_jpeg or encode_png, bb, work)
-            local t2 = clock()
-            bb:free()
-            if not ok2 then
-                error(data, 0)
-            end
-            local mime, __, w, h = ImageFiles.check(data)
-            list[#list + 1] = { label = label, kind = m.kind, w = w or m.w, h = h or m.h,
-                mime = mime or (m.jpeg and ImageFiles.JPEG or ImageFiles.PNG), bytes = data,
-                gen_ms = (t1 - t0) * 1000, encode_ms = (t2 - t1) * 1000, costs_only = m.costs_only }
-        end)
-        if not ok then
-            list[#list + 1] = { label = label, kind = m.kind, error = "error: " .. tostring(err) }
-        end
-        collectgarbage()
-    end
-    local folder = PictureBenchUI.folder()
-    local names = {}
-    for __, name in ipairs(list_dir(folder)) do
-        local ext = name:lower():match("%.(%a+)$")
-        if ext == "png" or ext == "jpg" or ext == "jpeg" then
-            names[#names + 1] = name
-        end
-    end
-    if #names == 0 then
-        notes[#notes + 1] = "your pictures: none in " .. folder
-        return { list = list, notes = notes }
-    end
-    notes[#notes + 1] = string.format("your pictures: %d PNG or JPEG files in %s", #names, folder)
-    local total, taken = 0, 0
-    for i, name in ipairs(names) do
-        local label = string.format("%s %d", PictureBench.KIND_LABELS.folder, i)
-        if taken >= PictureBenchUI.MAX_FOLDER then
-            notes[#notes + 1] = string.format("%s and the rest: left out, at most %d are used", label,
-                PictureBenchUI.MAX_FOLDER)
-            break
-        end
-        say(_("Reading your pictures:") .. " " .. label)
+-- The built-in pictures, read from the plugin's folder in the order of
+-- PictureBench.PICTURES.
+local function read_pictures(say)
+    local list = {}
+    local dir = PictureBenchUI.pictures_dir()
+    for __, entry in ipairs(PictureBench.PICTURES) do
+        say(_("Reading the pictures:") .. " " .. entry.name)
+        local p = { file = entry.file, kind = entry.kind, name = entry.name }
         local t0 = clock()
-        local data = read_all(folder .. "/" .. name)
-        local t1 = clock()
-        local mime, why, w, h
-        if data then
-            mime, why, w, h = ImageFiles.check(data)
+        local data = read_all(dir .. "/" .. entry.file)
+        p.read_ms = (clock() - t0) * 1000
+        if not data then
+            p.error = "could not be read from " .. dir
         else
-            why = "could not be read"
+            local mime, why, w, h = ImageFiles.check(data)
+            if mime then
+                p.mime, p.w, p.h, p.bytes = mime, w, h, data
+            else
+                p.error = tostring(why)
+            end
         end
-        if not mime then
-            list[#list + 1] = { label = label, kind = "folder", error = tostring(why) }
-        elseif total + #data > PictureBenchUI.MAX_FOLDER_BYTES then
-            list[#list + 1] = { label = label, kind = "folder",
-                error = string.format("left out, your pictures may take at most %d MB together",
-                    PictureBenchUI.MAX_FOLDER_BYTES / 1048576) }
-        else
-            total = total + #data
-            taken = taken + 1
-            list[#list + 1] = { label = label, kind = "folder", w = w, h = h, mime = mime, bytes = data,
-                gen_ms = 0, encode_ms = 0, read_ms = (t1 - t0) * 1000 }
-        end
+        list[#list + 1] = p
     end
-    return { list = list, notes = notes }
+    return { list = list, notes = { string.format("%d pictures in %s", #list, dir) } }
 end
 
 -- The picture decoded three times and scaled for each box, outside any
@@ -1291,7 +894,6 @@ local function extra_facts(run)
     local mem = PictureBenchUI.memory()
     add("VmRSS at the start", mem.rss_kb and (mem.rss_kb .. " kB") or "n/a")
     add("VmHWM at the start", mem.hwm_kb and (mem.hwm_kb .. " kB") or "n/a")
-    add("your pictures folder", PictureBenchUI.folder())
     add("work folder (deleted at the end)", PictureBenchUI.work_dir())
     return out
 end
@@ -1314,7 +916,7 @@ local function build_sys(run, ui)
         return list
     end
     function sys.pictures(say)
-        return make_pictures(say, work)
+        return read_pictures(say)
     end
     function sys.costs(picture, boxes)
         return picture_costs(picture, boxes, sw, sh)
@@ -1364,12 +966,11 @@ local function build_sys(run, ui)
     return sys
 end
 
--- The text of the question before the test starts; %1 is the folder of
--- the owner's pictures.
+-- The text of the question before the test starts.
 PictureBenchUI.START_TEXT = [[
-The picture speed test measures how fast notes with pictures add, open, pan, zoom and move, and how much memory the pictures take. It runs by itself for about eight minutes, about two more with pictures of your own: do not touch the screen while it runs. A Cancel button shows between the steps.
+The picture speed test measures how fast notes with pictures add, open, pan, zoom and move, and how much memory the pictures take. It uses pictures that come with the plugin. It runs by itself for about six minutes: do not touch the screen while it runs. A Cancel button shows between the steps.
 
-It works on throwaway notes in a folder of its own, which it deletes at the end, and never touches your notes. PNG and JPEG files you put into %1 are measured too.
+It works on throwaway notes in a folder of its own, which it deletes at the end, and never touches your notes.
 
 The report is saved on the tablet and sent to the paired Mac when Wi-Fi is on.]]
 
@@ -1382,7 +983,7 @@ function PictureBenchUI.start(opts)
         kind = "pictures",
         title = _("Picture speed test"),
         body = function(run, ui)
-            if not ui.start(T(PictureBenchUI.START_TEXT, PictureBenchUI.folder()), _("Cancel")) then
+            if not ui.start(PictureBenchUI.START_TEXT, _("Cancel")) then
                 return false
             end
             ui.say(_("Starting."))
