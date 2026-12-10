@@ -560,6 +560,22 @@ function Session:pan(dy, seconds, opts)
         function() c:onPanRelease() end, opts)
 end
 
+-- The first display update from index `from` on that pred(update) takes,
+-- waiting up to MAX_WAIT for it, or nil when none came.
+function Session:wait_update(from, pred)
+    local updates = self.updates
+    local start = canvas_now()
+    while canvas_now() - start < PictureBenchUI.MAX_WAIT do
+        for i = from, #updates do
+            if pred(updates[i]) then
+                return updates[i]
+            end
+        end
+        self.ui.sleep(PictureBenchUI.POLL)
+    end
+    return nil
+end
+
 -- Two pans back to back: by dy, then back as soon as the full screen
 -- update that follows the first one's lift went out (BACK_TO_BACK seconds
 -- later), while the panel still runs it. Returns the second pan's record
@@ -568,20 +584,7 @@ end
 -- within MAX_WAIT.
 function Session:pan_pair(dy, seconds)
     local first = self:pan(dy, seconds, { wait = false })
-    local updates, from = self.updates, first.lift.from
-    local start = canvas_now()
-    local sent
-    while not sent and canvas_now() - start < PictureBenchUI.MAX_WAIT do
-        for i = from, #updates do
-            if updates[i].full then
-                sent = updates[i]
-                break
-            end
-        end
-        if not sent then
-            self.ui.sleep(PictureBenchUI.POLL)
-        end
-    end
+    local sent = self:wait_update(first.lift.from, function(u) return u.full end)
     self.ui.sleep(PictureBenchUI.BACK_TO_BACK)
     local second = self:pan(-dy, seconds, { settle = false })
     second.gap = (second.t0 - first.lift.at) * 1000
@@ -624,7 +627,6 @@ end
 -- the touch) and after = { kind, ago } as pan_pair gives; or nil and why.
 function Session:ink_pair(dy, seconds)
     self:settle()
-    local c = self.canvas
     local w, h = 240, 80
     local x, y = self:clear_spot(w, h)
     if not x then
@@ -634,32 +636,15 @@ function Session:ink_pair(dy, seconds)
     for i = 0, 24 do
         points[#points + 1] = { x + floor(w * i / 24), y + (i % 2 == 0 and 0 or h) }
     end
-    local ui, p = self.ui, PictureBenchUI.PRESSURE
-    self:pen_sample(points[1][1], points[1][2], p)
-    for i = 2, #points do
-        ui.sleep(PictureBenchUI.INPUT_INTERVAL)
-        self:pen_sample(points[i][1], points[i][2], p)
-    end
-    ui.sleep(PictureBenchUI.INPUT_INTERVAL)
+    self:draw(points)
     local from = #self.updates + 1
     local lifted = clock()
     self:pen_up(points[#points][1], points[#points][2])
-    local updates = self.updates
-    local start = canvas_now()
-    local sent
-    while not sent and canvas_now() - start < PictureBenchUI.MAX_WAIT do
-        for i = from, #updates do
-            local kind = updates[i].kind
-            if kind == "clean" or kind == "clean_color" or kind == "gentle" or kind == "koreader" then
-                sent = updates[i]
-                break
-            end
-        end
-        if not sent then
-            ui.sleep(PictureBenchUI.POLL)
-        end
-    end
-    ui.sleep(PictureBenchUI.BACK_TO_BACK)
+    local sent = self:wait_update(from, function(u)
+        local kind = u.kind
+        return kind == "clean" or kind == "clean_color" or kind == "gentle" or kind == "koreader"
+    end)
+    self.ui.sleep(PictureBenchUI.BACK_TO_BACK)
     local pan = self:pan(dy, seconds, { settle = false })
     pan.clean = sent and { kind = sent.kind, at = (sent.t - lifted) * 1000 } or nil
     pan.gap = (pan.t0 - lifted) * 1000
@@ -747,19 +732,24 @@ function Session:pen_up(sx, sy)
     raw_event(input, C.ABS_MT_SLOT, input.cur_slot or 0)
 end
 
--- A pen stroke through the screen points { { x, y }, ... }, one sample
--- per input interval, and what its lift brought: a lift record with the
--- time of the pen up call as its redraw.
-function Session:stroke(points)
-    local ui = self.ui
-    local p = PictureBenchUI.PRESSURE
-    local started = clock()
+-- The pen down through the screen points { { x, y }, ... }, one sample
+-- per input interval, without the lift.
+function Session:draw(points)
+    local ui, p = self.ui, PictureBenchUI.PRESSURE
     self:pen_sample(points[1][1], points[1][2], p)
     for i = 2, #points do
         ui.sleep(PictureBenchUI.INPUT_INTERVAL)
         self:pen_sample(points[i][1], points[i][2], p)
     end
     ui.sleep(PictureBenchUI.INPUT_INTERVAL)
+end
+
+-- A pen stroke through the screen points { { x, y }, ... }, one sample
+-- per input interval, and what its lift brought: a lift record with the
+-- time of the pen up call as its redraw.
+function Session:stroke(points)
+    local started = clock()
+    self:draw(points)
     local last = points[#points]
     local from = #self.updates + 1
     local m = meter_snapshot()
