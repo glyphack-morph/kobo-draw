@@ -28,6 +28,8 @@ ends when the connection closes), cut (bytes of the body sent before the
 connection breaks), raw (the whole response as it is).
 ]]
 
+local FakeTls = require("fake_tls")
+
 local FakeHttps = {}
 
 local REASONS = { [200] = "OK", [301] = "Moved Permanently", [302] = "Found", [403] = "Forbidden",
@@ -167,33 +169,17 @@ function FakeHttps.new(opts)
     function ssl.wrap(tcp, params)
         local conn = tcp.conn
         conn.params = params
-        local tls = {}
-        function tls:sni(name)
-            conn.sni = name
-        end
+        local h = conn.h
+        local tls = FakeTls.add({}, {
+            handshake_error = h.handshake_error,
+            verified = h.verified,
+            verify_errors = h.verify_errors,
+            default_error = "unable to get local issuer certificate",
+            dns = h.san or { conn.host },
+        }, { sni = function(name) conn.sni = name end })
         function tls:settimeout(t)
             conn.timeouts[#conn.timeouts + 1] = t
             return 1
-        end
-        function tls:dohandshake()
-            if conn.h.handshake_error then
-                return nil, conn.h.handshake_error
-            end
-            conn.handshaken = true
-            return true
-        end
-        function tls:getpeerverification()
-            if conn.h.verified == false then
-                return false, conn.h.verify_errors or { [0] = { "unable to get local issuer certificate" } }
-            end
-            return true
-        end
-        function tls:getpeercertificate()
-            return {
-                extensions = function()
-                    return { ["2.5.29.17"] = { dNSName = conn.h.san or { conn.host } } }
-                end,
-            }
         end
         function tls:send(data, i, j)
             data = data:sub(i or 1, j or -1)
