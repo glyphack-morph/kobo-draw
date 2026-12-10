@@ -169,6 +169,8 @@ end
 
 local meter = { decodes = 0, decode = 0, scales = 0, scale = 0, outlines = 0, draws = 0, write = 0, render = 0 }
 local wrapped = nil
+-- The session whose canvas the wrappers report to.
+local current = nil
 
 local function meter_snapshot()
     local s = {}
@@ -660,9 +662,6 @@ end
 
 local Session = {}
 Session.__index = Session
-
--- The session whose canvas the wrappers report to.
-local current = nil
 
 function Session.new(run, ui, store, note)
     local self = setmetatable({ run = run, ui = ui, store = store, id = note.id, updates = {}, contact = 900,
