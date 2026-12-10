@@ -29,17 +29,7 @@ local function canvas()
 end
 
 local differing = Env.differing
-
-local function full_render(c, rough)
-    local bb = Env.Blitbuffer.new(c.sw, c.sh, c.canvas_bb:getType())
-    local saved = c.canvas_bb
-    c.canvas_bb = bb
-    c.renderer.rough = rough or false
-    c:redraw_all()
-    c.renderer.rough = false
-    c.canvas_bb = saved
-    return bb
-end
+local full_render = Env.full_render
 
 local function clean(c, label)
     T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, label)

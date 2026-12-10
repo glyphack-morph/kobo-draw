@@ -38,16 +38,7 @@ local function canvas()
 end
 
 local differing = Env.differing
-
--- A full render of the canvas at its current view into a new buffer.
-local function full_render(c)
-    local bb = Env.Blitbuffer.new(c.sw, c.sh, c.canvas_bb:getType())
-    local saved = c.canvas_bb
-    c.canvas_bb = bb
-    c:redraw_all()
-    c.canvas_bb = saved
-    return bb
-end
+local full_render = Env.full_render
 
 -- The canvas buffer equals a full render, and the screen shows it.
 local function clean(c, label)

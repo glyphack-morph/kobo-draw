@@ -47,6 +47,7 @@ local Model = dofile(tests_dir .. "/panel_model.lua")
 local plugin = KoboDraw:new{}
 local differing = Env.differing
 local Blitbuffer = Env.Blitbuffer
+local shows_full_render, add_picture, scalings = Env.shows_full_render, Env.add_picture, Env.scalings
 
 -- The Libra Colour with colour on: clean refreshes of colour are GLRC16.
 -- A grey Kobo has neither.
@@ -61,41 +62,14 @@ end
 -- as a drag frame (stretching without a budget or counting) or
 -- clean. `off` renders the outlines of a gesture that stopped stretching.
 local function full_render(c, rough, off)
-    local bb = Blitbuffer.new(c.sw, c.sh, c.canvas_bb:getType())
-    local saved, images = c.canvas_bb, c.images
+    local images = c.images
     local stretching = images.stretching
     if stretching then
         images.stretching = { budget = math.huge, off = off or false, frames = 0, spent = 0, n = 0, outlines = 0 }
     end
-    c.canvas_bb = bb
-    c.renderer.rough = rough or false
-    c:redraw_all()
-    c.renderer.rough = false
-    c.canvas_bb = saved
+    local bb = Env.full_render(c, rough)
     images.stretching = stretching
     return bb
-end
-
--- The canvas buffer and the framebuffer both equal a full render.
-local function shows_full_render(c, label)
-    local ref = full_render(c)
-    T.eq(differing(ref, c.canvas_bb, 0, 0, c.sw, c.sh), 0, label .. ": the canvas buffer")
-    T.eq(differing(ref, Env.Screen.bb, 0, 0, c.sw, c.sh), 0, label .. ": the screen")
-    ref:free()
-end
-
--- A picture stretched over the screen rect from (x1, y1) to (x2, y2),
--- added the way code adds one. The decoder stand-in of smoke_env.lua
--- makes every picture plain grey 0x80.
-local function add_picture(c, x1, y1, x2, y2)
-    local pic = Blitbuffer.new(160, 80, Blitbuffer.TYPE_BBRGB32)
-    pic:fill(Blitbuffer.ColorRGB32(0x30, 0x60, 0x90, 0xFF))
-    local cx1, cy1 = c.view:to_canvas(x1, y1)
-    local cx2, cy2 = c.view:to_canvas(x2, y2)
-    local el = assert(c:add_image_bb(pic, { box = { cx1, cy1, cx2, cy2 } }))
-    pic:free()
-    Env.advance(2)
-    return el
 end
 
 -- True when the canvas buffer shows the picture's grey at the middle of
@@ -108,23 +82,6 @@ local function shows_colour_at(c, el, view)
     end
     local p = c.canvas_bb:getPixel(x, y):getColorRGB32()
     return p.r == 0x80 and p.g == 0x80 and p.b == 0x80
-end
-
--- Counts the scalings while `fn` runs.
-local function scalings(c, fn)
-    local images = c.images
-    local real = images.scale
-    local n = 0
-    images.scale = function(...)
-        n = n + 1
-        return real(...)
-    end
-    local ok, err = pcall(fn)
-    images.scale = real
-    if not ok then
-        error(err, 0)
-    end
-    return n
 end
 
 -- Each drag or zoom frame that changed while `fn` runs: { stretched,

@@ -31,98 +31,11 @@ local codec = require("kobodraw.jsoncodec")
 
 local plugin = KoboDraw:new{}
 local differing = Env.differing
+local full_render, shows_full_render = Env.full_render, Env.shows_full_render
+local hold_select, pen_tap, press_top, panel_check = Env.hold_select, Env.pen_tap, Env.press_top, Env.panel_check
 
 local function canvas()
     return Canvas.current()
-end
-
--- A full render of the canvas at its current view into a new buffer.
-local function full_render(c)
-    local bb = Env.Blitbuffer.new(c.sw, c.sh, c.canvas_bb:getType())
-    local saved = c.canvas_bb
-    c.canvas_bb = bb
-    c:redraw_all()
-    c.canvas_bb = saved
-    return bb
-end
-
--- The canvas buffer and the framebuffer both equal a full render.
-local function shows_full_render(c, label)
-    local ref = full_render(c)
-    T.eq(differing(ref, c.canvas_bb, 0, 0, c.sw, c.sh), 0, label .. ": the canvas buffer")
-    T.eq(differing(ref, Env.Screen.bb, 0, 0, c.sw, c.sh), 0, label .. ": the screen")
-end
-
--- What the panel shows: a copy of the framebuffer that only takes the
--- areas a refresh was sent for, at the moment it was sent. Returns the
--- copy and a function that puts the screen's refresh calls back.
-local function watch_panel(c)
-    local Screen, UI = Env.Screen, Env.UIManager
-    local sw, sh = c.sw, c.sh
-    local panel = Env.Blitbuffer.new(sw, sh, Screen.bb:getType())
-    panel:blitFrom(Screen.bb, 0, 0, 0, 0, sw, sh)
-    local function take(x, y, w, h)
-        x, y, w, h = x or 0, y or 0, w or sw, h or sh
-        panel:blitFrom(Screen.bb, x, y, x, y, w, h)
-    end
-    local saved = {}
-    for _, kind in ipairs({ "Fast", "A2", "UI", "Partial", "Full", "FlashUI", "FlashPartial" }) do
-        local name = "refresh" .. kind
-        local real = Screen[name]
-        saved[name] = real
-        Screen[name] = function(self, x, y, w, h, ...)
-            take(x, y, w, h)
-            return real(self, x, y, w, h, ...)
-        end
-    end
-    local real_dirty, real_paint = UI.setDirty, UI.forceRePaint
-    local pending = {}
-    UI.setDirty = function(self, widget, mode, area)
-        if type(mode) == "function" then
-            mode, area = mode()
-        end
-        pending[#pending + 1] = area or false
-        return real_dirty(self, widget, mode, area)
-    end
-    UI.forceRePaint = function(self)
-        real_paint(self)
-        for _, r in ipairs(pending) do
-            if r then take(r.x, r.y, r.w, r.h) else take() end
-        end
-        pending = {}
-    end
-    return panel, function()
-        for name, fn in pairs(saved) do
-            Screen[name] = fn
-        end
-        UI.setDirty, UI.forceRePaint = real_dirty, real_paint
-    end
-end
-
--- Runs `fn` while watching the panel, then checks that the panel shows a
--- full render, right away and after the clean refresh.
-local function panel_check(c, label, fn)
-    local panel, restore = watch_panel(c)
-    local ok, err = pcall(function()
-        fn()
-        Env.advance(0.6)
-        T.eq(differing(full_render(c), panel, 0, 0, c.sw, c.sh), 0, label .. ": the panel right after")
-        Env.advance(6)
-        T.eq(differing(full_render(c), panel, 0, 0, c.sw, c.sh), 0, label .. ": the panel after the clean refresh")
-    end)
-    restore()
-    if not ok then
-        error(err, 0)
-    end
-end
-
--- Selects the topmost element under a screen point by resting the pen.
-local function hold_select(c, x, y)
-    Env.pen_down(x, y, 1000)
-    Env.advance(0.7)
-    Env.pen_up(x, y)
-    Env.advance(1.5)
-    T.truthy(c.selection, "the hold selected")
 end
 
 -- A finger tap, after the pen left long enough ago for fingers to count.
@@ -130,14 +43,6 @@ local function finger_tap(c, x, y)
     Env.advance(0.5)
     c:onTouch()
     c:onTap(nil, { pos = { x = x, y = y } })
-    Env.tick()
-end
-
--- A quick pen tap.
-local function pen_tap(x, y)
-    Env.pen_down(x, y, 1000)
-    Env.advance(0.05)
-    Env.pen_up(x, y)
     Env.tick()
 end
 
@@ -570,25 +475,6 @@ local BoundText = require("kobodraw.boundtext")
 local Excalidraw = require("kobodraw.excalidraw")
 local Ink = require("kobodraw.ink")
 local UIManager = Env.UIManager
-
--- Presses the button labelled `text` on the top widget, the only widget
--- ever pressed, and repaints at once after its callback the way
--- KOReader's Button does.
-local function press_top(text)
-    local top = Env.top()
-    assert(top, "nothing is shown")
-    for _, row in ipairs(top.buttons or {}) do
-        for _, b in ipairs(row) do
-            if b.text == text then
-                b.callback()
-                UIManager:forceRePaint()
-                Env.tick()
-                return top
-            end
-        end
-    end
-    error("no button " .. text .. " on top (" .. tostring(top.kind) .. ")", 2)
-end
 
 -- The stand-in of ButtonDialog paints nothing. This one paints and
 -- refreshes like KOReader's: a grey box in the middle of the screen,

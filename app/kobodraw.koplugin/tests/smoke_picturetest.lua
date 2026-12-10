@@ -43,14 +43,7 @@ PictureBench.MAC_RUN = 4
 
 local plugin = KoboDraw:new{}
 local shared = plugin.shared
-
-local function settings_snapshot()
-    local out = {}
-    for k, v in pairs(Env.settings_files[next(Env.settings_files)] or {}) do
-        out[k] = v
-    end
-    return out
-end
+local settings_snapshot = Env.settings_snapshot
 
 local function exists(path)
     return lfs.attributes(path, "mode") ~= nil
