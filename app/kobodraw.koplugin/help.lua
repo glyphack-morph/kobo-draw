@@ -117,7 +117,7 @@ If the test ever stops with nothing to tap, hold the power button for about thre
         [[
 Measures how the tablet handles notes with pictures, and writes a plain text report like the Speed test. It is in the Draw menu next to Speed test. An open note closes for the test and opens again at the end.
 
-After you tap Start it runs by itself for about eight minutes: do not touch the screen. It makes a few pictures (a text editor screenshot, Mac screen captures, a window with a see-through shadow, and a photo like picture as PNG and as JPEG), then on throwaway notes with ink and shapes it adds 0, 1, 3, 6 and 10 pictures, a mix of kinds and 8 large ones, opens the note again, drags it with a made up finger, also once right after the drag before, zooms it, selects a picture with the lasso and moves and resizes it, and reads how much memory the pictures take. Between steps a window with Cancel shows for a moment; tap Cancel to stop early and get the report of what was done.
+After you tap Start it runs by itself for about ten minutes: do not touch the screen. It makes a few pictures (a text editor screenshot, Mac screen captures, a window with a see-through shadow, and a photo like picture as PNG and as JPEG), then on throwaway notes with ink and shapes it adds 0, 1, 3, 6 and 10 pictures, a mix of kinds and 8 large ones, opens the note again, drags it with a made up finger, also once right after the drag before and once right after writing, zooms it and drags it zoomed, selects a picture with the lasso and moves and resizes it, and reads how much memory the pictures take. Between steps a window with Cancel shows for a moment; tap Cancel to stop early and get the report of what was done.
 
 To measure your own pictures too, put PNG or JPEG files into the kobodraw/benchmark folder of KOReader's data folder (on the Kobo .adds/koreader/kobodraw/benchmark, over USB): at most 10 files and 64 MB together. They add about two minutes. The report calls them your picture 1, 2 and so on, never by file name.
 
@@ -141,7 +141,7 @@ Live ink is drawn with a fast, rough update. After the pen has been away from th
     {
         "Clean refresh of black ink",
         [[
-How that clean refresh is done when the touched area holds only black ink. Full is the default: the sharpest result, but fresh ink briefly disappears and comes back. Gentle only updates the pixels that changed and does not blink; it can leave faint traces of the fast update. Off skips it: black ink stays as the fast update drew it. Coloured ink, fills and pictures always get the full refresh, because colour only shows with it.]],
+How that clean refresh is done when the touched area holds only black ink. Full is the default: the sharpest result, but fresh ink briefly disappears and comes back. Gentle only updates the pixels that changed and does not blink; it can leave faint traces of the fast update. Off skips it: black ink stays as the fast update drew it. Coloured ink, fills and pictures in the touched area always get the full refresh, because colour only shows with it; black ink away from them does not, even when the note holds pictures elsewhere.]],
     },
     {
         "Pen width multiplier, Shape width multiplier",
@@ -191,12 +191,12 @@ Asks the display driver to dither the fast update. It can make grey and coloured
     {
         "Refresh while dragging the page",
         [[
-What you see while you drag the page with a finger or with the pen key held, and while you pinch. A2, fastest, the default, shows the page moving in rough black and white frames sent straight to the screen, each one as soon as the screen is done with the one before: the first with the same quick update live ink uses, the rest with a still quicker one; colours and fills come back when you let go and the page is redrawn cleanly a moment later. Fast (DU) sends every frame with the update live ink uses: a little slower, pick it if A2 looks smeared. DU through KOReader sends the same frames the way older versions did, slower again; pick it if the others leave the page still while you drag. Off leaves the page still while you drag and shows it at its new place when you let go, with one clean redraw and no rough frames at all. The Up and Down buttons on the side bar scroll without any drag.]],
+What you see while you drag the page with a finger or with the pen key held, and while you pinch. A2, fastest, the default, shows the page moving in rough black and white frames sent straight to the screen, each one as soon as the screen is done with the one before: the first with the same quick update live ink uses, the rest with a still quicker one; colours and fills come back when you let go and the page is redrawn cleanly a moment later. Fast (DU) sends every frame with the update live ink uses: a little slower, pick it if A2 looks smeared. DU through KOReader sends the same frames the way older versions did, slower again; pick it if the others leave the page still while you drag. Off leaves the page still while you drag and shows it at its new place when you let go, with one clean redraw and no rough frames at all. The Up and Down buttons on the side bar scroll without any drag. Pictures move with the page. While you pinch, or drag after a zoom, a picture shows roughly stretched from the size it had and is drawn sharp when you let go; a picture not shown before stays a thin grey outline until then. Should stretching the pictures slow the frames down, the rest of that drag or pinch shows outlines instead.]],
     },
     {
         "Refresh after pan or zoom",
         [[
-What happens when a drag or zoom ends. Full flashes once and leaves a clean page. Partial does not flash but can leave faint traces of the old position. Pick Partial only if the flash bothers you. While the note holds a picture the refresh never flashes.]],
+What happens when a drag or zoom ends. Full flashes once and leaves a clean page. Partial does not flash but can leave faint traces of the old position. Pick Partial only if the flash bothers you. While a picture shows on the screen the refresh never flashes.]],
     },
     {
         "Show pen diagnostics, Debug logging",
@@ -216,7 +216,7 @@ Turns on the second processor core and runs the processor at full speed while a 
     {
         "Safe painting",
         [[
-Off, the normal choice: strokes are painted by writing straight into the screen memory, which is the fastest way, and a page drag moves the picture already drawn. On: everything is painted through KOReader's own drawing calls, one small square at a time, as older versions did, and every drag frame is drawn in full. Drawing and dragging get slower. Turn it on only if KOReader crashes while you draw or ink shows up in wrong places, and tell the developer. It applies from the next drawing on, also with a note open.]],
+Off, the normal choice: strokes are painted by writing straight into the screen memory, which is the fastest way, and a page drag moves the picture already drawn. On: everything is painted through KOReader's own drawing calls, one small square at a time, as older versions did, and every drag frame is drawn in full, with grey outlines for the pictures while you pinch. Drawing and dragging get slower. Turn it on only if KOReader crashes while you draw or ink shows up in wrong places, and tell the developer. It applies from the next drawing on, also with a note open.]],
     },
     {
         "Screen updates through KOReader",
