@@ -173,9 +173,11 @@ end
 function MailMime.attachment_headers(name, mime)
     name = one_line(name)
     local fallback = quoted(ascii_name(name))
+    -- Each parameter on a folded line of its own, so that usual names stay
+    -- within 78 characters a line.
     local lines = {
-        "Content-Type: " .. mime .. "; name=" .. fallback,
-        "Content-Disposition: attachment; filename=" .. fallback,
+        "Content-Type: " .. mime .. ";" .. CRLF .. " name=" .. fallback,
+        "Content-Disposition: attachment;" .. CRLF .. " filename=" .. fallback,
     }
     if not is_ascii(name) then
         -- The full name first: readers that take the first filename get it,

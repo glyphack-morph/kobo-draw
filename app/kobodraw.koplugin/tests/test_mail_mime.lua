@@ -104,8 +104,8 @@ end)
 
 T.case("file names that are not ASCII get filename* and a fallback", function()
     local h = MailMime.attachment_headers("Garden plan.png", "image/png")
-    T.truthy(h:find('Content-Type: image/png; name="Garden plan.png"', 1, true))
-    T.truthy(h:find('Content-Disposition: attachment; filename="Garden plan.png"', 1, true))
+    T.truthy(h:find('Content-Type: image/png;\r\n name="Garden plan.png"', 1, true))
+    T.truthy(h:find('Content-Disposition: attachment;\r\n filename="Garden plan.png"', 1, true))
     T.falsy(h:find("filename*", 1, true))
     h = MailMime.attachment_headers("Caf\195\169.png", "image/png")
     T.truthy(h:find('filename="Caf_.png"', 1, true))
@@ -174,14 +174,14 @@ T.case("Python's email package reads the message back byte for byte", function()
         body = body,
         attachments = {
             { name = "Caf\195\169 plan.png", mime = "image/png", data = png },
-            { name = "Caf_ plan.excalidraw", mime = "application/vnd.excalidraw+json", data = doc },
+            { name = "Caf_ plan for the garden.excalidraw", mime = "application/vnd.excalidraw+json", data = doc },
         },
         time = 1796911200,
         offset = 60,
     })
     local r = python_check(table.concat(msg.chunks), {
         ["Caf\195\169 plan.png"] = png,
-        ["Caf_ plan.excalidraw"] = doc,
+        ["Caf_ plan for the garden.excalidraw"] = doc,
     })
     T.same(r.defects, {})
     T.eq(r.bare_lf, false)
@@ -199,7 +199,7 @@ T.case("Python's email package reads the message back byte for byte", function()
     T.eq(r.attachments[1].content_type, "image/png")
     T.eq(r.attachments[1].disposition, "attachment")
     T.eq(r.attachments[1].same, true)
-    T.eq(r.attachments[2].filename, "Caf_ plan.excalidraw")
+    T.eq(r.attachments[2].filename, "Caf_ plan for the garden.excalidraw")
     T.eq(r.attachments[2].content_type, "application/vnd.excalidraw+json")
     T.eq(r.attachments[2].same, true)
 end)
