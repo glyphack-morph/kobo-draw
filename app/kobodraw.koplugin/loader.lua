@@ -39,6 +39,7 @@ local MODULES = {
     "pairing",
     "paper",
     "perf",
+    "picturebench",
     "protocol",
     "raster",
     "render",
