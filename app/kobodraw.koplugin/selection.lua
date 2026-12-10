@@ -5,9 +5,10 @@ corner, and the drag that moves or resizes them.
 
 While nothing is dragged, a small button with three dots sits beside the
 frame, above its top right corner or, without room there, below its bottom
-right corner. It opens the menu of the selection (Send to computer). Where
-it may go depends on the screen: the caller passes the drawable area and
-the rects to keep clear of as `bounds` (see Selection:button).
+right corner. It opens the menu of the selection (Send to computer, Share
+by email, Delete; canvas_clip.lua). Where it may go depends on the screen:
+the caller passes the drawable area and the rects to keep clear of as
+`bounds` (see Selection:button).
 
 A shape and the text inside it act as one: the selection holds the shape,
 and its text follows every move and resize. Text inside a shape is never

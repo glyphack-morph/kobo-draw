@@ -2636,6 +2636,15 @@ function Canvas:pen_up(now)
             UIManager:nextTick(self.open_selection_menu, self)
         end
     end
+    -- Delete in the selection's menu, pressed while the pen was down
+    -- (delete_from_menu). A drag has landed by now.
+    local doomed = pen.delete_on_lift
+    if doomed then
+        pen.delete_on_lift = nil
+        if self.selection == doomed then
+            self:delete_selection()
+        end
+    end
     if self.toolbar_dirty then
         self.toolbar_dirty = false
         self:repaint_toolbar()

@@ -1,9 +1,10 @@
 --[[
 The menu button of the selection and what its menu does: Send to
 computer, which asks the hub to save the selected elements as an SVG
-picture and an Excalidraw file on the Mac, and Share by email, which
-sends them as an email with a PNG picture and an Excalidraw file
-(share_ui.lua, through the canvas's on_share).
+picture and an Excalidraw file on the Mac, Share by email, which sends
+them as an email with a PNG picture and an Excalidraw file (share_ui.lua,
+through the canvas's on_share), and Delete, which does what Delete on the
+top bar does (Tools:delete_selection in canvas_tools.lua).
 
 install(Canvas, helpers) adds the methods below to the canvas widget class.
 helpers: toast(text, timeout), pen_wait (seconds to wait while the pen is
@@ -86,9 +87,14 @@ function CanvasClip.install(Canvas, helpers)
     end
 
     -- The menu of the selection, above the canvas. The canvas is modal, so
-    -- the dialog must be modal as well to show on top of it.
+    -- the dialog must be modal as well to show on top of it. Each entry
+    -- closes the dialog before it acts: UIManager then paints the canvas
+    -- buffer over the whole screen at its next repaint and refreshes where
+    -- the dialog was, so whatever the entry changes in the buffer first
+    -- shows there too.
     function Canvas:open_selection_menu()
-        if not (self.active and self.selection) then
+        local sel = self.selection
+        if not (self.active and sel) then
             return
         end
         local dialog
@@ -108,8 +114,34 @@ function CanvasClip.install(Canvas, helpers)
                 end,
             } }
         end
+        buttons[#buttons + 1] = { {
+            text = _("Delete"),
+            callback = function()
+                UIManager:close(dialog)
+                self:delete_from_menu(sel)
+            end,
+        } }
         dialog = ButtonDialog:new{ modal = true, buttons = buttons }
         UIManager:show(dialog)
+    end
+
+    -- Delete in the menu: removes the selection the menu was opened for,
+    -- as Delete on the top bar does. A lifted pen's samples go to the
+    -- dialog while it is on top, so a pen that presses Delete is up. A
+    -- finger can press it while the pen still touches the note, though,
+    -- when the pen went down again before the menu showed (the menu opens
+    -- on the tick after the pen lifts from the button). Delete on the top
+    -- bar does nothing while the pen is down; this one waits until the pen
+    -- lifts (pen_up), unless the selection changed meanwhile.
+    function Canvas:delete_from_menu(sel)
+        if self.selection ~= sel then
+            return
+        end
+        if self.pen.down then
+            self.pen.delete_on_lift = sel
+            return
+        end
+        self:delete_selection()
     end
 
     -- Shares the selected elements, with the texts inside selected shapes,
