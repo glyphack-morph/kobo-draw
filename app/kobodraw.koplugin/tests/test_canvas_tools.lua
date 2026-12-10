@@ -60,7 +60,7 @@ local function fake_canvas(fields)
     end
     for __, name in ipairs({ "preview_element", "add_shape", "redraw_rect", "send_fast_refresh", "deselect",
         "select", "show_rect", "queue_refresh", "flush_refresh", "dbgf", "full_repaint", "selection_changed",
-        "sync_effects", "after_change" }) do
+        "sync_effects", "after_change", "check_background" }) do
         c[name] = rec(name)
     end
     function c:drawable_top() return 0 end

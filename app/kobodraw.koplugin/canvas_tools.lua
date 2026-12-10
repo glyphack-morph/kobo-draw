@@ -147,7 +147,8 @@ function Tools:lasso_end(reach)
 end
 
 -- Removes the selected elements and the texts inside them as one undo
--- step.
+-- step. A Mac screen picture among them takes Hide screen off the side
+-- bar.
 function Tools:delete_selection()
     local sel = self.selection
     if not sel or self.pen.down then
@@ -164,6 +165,7 @@ function Tools:delete_selection()
     end
     self:show_rect(x, y, w, h)
     self:selection_changed()
+    self:check_background()
 end
 
 -- Gives the note another page pattern and repaints the whole screen.

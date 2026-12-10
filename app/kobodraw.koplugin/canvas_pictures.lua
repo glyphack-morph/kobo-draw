@@ -91,6 +91,24 @@ function CanvasPictures.install(Canvas, helpers)
         return #ImageFiles.with_role(self.note, ImageFiles.SCREEN) > 0
     end
 
+    -- Repaints the open bars when the note gained or lost its Mac screen
+    -- picture since they were painted, so Hide screen comes or goes and
+    -- the side bar is laid out again. While the pen is down that waits
+    -- until it lifts. Called after a change that may have added or
+    -- removed one other than through remove_pictures and add_image, which
+    -- repaint everything: Delete, undo and redo, a held eraser, a change
+    -- from the hub.
+    function Canvas:check_background()
+        if not self.state.side_open or self:has_screen_picture() == (self.state.has_background == true) then
+            return
+        end
+        if self.pen.down then
+            self.toolbar_dirty = true
+            return
+        end
+        self:repaint_toolbar()
+    end
+
     -- Adds a picture from PNG or JPEG bytes as one undoable change that
     -- syncs. opts (all optional):
     --   box           canvas box { x1, y1, x2, y2 } it is stretched over;

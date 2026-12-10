@@ -4220,6 +4220,7 @@ function Canvas:show_effects(effects, x, y, w, h)
     self:show_box(box)
     self:show_rect(x, y, w, h)
     self:check_selection()
+    self:check_background()
 end
 
 function Canvas:undo()
@@ -4286,6 +4287,7 @@ function Canvas:on_remote(msg)
     self:show_box(box)
     self:show_rect(fx, fy, fw, fh)
     self:check_selection()
+    self:check_background()
 end
 
 function Canvas:redo()
