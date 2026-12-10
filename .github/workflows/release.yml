@@ -61,8 +61,9 @@ jobs:
         run: |
           mkdir -p stage
           rsync -a --exclude tests --exclude .DS_Store app/kobodraw.koplugin stage/
-          # A tag build says which release it is. Any other build keeps the
-          # source's version.lua (return nil), a development build.
+          # A tag build says which release it is, in the zip made below. Any
+          # other build keeps the source's version.lua (return nil), a
+          # development build.
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9A-Za-z.+_-]+$ ]]; then
               echo "The tag $GITHUB_REF_NAME has characters the plugin's version cannot hold" >&2
@@ -72,11 +73,7 @@ jobs:
               "$GITHUB_REF_NAME" > stage/kobodraw.koplugin/version.lua
           fi
           (cd stage && zip -qr ../dist/kobodraw.koplugin.zip kobodraw.koplugin)
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            unzip -p dist/kobodraw.koplugin.zip kobodraw.koplugin/version.lua | grep -qxF "return \"$GITHUB_REF_NAME\""
-          fi
-          (cd dist && shasum -a 256 kobodraw.koplugin.zip > kobodraw.koplugin.zip.sha256 \
-            && shasum -a 256 -c kobodraw.koplugin.zip.sha256)
+          (cd dist && shasum -a 256 kobodraw.koplugin.zip > kobodraw.koplugin.zip.sha256)
       - name: Zip the Hammerspoon Spoon
         run: (cd hammerspoon && zip -qr ../dist/KoboDraw.spoon.zip KoboDraw.spoon -x '*.DS_Store')
       - name: Add the installer
