@@ -29,7 +29,7 @@ T.case("inflight says when an area is free and waits only on overlapping updates
     T.eq(f:free_at(550, 550, 10, 10, 0.15), 0.15)
 end)
 
-T.case("inflight grows the estimate when a wait blocks and stops waiting when the call fails", function()
+T.case("a wait that blocks sets the estimate to what the update took; a failing call stops the waits", function()
     local clock = { t = 0 }
     local block = 0.3
     local ok = true
@@ -41,8 +41,16 @@ T.case("inflight grows the estimate when a wait blocks and stops waiting when th
     f:sent_update(0, 0, 10, 10, 0, 1)
     clock.t = 0.2
     f:settle(0, 0, 10, 10, 0.2)
-    T.near(f.estimate.du, 0.55, 1e-9)
+    -- The driver answered when it completed: 0.5 s after the send.
+    T.near(f.estimate.du, 0.5, 1e-9)
     T.eq(f.blocked, 1)
+    -- Asked too early, it blocks again and the estimate comes down to
+    -- what the update took.
+    block = 0.1
+    f:sent_update(0, 0, 10, 10, 1, 2)
+    clock.t = 1.2
+    f:settle(0, 0, 10, 10, 1.2)
+    T.near(f.estimate.du, 0.3, 1e-9)
     ok = false
     f:sent_update(0, 0, 10, 10, 1, 2)
     f:settle(0, 0, 10, 10, 2)
@@ -70,10 +78,59 @@ T.case("each kind of update runs for its own time and adapts on its own", functi
     clock.t = Inflight.GUESS.clean
     block = 0.1
     f:settle(210, 10, 5, 5, clock.t)
-    T.near(f.estimate.clean, (Inflight.GUESS.clean + 0.1) * Inflight.GROW, 1e-9)
+    T.near(f.estimate.clean, Inflight.GUESS.clean + 0.1, 1e-9)
     T.eq(f.estimate.a2, Inflight.GUESS.a2)
     T.eq(f.estimate.du, Inflight.GUESS.du)
     T.truthy(not pcall(f.sent_update, f, 0, 0, 1, 1, 0, 4, "nonsense"), "an unknown kind is an error")
+end)
+
+T.case("one settle lowers at most one estimate, and none after one of its waits blocked", function()
+    local clock = { t = 0 }
+    local ends = {}
+    local f = Inflight.new{ guesses = same_guess(0.2), low = 0.05, high = 1, clock = function() return clock.t end,
+        wait = function(m)
+            clock.t = math.max(clock.t, ends[m])
+            return true
+        end }
+    -- Live ink: five updates over the rect, all done when asked about.
+    for i = 1, 5 do
+        f:sent_update(0, 0, 10, 10, i * 0.017, i, "du")
+        ends[i] = i * 0.017 + 0.15
+    end
+    clock.t = 0.3
+    f:settle(0, 0, 10, 10, 0.3)
+    T.eq(f.waits, 5)
+    T.near(f.estimate.du, 0.2 * (1 - Inflight.SHRINK), 1e-9, "lowered once, not five times")
+    -- A clean refresh still running, then two A2 updates that were done:
+    -- the first wait blocks, and the clock it moved says nothing about the
+    -- others.
+    f:sent_update(0, 0, 10, 10, 1, 10, "clean")
+    ends[10] = 1.5
+    f:sent_update(0, 0, 10, 10, 1.1, 11, "a2")
+    ends[11] = 1.2
+    f:sent_update(0, 0, 10, 10, 1.15, 12, "a2")
+    ends[12] = 1.25
+    clock.t = 1.3
+    f:settle(0, 0, 10, 10, 1.3)
+    T.near(f.estimate.clean, 0.5, 1e-9)
+    T.eq(f.estimate.a2, 0.2)
+end)
+
+T.case("a wait that returns at once lowers the estimate below the time asked", function()
+    local clock = { t = 0 }
+    local f = Inflight.new{ guesses = same_guess(0.2), low = 0.05, high = 1, clock = function() return clock.t end,
+        wait = function() return true end }
+    f:sent_update(0, 0, 10, 10, 0, 1, "a2")
+    -- Asked 120 ms after the send, before the estimated end: the update
+    -- took 120 ms at most.
+    clock.t = 0.12
+    f:settle(0, 0, 10, 10, 0.12)
+    T.near(f.estimate.a2, 0.12 * (1 - Inflight.SHRINK), 1e-9)
+    -- Asked long after the end: nothing learned.
+    f:sent_update(0, 0, 10, 10, 1, 2, "a2")
+    clock.t = 2
+    f:settle(0, 0, 10, 10, 2)
+    T.near(f.estimate.a2, 0.12 * (1 - Inflight.SHRINK), 1e-9)
 end)
 
 T.case("estimates stay inside their bounds", function()

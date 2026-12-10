@@ -19,9 +19,17 @@ the temperature, so nothing may depend on a guess being right: before an
 update is sent over an area, Inflight:free_at says when the updates over
 it should be done; once that time has come, Inflight:settle asks the
 driver to wait for them (the wait returns at once for a finished update)
-and adapts the estimate of each kind the way pacing.lua does: it grows to
-what an update really took when the wait blocked and shrinks a little when
-it did not.
+and corrects the estimate of each kind. A wait that blocked returned when
+the update completed, so the estimate becomes what the update took. A
+wait that returned at once only says the update took no longer than the
+time since its send; when it was asked about on time, the estimate is
+lowered a little (Inflight.SHRINK) to find out whether the panel got
+faster, and the next wait that blocks sets it right again. So the
+estimate stays just below the panel's time (by at most Inflight.SHRINK of
+it plus Inflight.BLOCK), the waits block rarely and briefly, and an update
+scheduled by it goes out when the panel is done. One settle lowers at
+most one estimate, and none after one of its waits blocked: the clock has
+moved on, so the other waits say nothing new.
 
 Inflight.Waiting is a few rects that wait for their area to be free, each
 with the kind of update it will be sent with. A new rect that overlaps one
@@ -69,10 +77,8 @@ Inflight.GUESS = {
 Inflight.SLOTS = 64
 -- A wait shorter than this did not block.
 Inflight.BLOCK = 0.004
--- Share an estimate shrinks by after a wait that did not block.
+-- Share an estimate is lowered by after a wait that did not block.
 Inflight.SHRINK = 0.05
--- Margin added to a measured update time when an estimate grows.
-Inflight.GROW = 1.1
 -- A wait longer than this means the driver call misbehaves: stop using it.
 Inflight.STUCK = 1.5
 
@@ -173,12 +179,14 @@ function Inflight:free_at(x, y, w, h, now)
 end
 
 -- Waits until the updates over the rect are done, when the driver can
--- tell, and adapts the estimates. Call once free_at says the time has
+-- tell, and corrects the estimates. Call once free_at says the time has
 -- come, so the waits return at once or nearly. Returns the time after the
 -- waits.
 function Inflight:settle(x, y, w, h, now)
     local wait = self.wait
     local sent, done, marker, kind = self.sent, self.done, self.marker, self.kind
+    -- Whether a wait of this settle blocked or lowered an estimate already.
+    local moved = false
     for i = 1, Inflight.SLOTS do
         if not done[i] and overlaps(self, i, x, y, w, h) then
             done[i] = true
@@ -195,10 +203,15 @@ function Inflight:settle(x, y, w, h, now)
                 elseif blocked > Inflight.STUCK then
                     self.broken = string.format("the wait call blocked %.2f s", blocked)
                 elseif blocked > Inflight.BLOCK then
+                    -- The driver answered when the update completed.
                     self.blocked = self.blocked + 1
-                    self.estimate[k] = min(self.high, max(est, (after - sent[i]) * Inflight.GROW))
-                elseif before - sent[i] < est * 1.5 then
-                    self.estimate[k] = max(self.low, est * (1 - Inflight.SHRINK))
+                    self.estimate[k] = max(self.low, min(self.high, after - sent[i]))
+                    moved = true
+                elseif not moved and before - sent[i] < est * 1.5 then
+                    -- Done before we asked, and we asked about on time:
+                    -- try a little shorter.
+                    self.estimate[k] = max(self.low, min(est, before - sent[i]) * (1 - Inflight.SHRINK))
+                    moved = true
                 end
                 now = after
             end
