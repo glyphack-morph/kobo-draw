@@ -223,6 +223,12 @@ T.case("the message is CRLF text with headers, body and attachments", function()
     T.eq(msg.message_id, "<" .. string.rep("01", 16) .. ".1796911200@example.com>")
     T.falsy(text:gsub("\r\n", ""):find("[\r\n]"), "no bare line ends")
     T.eq(text:sub(-2), "\r\n")
+    -- The size is exact for attachments that end on a line, a group of
+    -- three bytes or neither, and for an empty one.
+    for _, n in ipairs({ 0, 1, 2, 3, 56, 57, 58, 113, 114, 115 }) do
+        local m = sample({ attachments = { { name = "a.bin", mime = "application/octet-stream", data = random_bytes(n, n) } } })
+        T.eq(#table.concat(m.chunks), m.size, n .. " bytes")
+    end
 end)
 
 T.case("a message over the limit is refused before encoding", function()
