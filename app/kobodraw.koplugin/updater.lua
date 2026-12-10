@@ -1,0 +1,776 @@
+--[[
+Self-update from GitHub, the logic without the dialogs (update_ui.lua has
+those). Runs only when the owner taps Draw > Update: nothing here runs at
+plugin start or in the background.
+
+check(): asks GitHub's API for the latest release of the repository
+(releases/latest, JSON with tag_name and the assets), finds the plugin zip
+and its checksum file among the assets, reads the installed version from
+version.lua in the plugin folder and compares the two.
+
+install(): first removes what an earlier update that did not finish left
+behind, then downloads the checksum file and the zip into a work folder
+next to the plugins folder (the same file system), checks the SHA-256 of
+the zip, unpacks it with KOReader's own unzip (ffi/archiver, libarchive)
+after checking every entry, checks that it is this plugin with the
+version of the release, and only then swaps: the installed folder is
+renamed into the work folder, the new one renamed into its place, and the
+work folder with the old plugin deleted. Until the first rename the
+installed plugin is not touched, so any failure before it leaves it as it
+was; when the second rename fails the first is undone.
+
+Every download is HTTPS with the certificate and the host name checked
+(https_get.lua, verified_tls.lua), and goes only to GitHub's hosts on
+port 443, also after a redirect.
+
+The release workflow (.github/workflows/release.yml) stamps the tag into
+version.lua of the zip (return "v0.10.0") and publishes the SHA-256 of
+the zip as kobodraw.koplugin.zip.sha256. A source checkout has
+return nil there: a development build, which cannot be compared.
+
+Everything outside comes in through `ctx`, so tests can pass fakes:
+  net         { socket, ssl }
+  fs          file operations, see Updater.real_fs
+  sha256()    a new SHA-256: feed(chunk) for each piece, feed() gives
+              the hex digest (KOReader's ffi/sha2)
+  unpack(zip, dest)  unpacks the zip into dest: true, or nil, the error
+              and "content" when the zip holds what it must not
+  plugin_dir  the plugin folder (relative to cwd, as KOReader gives it, or
+              absolute)
+  cwd         the working directory, for a relative plugin_dir
+  on_stage(name)  optional, told when the download of the zip starts
+              ("download") and when unpacking starts ("unpack")
+  api_url, policy, cafile, timeout, clock: for tests; default GitHub
+]]
+
+local HttpsGet = require("kobodraw.https_get")
+local codec = require("kobodraw.jsoncodec")
+
+local Updater = {}
+
+Updater.REPO = "glyphack-morph/kobo-draw"
+Updater.API_URL = "https://api.github.com/repos/" .. Updater.REPO .. "/releases/latest"
+-- The plugin's folder in the zip and on the tablet, the zip and its
+-- checksum file among the release assets.
+Updater.FOLDER = "kobodraw.koplugin"
+Updater.ZIP = "kobodraw.koplugin.zip"
+Updater.SUM = "kobodraw.koplugin.zip.sha256"
+-- The work folder, next to the plugins folder.
+Updater.WORK = "kobodraw-update"
+
+-- Limits: the API answer, the checksum file, the zip, what the zip may
+-- unpack to and how many entries it may hold.
+Updater.MAX_JSON_BYTES = 1024 * 1024
+Updater.MAX_SUM_BYTES = 4096
+Updater.MAX_ZIP_BYTES = 30 * 1024 * 1024
+Updater.MAX_UNPACKED_BYTES = 100 * 1024 * 1024
+Updater.MAX_ENTRIES = 5000
+-- Seconds the check may take in all, and the download of the zip.
+Updater.CHECK_DEADLINE = 60
+Updater.DOWNLOAD_DEADLINE = 600
+
+-- Where downloads may come from: GitHub's API, github.com (the asset
+-- links) and the hosts its downloads redirect to, https on port 443 only.
+Updater.POLICY = {
+    hosts = {
+        ["api.github.com"] = true,
+        ["github.com"] = true,
+        ["objects.githubusercontent.com"] = true,
+        ["release-assets.githubusercontent.com"] = true,
+    },
+    port = 443,
+}
+
+local function failure(kind, fields)
+    fields = fields or {}
+    fields.ok = false
+    fields.kind = kind
+    return fields
+end
+
+-- Versions.
+
+--[[
+A version like v0.10.0 or 1.2 or v1.0.0-rc1 as { nums = { 0, 10, 0 },
+pre = "rc1" or nil }; nil for anything else.
+]]
+function Updater.parse_version(text)
+    if type(text) ~= "string" then
+        return nil
+    end
+    local core, rest = text:match("^v?(%d[%d%.]*)(.*)$")
+    if not core or core:find("%.%.") or core:sub(-1) == "." then
+        return nil
+    end
+    local pre
+    if rest ~= "" then
+        pre = rest:match("^%-([%w%.%-]+)$")
+        if not pre then
+            return nil
+        end
+    end
+    local nums = {}
+    for n in core:gmatch("%d+") do
+        nums[#nums + 1] = tonumber(n)
+    end
+    return { nums = nums, pre = pre }
+end
+
+local function compare_pre(a, b)
+    if a == b then
+        return 0
+    end
+    if not a then
+        return 1
+    end
+    if not b then
+        return -1
+    end
+    local ai, bi = {}, {}
+    for p in a:gmatch("[^%.]+") do
+        ai[#ai + 1] = p
+    end
+    for p in b:gmatch("[^%.]+") do
+        bi[#bi + 1] = p
+    end
+    for i = 1, math.max(#ai, #bi) do
+        local x, y = ai[i], bi[i]
+        if not x then
+            return -1
+        end
+        if not y then
+            return 1
+        end
+        local nx, ny = tonumber(x), tonumber(y)
+        if nx and ny then
+            if nx ~= ny then
+                return nx < ny and -1 or 1
+            end
+        elseif x ~= y then
+            return x < y and -1 or 1
+        end
+    end
+    return 0
+end
+
+-- -1, 0 or 1 as version a is older than, the same as or newer than b;
+-- nil when either is not a version. A pre-release comes before its
+-- release: v1.0.0-rc1 < v1.0.0.
+function Updater.compare(a, b)
+    local pa, pb = Updater.parse_version(a), Updater.parse_version(b)
+    if not (pa and pb) then
+        return nil
+    end
+    for i = 1, math.max(#pa.nums, #pb.nums) do
+        local x, y = pa.nums[i] or 0, pb.nums[i] or 0
+        if x ~= y then
+            return x < y and -1 or 1
+        end
+    end
+    return compare_pre(pa.pre, pb.pre)
+end
+
+-- The version stamped into a version.lua (return "v0.10.0"), or nil for
+-- a development build (return nil) and anything that is not a stamp.
+function Updater.read_stamp(text)
+    if type(text) ~= "string" then
+        return nil
+    end
+    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+        if not line:match("^%s*%-%-") then
+            local value = line:match('^%s*return%s+"([^"]*)"%s*$')
+            if value then
+                if #value > 0 and #value <= 64 and value:match("^[%w%.%-%+_]+$") then
+                    return value
+                end
+                return nil
+            end
+        end
+    end
+    return nil
+end
+
+-- The installed version, nil for a development build.
+function Updater.installed_version(fs, plugin_dir)
+    return Updater.read_stamp(fs.read(plugin_dir .. "/version.lua", 4096))
+end
+
+-- URLs and the release.
+
+-- True when a URL may be fetched: https, a host of the policy, its port.
+-- Else false and why.
+function Updater.allowed_url(url, policy)
+    policy = policy or Updater.POLICY
+    local target, why = HttpsGet.parse_url(url)
+    if not target then
+        return false, why
+    end
+    if not policy.hosts[target.host] then
+        return false, target.host .. " is not GitHub"
+    end
+    if target.port ~= policy.port then
+        return false, "port " .. target.port
+    end
+    return true
+end
+
+local function is_string(v)
+    return type(v) == "string" and v ~= ""
+end
+
+--[[
+Reads GitHub's answer about the latest release. Returns { tag, zip = {
+url, size }, sum = { url, size } }, or nil, a failure kind and details:
+bad_json (not the answer expected), no_tag, no_zip, no_checksum,
+bad_url (an asset link that is not on GitHub), too_large (the zip is
+over MAX_ZIP_BYTES). The tag comes along with the failures after it.
+]]
+function Updater.parse_release(text, policy)
+    local doc = codec.decode(text or "")
+    if type(doc) ~= "table" then
+        return nil, "bad_json", "the answer is not JSON"
+    end
+    local tag = doc.tag_name
+    if not is_string(tag) or #tag > 64 or not tag:match("^[%w%.%-%+_]+$") then
+        return nil, "no_tag", "the release has no usable tag"
+    end
+    local assets = type(doc.assets) == "table" and doc.assets or {}
+    local zip, sum
+    for _, a in ipairs(assets) do
+        if type(a) == "table" and is_string(a.browser_download_url) then
+            if a.name == Updater.ZIP then
+                zip = { url = a.browser_download_url, size = tonumber(a.size) }
+            elseif a.name == Updater.SUM then
+                sum = { url = a.browser_download_url, size = tonumber(a.size) }
+            end
+        end
+    end
+    if not zip then
+        return nil, "no_zip", Updater.ZIP, tag
+    end
+    if not sum then
+        return nil, "no_checksum", Updater.SUM, tag
+    end
+    for _, asset in ipairs({ zip, sum }) do
+        local ok, why = Updater.allowed_url(asset.url, policy)
+        if not ok then
+            return nil, "bad_url", why, tag
+        end
+    end
+    if zip.size and zip.size > Updater.MAX_ZIP_BYTES then
+        return nil, "too_large", tostring(zip.size), tag
+    end
+    return { tag = tag, zip = zip, sum = sum }
+end
+
+-- The SHA-256 in a checksum file as sha256sum and shasum write it (hex,
+-- then the file name), or as the hex alone. nil when there is none or it
+-- names another file.
+function Updater.parse_checksum(text)
+    if type(text) ~= "string" then
+        return nil
+    end
+    local hex, name = text:match("^%s*(%x+)%s*%*?([^%s]*)")
+    if not hex or #hex ~= 64 then
+        return nil
+    end
+    if name ~= "" and name ~= Updater.ZIP then
+        return nil
+    end
+    return hex:lower()
+end
+
+-- The entries of the zip, before anything is unpacked: { path, mode,
+-- size } each. Everything must sit in kobodraw.koplugin/, be a file or a
+-- folder (no links), have no empty, . or .. part, come once, and the
+-- whole must stay within the limits. Returns true, or nil and why.
+function Updater.check_entries(entries)
+    if #entries == 0 then
+        return nil, "the archive is empty"
+    end
+    if #entries > Updater.MAX_ENTRIES then
+        return nil, "more than " .. Updater.MAX_ENTRIES .. " entries"
+    end
+    local total = 0
+    local seen = {}
+    for _, e in ipairs(entries) do
+        local path = e.path
+        if type(path) ~= "string" or path == "" or path:find("[%c\\]") then
+            return nil, "an entry with a bad name"
+        end
+        path = path:gsub("/$", "")
+        if seen[path] then
+            return nil, "an entry twice: " .. path
+        end
+        seen[path] = true
+        if path:sub(1, 1) == "/" then
+            return nil, "an absolute path: " .. path
+        end
+        local first
+        for part in (path .. "/"):gmatch("([^/]*)/") do
+            if part == "" or part == "." or part == ".." then
+                return nil, "a path that leaves its folder: " .. path
+            end
+            first = first or part
+        end
+        if first ~= Updater.FOLDER then
+            return nil, "a file outside " .. Updater.FOLDER .. ": " .. path
+        end
+        if e.mode ~= "file" and e.mode ~= "directory" then
+            return nil, "not a file or folder (" .. tostring(e.mode) .. "): " .. path
+        end
+        total = total + math.max(0, tonumber(e.size) or 0)
+    end
+    if total > Updater.MAX_UNPACKED_BYTES then
+        return nil, "it unpacks to more than " .. Updater.MAX_UNPACKED_BYTES .. " bytes"
+    end
+    return true
+end
+
+--[[
+The folders of an update, from the plugin folder: { plugin, plugins,
+work, download, unpacked, new, old }, all absolute. nil and why when the
+plugin is not a .koplugin folder inside a folder named plugins (so a
+source checkout never replaces itself).
+]]
+function Updater.paths(plugin_dir, cwd)
+    if type(plugin_dir) ~= "string" or plugin_dir == "" then
+        return nil, "the plugin folder is unknown"
+    end
+    local dir = plugin_dir
+    if dir:sub(1, 1) ~= "/" then
+        if type(cwd) ~= "string" or cwd:sub(1, 1) ~= "/" then
+            return nil, "the plugin folder is relative and the working folder unknown"
+        end
+        dir = cwd:gsub("/+$", "") .. "/" .. dir:gsub("^%./", "")
+    end
+    dir = dir:gsub("/+$", "")
+    local plugins, name = dir:match("^(.*)/([^/]+)$")
+    if not plugins or not name:match("%.koplugin$") then
+        return nil, dir .. " is not a .koplugin folder"
+    end
+    local parent, plugins_name = plugins:match("^(.*)/([^/]+)$")
+    if plugins_name ~= "plugins" then
+        return nil, dir .. " is not in a plugins folder"
+    end
+    local work = (parent == "" and "" or parent) .. "/" .. Updater.WORK
+    return {
+        plugin = dir,
+        plugins = plugins,
+        work = work,
+        download = work .. "/" .. Updater.ZIP,
+        unpacked = work .. "/unpacked",
+        new = work .. "/unpacked/" .. Updater.FOLDER,
+        old = work .. "/old",
+    }
+end
+
+-- Seconds since 1970 of an HTTP date (Thu, 10 Dec 2026 13:12:00 GMT),
+-- nil when it is not one.
+local MONTHS = { Jan = 1, Feb = 2, Mar = 3, Apr = 4, May = 5, Jun = 6, Jul = 7, Aug = 8, Sep = 9, Oct = 10, Nov = 11, Dec = 12 }
+function Updater.http_date(text)
+    if type(text) ~= "string" then
+        return nil
+    end
+    local d, mon, y, h, mi, s = text:match("^%a+, (%d%d?) (%a%a%a) (%d%d%d%d) (%d%d):(%d%d):(%d%d) GMT$")
+    local m = MONTHS[mon or ""]
+    if not m then
+        return nil
+    end
+    y, m, d = tonumber(y), m, tonumber(d)
+    -- Days from 1970-01-01 to the date (the proleptic Gregorian calendar).
+    if m <= 2 then
+        y = y - 1
+    end
+    local era = math.floor(y / 400)
+    local yoe = y - era * 400
+    local mp = (m + 9) % 12
+    local doy = math.floor((153 * mp + 2) / 5) + d - 1
+    local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
+    local days = era * 146097 + doe - 719468
+    return days * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(s)
+end
+
+-- Seconds until GitHub takes requests again after its limit for requests
+-- without an account, from Retry-After or from X-RateLimit-Reset and the
+-- answer's Date (the tablet's clock may be wrong). nil when unknown.
+function Updater.rate_limit_wait(headers)
+    headers = headers or {}
+    local after = tonumber(headers["retry-after"])
+    if after and after >= 0 then
+        return after
+    end
+    local reset = tonumber(headers["x-ratelimit-reset"])
+    local now = Updater.http_date(headers["date"])
+    if reset and now then
+        return math.max(0, reset - now)
+    end
+    return nil
+end
+
+-- A failed request as an update failure, at `stage` (check, checksum or
+-- download).
+local function net_failure(r, stage)
+    if r.kind == "status" then
+        local h = r.headers or {}
+        if r.status == 429 or (r.status == 403 and h["x-ratelimit-remaining"] == "0") then
+            return failure("rate_limited", { stage = stage, wait = Updater.rate_limit_wait(h), status = r.status })
+        end
+        if r.status == 404 and stage == "check" then
+            return failure("no_release", { stage = stage, status = r.status })
+        end
+    end
+    return failure(r.kind, { stage = stage, error = r.error, status = r.status, url = r.url, limit = r.limit })
+end
+
+local function get(ctx, fields)
+    fields.net = ctx.net
+    fields.allow = function(url) return Updater.allowed_url(url, ctx.policy) end
+    fields.cafile = ctx.cafile
+    fields.timeout = ctx.timeout
+    fields.clock = ctx.clock
+    return HttpsGet.get(fields)
+end
+
+--[[
+Asks GitHub for the latest release and compares it with the installed
+version. Returns { ok = true, release (see parse_release), installed (nil
+for a development build), relation } where relation is "older" (an
+update is there), "same", "newer" (the installed one is newer, a
+development build or a release not yet published) or "unknown" (no
+version to compare: a development build, or a tag that is not a
+version). Or a failure { ok = false, kind, ... }: the kinds of
+HttpsGet.get, rate_limited (wait = seconds or nil), no_release,
+not_plugins, and those of parse_release.
+]]
+function Updater.check(ctx)
+    local paths, why = Updater.paths(ctx.plugin_dir, ctx.cwd)
+    if not paths then
+        return failure("not_plugins", { error = why })
+    end
+    local r = get(ctx, {
+        url = ctx.api_url or Updater.API_URL,
+        accept = "application/vnd.github+json",
+        max_bytes = Updater.MAX_JSON_BYTES,
+        deadline = Updater.CHECK_DEADLINE,
+    })
+    if not r.ok then
+        return net_failure(r, "check")
+    end
+    local release, kind, err, tag = Updater.parse_release(r.body, ctx.policy)
+    if not release then
+        return failure(kind, { stage = "check", error = err, tag = tag })
+    end
+    local installed = Updater.installed_version(ctx.fs, paths.plugin)
+    local relation
+    local order = Updater.compare(installed, release.tag)
+    if order == nil then
+        relation = "unknown"
+    elseif order < 0 then
+        relation = "older"
+    elseif order == 0 then
+        relation = "same"
+    else
+        relation = "newer"
+    end
+    return { ok = true, release = release, installed = installed, relation = relation }
+end
+
+-- Checks the unpacked folder: this plugin (main.lua, and _meta.lua with
+-- name "kobodraw") stamped with the release's tag. Returns true, or nil,
+-- a kind (content or version) and details.
+function Updater.check_folder(fs, dir, tag)
+    if fs.mode(dir) ~= "directory" then
+        return nil, "content", "no " .. Updater.FOLDER .. " folder"
+    end
+    if fs.mode(dir .. "/main.lua") ~= "file" then
+        return nil, "content", "no main.lua"
+    end
+    local meta = fs.mode(dir .. "/_meta.lua") == "file" and fs.read(dir .. "/_meta.lua", 65536)
+    if not meta then
+        return nil, "content", "no _meta.lua"
+    end
+    if not meta:find('name%s*=%s*"kobodraw"') then
+        return nil, "content", "_meta.lua is not Draw's"
+    end
+    local stamp = Updater.read_stamp(fs.read(dir .. "/version.lua", 4096))
+    if stamp ~= tag then
+        return nil, "version", stamp or "no version"
+    end
+    return true
+end
+
+-- Tells ctx.on_stage, when there is one, what comes next: download (the
+-- zip) or unpack (unpacking, checking and swapping).
+local function stage(ctx, name)
+    if ctx.on_stage then
+        ctx.on_stage(name)
+    end
+end
+
+-- Downloads, checks, unpacks and swaps, in the work folder made by
+-- install().
+local function fetch_and_swap(ctx, release, paths, progress)
+    local fs = ctx.fs
+    local sum = get(ctx, { url = release.sum.url, max_bytes = Updater.MAX_SUM_BYTES, deadline = Updater.CHECK_DEADLINE })
+    if not sum.ok then
+        return net_failure(sum, "checksum")
+    end
+    local expected = Updater.parse_checksum(sum.body)
+    if not expected then
+        return failure("bad_checksum", { stage = "checksum" })
+    end
+
+    stage(ctx, "download")
+    local file, ferr = fs.write_open(paths.download)
+    if not file then
+        return failure("write", { stage = "download", error = tostring(ferr), path = paths.download })
+    end
+    local hash = ctx.sha256()
+    local r = get(ctx, {
+        url = release.zip.url,
+        max_bytes = Updater.MAX_ZIP_BYTES,
+        deadline = Updater.DOWNLOAD_DEADLINE,
+        sink = function(chunk)
+            local ok, werr = file:write(chunk)
+            if not ok then
+                return nil, werr
+            end
+            hash(chunk)
+            return true
+        end,
+        progress = progress,
+    })
+    local closed, cerr = file:close()
+    if not r.ok then
+        if r.kind == "sink" then
+            return failure("write", { stage = "download", error = r.error, path = paths.download })
+        end
+        return net_failure(r, "download")
+    end
+    if not closed then
+        return failure("write", { stage = "download", error = tostring(cerr), path = paths.download })
+    end
+    local got = hash()
+    if got ~= expected then
+        return failure("checksum", { stage = "download", expected = expected, got = got, bytes = r.bytes })
+    end
+
+    stage(ctx, "unpack")
+    local ok, err = fs.mkdir(paths.unpacked)
+    if not ok then
+        return failure("work", { stage = "unpack", error = tostring(err), path = paths.unpacked })
+    end
+    local unpacked, uerr, ukind = ctx.unpack(paths.download, paths.unpacked)
+    if not unpacked then
+        return failure(ukind == "content" and "content" or "unpack", { stage = "unpack", error = tostring(uerr) })
+    end
+    local good, kind, detail = Updater.check_folder(fs, paths.new, release.tag)
+    if not good then
+        return failure(kind, { stage = "unpack", error = detail, found = kind == "version" and detail or nil })
+    end
+
+    -- The swap. The new files go to storage first, so a power cut after
+    -- it does not leave a half written plugin in place.
+    if fs.sync then
+        fs.sync()
+    end
+    ok, err = fs.rename(paths.plugin, paths.old)
+    if not ok then
+        return failure("swap_aside", { stage = "swap", error = tostring(err), path = paths.plugin })
+    end
+    ok, err = fs.rename(paths.new, paths.plugin)
+    if not ok then
+        local back, berr = fs.rename(paths.old, paths.plugin)
+        if back then
+            return failure("swap_in", { stage = "swap", error = tostring(err), path = paths.plugin })
+        end
+        return failure("swap_lost", { stage = "swap", error = tostring(err), back_error = tostring(berr),
+            path = paths.plugin, old = paths.old })
+    end
+    if fs.sync_dir then
+        fs.sync_dir(paths.plugins)
+    end
+    local cleaned, clean_err = fs.remove_tree(paths.work)
+    return { ok = true, tag = release.tag, leftover = not cleaned and paths.work or nil,
+        cleanup_error = not cleaned and tostring(clean_err) or nil }
+end
+
+--[[
+Installs a release from check(): see the top of this file. progress(bytes,
+total) follows the download of the zip. Returns { ok = true, tag,
+leftover (the work folder when it could not be deleted; the next update
+deletes it) }, or a failure { ok = false, kind, stage, error, ... }: the
+kinds of HttpsGet.get, rate_limited, not_plugins, plugin_missing (the
+installed folder is gone, `old` says where an earlier update left it),
+cleanup (leftovers could not be deleted), work (no work folder),
+bad_checksum (the checksum file holds none), write (the download could
+not be saved), checksum (the zip does not match), unpack, content (not
+this plugin, or entries it must not have), version (another version than
+the release's: found), swap_aside, swap_in (the installed folder was put
+back), swap_lost (neither folder in place: old says where the installed
+one is). For every kind but swap_lost the installed plugin is as it was.
+]]
+function Updater.install(ctx, release, progress)
+    local paths, why = Updater.paths(ctx.plugin_dir, ctx.cwd)
+    if not paths then
+        return failure("not_plugins", { error = why })
+    end
+    local fs = ctx.fs
+    if fs.mode(paths.plugin) ~= "directory" or fs.mode(paths.plugin .. "/main.lua") ~= "file" then
+        -- An earlier update lost the folder in its swap: its copy is in
+        -- the work folder, which must not be deleted now.
+        return failure("plugin_missing", { path = paths.plugin, old = paths.old })
+    end
+    local ok, err = fs.remove_tree(paths.work)
+    if not ok then
+        return failure("cleanup", { error = tostring(err), path = paths.work })
+    end
+    ok, err = fs.mkdir(paths.work)
+    if not ok then
+        return failure("work", { error = tostring(err), path = paths.work })
+    end
+    local result = fetch_and_swap(ctx, release, paths, progress)
+    if not result.ok and result.kind ~= "swap_lost" then
+        -- Best effort; whatever stays is deleted by the next update.
+        fs.remove_tree(paths.work)
+    end
+    return result
+end
+
+-- File operations.
+
+--[[
+The file operations install() uses, on the real file system:
+  mode(path)          "file", "directory" or nil (follows links)
+  mkdir(path)         true, or nil and an error
+  rename(from, to)    true, or nil and an error
+  remove_tree(path)   deletes a file or a folder with everything in it,
+                      links themselves and not what they point to; true
+                      also when there is nothing, else nil and an error
+  write_open(path)    a file opened for writing (io.open)
+  read(path, max)     at most max bytes of a file, or nil
+  sync()              everything written goes to storage
+  sync_dir(path)      a folder's entries go to storage
+]]
+function Updater.real_fs()
+    local lfs = require("libs/libkoreader-lfs")
+    local link_attributes = lfs.symlinkattributes or lfs.attributes
+    local fs = {}
+    function fs.mode(path)
+        return lfs.attributes(path, "mode")
+    end
+    function fs.mkdir(path)
+        local ok, err = lfs.mkdir(path)
+        if ok then
+            return true
+        end
+        return nil, err
+    end
+    function fs.rename(from, to)
+        local ok, err = os.rename(from, to)
+        if ok then
+            return true
+        end
+        return nil, err
+    end
+    local function remove_tree(path)
+        local mode = link_attributes(path, "mode")
+        if not mode then
+            return true
+        end
+        if mode == "directory" then
+            local ok, iter, dir_obj = pcall(lfs.dir, path)
+            if not ok then
+                return nil, tostring(iter)
+            end
+            local names = {}
+            for name in iter, dir_obj do
+                if name ~= "." and name ~= ".." then
+                    names[#names + 1] = name
+                end
+            end
+            for _, name in ipairs(names) do
+                local rok, rerr = remove_tree(path .. "/" .. name)
+                if not rok then
+                    return nil, rerr
+                end
+            end
+        end
+        local ok, err = os.remove(path)
+        if not ok then
+            return nil, err
+        end
+        return true
+    end
+    fs.remove_tree = remove_tree
+    function fs.write_open(path)
+        return io.open(path, "wb")
+    end
+    function fs.read(path, max)
+        local f = io.open(path, "rb")
+        if not f then
+            return nil
+        end
+        local data = f:read(max or "*a")
+        f:close()
+        return data
+    end
+    function fs.sync()
+        pcall(function()
+            local ffi = require("ffi")
+            pcall(ffi.cdef, "void sync(void);")
+            ffi.C.sync()
+        end)
+    end
+    function fs.sync_dir(path)
+        local ok, util = pcall(require, "ffi/util")
+        if ok and type(util) == "table" and util.fsyncDirectory then
+            pcall(util.fsyncDirectory, path)
+        end
+    end
+    return fs
+end
+
+--[[
+Unpacks the zip into dest with KOReader's ffi/archiver (libarchive): the
+entries are listed and checked (check_entries) before anything is
+written, then each is unpacked to dest/<its path>. Returns true, or nil,
+the error and "content" when an entry is refused.
+]]
+function Updater.unpack_zip(zip, dest)
+    local Archiver = require("ffi/archiver")
+    local arc = Archiver.Reader:new()
+    if not arc:open(zip) then
+        return nil, arc.err or "the zip cannot be opened"
+    end
+    local entries = {}
+    for entry in arc:iterate() do
+        entries[#entries + 1] = { path = entry.path, mode = entry.mode, size = tonumber(entry.size) }
+    end
+    if arc.err then
+        local err = arc.err
+        arc:close()
+        return nil, err
+    end
+    local ok, why = Updater.check_entries(entries)
+    if not ok then
+        arc:close()
+        return nil, why, "content"
+    end
+    local err
+    for entry in arc:iterate() do
+        if not arc:extractToPath(entry.path, dest .. "/" .. entry.path) then
+            err = arc.err or ("cannot unpack " .. entry.path)
+            break
+        end
+    end
+    err = err or arc.err
+    arc:close()
+    if err then
+        return nil, err
+    end
+    return true
+end
+
+return Updater
