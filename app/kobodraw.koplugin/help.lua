@@ -124,6 +124,15 @@ To measure your own pictures too, put PNG or JPEG files into the kobodraw/benchm
 The throwaway notes are kept apart from yours and deleted at the end; no setting changes. The report shows on the screen, is saved in the kobodraw/reports folder of KOReader's data folder as a pictures file, and when Wi-Fi is on and a paired Mac is reachable it also goes to the Mac.]],
     },
     {
+        "Update",
+        [[
+The last entry of the Draw menu. Asks GitHub for the latest release of Draw and shows the installed version and the latest one. Nothing is checked at any other time. When Wi-Fi is off it is turned on first. A newer release is installed only when you tap Update. With the latest version already installed you can Install again, to repair a damaged installation; when the installed version is newer, or is a development build without a version number, the question says so and installs the release only when you tap Install.
+
+The download goes over a secure connection to GitHub only, with GitHub's certificate checked, and the files are checked before the plugin is replaced: the checksum the release publishes, the files in the zip, and the version inside it. The screen waits meanwhile with a message and the progress. When anything fails a message says what, and the installed Draw stays as it was. When GitHub's limit of 60 checks an hour from one network is used up, the message says when to try again.
+
+At the end KOReader asks to restart; an open note is saved and closed first. Until KOReader restarts the old version keeps running, so restart before you go on drawing. The update works in the folder kobodraw-update next to KOReader's plugins folder and deletes it when done; leftovers of an update that stopped halfway go at the next Update.]],
+    },
+    {
         "Live ink refresh",
         [[
 The screen update used while the pen moves. DU is the default and the one known to work. A2 is KOReader's other fast update. A2 pen mode sends the update straight to the display driver with its handwriting flag. It is meant to be the fastest, but it is an experiment that may show no ink at all; if the driver refuses it the app falls back to DU by itself. UI is slower but can show some colour while you write. If live ink looks broken or does not show, go back to DU.]],

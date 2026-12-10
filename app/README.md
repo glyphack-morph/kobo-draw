@@ -13,8 +13,43 @@ This is the tablet part of kobo-draw. It is a KOReader plugin for the Kobo Libra
 1. Connect the Kobo to your computer with USB.
 2. From the project folder run mise run app:install. It copies the whole kobodraw.koplugin folder to /Volumes/KOBOeReader/.adds/koreader/plugins. The result must be .adds/koreader/plugins/kobodraw.koplugin/main.lua. The tests folder inside it is not needed on the device, but it does no harm.
 3. Restart KOReader (top menu, then the exit entry, then restart).
-4. Open the main menu (tap the top of the screen), go to the tools tab, then Draw, at the top of the list. Draw puts itself first on the first page of the tools tab. The Draw menu has New note, Open last note, Notes, Sync notes now, all settings below them, then Speed test, Picture speed test and Help at the end. Help explains every setting on the tablet itself.
+4. Open the main menu (tap the top of the screen), go to the tools tab, then Draw, at the top of the list. Draw puts itself first on the first page of the tools tab. The Draw menu has New note, Open last note, Notes, Sync notes now, all settings below them, then Speed test, Picture speed test, Help and Update at the end. Help explains every setting on the tablet itself.
 5. If KOReader is older than 2026.07, opening a note shows a message that this KOReader has no stylus support. Update KOReader first.
+
+After this one install over USB, new versions come from the tablet itself: see the next section.
+
+## Update from the tablet
+
+Draw menu, Update (the last entry, after Help). It is there and not among the tests because it changes the plugin, and the end of the list is where an update entry is usually looked for. Nothing checks for updates at plugin start or in the background; only this tap does, and it works with a note open too (open the menu over the note).
+
+What you see:
+
+1. When Wi-Fi is off it is turned on first, with the same waiting window and Cancel as Share by email.
+2. "Checking GitHub for the latest version of Draw…", then a question with both version numbers:
+   - an older version installed: "A new version of Draw is out. Installed: v0.9.0, Latest: v0.10.0 (276 KB)", with Update and Cancel;
+   - the same version: "You have the latest version of Draw", with Install again (only to repair a damaged installation) and Close;
+   - a newer version installed: "The installed Draw is newer than the latest release", with Install v0.10.0 (to go back to it) and Cancel;
+   - a development build (no version, see below): it says it cannot compare, with Install v0.10.0 and Cancel.
+   Nothing is downloaded unless you tap the button that installs.
+3. "Getting the checksum…", "Downloading Draw v0.10.0 (276 KB) from GitHub…" with the percentage, then "Checking and installing Draw v0.10.0…". The screen waits meanwhile; every step has a time limit.
+4. "Draw v0.10.0 is installed. Restart KOReader to use it." with KOReader's own Restart now and Restart later. An open note is saved and closed first. Nothing restarts without that tap. Until the restart the old version keeps running, so restart before you go on drawing.
+
+Any failure ends in one message that says what went wrong and "The installed Draw is unchanged" (or, for a failed check, "Nothing was changed"). When GitHub's limit of 60 checks an hour per network without an account is used up, the message says so and when to try again.
+
+The version: version.lua in the plugin returns the release tag. The release workflow writes the tag into it in the zip it publishes; a source checkout (mise run app:install) returns nil, a development build, which Update cannot compare with a release and only replaces when you confirm.
+
+What is checked:
+
+- Every connection is HTTPS with the certificate checked against KOReader's list of trusted certificates (data/ca-bundle.crt in KOReader's folder) and against the host name, with the same code as Share by email (verified_tls.lua). Without that list, or without LuaSec, Update stops before connecting. There is no plain HTTP and no unverified fallback.
+- Only api.github.com, github.com and GitHub's download hosts (release-assets.githubusercontent.com, objects.githubusercontent.com), port 443, are contacted, and at most 5 redirects are followed, each checked the same way. A redirect anywhere else stops the update before it connects there.
+- Requests carry only the User-Agent kobo-draw-updater and the usual Accept headers; nothing about you or the tablet.
+- Sizes: the API answer at most 1 MB, the zip at most 30 MB, unpacked at most 100 MB in at most 5000 files.
+- The zip's SHA-256 must equal the one in the release's kobodraw.koplugin.zip.sha256. Both come from the same GitHub release, so this catches a damaged or cut download, not a release that someone with access to the repository replaced.
+- Before anything is unpacked, every entry of the zip must be a plain file or folder inside kobodraw.koplugin/: no links, no absolute paths, no "..". Then the unpacked folder must hold main.lua, a _meta.lua that names kobodraw and a version.lua with the release's tag.
+
+How it is replaced: everything happens in .adds/koreader/kobodraw-update, next to the plugins folder, so the moves are renames on the same storage. The zip is downloaded there and unpacked there with KOReader's own unzip (libarchive). Then the installed folder is renamed aside to kobodraw-update/old, the new one is renamed into plugins/kobodraw.koplugin, and kobodraw-update is deleted. When putting the new one in place fails, the old one is renamed back. Leftovers of an earlier update that stopped halfway are deleted at the start of the next Update, never at plugin start.
+
+The one gap: a power cut exactly between the two renames leaves plugins/kobodraw.koplugin missing, with the installed version in .adds/koreader/kobodraw-update/old. KOReader then starts without Draw; copy that folder back over USB. When the new folder cannot be put in place and the old one cannot be put back either, the message says the same, and Update refuses to run while plugins/kobodraw.koplugin is missing, so it never deletes that copy.
 
 ## Use
 
@@ -242,6 +277,8 @@ The pure modules (geometry, note model and its spatial index, Excalidraw element
 
 The email tests read the messages back with Python's email package (tests/check_mime.py), so they need python3; macOS has it with the developer tools. The SMTP conversation runs against a scripted fake server (tests/fake_smtp.lua), and tests/smoke_share.lua drives Share by email from the side bar, the selection's menu and the notes list over the simulated KOReader.
 
+Draw > Update has its own tests. tests/test_https_get.lua runs the HTTPS client against scripted servers behind fake sockets (tests/fake_https.lua): certificate and host name refused before a byte is sent, redirects only to GitHub over https, size caps, cut and stalled downloads. tests/test_updater.lua runs the check and the install over a fake GitHub (tests/fake_github.lua) and an in-memory file system (tests/fake_fs.lua) that can fail any step: version order, the release JSON, checksum, unpack and content failures, and the swap failing at each rename, each time with the installed plugin left as it was. tests/smoke_update.lua taps through the whole flow over the simulated KOReader, with and without a note open, up to KOReader's restart question.
+
 The tests use the pure Lua JSON file that ships with the plugin. If lua-rapidjson is installed for LuaJIT, the JSON tests also run against it, and the plugin uses it, as it does inside KOReader.
 
 ## Measured on a Kobo Libra Colour
@@ -284,6 +321,7 @@ These are guesses from kernel sources and from other plugins until someone tries
 - That with Lock on a resting hand's taps really do nothing, and that the bars, the corner arrows, popups and Done still take finger taps.
 - Share by email: never sent to a real mail server. The simulated runs use a fake server, and one run against a local test server with its own certificate authority sent a real message over TLS (both 465 and STARTTLS); Gmail itself was not tried. Not known: whether KOReader's LuaSec on the device verifies against data/ca-bundle.crt as expected and accepts Gmail's certificate; how long a large note takes to draw, encode as PNG (lodepng) and send, and whether a picture of 4 million pixels (16 MB, plus what lodepng needs to encode it) fits in memory next to an open note with pictures; whether the Wi-Fi messages and network list show above the note; and whether KOReader reports the Libra Colour's screen as blue, green, red (hasBGRFrameBuffer; KOReader then decodes pictures in that order and the share picture swaps everything back, which the simulated runs check both ways; most likely it reports red, green, blue, since KOReader does not swap its own colours either). The side bar has 20 cells now; sideways they are 55 pixels high, which still fits the 40 pixel icons.
 - Finding the Mac on the network (Find the Mac on this network, Pair with Mac without an address, and the switch to a new address while a note is open). It runs in the simulated runs against fake sockets only. Not known: whether the Kobo's Wi-Fi and KOReader's LuaSocket send the broadcast at all (udp4, setoption broadcast, sendto 255.255.255.255; KOReader's Calibre plugin does the same, so it is likely) and receive the answers with timeout 0; whether macOS delivers the broadcast to the hub and whether its firewall asks again to allow the hub, now for UDP; whether macOS's Local Network permission (System Settings, Privacy & Security, Local Network) of the app that starts the hub, Hammerspoon or the terminal, blocks the hub's answers (the hub then logs "discovery: answer to ADDRESS not sent"); whether a home router passes the broadcast between Wi-Fi and a Mac on Ethernet (many do, some do not, and guest or isolated Wi-Fi never does); and whether 2 seconds with three sends is enough on a sleepy Wi-Fi.
+- Draw > Update: never run on the tablet. The tests use fake networks and file systems, and one run on a Linux machine updated a copy of the plugin from a local HTTPS server with its own certificate authority, a fake latest release JSON and a redirect, using LuaSec, KOReader's unzip (ffi/archiver with libarchive) and its sha2.lua. Not known: whether KOReader's LuaSec on the Kobo verifies GitHub's certificates against data/ca-bundle.crt; how long the SHA-256 of the zip takes on the tablet's processor; whether libarchive unpacks and the renames work on the Kobo's storage as on Linux; whether the Wi-Fi window, the messages and the questions show above an open note; and whether KOReader's Restart now restarts it cleanly on the Kobo.
 
 ## Reading the pen diagnostics
 
