@@ -29,7 +29,9 @@ estimate stays just below the panel's time (by at most Inflight.SHRINK of
 it plus Inflight.BLOCK), the waits block rarely and briefly, and an update
 scheduled by it goes out when the panel is done. One settle lowers at
 most one estimate, and none after one of its waits blocked: the clock has
-moved on, so the other waits say nothing new.
+moved on, so the other waits say nothing new. For the same reason each
+update is waited for once only (drag frames too, see pacing.lua): a second
+wait always returns at once.
 
 Inflight.Waiting is a few rects that wait for their area to be free, each
 with the kind of update it will be sent with. A new rect that overlaps one
@@ -183,6 +185,11 @@ function Inflight:free_at(x, y, w, h, now)
         end
     end
     return at
+end
+
+-- True when settle asks the driver to wait for the updates.
+function Inflight:can_wait()
+    return self.wait ~= nil and not self.broken
 end
 
 -- Waits until the updates over the rect are done, when the driver can

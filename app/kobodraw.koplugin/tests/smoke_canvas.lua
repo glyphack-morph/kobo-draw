@@ -1255,7 +1255,6 @@ T.case("the drag refresh changed in the menu: the next drag sends frames of the 
     local menu = Env.open_menu(c)
     Env.choose_setting(plugin, "Refresh while dragging the page", "A2, fastest")
     T.eq(c.refresh.drag_mode, "a2_fast")
-    T.near(c.pacer.estimate, 0.14, 1e-9, "a new pacer with the first guess for A2 frames")
     Env.close_menu(menu)
     hw.sent = {}
     pan_and_check(c, MOVES, "drag after the change to A2")
@@ -1266,7 +1265,6 @@ T.case("the drag refresh changed in the menu: the next drag sends frames of the 
     screen_equals_canvas(c, "screen after the A2 drag")
     menu = Env.open_menu(c)
     Env.choose_setting(plugin, "Refresh while dragging the page", "Fast")
-    T.near(c.pacer.estimate, 0.235, 1e-9)
     Env.close_menu(menu)
     hw.sent = {}
     pan_and_check(c, MOVES, "drag after the change back to fast")

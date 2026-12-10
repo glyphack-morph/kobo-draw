@@ -38,6 +38,7 @@ T.case("a wait that blocks sets the estimate to what the update took; a failing 
             clock.t = clock.t + block
             return ok
         end }
+    T.truthy(f:can_wait())
     f:sent_update(0, 0, 10, 10, 0, 1)
     clock.t = 0.2
     f:settle(0, 0, 10, 10, 0.2)
@@ -55,6 +56,8 @@ T.case("a wait that blocks sets the estimate to what the update took; a failing 
     f:sent_update(0, 0, 10, 10, 1, 2)
     f:settle(0, 0, 10, 10, 2)
     T.eq(f.broken, "the wait call failed")
+    T.falsy(f:can_wait())
+    T.falsy(Inflight.new{}:can_wait(), "nor without a wait call")
     f:sent_update(0, 0, 10, 10, 3, 3)
     local waits = f.waits
     f:settle(0, 0, 10, 10, 4)
