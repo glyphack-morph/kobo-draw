@@ -584,6 +584,7 @@ local function part_run(sys, report, ui, ctx, run, index, count)
             num(times.shown or times.painted), num(times.load), num(times.init), codec_text(times), num(times.painted),
             shown_text(times)))
         row.open = times.shown or times.painted
+        row.open_done = times.panel
         -- 3. Pan.
         local dy = floor(PictureBench.PAN_SCREENS * sh)
         guarded(report, "pan down", function()
@@ -593,6 +594,7 @@ local function part_run(sys, report, ui, ctx, run, index, count)
             row.pan = Stats.summary(f.work)
             row.pan_outlines = string.format("%d/%d", f.outline_frames, f.n)
             row.pan_lift = g.lift and (g.lift.last or g.lift.shown)
+            row.pan_done = g.lift and g.lift.panel
         end)
         guarded(report, "pan up", function()
             local g = session:pan(dy, PictureBench.PAN_SECONDS)
@@ -612,6 +614,7 @@ local function part_run(sys, report, ui, ctx, run, index, count)
             local g = session:pinch(2, PictureBench.PINCH_SECONDS)
             PictureBench.report_gesture(report, "pinch zoom in to 2x", g)
             row.zoom = g.lift and (g.lift.last or g.lift.shown)
+            row.zoom_done = g.lift and g.lift.panel
         end)
         guarded(report, "pinch zoom out", function()
             local g = session:pinch(0.5, PictureBench.PINCH_SECONDS)
@@ -663,6 +666,7 @@ local function part_run(sys, report, ui, ctx, run, index, count)
         local mem = sys.memory()
         report_memory(report, ctx.mem0, mem, m)
         row.rss = mem and mem.rss_kb
+        row.evicted = m.evicted_decoded
         ctx.peak_rss = max(ctx.peak_rss or 0, mem and mem.rss_kb or 0)
         ctx.peak_decoded = max(ctx.peak_decoded or 0, m.peak_decoded or 0)
         ctx.peak_copies = max(ctx.peak_copies or 0, m.peak_copies or 0)
@@ -693,19 +697,29 @@ end
 
 local function part_summary(report, rows, ctx, sys)
     report:heading("Summary")
-    report:note("add: median ms per picture added on screen; open: ms to the first full screen update;")
-    report:note("pan: median frame work ms; outlines: pan frames with outlines of all frames; lift: ms from")
-    report:note("lifting the finger to the last update; zoom: ms from the pinch's end to the last update;")
-    report:note("b2b: ms to the first frame of a pan started while the screen after the last one still runs;")
-    report:note("move, resize: median ms per preview of the largest picture moved; VmRSS: MB after the run.")
-    report:add(string.format("%-28s %3s %7s %7s %7s %8s %7s %7s %7s %8s %8s %6s", "run", "N", "add", "open", "pan",
-        "outlines", "lift", "zoom", "b2b", "move", "resize", "VmRSS"))
+    report:note("add: median ms per picture added on screen; open: ms from opening to the first full screen")
+    report:note("update sent; pan: median frame work ms; outlines: pan frames with outlines of all frames;")
+    report:note("lift: ms from lifting the finger after the pan down to the last update sent; zoom: the same")
+    report:note("after the pinch zoom in; o.done, l.done, z.done: ms until the panel had finished, n/a")
+    report:note("where the test cannot ask the display driver.")
+    report:add(string.format("%-24s %3s %7s %7s %7s %7s %8s %7s %7s %7s %7s", "run", "N", "add", "open", "o.done",
+        "pan", "outlines", "lift", "l.done", "zoom", "z.done"))
     for _, r in ipairs(rows) do
-        report:add(string.format("%-28s %3d %7s %7s %7s %8s %7s %7s %7s %8s %8s %6s", r.label:sub(1, 28), r.n or 0,
-            summary_value(r.add), summary_value(r.open), summary_value(r.pan), r.pan_outlines or "-",
-            summary_value(r.pan_lift), summary_value(r.zoom), summary_value(r.b2b), summary_value(r.move),
-            summary_value(r.move ~= "skipped" and r.resize or r.move),
-            r.rss and string.format("%.0f", r.rss / 1024) or "-"))
+        report:add(string.format("%-24s %3d %7s %7s %7s %7s %8s %7s %7s %7s %7s", r.label:sub(1, 24), r.n or 0,
+            summary_value(r.add), summary_value(r.open), summary_value(r.open_done or r.open and "n/a"),
+            summary_value(r.pan), r.pan_outlines or "-", summary_value(r.pan_lift),
+            summary_value(r.pan_done or r.pan_lift and "n/a"), summary_value(r.zoom),
+            summary_value(r.zoom_done or r.zoom and "n/a")))
+    end
+    report:add("")
+    report:note("b2b: ms to the first frame of a pan started while the screen after the last pan still runs;")
+    report:note("move, resize: median ms per preview of the largest picture moved; evicted: decoded pictures")
+    report:note("freed to keep the cache within its budget; VmRSS: MB after the run.")
+    report:add(string.format("%-24s %3s %7s %8s %8s %8s %6s", "run", "N", "b2b", "move", "resize", "evicted", "VmRSS"))
+    for _, r in ipairs(rows) do
+        report:add(string.format("%-24s %3d %7s %8s %8s %8s %6s", r.label:sub(1, 24), r.n or 0, summary_value(r.b2b),
+            summary_value(r.move), summary_value(r.move ~= "skipped" and r.resize or r.move),
+            r.evicted and tostring(r.evicted) or "-", r.rss and string.format("%.0f", r.rss / 1024) or "-"))
     end
     local mem = sys.memory() or {}
     report:add(string.format("memory: VmRSS %s at the start, %s at the end, highest seen %s; VmHWM (the process's peak) %s at the start, %s at the end",

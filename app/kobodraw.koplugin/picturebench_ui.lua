@@ -84,6 +84,10 @@ PictureBenchUI.RESIZE_SAMPLES = 60
 PictureBenchUI.header = nil
 -- False where the display driver is a stand-in whose waits mean nothing.
 PictureBenchUI.measure_panel = true
+-- Where the driver cannot be asked: panel_done(t0) returns when (clock)
+-- the panel finished every update sent since t0, or nil. The simulator
+-- reads it from its panel model.
+PictureBenchUI.panel_done = nil
 -- Called as on_session("open" or "close", session) around each canvas the
 -- test opens, or nil: the simulator puts its panel model on it there.
 PictureBenchUI.on_session = nil
@@ -870,6 +874,10 @@ function Session:wait_final(t0, from)
     if last then
         out.last, out.last_kind = (last.t - t0) * 1000, last.kind
         out.panel = last.done and (last.done - t0) * 1000 or nil
+        if not out.panel and PictureBenchUI.panel_done then
+            local done = PictureBenchUI.panel_done(t0)
+            out.panel = done and (done - t0) * 1000 or nil
+        end
     end
     return out
 end

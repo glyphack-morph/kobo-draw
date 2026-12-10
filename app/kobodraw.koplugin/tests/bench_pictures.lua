@@ -27,11 +27,14 @@ What is real here and what stands in (the report's header says it too):
 - JPEG files are not decoded (a grey stand-in): their numbers mean
   nothing;
 - the display is the panel model of tests/panel_model.lua, which knows
-  how long each kind of update runs on the Libra Colour;
+  how long each kind of update runs on the Libra Colour, with colour on
+  as the owner's tablet has it, so the screens after a change to
+  pictures get the colour waveforms GLRC16 and GCC16;
 - the clock (KOReader's ui/time and the test's own) is virtual: it moves
   with the real time spent working plus the modelled waits for the panel
   and the scheduled waits, so frame pacing and the finger's speed follow
-  both, as on the device. "panel done" is n/a.
+  both, as on the device. "panel done" is when the model finished the
+  last update since the action.
 - memory is this LuaJIT process's, not KOReader's.
 ]]
 
@@ -257,6 +260,9 @@ if opts.quick then
 end
 PictureBenchUI.clock = virtual_clock
 PictureBenchUI.measure_panel = false
+-- A colour screen with colour on, as the Libra Colour's: coloured content
+-- and pictures get the colour waveforms, GLRC16 and GCC16.
+Env.Screen.isColorEnabled = function() return true end
 if opts.pictures then
     PictureBenchUI.folder = function() return opts.pictures end
 end
@@ -268,8 +274,9 @@ PictureBenchUI.header = {
         or "  PNG: no libpng found, decode and encode are stand-ins: picture sizes and codec numbers mean nothing",
     "  scaled copies: a box filter in Lua standing in for MuPDF's scaler (same kind of work, not its code)",
     "  JPEG: neither encoded nor decoded, a grey stand-in: JPEG sizes and decode times mean nothing",
-    "  display: the panel model of tests/panel_model.lua (Libra Colour update times); the clock moves with",
-    "  the real work plus the modelled panel waits; panel done: n/a; memory: this LuaJIT process's",
+    "  display: the panel model of tests/panel_model.lua (Libra Colour update times, colour on, so pictures",
+    "  get GLRC16 and GCC16 of about 0.65 s); the clock moves with the real work plus the modelled panel waits;",
+    "  panel done: when the model's last update since the action ended; memory: this LuaJIT process's",
 }
 
 -- The panel model on each canvas the test opens, and the updates that
@@ -291,6 +298,19 @@ PictureBenchUI.on_session = function(event, session)
         model:detach()
         model = nil
     end
+end
+-- When the panel model finished every update started since t0.
+PictureBenchUI.panel_done = function(t0)
+    if not model then
+        return nil
+    end
+    local done
+    for _, u in ipairs(model.updates) do
+        if u.start >= t0 then
+            done = math.max(done or 0, u.finish)
+        end
+    end
+    return done
 end
 PictureBenchUI.footer = function()
     local lines = { string.format("display stand-in: %d updates started over a running one", collisions) }

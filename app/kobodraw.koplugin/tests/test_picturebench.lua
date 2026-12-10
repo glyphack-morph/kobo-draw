@@ -147,8 +147,9 @@ end)
 
 -- The whole test on fakes.
 
-local function lift(ms)
-    return { redraw = 2, shown = ms, last = ms, last_kind = "clean", decodes = 0, decode = 0, scales = 0, scale = 0 }
+local function lift(ms, panel)
+    return { redraw = 2, shown = ms, last = ms, last_kind = "clean", decodes = 0, decode = 0, scales = 0, scale = 0,
+        panel = panel }
 end
 
 local function gesture()
@@ -214,7 +215,7 @@ local function fake_sys(opts)
         end
         function s.pinch()
             local g = gesture()
-            g.lift.evicted_decoded, g.lift.evicted_copies = 2, 1
+            g.lift.evicted_decoded, g.lift.evicted_copies, g.lift.panel = 2, 1, 700
             return g
         end
         function s.zoom_button() return lift(20) end
@@ -316,6 +317,8 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
             "  decoded pictures 1.2 MB of 64.0 MB (1), scaled copies 1.0 MB of 48.0 MB (1)",
             "  peak decoded 2.0 MB, peak copies 4.0 MB; evictions 0 decoded, 1 copies",
             "== Summary ==", "picture caches: peak decoded 2.0 MB, peak copies 4.0 MB", "parts skipped: 2",
+            "8 Mac screen captures      0       -       -       -       -        -       -       -       -       -",
+            "8 Mac screen captures      0       -        -        -        -      -",
         }) do
             has(text, line)
         end
@@ -355,8 +358,10 @@ T.case("a picture that can be selected gets its lasso, move and resize reported"
             "move: during the drag no decode, scale 3 copies 15.0 ms",
             "move: pen lift to the final screen: drop: 2.00 ms",
             "resize by a corner: preview per pen move: median 6.00 ms",
-            "run                            N     add    open     pan outlines    lift    zoom     b2b     move   resize  VmRSS",
-            "1 text screenshot              1    12.0    30.0    10.0      1/2    90.0    90.0     560     1.00     6.00     50",
+            "run                        N     add    open  o.done     pan outlines    lift  l.done    zoom  z.done",
+            "1 text screenshot          1    12.0    30.0     n/a    10.0      1/2    90.0     n/a    90.0     700",
+            "run                        N     b2b     move   resize  evicted  VmRSS",
+            "1 text screenshot          1     560     1.00     6.00        0     50",
         }) do
             has(text, line)
         end
