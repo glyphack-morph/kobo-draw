@@ -235,13 +235,13 @@ T.case("rough frames stretch the copy made at another zoom, nearest neighbour, o
     T.eq(canvas:pixel(70, 50), WHITE, "outside the clip")
     T.eq(canvas:pixel(19, 50), WHITE, "outside the picture")
     T.eq(canvas:pixel(30, 80), WHITE, "below the picture")
-    T.eq(images.last_frame.stretched, 1)
-    T.eq(images.last_frame.outlines, 0)
-    local g = images:end_gesture()
-    T.eq(g, images.last_gesture)
-    T.eq(g.stretched_frames, 1)
-    T.eq(#g.ms, 1)
-    T.falsy(g.off)
+    local s = images.stretching
+    T.eq(s.n, 1)
+    T.eq(s.outlines, 0)
+    T.eq(s.frames, 1)
+    T.falsy(s.off)
+    images:end_gesture()
+    T.eq(images.stretching, nil)
 end)
 
 T.case("an outline stands in without a gesture, with Safe painting, without a copy or for other buffers", function()
@@ -277,15 +277,15 @@ T.case("an outline stands in without a gesture, with Safe painting, without a co
     T.falsy(images:draw(grey, el, Geometry.Viewport.new(0, 0, 2), r))
     T.eq(#r.fills, 4)
     images:end_frame()
-    T.eq(images.last_frame.stretched, 0)
-    T.eq(images.last_frame.outlines, 3)
+    T.eq(images.stretching.n, 0)
+    T.eq(images.stretching.outlines, 3)
     T.eq(log.scaled, 1)
     -- Without a budget nothing is stretched.
     images:begin_gesture(0)
     images:begin_frame()
     T.falsy(rough_draw(el))
     images:end_frame()
-    T.truthy(images.last_frame.off)
+    T.truthy(images.stretching.off)
 end)
 
 T.case("a frame that stretched longer than the budget stops the stretching for the rest of the gesture", function()
@@ -295,6 +295,7 @@ T.case("a frame that stretched longer than the budget stops the stretching for t
     local el = image("i1", "f1", 0, 0, 40, 20)
     images:draw(canvas, el, Geometry.Viewport.new(0, 0, 1), fake_renderer(0, 0, 200, 200))
     images:begin_gesture(0.005)
+    local s = images.stretching
     for frame = 1, 3 do
         images:begin_frame()
         local r = fake_renderer(0, 0, 200, 200)
@@ -303,14 +304,15 @@ T.case("a frame that stretched longer than the budget stops the stretching for t
         images:end_frame()
         T.eq(painted, frame == 1, "frame " .. frame)
         T.eq(#r.fills, frame == 1 and 0 or 4)
+        T.eq(s.n, frame == 1 and 1 or 0, "stretched in frame " .. frame)
+        T.eq(s.outlines, frame == 1 and 0 or 1, "outlines in frame " .. frame)
+        T.truthy(s.off, "off after frame " .. frame)
+        if frame == 1 then
+            T.near(s.spent * 1000, 10, 1e-6)
+        end
     end
-    local g = images:end_gesture()
-    T.truthy(g.off)
-    T.eq(g.off_at, 1)
-    T.eq(g.frames, 3)
-    T.eq(g.stretched_frames, 1)
-    T.eq(g.outlined_frames, 2)
-    T.near(g.ms[1], 10, 1e-6)
+    T.eq(s.frames, 3)
+    images:end_gesture()
     -- The next gesture stretches again.
     images:begin_gesture(0.005)
     images:begin_frame()
@@ -339,10 +341,11 @@ T.case("the time per pixel measured in a gesture keeps a frame inside its budget
     T.falsy(images:draw(canvas, els[3], Geometry.Viewport.new(0, 0, 2), r))
     T.eq(#r.fills, 4)
     images:end_frame()
-    T.eq(images.last_frame.stretched, 2)
-    T.near(images.last_frame.ms, 8, 1e-6)
-    T.truthy(images.last_frame.off)
-    T.eq(images.stretching.off_at, 1)
+    local s = images.stretching
+    T.eq(s.n, 2)
+    T.near(s.spent * 1000, 8, 1e-6)
+    T.truthy(s.off)
+    T.eq(s.frames, 1)
 end)
 
 T.case("a copy of part of a large picture is stretched where it reaches, with the outline round all of it", function()

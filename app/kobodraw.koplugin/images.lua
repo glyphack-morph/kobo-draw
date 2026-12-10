@@ -35,9 +35,9 @@ budget, or the next one would by the time per pixel measured so far in
 the gesture, the rest of that gesture draws outlines. Each gesture
 measures afresh, so one slow moment (the JIT compiling the loop, another
 process) costs at most that gesture's pictures. The canvas calls
-begin_frame and end_frame around each fast frame that changed;
-last_frame and the gesture record (stretching) tell the picture speed
-test what happened.
+begin_frame and end_frame around each fast frame that changed; until the
+next begin_frame the gesture record (stretching) tells the picture speed
+test what the frame did.
 
 Everything that touches KOReader goes through `opts` so tests can fake it.
 ]]
@@ -113,16 +113,10 @@ function Images.new(opts)
         evicted_copies = 0,
         -- The gesture whose fast frames may stretch copies, or nil: budget
         -- (seconds per frame), off (true once stretching stopped for the
-        -- rest of the gesture), off_at (the frame it stopped at), frames,
-        -- stretched_frames, outlined_frames, ms (stretch ms of each frame
-        -- that stretched), rate (seconds per pixel measured in this
-        -- gesture, nil before) and the counts of the frame being painted:
-        -- spent (seconds), n (pictures stretched), outlines.
+        -- rest of the gesture), frames, rate (seconds per pixel measured in
+        -- this gesture, nil before) and the counts of the frame being
+        -- painted: spent (seconds), n (pictures stretched), outlines.
         stretching = nil,
-        -- What the last fast frame did: stretched, outlines, ms, off.
-        last_frame = nil,
-        -- The record of the last gesture that ended, or nil.
-        last_gesture = nil,
     }, Images)
     return self
 end
@@ -270,9 +264,8 @@ end
 -- A gesture starts: its fast frames may stretch copies, each frame for at
 -- most `budget` seconds (none when budget is nil or 0).
 function Images:begin_gesture(budget)
-    self.stretching = { budget = budget or 0, off = not budget or budget <= 0, off_at = nil, frames = 0,
-        stretched_frames = 0, outlined_frames = 0, ms = {}, rate = nil, spent = 0, n = 0, outlines = 0 }
-    self.last_frame = nil
+    self.stretching = { budget = budget or 0, off = not budget or budget <= 0, frames = 0, rate = nil,
+        spent = 0, n = 0, outlines = 0 }
 end
 
 -- A fast frame is about to be painted.
@@ -291,28 +284,14 @@ function Images:end_frame()
         return
     end
     s.frames = s.frames + 1
-    if s.n > 0 then
-        s.stretched_frames = s.stretched_frames + 1
-        s.ms[#s.ms + 1] = s.spent * 1000
+    if s.spent > s.budget then
+        s.off = true
     end
-    if s.outlines > 0 then
-        s.outlined_frames = s.outlined_frames + 1
-    end
-    if not s.off and s.spent > s.budget then
-        s.off, s.off_at = true, s.frames
-    end
-    self.last_frame = { stretched = s.n, outlines = s.outlines, ms = s.spent * 1000, off = s.off }
 end
 
--- The gesture ended. Its record (see `stretching`) stays as
--- last_gesture and is returned (nil without one).
+-- The gesture ended.
 function Images:end_gesture()
-    local s = self.stretching
     self.stretching = nil
-    if s then
-        self.last_gesture = s
-    end
-    return s
 end
 
 -- Stretches the copy of the picture at screen (x, y), W by H pixels now,
@@ -339,7 +318,7 @@ function Images:stretch(bb, copy, x, y, W, H, cx1, cy1, cx2, cy2)
     local pixels = (x2 - x1) * (y2 - y1)
     local rate = s.rate
     if rate and s.spent + pixels * rate > s.budget then
-        s.off, s.off_at = true, s.frames + 1
+        s.off = true
         return false
     end
     local t = self.clock()

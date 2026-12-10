@@ -374,15 +374,14 @@ function Session:instrument()
         entry.outlines = d.outlines
         entry.draws = d.draws
         entry.estimate = c.pacer and c.pacer.estimate
-        -- What the painter's stretching did in this frame (images.lua).
-        local images = c.images
-        local lf = images and images.last_frame
-        if lf then
-            entry.stretched, entry.stretch_ms, entry.stretch_off = lf.stretched, lf.ms, lf.off
-            images.last_frame = nil
+        -- What the painter's stretching did in this frame (images.lua):
+        -- the gesture record holds the frame's counts until the next
+        -- begin_frame, and this runs inside the same drag frame.
+        local st = c.images and c.images.stretching
+        if st then
+            entry.stretched, entry.stretch_ms, entry.stretch_off = st.n, st.spent * 1000, st.off
+            entry.stretch_budget = st.budget
         end
-        local st = images and images.stretching
-        entry.stretch_budget = st and st.budget
         self:note_peaks()
     end
     c.perf = perf

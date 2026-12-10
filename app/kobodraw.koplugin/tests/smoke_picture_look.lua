@@ -65,8 +65,7 @@ local function full_render(c, rough, off)
     local saved, images = c.canvas_bb, c.images
     local stretching = images.stretching
     if stretching then
-        images.stretching = { budget = math.huge, off = off or false, frames = 0, stretched_frames = 0,
-            outlined_frames = 0, ms = {}, spent = 0, n = 0, outlines = 0 }
+        images.stretching = { budget = math.huge, off = off or false, frames = 0, spent = 0, n = 0, outlines = 0 }
     end
     c.canvas_bb = bb
     c.renderer.rough = rough or false
@@ -128,19 +127,25 @@ local function scalings(c, fn)
     return n
 end
 
--- Each drag or zoom frame while `fn` runs: { stretched, outlines, equal }
--- where equal says the frame matched a rough full render.
+-- Each drag or zoom frame that changed while `fn` runs: { stretched,
+-- outlines, off, budget, equal } from the gesture record (images.lua),
+-- where off says stretching had stopped after the frame and equal that
+-- the frame matched a rough full render.
 local function frames_of(c, fn)
     local out = {}
     local real = c.drag_frame
     c.drag_frame = function(self, ...)
-        local s = self.images.stretching
-        local off = s and s.off
+        local before = self.images.stretching
+        local off, painted = before and before.off, before and before.frames
         real(self, ...)
-        local lf = self.images.last_frame or {}
+        local s = self.images.stretching
+        if not s or (s == before and s.frames == painted) then
+            -- Nothing changed: the frame was not painted.
+            return
+        end
         local ref = full_render(self, true, off)
         local top, band = self:drag_band()
-        out[#out + 1] = { stretched = lf.stretched or 0, outlines = lf.outlines or 0,
+        out[#out + 1] = { stretched = s.n, outlines = s.outlines, off = s.off, budget = s.budget,
             equal = differing(ref, self.canvas_bb, 0, top, self.sw, band) == 0 }
         ref:free()
     end
@@ -224,10 +229,8 @@ T.case("a pinch shows the picture stretched from its copy and scales it once whe
         Env.advance(1)
     end)
     T.eq(lift, 1, "scaled once at the lift")
-    local g = c.images.last_gesture
-    T.falsy(g.off, "no fallback")
-    T.eq(g.stretched_frames, #frames)
-    T.truthy(g.budget > 0)
+    T.eq(sum(frames, "off"), 0, "no fallback")
+    T.truthy(frames[1].budget > 0)
     shows_full_render(c, "after the pinch")
     c:on_button("home")
     Env.advance(1)
@@ -320,9 +323,8 @@ T.case("a frame that stretched longer than its budget leaves outlines for the re
         T.eq(frames[i].outlines, 1, "frame " .. i)
     end
     T.eq(sum(frames, "equal"), #frames)
-    local g = images.last_gesture
-    T.truthy(g.off)
-    T.eq(g.off_at, 1)
+    T.truthy(frames[1].budget > 0)
+    T.eq(sum(frames, "off"), #frames, "stretching stopped in the first frame")
     shows_full_render(c, "after the pinch that fell back")
     -- The next gesture stretches again.
     frames = frames_of(c, function() pinch(c, 0.6, 8) end)
