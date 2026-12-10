@@ -9,7 +9,7 @@ password least of all.
 The server's certificate is checked for real: LuaSec verifies the chain
 against the CA bundle KOReader uses, and since LuaSec's wrap does not
 check names, the host name is then matched against the certificate's
-subject alternative names here.
+subject alternative names (verified_tls.lua, shared with the update).
 
 The password never reaches the log or the result: AUTH lines are logged as
 "(hidden)", and any server text that echoes it is scrubbed.
@@ -20,6 +20,7 @@ pass fakes. Messages come from mail_mime.lua ({ chunks, size }).
 
 local ImageFiles = require("kobodraw.image_files")
 local Tls = require("kobodraw.tls")
+local VerifiedTls = require("kobodraw.verified_tls")
 
 local Smtp = {}
 
@@ -31,137 +32,22 @@ Smtp.TIMEOUT = 20
 -- up to 10 minutes for the last one).
 Smtp.DATA_TIMEOUT = 120
 
--- Where KOReader keeps its CA bundle (relative to its folder, which is the
--- working directory), then where Linux systems keep theirs. Used when this
--- LuaSec cannot say which bundle it uses.
-Smtp.CA_PATHS = {
-    "data/ca-bundle.crt",
-    "/etc/ssl/certs/ca-certificates.crt",
-    "/etc/pki/tls/certs/ca-bundle.crt",
-    "/etc/ssl/cert.pem",
-}
-
--- Settings for ssl.wrap: as KOReader's own https, plus lsec_continue so
--- that a certificate problem is reported in words after the handshake
--- instead of as a bare handshake failure. The result of the check is read
--- right after the handshake and nothing is sent unless it passed.
-Smtp.PARAMS = {
-    mode = "client",
-    protocol = "any",
-    verify = "peer",
-    verifyext = { "lsec_continue" },
-    options = { "all", "no_sslv2", "no_sslv3", "no_tlsv1" },
-}
+-- Where to look for a CA bundle when LuaSec cannot say, and the settings
+-- for ssl.wrap: the shared ones of verified_tls.lua.
+Smtp.CA_PATHS = VerifiedTls.CA_PATHS
+Smtp.PARAMS = VerifiedTls.PARAMS
 
 local HIDDEN = "(hidden)"
 
-local function is_ip(host)
-    return host:match("^%d+%.%d+%.%d+%.%d+$") ~= nil or host:find(":", 1, true) ~= nil
-end
-
 -- The CA bundle to verify against: the one KOReader's LuaSec found, else
--- the first of CA_PATHS that exists. nil when there is none.
+-- the first of Smtp.CA_PATHS that exists. nil when there is none.
 function Smtp.find_cafile(ssl, exists)
-    if ssl and type(ssl.get_system_ca) == "function" then
-        local ok, path = pcall(ssl.get_system_ca)
-        if ok and type(path) == "string" and path ~= "" then
-            return path
-        end
-    end
-    exists = exists or function(path)
-        local f = io.open(path, "rb")
-        if f then
-            f:close()
-            return true
-        end
-        return false
-    end
-    for _, path in ipairs(Smtp.CA_PATHS) do
-        if exists(path) then
-            return path
-        end
-    end
-    return nil
+    return VerifiedTls.find_cafile(ssl, exists, Smtp.CA_PATHS)
 end
 
--- True when a certificate name (from the subject alternative names)
--- covers the host. A wildcard stands for exactly one whole label, only as
--- the first label, and only above at least two more labels: *.example.com
--- covers mail.example.com, not example.com nor a.b.example.com.
-function Smtp.name_matches(host, name)
-    if type(host) ~= "string" or type(name) ~= "string" then
-        return false
-    end
-    host = host:lower():gsub("%.$", "")
-    name = name:lower():gsub("%.$", "")
-    if host == "" or name == "" then
-        return false
-    end
-    if name:sub(1, 2) == "*." then
-        local rest = name:sub(3)
-        if not rest:find(".", 1, true) or rest:find("*", 1, true) then
-            return false
-        end
-        local first, host_rest = host:match("^([^%.]+)%.(.+)$")
-        return first ~= nil and host_rest == rest
-    end
-    if name:find("*", 1, true) then
-        return false
-    end
-    return host == name
-end
-
--- True when the certificate's subject alternative names cover the host:
--- a DNS name for a host name, an IP address for an IP address.
-function Smtp.host_matches(host, dns_names, ip_names)
-    if is_ip(host) then
-        for _, ip in ipairs(ip_names or {}) do
-            if tostring(ip):lower() == host:lower() then
-                return true
-            end
-        end
-        return false
-    end
-    for _, name in ipairs(dns_names or {}) do
-        if Smtp.name_matches(host, name) then
-            return true
-        end
-    end
-    return false
-end
-
--- The names a LuaSec certificate carries in its subject alternative names.
-local function cert_names(cert)
-    local ok, ext = pcall(function() return cert:extensions() end)
-    local san = ok and type(ext) == "table" and ext["2.5.29.17"] or nil
-    if type(san) ~= "table" then
-        return {}, {}
-    end
-    return san.dNSName or {}, san.iPAddress or {}
-end
-
--- The first error text of LuaSec's getpeerverification result.
-local function verification_text(errs)
-    if type(errs) == "string" then
-        return errs
-    end
-    if type(errs) == "table" then
-        for depth = 0, 10 do
-            local list = errs[depth]
-            if type(list) == "table" and list[1] then
-                return tostring(list[1])
-            elseif type(list) == "string" then
-                return list
-            end
-        end
-        for _, list in pairs(errs) do
-            if type(list) == "table" and list[1] then
-                return tostring(list[1])
-            end
-        end
-    end
-    return "certificate not trusted"
-end
+-- Host name checks against the certificate, see verified_tls.lua.
+Smtp.name_matches = VerifiedTls.name_matches
+Smtp.host_matches = VerifiedTls.host_matches
 
 --[[
 One SMTP session. Fails by raising a result table { kind, error, code,
@@ -295,57 +181,15 @@ function Session:connect()
     end
 end
 
--- Turns the plain connection into a checked TLS one.
+-- Turns the plain connection into a checked TLS one (verified_tls.lua).
 function Session:start_tls()
     self.stage = "tls"
-    local tcp = self.tcp
-    if tcp.setoption then
-        tcp:setoption("tcp-nodelay", true)
-    end
-    local params = {}
-    for k, v in pairs(Smtp.PARAMS) do
-        params[k] = v
-    end
-    params.cafile = self.cafile
-    local conn, werr = self.net.ssl.wrap(tcp, params)
+    local conn, kind, err, made = VerifiedTls.wrap(self.net, self.tcp, self.host, self.cafile, self.timeout)
     if not conn then
-        self:fail("tls", { error = tostring(werr), stage = "tls" })
+        self.conn = made or self.conn
+        self:fail(kind, { error = err, stage = "tls" })
     end
     self.conn = conn
-    if not is_ip(self.host) and conn.sni then
-        conn:sni(self.host)
-    end
-    conn:settimeout(self.timeout)
-    local ok, herr = conn:dohandshake()
-    if not ok then
-        local text = tostring(herr)
-        local kind = "tls"
-        if text:find("certificate", 1, true) then
-            kind = "cert"
-        elseif herr == "timeout" or herr == "wantread" or herr == "wantwrite" then
-            kind = "timeout"
-        end
-        self:fail(kind, { error = text, stage = "tls" })
-    end
-    if type(conn.getpeerverification) ~= "function" then
-        self:fail("cert", { error = "this LuaSec cannot report the certificate check", stage = "tls" })
-    end
-    local verified, errs = conn:getpeerverification()
-    if not verified then
-        self:fail("cert", { error = verification_text(errs), stage = "tls" })
-    end
-    local cert = conn:getpeercertificate()
-    if not cert then
-        self:fail("cert", { error = "the server sent no certificate", stage = "tls" })
-    end
-    local dns, ips = cert_names(cert)
-    if not Smtp.host_matches(self.host, dns, ips) then
-        local names = {}
-        for _, n in ipairs(dns) do
-            names[#names + 1] = n
-        end
-        self:fail("hostname", { error = "certificate is for " .. (#names > 0 and table.concat(names, ", ") or "another name"), stage = "tls" })
-    end
 end
 
 -- The name this side gives in EHLO: its address as a literal.
