@@ -305,6 +305,10 @@ function Messages.email_no_wifi()
     return _("Wi-Fi did not connect, so nothing was sent. Check Wi-Fi and try again.")
 end
 
+function Messages.email_wifi_busy()
+    return _("Wi-Fi is still connecting from an earlier request, so nothing was sent. Try again in a moment.")
+end
+
 function Messages.email_nothing()
     return _("There is nothing to share: the note is empty.")
 end

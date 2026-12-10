@@ -264,15 +264,67 @@ function ShareUI.offer_settings(ctx)
     })
 end
 
--- Runs fn once Wi-Fi is connected, turning it on when it is off (KOReader
--- shows a message while it connects).
-function ShareUI.when_connected(fn)
+-- The widget on top of the screen.
+local function top_widget()
+    return UIManager:getTopmostVisibleWidget()
+end
+
+-- Runs fn once Wi-Fi is connected. When it is off, a dialog that says
+-- `text` with Cancel stays while KOReader turns Wi-Fi on, and fn runs only
+-- if that dialog is still there when Wi-Fi is up; after Cancel nothing
+-- happens. KOReader's own "Connecting to Wi-Fi" message is one the canvas
+-- lets the pen close, so the dialog under it is what keeps the pen off the
+-- note while it waits: the sending must not start in the middle of a
+-- stroke. The dialog has no tap-outside close; only Cancel cancels.
+function ShareUI.when_connected(text, fn)
     if NetworkMgr:isConnected() then
         fn()
         return
     end
-    if NetworkMgr:turnOnWifiAndWaitForConnection(fn) == false then
-        tell(Messages.email_no_wifi())
+    local waiting
+    local state = "waiting"
+    waiting = ButtonDialog:new{
+        title = text,
+        title_align = "center",
+        modal = true,
+        dismissable = false,
+        buttons = { { {
+            text = _("Cancel"),
+            callback = function()
+                state = "cancelled"
+                UIManager:close(waiting)
+            end,
+        } } },
+    }
+    UIManager:show(waiting)
+    local function connected()
+        if state ~= "waiting" or not UIManager:isWidgetShown(waiting) then
+            return
+        end
+        state = "done"
+        UIManager:close(waiting)
+        fn()
+    end
+    local status = NetworkMgr:turnOnWifiAndWaitForConnection(connected)
+    if state ~= "waiting" then
+        -- Wi-Fi was up after all and fn already ran.
+        return
+    end
+    if status == false then
+        -- KOReader usually said why already; a second message would only
+        -- stack on top of it.
+        state = "done"
+        local koreader_said = top_widget() ~= waiting
+        UIManager:close(waiting)
+        if not koreader_said then
+            tell(Messages.email_no_wifi())
+        end
+    elseif status == nil then
+        -- Another connection attempt is still going on; KOReader drops
+        -- this one.
+        state = "done"
+        UIManager:close(waiting)
+        tell(Messages.email_wifi_busy())
     end
 end
 
@@ -432,8 +484,9 @@ function ShareUI.share(ctx, job)
     end
     local title = job.ids and _("Share the selection by email") or _("Share by email")
     ShareUI.ask_recipients(ctx, title, function(to)
-        ShareUI.when_connected(function()
-            ShareUI.blocking(T(_("Sending to %1…"), table.concat(to, ", ")), function()
+        local list = table.concat(to, ", ")
+        ShareUI.when_connected(T(_("Waiting for Wi-Fi to send to %1…"), list), function()
+            ShareUI.blocking(T(_("Sending to %1…"), list), function()
                 local msg, err = ShareUI.build(ctx, job, elements, to)
                 if not msg then
                     return err
@@ -463,8 +516,9 @@ function ShareUI.send_test(ctx)
         tell(_("Set Send to first: the test email goes there."))
         return
     end
-    ShareUI.when_connected(function()
-        ShareUI.blocking(T(_("Sending a test email to %1…"), table.concat(to, ", ")), function()
+    local list = table.concat(to, ", ")
+    ShareUI.when_connected(T(_("Waiting for Wi-Fi to send a test email to %1…"), list), function()
+        ShareUI.blocking(T(_("Sending a test email to %1…"), list), function()
             local msg = MailMime.build({
                 from = from,
                 to = to,

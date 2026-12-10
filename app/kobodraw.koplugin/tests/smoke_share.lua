@@ -10,8 +10,10 @@ Covers the three ways in (the side bar's Share, the selection's menu, a
 long press in the notes list), that every dialog shows above the note and
 only the top widget is ever pressed, that "Sending..." is painted before
 the picture is made and the server is reached, the email settings panel
-when email is not set up, Wi-Fi turned on first, failure messages (a
-refused login, too large, an error while preparing), Send test email,
+when email is not set up, Wi-Fi turned on first under a dialog that keeps
+the pen off the note (and Cancel, and Wi-Fi that does not come on),
+failure messages (a refused login, too large, an error while preparing),
+Send test email,
 that the password shows nowhere, and the picture itself: bounds, scale
 cap, drawing order and colour order on a screen that takes red, green,
 blue and one that takes blue, green, red. Run on its own:
@@ -85,6 +87,8 @@ local function new_server(opts)
         local top = Env.top()
         server.top_at_connect = top
         server.repaints_at_connect = UIManager.repaints
+        local c = Canvas.current()
+        server.pen_down_at_connect = c and c.pen.down or false
     end
     server = FakeSmtp.new(opts)
     shared.net = server.net
@@ -403,34 +407,131 @@ T.case("without email set up the settings open above the note, the password mask
     Env.check_errors()
 end)
 
-T.case("with Wi-Fi off it is turned on first, then the email goes", function()
+-- KOReader's turnOnWifiAndWaitForConnection as it goes on a Kobo: it
+-- shows "Connecting to Wi-Fi…", an info message the canvas lets the pen
+-- close, returns it, and calls back once connected. up() brings Wi-Fi up.
+local function koreader_wifi()
+    local InfoMessage = require("ui/widget/infomessage")
+    local wifi = { asked = 0 }
+    function Env.NetworkMgr.turnOnWifiAndWaitForConnection(_, fn)
+        wifi.asked = wifi.asked + 1
+        wifi.fn = fn
+        wifi.info = InfoMessage:new{ text = "Connecting to Wi-Fi…" }
+        UIManager:show(wifi.info)
+        return wifi.info
+    end
+    function wifi.up()
+        Env.NetworkMgr.wifi = true
+        UIManager:close(wifi.info)
+        wifi.fn()
+        Env.tick()
+    end
+    return wifi
+end
+
+T.case("with Wi-Fi off a dialog waits above the note; the pen neither draws nor sends meanwhile", function()
     local c = Canvas.current()
     local server = new_server({ ext = { "AUTH LOGIN" } })
     Env.NetworkMgr.wifi = false
-    local asked = 0
-    function Env.NetworkMgr:turnOnWifiAndWaitForConnection(fn)
-        asked = asked + 1
-        UIManager:scheduleIn(2, function()
-            self.wifi = true
-            fn()
-        end)
+    local wifi = koreader_wifi()
+    local count = #c.note.elements
+    tap_side(c, "share")
+    press_top("Send")
+    T.eq(wifi.asked, 1)
+    T.eq(Env.top(), wifi.info, "KOReader's message on top")
+    local stack = UIManager._window_stack
+    local waiting = stack[#stack - 1].widget
+    T.eq(waiting.kind, "buttons")
+    T.eq(waiting.title, "Waiting for Wi-Fi to send to me@example.com…")
+    T.truthy(waiting.modal, "the waiting dialog is modal")
+    T.eq(waiting.dismissable, false, "only Cancel closes it")
+    above_canvas(c, "the waiting dialog")
+    -- The pen closes KOReader's message, which the canvas takes for a
+    -- toast, and nothing else.
+    pen_tap(300, 600)
+    T.eq(Env.top(), waiting, "the pen closed only KOReader's message")
+    -- A stroke now goes to the dialog: nothing is drawn and the dialog stays.
+    Env.stroke({ 150, 500, 200, 520, 250, 540 })
+    T.eq(#c.note.elements, count, "nothing drawn while waiting")
+    T.eq(Env.top(), waiting)
+    T.eq(server.connected_to, nil, "nothing before Wi-Fi is on")
+    -- Wi-Fi comes up while the pen touches the screen: the canvas does not
+    -- have the pen, so no stroke is going on while the email goes.
+    Env.pen_down(300, 600, 1000)
+    T.falsy(c.pen.down)
+    wifi.up()
+    T.truthy(server.message, "sent once connected")
+    T.eq(server.pen_down_at_connect, false, "no stroke going on while sending")
+    T.eq(server.connected_to.port, 587)
+    T.falsy(Env.shown(waiting), "the waiting dialog closed")
+    T.eq(Env.top().text, "Sent to me@example.com.")
+    Env.pen_up(300, 600)
+    Env.tick()
+    T.eq(#c.note.elements, count)
+    UIManager:close(Env.top())
+    Env.tick()
+    Env.check_errors()
+end)
+
+T.case("Cancel while waiting for Wi-Fi sends nothing, also when Wi-Fi comes up later", function()
+    local c = Canvas.current()
+    local server = new_server()
+    Env.NetworkMgr.wifi = false
+    local wifi = koreader_wifi()
+    tap_side(c, "share")
+    press_top("Send")
+    pen_tap(300, 600)
+    T.eq(Env.top().title, "Waiting for Wi-Fi to send to me@example.com…")
+    press_top("Cancel")
+    T.eq(Env.top(), c)
+    wifi.up()
+    T.eq(server.connected_to, nil, "nothing sent after Cancel")
+    T.eq(Env.top(), c, "and nothing shown")
+    Env.check_errors()
+end)
+
+T.case("Wi-Fi that does not come on: KOReader's own message, ours only when it said nothing", function()
+    local c = Canvas.current()
+    local InfoMessage = require("ui/widget/infomessage")
+    local server = new_server()
+    local function waiting_shown()
+        for _, entry in ipairs(UIManager._window_stack) do
+            if entry.widget.title and entry.widget.title:find("Waiting for Wi-Fi", 1, true) then
+                return true
+            end
+        end
+        return false
+    end
+    -- Another attempt still going on: KOReader drops this one silently.
+    Env.NetworkMgr.wifi = false
+    function Env.NetworkMgr.turnOnWifiAndWaitForConnection() return nil end
+    tap_side(c, "share")
+    press_top("Send")
+    T.falsy(waiting_shown())
+    T.eq(Env.top().text, "Wi-Fi is still connecting from an earlier request, so nothing was sent. Try again in a moment.")
+    UIManager:close(Env.top())
+    Env.tick()
+    -- A failure KOReader explained: its message alone.
+    local said
+    function Env.NetworkMgr.turnOnWifiAndWaitForConnection()
+        said = InfoMessage:new{ text = "No known networks found." }
+        UIManager:show(said)
+        return false
     end
     tap_side(c, "share")
     press_top("Send")
-    T.eq(asked, 1)
-    T.eq(server.connected_to, nil, "nothing before Wi-Fi is on")
-    Env.advance(3)
-    T.truthy(server.message, "sent once connected")
-    T.eq(server.connected_to.port, 587)
-    T.eq(Env.top().text, "Sent to me@example.com.")
-    UIManager:close(Env.top())
+    T.falsy(waiting_shown())
+    T.eq(Env.top(), said, "KOReader's message is on top")
+    for _, entry in ipairs(UIManager._window_stack) do
+        T.falsy(entry.widget.text and entry.widget.text:find("Wi-Fi did not connect", 1, true), "a second message")
+    end
+    UIManager:close(said)
     Env.tick()
-    -- Wi-Fi that cannot be turned on is said so, and nothing is sent.
-    Env.NetworkMgr.wifi = false
+    -- A failure without a word from KOReader: ours.
     function Env.NetworkMgr.turnOnWifiAndWaitForConnection() return false end
-    server = new_server()
     tap_side(c, "share")
     press_top("Send")
+    T.falsy(waiting_shown())
     T.truthy(Env.top().text:find("Wi-Fi did not connect", 1, true))
     T.eq(server.connected_to, nil)
     UIManager:close(Env.top())
