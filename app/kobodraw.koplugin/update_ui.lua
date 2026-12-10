@@ -151,8 +151,8 @@ local REASONS = {
     status = function(r)
         return T(_("GitHub answered with an error (HTTP %1). Try again later."), r.status)
     end,
-    too_large = function()
-        return T(_("the download is larger than %1, so Draw stopped."), UpdateUI.size_text(Updater.MAX_ZIP_BYTES))
+    too_large = function(r)
+        return T(_("the download is larger than %1, so Draw stopped."), UpdateUI.size_text(r.limit or Updater.MAX_ZIP_BYTES))
     end,
     sink = function(r)
         return T(_("the download could not be saved (%1)."), r.error)

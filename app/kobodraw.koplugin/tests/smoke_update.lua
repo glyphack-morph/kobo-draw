@@ -403,6 +403,14 @@ T.case("failures end in one message and leave the plugin as it was", function()
     check_unchanged("version")
     dismiss_top()
 
+    -- GitHub's answer larger than the 1 MB taken for it: the message
+    -- names that limit, not the zip's.
+    new_github({ api = { body = string.rep(" ", Updater.MAX_JSON_BYTES + 1) } })
+    tap_update()
+    T.eq(Env.top().text, "Draw could not check for an update: the download is larger than 1.0 MB, so Draw stopped.\n\n"
+        .. "Nothing was changed.")
+    dismiss_top()
+
     -- Wi-Fi that does not come on, KOReader saying nothing.
     Env.NetworkMgr.wifi = false
     function Env.NetworkMgr.turnOnWifiAndWaitForConnection() return false end
@@ -446,6 +454,11 @@ T.case("every failure kind has its own text, without an em dash", function()
         T.falsy(text:find("\226\128\148", 1, true))
         T.truthy(button ~= "")
     end
+    local function too_large(limit)
+        return UpdateUI.failure_text({ kind = "too_large", stage = "download", limit = limit }, "v1.0.0")
+    end
+    T.truthy(too_large(Updater.MAX_SUM_BYTES):find("larger than 4 KB", 1, true), "the checksum file's limit")
+    T.truthy(too_large(nil):find("larger than 30.0 MB", 1, true), "the zip's limit when none is given")
     T.eq(UpdateUI.size_text(2000000), "1.9 MB")
     T.eq(UpdateUI.size_text(282119), "276 KB")
 end)
