@@ -7,6 +7,8 @@ A picture is an Excalidraw image element plus its bytes. The element
 carries the file id; the note's files map holds only the metadata, and the
 bytes live in a file of their own next to the note (see store.lua), so
 autosave never encodes them.
+
+Uses LuaJIT's ffi for base64, nothing from KOReader.
 ]]
 
 local ImageFiles = {}
@@ -124,32 +126,68 @@ end
 
 local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
--- Base64 of a string, as in a data URL.
-function ImageFiles.base64(data)
-    local chars = {}
-    for i = 1, 64 do
-        chars[i - 1] = B64:sub(i, i)
-    end
-    local out, n = {}, 0
+local ffi = require("ffi")
+local bit = require("bit")
+local band, bor, lshift, rshift = bit.band, bit.bor, bit.lshift, bit.rshift
+
+local ENC = ffi.new("uint8_t[64]")
+for i = 1, 64 do
+    ENC[i - 1] = B64:byte(i)
+end
+
+-- Base64 of a string, as in a data URL. With `line` (a multiple of 4)
+-- the text is cut into lines of that many characters, each ended by CRLF,
+-- as e-mail attachments want it.
+--
+-- The output is written into one buffer, so a picture of several
+-- megabytes makes one string and no garbage per byte.
+function ImageFiles.base64(data, line)
     local len = #data
-    for i = 1, len - 2, 3 do
-        local a, b, c = data:byte(i, i + 2)
-        local v = a * 65536 + b * 256 + c
-        n = n + 1
-        out[n] = chars[math.floor(v / 262144)] .. chars[math.floor(v / 4096) % 64]
-            .. chars[math.floor(v / 64) % 64] .. chars[v % 64]
+    if len == 0 then
+        return ""
     end
-    local rest = len % 3
-    if rest == 1 then
-        local v = data:byte(len) * 65536
-        out[n + 1] = chars[math.floor(v / 262144)] .. chars[math.floor(v / 4096) % 64] .. "=="
-    elseif rest == 2 then
-        local a, b = data:byte(len - 1, len)
-        local v = a * 65536 + b * 256
-        out[n + 1] = chars[math.floor(v / 262144)] .. chars[math.floor(v / 4096) % 64]
-            .. chars[math.floor(v / 64) % 64] .. "="
+    assert(line == nil or (line > 0 and line % 4 == 0), "line length must be a multiple of 4")
+    local n4 = math.ceil(len / 3) * 4
+    local total = n4
+    if line then
+        total = n4 + 2 * math.ceil(n4 / line)
     end
-    return table.concat(out)
+    local src = ffi.cast("const uint8_t *", data)
+    local out = ffi.new("uint8_t[?]", total)
+    local o, col = 0, 0
+    local full = len - len % 3
+    for i = 0, full - 1, 3 do
+        local a, b, c = src[i], src[i + 1], src[i + 2]
+        out[o] = ENC[rshift(a, 2)]
+        out[o + 1] = ENC[bor(lshift(band(a, 3), 4), rshift(b, 4))]
+        out[o + 2] = ENC[bor(lshift(band(b, 15), 2), rshift(c, 6))]
+        out[o + 3] = ENC[band(c, 63)]
+        o = o + 4
+        if line then
+            col = col + 4
+            if col == line then
+                out[o], out[o + 1] = 13, 10
+                o = o + 2
+                col = 0
+            end
+        end
+    end
+    local rest = len - full
+    if rest > 0 then
+        local a = src[full]
+        local b = rest == 2 and src[full + 1] or 0
+        out[o] = ENC[rshift(a, 2)]
+        out[o + 1] = ENC[bor(lshift(band(a, 3), 4), rshift(b, 4))]
+        out[o + 2] = rest == 2 and ENC[lshift(band(b, 15), 2)] or 61
+        out[o + 3] = 61
+        o = o + 4
+        col = col + 4
+    end
+    if line and col > 0 then
+        out[o], out[o + 1] = 13, 10
+        o = o + 2
+    end
+    return ffi.string(out, o)
 end
 
 -- The data URL of picture bytes of a MIME type.
