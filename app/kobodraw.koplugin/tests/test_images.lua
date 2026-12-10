@@ -165,3 +165,208 @@ T.case("caches stay inside their budgets and free() frees all", function()
     T.truthy(last.freed)
     T.eq(next(images.copies), nil)
 end)
+
+-- Stretching in rough frames, on buffers with memory (tests/fakebb.lua).
+
+local FakeBB = require("fakebb")
+local Stretch = require("kobodraw.stretch")
+
+-- The value the fake scaler gives the pixel (x, y) of a copy.
+local function cell(x, y)
+    return x + 1000 * y + 1
+end
+
+-- A painter whose buffers have memory: the scaler fills a copy with
+-- cell(x, y), so a stretched pixel tells where it came from.
+local function memory_painter(files, extra)
+    local log = { scaled = 0 }
+    local function new_bb(w, h)
+        local bb = FakeBB.new(w, h)
+        bb.alphablitFrom = bb.blitFrom
+        return bb
+    end
+    local opts = {
+        file_path = function(id) return files[id] and ("/p/" .. id) or nil end,
+        read = function(path) return files[path:match("/p/(.*)")] end,
+        decode = function(data)
+            local w, h = data:match("(%d+)x(%d+)")
+            return new_bb(tonumber(w), tonumber(h))
+        end,
+        scale = function(_, w, h)
+            log.scaled = log.scaled + 1
+            local bb = new_bb(w, h)
+            for y = 0, h - 1 do
+                for x = 0, w - 1 do
+                    bb.data[bb:index(x, y)] = cell(x, y)
+                end
+            end
+            return bb
+        end,
+        new_bb = new_bb,
+        white = FakeBB.color(0xFF, 0xFF, 0xFF),
+        screen_w = 200, screen_h = 200,
+    }
+    for k, v in pairs(extra or {}) do opts[k] = v end
+    return Images.new(opts), log
+end
+
+local WHITE = 0xFFFFFFFF
+
+T.case("rough frames stretch the copy made at another zoom, nearest neighbour, only inside the clip", function()
+    local images, log = memory_painter({ f1 = "40x20" })
+    local canvas = FakeBB.new(200, 200)
+    local el = image("i1", "f1", 10, 20, 40, 20)
+    T.truthy(images:draw(canvas, el, Geometry.Viewport.new(0, 0, 1), fake_renderer(0, 0, 200, 200)))
+    T.eq(log.scaled, 1)
+    canvas:fill(WHITE)
+    images:begin_gesture(1)
+    images:begin_frame()
+    local r = fake_renderer(0, 0, 70, 200)
+    r.rough = true
+    -- At zoom 2 the picture covers 20..100 by 40..80; the clip ends at 70.
+    T.truthy(images:draw(canvas, el, Geometry.Viewport.new(0, 0, 2), r))
+    images:end_frame()
+    T.eq(log.scaled, 1, "nothing scaled")
+    T.eq(#r.fills, 0, "no outline")
+    for _, p in ipairs({ { 20, 40 }, { 21, 41 }, { 22, 42 }, { 69, 79 }, { 45, 60 } }) do
+        local x, y = p[1], p[2]
+        T.eq(canvas:pixel(x, y), cell(math.floor((x - 20) / 2), math.floor((y - 40) / 2)), x .. "," .. y)
+    end
+    T.eq(canvas:pixel(70, 50), WHITE, "outside the clip")
+    T.eq(canvas:pixel(19, 50), WHITE, "outside the picture")
+    T.eq(canvas:pixel(30, 80), WHITE, "below the picture")
+    T.eq(images.last_frame.stretched, 1)
+    T.eq(images.last_frame.outlines, 0)
+    local g = images:end_gesture()
+    T.eq(g, images.last_gesture)
+    T.eq(g.stretched_frames, 1)
+    T.eq(#g.ms, 1)
+    T.falsy(g.off)
+end)
+
+T.case("an outline stands in without a gesture, with Safe painting, without a copy or for other buffers", function()
+    local images, log = memory_painter({ f1 = "40x20", f2 = "40x20" })
+    local canvas = FakeBB.new(200, 200)
+    local el = image("i1", "f1", 0, 0, 40, 20)
+    images:draw(canvas, el, Geometry.Viewport.new(0, 0, 1), fake_renderer(0, 0, 200, 200))
+    local function rough_draw(e)
+        local r = fake_renderer(0, 0, 200, 200)
+        r.rough = true
+        local painted = images:draw(canvas, e, Geometry.Viewport.new(0, 0, 2), r)
+        return painted, #r.fills
+    end
+    -- No gesture begun.
+    local painted, fills = rough_draw(el)
+    T.falsy(painted)
+    T.eq(fills, 4)
+    images:begin_gesture(1)
+    images:begin_frame()
+    Stretch.safe = true
+    painted, fills = rough_draw(el)
+    Stretch.safe = false
+    T.falsy(painted)
+    T.eq(fills, 4)
+    -- A picture never drawn has no copy.
+    painted, fills = rough_draw(image("i2", "f2", 50, 0, 40, 20))
+    T.falsy(painted)
+    T.eq(fills, 4)
+    -- A canvas of another type than the copy.
+    local grey = FakeBB.new(200, 200, 0, 0, FakeBB.TYPE_BB8)
+    local r = fake_renderer(0, 0, 200, 200)
+    r.rough = true
+    T.falsy(images:draw(grey, el, Geometry.Viewport.new(0, 0, 2), r))
+    T.eq(#r.fills, 4)
+    images:end_frame()
+    T.eq(images.last_frame.stretched, 0)
+    T.eq(images.last_frame.outlines, 3)
+    T.eq(log.scaled, 1)
+    -- Without a budget nothing is stretched.
+    images:begin_gesture(0)
+    images:begin_frame()
+    T.falsy(rough_draw(el))
+    images:end_frame()
+    T.truthy(images.last_frame.off)
+end)
+
+T.case("a frame that stretched longer than the budget stops the stretching for the rest of the gesture", function()
+    local t = 0
+    local images = memory_painter({ f1 = "40x20" }, { clock = function() t = t + 0.01; return t end })
+    local canvas = FakeBB.new(200, 200)
+    local el = image("i1", "f1", 0, 0, 40, 20)
+    images:draw(canvas, el, Geometry.Viewport.new(0, 0, 1), fake_renderer(0, 0, 200, 200))
+    images:begin_gesture(0.005)
+    for frame = 1, 3 do
+        images:begin_frame()
+        local r = fake_renderer(0, 0, 200, 200)
+        r.rough = true
+        local painted = images:draw(canvas, el, Geometry.Viewport.new(0, 0, 1 + frame / 10), r)
+        images:end_frame()
+        T.eq(painted, frame == 1, "frame " .. frame)
+        T.eq(#r.fills, frame == 1 and 0 or 4)
+    end
+    local g = images:end_gesture()
+    T.truthy(g.off)
+    T.eq(g.off_at, 1)
+    T.eq(g.frames, 3)
+    T.eq(g.stretched_frames, 1)
+    T.eq(g.outlined_frames, 2)
+    T.near(g.ms[1], 10, 1e-6)
+    -- The next gesture stretches again.
+    images:begin_gesture(0.005)
+    images:begin_frame()
+    local r = fake_renderer(0, 0, 200, 200)
+    r.rough = true
+    T.truthy(images:draw(canvas, el, Geometry.Viewport.new(0, 0, 1.5), r))
+end)
+
+T.case("the time per pixel measured in a gesture keeps a frame inside its budget", function()
+    local t = 0
+    local images = memory_painter({ f1 = "50x50" }, { clock = function() t = t + 0.004; return t end })
+    local canvas = FakeBB.new(200, 200)
+    local els = { image("a", "f1", 0, 0, 50, 50), image("b", "f1", 50, 0, 50, 50), image("c", "f1", 0, 50, 50, 50) }
+    for _, el in ipairs(els) do
+        images:draw(canvas, el, Geometry.Viewport.new(0, 0, 1), fake_renderer(0, 0, 200, 200))
+    end
+    -- Each stretch of 100 x 100 pixels takes 4 ms; the budget is 10 ms.
+    images:begin_gesture(0.01)
+    images:begin_frame()
+    local r = fake_renderer(0, 0, 200, 200)
+    r.rough = true
+    T.truthy(images:draw(canvas, els[1], Geometry.Viewport.new(0, 0, 2), r))
+    T.truthy(images:draw(canvas, els[2], Geometry.Viewport.new(0, 0, 2), r))
+    -- A third would end at 12 ms: the outline instead, and no more
+    -- stretching in this gesture.
+    T.falsy(images:draw(canvas, els[3], Geometry.Viewport.new(0, 0, 2), r))
+    T.eq(#r.fills, 4)
+    images:end_frame()
+    T.eq(images.last_frame.stretched, 2)
+    T.near(images.last_frame.ms, 8, 1e-6)
+    T.truthy(images.last_frame.off)
+    T.eq(images.stretching.off_at, 1)
+end)
+
+T.case("a copy of part of a large picture is stretched where it reaches, with the outline round all of it", function()
+    local images = memory_painter({ f1 = "1000x1000" })
+    local canvas = FakeBB.new(200, 200)
+    local el = image("i1", "f1", 0, 0, 1000, 1000)
+    images:draw(canvas, el, Geometry.Viewport.new(200, 300, 1), fake_renderer(0, 0, 200, 200))
+    local copy = images.copies.i1
+    T.eq(copy.ox, 200)
+    T.eq(copy.w, 200)
+    canvas:fill(WHITE)
+    images:begin_gesture(1)
+    images:begin_frame()
+    local r = fake_renderer(0, 0, 200, 200)
+    r.rough = true
+    -- At zoom 0.5 from (100, 150) the picture starts at (-50, -75) and the
+    -- copy's part lands at 50..150 by 75..175, each pixel taking the copy
+    -- pixel under its centre.
+    T.truthy(images:draw(canvas, el, Geometry.Viewport.new(100, 150, 0.5), r))
+    images:end_frame()
+    T.eq(#r.fills, 4, "the outline")
+    T.eq(canvas:pixel(50, 75), cell(1, 1))
+    T.eq(canvas:pixel(149, 174), cell(199, 199))
+    T.eq(canvas:pixel(100, 100), cell(101, 51))
+    T.eq(canvas:pixel(49, 100), WHITE)
+    T.eq(canvas:pixel(150, 100), WHITE)
+end)

@@ -108,6 +108,14 @@ local NO_PRESSURE_SAMPLES = 40
 -- panel; a frame sent while the one before is still being shown mixes the
 -- two on screen.
 local FRAME_TIME = { fast = 0.235, du = 0.29, a2_fast = 0.14 }
+-- Share of the pacer's frame time the pictures of one drag or zoom frame
+-- may take to stretch (images.lua). A frame's work starts when the panel
+-- should be done with the one before, so stretching adds to the time
+-- between frames: on the Libra Colour about 135 to 140 ms of A2 plus some
+-- 22 ms of other work, and a fifth of the frame time (28 ms with A2, 47
+-- ms with "fast", 58 ms with "du") keeps that at most about a sixth
+-- longer. A gesture whose frame needs more draws outlines from then on.
+local STRETCH_SHARE = 0.2
 -- Bounds for the adapted frame time.
 local FRAME_TIME_LOW, FRAME_TIME_HIGH = 0.06, 0.8
 -- Bounds for the adapted time of every kind of update (inflight.lua).
@@ -3507,6 +3515,13 @@ function Canvas:drag_frame()
     local g = self.gesture
     local view, shown = self.view, g.frame_view
     local renderer = self.renderer
+    local images = self.images
+    if images then
+        if g.frames == 0 then
+            images:begin_gesture(STRETCH_SHARE * self.pacer.estimate)
+        end
+        images:begin_frame()
+    end
     renderer.rough = true
     local changed = true
     if shown and shown.scale == view.scale and Scroll.can_shift(self.canvas_bb) then
@@ -3529,6 +3544,9 @@ function Canvas:drag_frame()
         self:paint_diag()
     end
     renderer.rough = false
+    if images and changed then
+        images:end_frame()
+    end
     if changed then
         local top, band = self:drag_band()
         local copy = perf and perf.clock()
@@ -3665,6 +3683,9 @@ function Canvas:gesture_end()
     g.frame_view = nil
     g.frames = 0
     self.renderer.rough = false
+    if self.images then
+        self.images:end_gesture()
+    end
     local colored = self:redraw_all()
     local partial = self.refresh.gesture_end_mode == "partial"
     local has_background = self:shows_pictures()
