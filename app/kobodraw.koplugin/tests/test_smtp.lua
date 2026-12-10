@@ -249,6 +249,39 @@ T.case("no reply to the end of the message is unsure", function()
     T.truthy(server.message)
 end)
 
+T.case("the replies to DATA and to the closing dot may take two minutes, the others 20 seconds", function()
+    local result, server = send()
+    T.eq(result.ok, true)
+    T.eq(Smtp.DATA_TIMEOUT, 120)
+    local by_reply = {}
+    for _, w in ipairs(server.waits) do
+        T.truthy(w.line, "every read got a reply")
+        by_reply[#by_reply + 1] = w.line:sub(1, 3) .. "@" .. tostring(w.timeout)
+    end
+    local all = table.concat(by_reply, " ")
+    T.truthy(all:find("354@120", 1, true), all)
+    T.truthy(all:find("250@120 221@20", 1, true), "the queued reply waited 120, QUIT 20: " .. all)
+    for _, w in ipairs(server.waits) do
+        local code = w.line:sub(1, 3)
+        if code ~= "354" and not w.line:find("queued", 1, true) then
+            T.eq(w.timeout, 20, w.line)
+        end
+    end
+    -- No reply after the closing dot: unsure only after the long wait.
+    result, server = send({ data_reply = false })
+    T.eq(result.kind, "unsure")
+    T.eq(server.waits[#server.waits].line, nil)
+    T.eq(server.waits[#server.waits].timeout, 120)
+    -- Its own value can be given.
+    result, server = send(nil, { data_timeout = 300 })
+    T.eq(result.ok, true)
+    local longest = 0
+    for _, w in ipairs(server.waits) do
+        longest = math.max(longest, w.timeout)
+    end
+    T.eq(longest, 300)
+end)
+
 T.case("an untrusted certificate stops before anything is sent", function()
     local result, server, log = send({ verified = false })
     T.eq(result.kind, "cert")

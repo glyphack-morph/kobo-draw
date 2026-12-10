@@ -2,8 +2,9 @@
 Sends one e-mail message over SMTP with TLS: implicit TLS (SSL/TLS,
 usually port 465) or STARTTLS (usually port 587), then AUTH PLAIN or AUTH
 LOGIN, MAIL FROM, RCPT TO and DATA. Blocking: every socket step waits at
-most `timeout` seconds. Nothing is ever sent without TLS, the password
-least of all.
+most `timeout` seconds, except the replies to DATA and to the closing dot,
+which may take `data_timeout`. Nothing is ever sent without TLS, the
+password least of all.
 
 The server's certificate is checked for real: LuaSec verifies the chain
 against the CA bundle KOReader uses, and since LuaSec's wrap does not
@@ -24,6 +25,11 @@ local Smtp = {}
 
 -- Seconds any one network step may wait.
 Smtp.TIMEOUT = 20
+-- Seconds the replies to DATA and to the message's closing dot may take:
+-- the server may check the whole message before it answers, and giving
+-- up too early leaves the user unsure whether it went (RFC 5321 suggests
+-- up to 10 minutes for the last one).
+Smtp.DATA_TIMEOUT = 120
 
 -- Where KOReader keeps its CA bundle (relative to its folder, which is the
 -- working directory), then where Linux systems keep theirs. Used when this
@@ -236,6 +242,15 @@ function Session:read()
         end
     end
     self:fail("server", { error = "reply too long", stage = self.stage })
+end
+
+-- Runs read with the socket waiting up to `seconds`, then puts the step
+-- timeout back.
+function Session:slow(seconds, read, ...)
+    self.conn:settimeout(seconds)
+    local a, b, c = read(self, ...)
+    self.conn:settimeout(self.timeout)
+    return a, b, c
 end
 
 -- Reads a reply and fails as server unless its code is the wanted one.
@@ -496,10 +511,10 @@ function Session:run(message)
 
     self.stage = "data"
     self:write("DATA")
-    self:expect(354)
+    self:slow(self.data_timeout, self.expect, 354)
     self:write_data(message)
     self.stage = "sent"
-    local code, text = self:read_final()
+    local code, text = self:slow(self.data_timeout, self.read_final)
     if code ~= 250 then
         self:fail(code == 552 and "too_large" or "server", { code = code, reply = text, stage = "sent" })
     end
@@ -534,6 +549,8 @@ Sends a message. opts:
   message    { chunks, size } from MailMime.build
   cafile     CA bundle (default: Smtp.find_cafile)
   timeout    seconds per step (default Smtp.TIMEOUT)
+  data_timeout  seconds for the replies to DATA and to the closing dot
+             (default Smtp.DATA_TIMEOUT)
   log        function(line), gets the conversation with AUTH hidden
 Returns { ok = true }, or { ok = false, kind, error, code, reply, address,
 stage }. kind is one of config, no_tls, no_ca, resolve, connect, timeout,
@@ -572,6 +589,7 @@ function Smtp.send(opts)
         to = opts.to,
         cafile = cafile,
         timeout = opts.timeout or Smtp.TIMEOUT,
+        data_timeout = opts.data_timeout or Smtp.DATA_TIMEOUT,
         logger = opts.log,
         secrets = {
             b64("\0" .. opts.user .. "\0" .. opts.password),

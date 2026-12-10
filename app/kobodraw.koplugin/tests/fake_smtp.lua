@@ -7,6 +7,8 @@ through net = { socket, ssl } exactly as to the real ones.
   Smtp.send{ net = server.net, ... }
   server.message    -- the DATA the client sent, dot-stuffing undone
   server.lines      -- every client line: { line, tls }
+  server.waits      -- every reply read: { line (nil when none came),
+                       timeout (seconds the client waited at most) }
 ]]
 
 local FakeSmtp = {}
@@ -80,6 +82,7 @@ function FakeSmtp.new(opts)
         sni = nil,
         params = nil,
         timeouts = {},
+        waits = {},
     }, Server)
     server.net = { socket = server:socket_module(), ssl = server:ssl_module() }
     return server
@@ -217,6 +220,7 @@ local function endpoint(server, is_tls)
     local e = { server = server, is_tls = is_tls }
     function e:settimeout(t)
         server.timeouts[#server.timeouts + 1] = t
+        e.timeout = t
         return 1
     end
     function e:send(data, i, j)
@@ -236,6 +240,7 @@ local function endpoint(server, is_tls)
             return nil, "wrong layer"
         end
         local line = table.remove(server.out, 1)
+        server.waits[#server.waits + 1] = { line = line and line:gsub("\r\n$", ""), timeout = e.timeout }
         if not line then
             return nil, "timeout"
         end
