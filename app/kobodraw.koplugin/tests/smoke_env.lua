@@ -440,6 +440,12 @@ local function new_input()
     function input:registerStylusCallback(fn) self.stylus_callback = fn end
     function input:unregisterStylusCallback() self.stylus_callback = nil end
     function input:registerEventAdjustHook(hook) self.hooks[#self.hooks + 1] = hook end
+    -- KOReader chains the registered hooks into this one method.
+    function input:eventAdjustHook(ev)
+        for _, hook in ipairs(self.hooks) do
+            hook(self, ev)
+        end
+    end
     return input
 end
 

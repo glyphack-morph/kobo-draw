@@ -40,6 +40,7 @@ local MODULES = {
     "paper",
     "perf",
     "picturebench",
+    "picturebench_ui",
     "protocol",
     "raster",
     "render",

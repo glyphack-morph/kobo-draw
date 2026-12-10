@@ -1,0 +1,244 @@
+--[[
+Smoke test of the picture speed test: runs it from the Draw menu over the
+stand-ins of tests/smoke_env.lua, with a note open, pressing only what
+lies on top of the screen, and checks that the report is complete, saved
+and shown, that the throwaway notes and their pictures are gone, and that
+the owner's note, settings and screen are as they were. Small pictures
+and few runs, since the harness runs without the JIT. Run on its own:
+
+  luajit tests/smoke_picturetest.lua
+
+run.lua starts it in a process of its own.
+]]
+
+local script = debug.getinfo(1, "S").source:sub(2)
+if script:sub(1, 1) ~= "/" then
+    script = io.popen("pwd"):read("*l") .. "/" .. script
+end
+local tests_dir = script:match("^(.*)/[^/]+$")
+local Env = dofile(tests_dir .. "/smoke_env.lua").setup{ w = 600, h = 800 }
+
+local T = require("helper")
+T.file("smoke_picturetest.lua")
+
+local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
+local Canvas = require("kobodraw.canvas_widget")
+local Images = require("kobodraw.images")
+local PictureBench = require("kobodraw.picturebench")
+local PictureBenchUI = require("kobodraw.picturebench_ui")
+local SpeedTestUI = require("kobodraw.speedtest_ui")
+local lfs = require("lfs")
+
+-- Small: the harness runs without the JIT.
+PictureBench.COUNTS = { 0, 1, 3 }
+PictureBench.FOLDER_COUNTS = { 1, 3 }
+PictureBench.INK = { strokes = 30, points = 10, shapes = 5, seed = 7 }
+PictureBench.PAN_SECONDS = 0.4
+PictureBench.PINCH_SECONDS = 0.3
+PictureBench.PROGRESS = 0.2
+PictureBench.DECODES = 1
+for _, m in ipairs(PictureBenchUI.MAKERS) do
+    m.w, m.h = math.floor(m.w / 8), math.floor(m.h / 8)
+end
+
+local plugin = KoboDraw:new{}
+local shared = plugin.shared
+
+local function settings_snapshot()
+    local out = {}
+    for k, v in pairs(Env.settings_files[next(Env.settings_files)] or {}) do
+        out[k] = v
+    end
+    return out
+end
+
+local function exists(path)
+    return lfs.attributes(path, "mode") ~= nil
+end
+
+local function u32(v)
+    return string.char(math.floor(v / 16777216) % 256, math.floor(v / 65536) % 256, math.floor(v / 256) % 256,
+        v % 256)
+end
+
+-- A PNG the stand-in decoder takes: a signature and an IHDR with the size.
+local function fake_png(w, h)
+    return "\137PNG\r\n\26\n" .. u32(13) .. "IHDR" .. u32(w) .. u32(h) .. "\8\2\0\0\0" .. "fakepixels"
+end
+
+local function write(path, data)
+    local f = assert(io.open(path, "wb"))
+    f:write(data)
+    f:close()
+end
+
+-- Runs the test from the menu as its owner would: only what lies on top
+-- can be pressed. `start` false answers Cancel to the start question;
+-- `cancel_at` presses Cancel on the window with that text. Returns the
+-- text viewer it ends with, or nil when none came.
+local function run_test(opts)
+    opts = opts or {}
+    Env.dismiss("textviewer")
+    local from = #Env.widgets + 1
+    plugin:picture_test()
+    Env.tick()
+    local asked = 0
+    for _ = 1, 200000 do
+        local viewer = Env.widgets_of("textviewer", from)
+        if #viewer > 0 and Env.shown(viewer[#viewer]) then
+            return viewer[#viewer], asked
+        end
+        local top = Env.top()
+        if top and top.kind == "confirm" and top.ok_text == "Start" then
+            asked = asked + 1
+            if opts.start == false then
+                top.cancel_callback()
+                Env.UIManager:close(top)
+                Env.advance(SpeedTestUI.START_PAUSE + 0.1)
+                return nil, asked
+            end
+            T.eq(top.cancel_text, "Cancel")
+            T.truthy(tostring(top.text):find(Env.data_dir .. "/kobodraw/benchmark", 1, true),
+                "the start question names the folder of the owner's pictures")
+            top.ok_callback()
+            Env.UIManager:close(top)
+            Env.advance(SpeedTestUI.START_PAUSE + 0.1)
+        elseif top and top.kind == "buttons" and opts.cancel_at and tostring(top.title):find(opts.cancel_at, 1, true) then
+            local b = top.buttons[1][1]
+            T.eq(b.text, "Cancel")
+            b.callback()
+            opts.cancel_at = nil
+            Env.advance(0.01)
+        else
+            Env.advance(0.01)
+        end
+    end
+    error("the picture speed test did not end; on top: " .. tostring(Env.top() and Env.top().kind))
+end
+
+local work_dir = Env.data_dir .. "/kobodraw/picture-test"
+local folder = Env.data_dir .. "/kobodraw/benchmark"
+
+T.case("the picture speed test runs with a note open, reports, saves, cleans up and opens the note again", function()
+    os.execute('mkdir -p "' .. folder .. '"')
+    write(folder .. "/Screen Shot 1.PNG", fake_png(200, 50))
+    write(folder .. "/notes.txt", "not a picture")
+    write(folder .. "/broken.jpg", "not a jpeg")
+    plugin:new_note()
+    Env.tick()
+    local c0 = Canvas.current()
+    local note_id = c0.note.id
+    Env.stroke({ 150, 300, 190, 320, 230, 340 })
+    local before = settings_snapshot()
+    local refreshes = #Env.Screen.refreshes
+    local real_decode, real_copy = Images.decode, Images.make_copy
+    local viewer, asked = run_test()
+    Env.check_errors()
+    T.eq(asked, 1)
+    local text = viewer.text
+    T.truthy(text:find("Saved on the tablet: " .. Env.data_dir .. "/kobodraw/reports/pictures-", 1, true), text)
+    T.truthy(text:find("Not sent to a Mac: no hub address is set.", 1, true))
+    for _, line in ipairs({
+        "kobo-draw picture speed test, version 1",
+        "Device and settings", "picture caches: decoded pictures at most 64 MB, scaled copies at most 48 MB",
+        "Pictures", "text screenshot (synthetic): 160x40 PNG", "Mac screen capture (synthetic): 320x200 PNG",
+        "photo-like picture (synthetic): 200x150 PNG", "your picture 1: 200x50 PNG",
+        "your pictures: 2 PNG or JPEG files in " .. folder,
+        "Run 1 of 6: no pictures (baseline)", "Run 2 of 6: 1 text screenshot", "Run 3 of 6: 3 text screenshots",
+        "Run 4 of 6: mixed kinds, 6 pictures", "Run 5 of 6: 1 of your pictures", "Run 6 of 6: 3 of your pictures",
+        "add 1 (text screenshot (synthetic), on screen): ",
+        "add 3 (text screenshot (synthetic), below the screen): ",
+        "open: first full paint after ",
+        "pan down 1.5 screens, bringing in the pictures below: ",
+        "pan back up to the start: ",
+        "pinch zoom in to 2x: ", "pinch zoom out to 1x: ",
+        "zoom button in (1.25x): redraw", "zoom button out (back to 1x): redraw",
+        "move a picture: skipped, no picture",
+        "move a picture: skipped: this build cannot select pictures",
+        "frames with outlines instead of pictures: ",
+        "memory: ", "Summary", "End",
+    }) do
+        T.truthy(text:find(line, 1, true), "missing line " .. line .. "\n" .. text)
+    end
+    T.truthy(text:find("broken.jpg", 1, true) == nil, "a file name is in the report")
+    T.truthy(text:find("Screen Shot", 1, true) == nil, "a file name is in the report")
+    T.truthy(text:find("parts skipped: 1\n", 1, true), "skipped parts\n" .. text)
+    T.truthy(text:find("your picture 2: skipped", 1, true), text)
+    -- The saved file holds the report.
+    local path = text:match("Saved on the tablet: (%S+)")
+    local f = assert(io.open(path, "r"))
+    local saved = f:read("*a")
+    f:close()
+    T.truthy(text:find(saved, 1, true))
+    -- The throwaway notes and their pictures are gone, the owner's are
+    -- not, and the painter is as it was.
+    T.falsy(exists(work_dir), "the work folder is still there")
+    T.truthy(exists(folder .. "/Screen Shot 1.PNG"), "an owner's picture was deleted")
+    T.truthy(Images.decode == real_decode and Images.make_copy == real_copy, "the painter is still wrapped")
+    local c = Canvas.current()
+    T.truthy(c and c.note.id == note_id, "the note was not opened again")
+    T.eq(#c.note.elements, 1)
+    T.truthy(Env.top() == viewer, "the report is not on top of the note that was opened again")
+    T.same(settings_snapshot(), before)
+    T.truthy(#Env.Screen.refreshes > refreshes)
+    T.eq(Env.UIManager.standby_held, 1)
+    T.eq(#shared.store:list(), 1)
+end)
+
+T.case("the picture speed test can be cancelled between steps and cleans up", function()
+    local viewer = run_test({ cancel_at = "Run 3 of" })
+    Env.check_errors()
+    local text = viewer.text
+    T.truthy(text:find("cancelled by the owner before run 3 of 6", 1, true), text)
+    T.truthy(text:find("Run 2 of 6: 1 text screenshot", 1, true))
+    T.falsy(text:find("Run 3 of 6", 1, true))
+    T.truthy(text:find("Summary", 1, true))
+    T.falsy(exists(work_dir), "the work folder is still there")
+end)
+
+T.case("where the lasso can select pictures, the move and the resize are measured", function()
+    -- As on a build whose lasso picks pictures: they are not locked.
+    local Excalidraw = require("kobodraw.excalidraw")
+    local real_image, real_counts = Excalidraw.image, PictureBench.COUNTS
+    Excalidraw.image = function(...)
+        local el = real_image(...)
+        el.locked = false
+        return el
+    end
+    PictureBench.COUNTS = { 1 }
+    local ok, viewer = pcall(run_test, { cancel_at = "Run 2 of" })
+    Excalidraw.image, PictureBench.COUNTS = real_image, real_counts
+    T.truthy(ok, tostring(viewer))
+    Env.check_errors()
+    local text = viewer.text
+    for _, line in ipairs({ "move a picture: lasso around text screenshot (synthetic), ",
+        "lasso: pen lift to the selection shown: ", "move: preview per pen move: median ",
+        "move: during the drag ", "move: pen lift to the final screen: drop: ",
+        "resize by a corner: preview per pen move: median ", "resize by a corner: pen lift to the final screen: drop: " }) do
+        T.truthy(text:find(line, 1, true), "missing line " .. line .. "\n" .. text)
+    end
+    if os.getenv("SMOKE_VERBOSE") then print(text) end
+    T.falsy(text:find("cannot select pictures", 1, true), text)
+    T.falsy(text:find("error:", 1, true), text)
+    T.falsy(exists(work_dir), "the work folder is still there")
+end)
+
+T.case("the picture speed test does nothing when it is not started", function()
+    local reports = 0
+    for _ in lfs.dir(Env.data_dir .. "/kobodraw/reports") do
+        reports = reports + 1
+    end
+    local viewer, asked = run_test({ start = false })
+    Env.check_errors()
+    T.eq(asked, 1)
+    T.falsy(viewer)
+    local after = 0
+    for _ in lfs.dir(Env.data_dir .. "/kobodraw/reports") do
+        after = after + 1
+    end
+    T.eq(after, reports, "a report was saved")
+    T.falsy(exists(work_dir))
+    T.truthy(Canvas.current(), "the note was not opened again")
+end)
+
+T.report()
