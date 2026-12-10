@@ -56,7 +56,9 @@ A session (one open canvas) has session.id and:
                         selected_n, lasso, move, resize }; lasso is
                         { samples, lift }, move and resize are
                         { previews = { ms, ... }, decodes, decode, scales,
-                        scale, lift }
+                        scale, lift, updates = { n, kinds = { kind = n },
+                        interval = { ms, ... }, seconds } } (the display
+                        updates sent while the pen moved)
   session:memory()      { decoded_bytes, copy_bytes, decoded_n, copy_n,
                         peak_decoded, peak_copies, evicted_decoded,
                         evicted_copies, decoded_budget, copy_budget }
@@ -371,8 +373,28 @@ function PictureBench.report_gesture(report, what, g)
     return f
 end
 
+-- "du 20, pen 5"
+local function kinds_text(kinds)
+    local names = {}
+    for k in pairs(kinds or {}) do
+        names[#names + 1] = k
+    end
+    table.sort(names)
+    for i, k in ipairs(names) do
+        names[i] = string.format("%s %d", k, kinds[k])
+    end
+    return table.concat(names, ", ")
+end
+
 local function report_previews(report, what, p)
     report:stats(what .. ": preview per pen move", p.previews or {}, "ms", "render and copy of the dragged area")
+    local u = p.updates
+    if u then
+        local rate = u.seconds and u.seconds > 0 and string.format(" (%s per s)", num(u.n / u.seconds)) or ""
+        report:add(string.format("%s: %s during the drag of %s s%s%s", what, plural(u.n, "display update"),
+            num(u.seconds), rate, u.n > 0 and (": " .. kinds_text(u.kinds)) or ""))
+        report:stats(what .. ": time between display updates", u.interval or {}, "ms", "what the eye sees")
+    end
     report:add(string.format("%s: during the drag %s", what, codec_text(p)))
     lift_line(report, what .. ": pen lift to the final screen: drop", p.lift or {})
 end

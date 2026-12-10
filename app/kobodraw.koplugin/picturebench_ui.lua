@@ -969,6 +969,7 @@ end
 function Session:stroke(points)
     local ui = self.ui
     local p = PictureBenchUI.PRESSURE
+    local started = clock()
     self:pen_sample(points[1][1], points[1][2], p)
     for i = 2, #points do
         ui.sleep(PictureBenchUI.INPUT_INTERVAL)
@@ -983,6 +984,9 @@ function Session:stroke(points)
     local redraw = (clock() - tl) * 1000
     local lift = merge(self:wait_final(tl, from), meter_since(m))
     lift.redraw = redraw
+    -- Where the updates of the lift start, and when the pen went down and
+    -- up.
+    lift.from, lift.started, lift.lifted = from, started, tl
     return lift
 end
 
@@ -996,9 +1000,27 @@ local function line(points, x1, y1, x2, y2, step, n)
     return points
 end
 
--- A pen drag that previews as it goes: preview_drag calls are timed.
+-- The display updates from index `first` to `last`: { n, kinds = { kind
+-- = count }, interval = { ms between one and the next, ... } }.
+function Session:updates_between(first, last)
+    local out = { n = 0, kinds = {}, interval = {} }
+    local updates = self.updates
+    for i = first, last do
+        local u = updates[i]
+        out.n = out.n + 1
+        out.kinds[u.kind] = (out.kinds[u.kind] or 0) + 1
+        if i > first then
+            out.interval[#out.interval + 1] = (u.t - updates[i - 1].t) * 1000
+        end
+    end
+    return out
+end
+
+-- A pen drag that previews as it goes: preview_drag calls are timed, and
+-- the display updates that went out before the pen lifted are counted.
 function Session:pen_drag(points)
     local c = self.canvas
+    local first = #self.updates + 1
     local previews = {}
     c.preview_drag = function(canvas, ...)
         local t = clock()
@@ -1015,7 +1037,9 @@ function Session:pen_drag(points)
     local d = meter_since(m)
     d.decodes, d.decode = d.decodes - lift.decodes, d.decode - lift.decode
     d.scales, d.scale = d.scales - lift.scales, d.scale - lift.scale
-    return merge({ previews = previews, lift = lift }, d)
+    local updates = self:updates_between(first, lift.from - 1)
+    updates.seconds = lift.lifted - lift.started
+    return merge({ previews = previews, lift = lift, updates = updates }, d)
 end
 
 function Session:move(el_id)

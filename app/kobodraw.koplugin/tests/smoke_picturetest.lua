@@ -159,6 +159,7 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
         "move a picture: lasso around Mac screen capture (synthetic), ",
         "lasso: pen lift to the selection shown: ", "move: preview per pen move: median ",
         "move: during the drag ", "move: pen lift to the final screen: drop: ",
+        "move: time between display updates: median ", "resize by a corner: time between display updates: ",
         "resize by a corner: preview per pen move: median ", "resize by a corner: pen lift to the final screen: drop: ",
         "frames with outlines instead of pictures: ",
         "memory: ", "Summary", "End",

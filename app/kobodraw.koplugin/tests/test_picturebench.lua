@@ -320,7 +320,8 @@ end)
 T.case("a picture that can be selected gets its lasso, move and resize reported", function()
     with_small_ink(function()
         local function drag(ms)
-            return { previews = { ms, ms, ms * 2 }, decodes = 0, decode = 0, scales = 3, scale = 15, lift = lift(700) }
+            return { previews = { ms, ms, ms * 2 }, decodes = 0, decode = 0, scales = 3, scale = 15, lift = lift(700),
+                updates = { n = 3, kinds = { pen = 2, du = 1 }, interval = { 100, 140 }, seconds = 1 } }
         end
         local sys = fake_sys({ move = { selected = true, selected_n = 4, lasso = { samples = 120, lift = lift(800) },
             move = drag(1), resize = drag(6) } })
@@ -329,6 +330,8 @@ T.case("a picture that can be selected gets its lasso, move and resize reported"
             "move a picture: lasso around text screenshot (synthetic), 120 pen samples, 4 elements selected",
             "lasso: pen lift to the selection shown: 2.00 ms (no decode, no scale); first full screen update after 800 ms",
             "move: preview per pen move: median 1.00 ms, p95 2.00, max 2.00, min 1.00, n 3",
+            "move: 3 display updates during the drag of 1.00 s (3.00 per s): du 1, pen 2",
+            "move: time between display updates: median 120 ms, p95 140, max 140, min 100, n 2  (what the eye sees)",
             "move: during the drag no decode, scale 3 copies 15.0 ms",
             "move: pen lift to the final screen: drop: 2.00 ms",
             "resize by a corner: preview per pen move: median 6.00 ms",
