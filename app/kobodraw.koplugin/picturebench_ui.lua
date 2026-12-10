@@ -1220,7 +1220,7 @@ end
 -- The text of the question before the test starts; %1 is the folder of
 -- the owner's pictures.
 PictureBenchUI.START_TEXT = [[
-The picture speed test measures how fast notes with pictures add, open, pan, zoom and move, and how much memory the pictures take. It runs by itself for about five minutes: do not touch the screen while it runs. A Cancel button shows between the steps.
+The picture speed test measures how fast notes with pictures add, open, pan, zoom and move, and how much memory the pictures take. It runs by itself for about five minutes, about three more with pictures of your own: do not touch the screen while it runs. A Cancel button shows between the steps.
 
 It works on throwaway notes in a folder of its own, which it deletes at the end, and never touches your notes. PNG and JPEG files you put into %1 are measured too.
 
