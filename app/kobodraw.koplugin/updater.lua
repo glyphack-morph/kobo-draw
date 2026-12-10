@@ -41,7 +41,7 @@ Everything outside comes in through `ctx`, so tests can pass fakes:
   cwd         the working directory, for a relative plugin_dir
   on_stage(name)  optional, told when the download of the zip starts
               ("download") and when unpacking starts ("unpack")
-  api_url, policy, cafile, timeout, clock: for tests; default GitHub
+  cafile      the CA bundle, for tests (default: the one KOReader uses)
 ]]
 
 local HttpsGet = require("kobodraw.https_get")
@@ -82,12 +82,7 @@ Updater.POLICY = {
     ports = { [443] = true },
 }
 
-local function failure(kind, fields)
-    fields = fields or {}
-    fields.ok = false
-    fields.kind = kind
-    return fields
-end
+local failure = HttpsGet.failure
 
 -- Versions.
 
@@ -198,21 +193,26 @@ end
 
 -- URLs and the release.
 
--- True when a URL may be fetched: https, a host and a port of the
--- policy. Else false and why.
-function Updater.allowed_url(url, policy)
-    policy = policy or Updater.POLICY
+-- True when a URL, as HttpsGet.parse_url splits it, may be fetched: a
+-- host and a port of the POLICY. Else false and why. HttpsGet.get asks it
+-- for every URL and redirect.
+function Updater.allowed(target)
+    if not Updater.POLICY.hosts[target.host] then
+        return false, target.host .. " is not GitHub"
+    end
+    if not Updater.POLICY.ports[target.port] then
+        return false, "port " .. target.port
+    end
+    return true
+end
+
+-- The same for a URL as text, which must be https.
+function Updater.allowed_url(url)
     local target, why = HttpsGet.parse_url(url)
     if not target then
         return false, why
     end
-    if not policy.hosts[target.host] then
-        return false, target.host .. " is not GitHub"
-    end
-    if not policy.ports[target.port] then
-        return false, "port " .. target.port
-    end
-    return true
+    return Updater.allowed(target)
 end
 
 local function is_string(v)
@@ -226,7 +226,7 @@ bad_json (not the answer expected), no_tag, no_zip, no_checksum,
 bad_url (an asset link that is not on GitHub), too_large (the zip is
 over MAX_ZIP_BYTES). The tag comes along with the failures after it.
 ]]
-function Updater.parse_release(text, policy)
+function Updater.parse_release(text)
     local doc = codec.decode(text or "")
     if type(doc) ~= "table" then
         return nil, "bad_json", "the answer is not JSON"
@@ -253,7 +253,7 @@ function Updater.parse_release(text, policy)
         return nil, "no_checksum", Updater.SUM, tag
     end
     for _, asset in ipairs({ zip, sum }) do
-        local ok, why = Updater.allowed_url(asset.url, policy)
+        local ok, why = Updater.allowed_url(asset.url)
         if not ok then
             return nil, "bad_url", why, tag
         end
@@ -426,10 +426,8 @@ end
 
 local function get(ctx, fields)
     fields.net = ctx.net
-    fields.allow = function(url) return Updater.allowed_url(url, ctx.policy) end
+    fields.allow = Updater.allowed
     fields.cafile = ctx.cafile
-    fields.timeout = ctx.timeout
-    fields.clock = ctx.clock
     return HttpsGet.get(fields)
 end
 
@@ -450,7 +448,7 @@ function Updater.check(ctx)
         return failure("not_plugins", { error = why })
     end
     local r = get(ctx, {
-        url = ctx.api_url or Updater.API_URL,
+        url = Updater.API_URL,
         accept = "application/vnd.github+json",
         max_bytes = Updater.MAX_JSON_BYTES,
         deadline = Updater.CHECK_DEADLINE,
@@ -458,7 +456,7 @@ function Updater.check(ctx)
     if not r.ok then
         return net_failure(r, "check")
     end
-    local release, kind, err, tag = Updater.parse_release(r.body, ctx.policy)
+    local release, kind, err, tag = Updater.parse_release(r.body)
     if not release then
         return failure(kind, { stage = "check", error = err, tag = tag })
     end

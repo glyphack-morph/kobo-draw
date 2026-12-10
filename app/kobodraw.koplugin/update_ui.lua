@@ -65,7 +65,7 @@ function UpdateUI.context(opts)
         sha256 = function() return require("ffi/sha2").sha256() end,
         list = Updater.list_zip,
         extract = Updater.extract_zip,
-        plugin_dir = opts.plugin_dir or require("kobodraw.plugin_dir"),
+        plugin_dir = require("kobodraw.plugin_dir"),
         cwd = lfs.currentdir(),
     }
 end
@@ -301,7 +301,7 @@ function UpdateUI.install(ctx, release)
     local total = release.zip.size
     local downloading = T(_("Downloading Draw %1 (%2) from GitHub…"), tag, UpdateUI.size_text(total))
     local shown_at, shown_percent = -math.huge, 0
-    local clock = ctx.clock or (ctx.net and ctx.net.socket and ctx.net.socket.gettime) or os.time
+    local clock = ctx.net.socket.gettime or os.time
     ctx.on_stage = function(stage)
         if stage == "download" then
             msg.show(downloading)
@@ -359,8 +359,7 @@ function UpdateUI.check(ctx)
     })
 end
 
--- Draw > Update. opts: net ({ socket, ssl }), plugin_dir (default the
--- folder this plugin was loaded from).
+-- Draw > Update. opts: net ({ socket, ssl }).
 function UpdateUI.start(opts)
     local ctx = UpdateUI.context(opts)
     ShareUI.when_connected(_("Waiting for Wi-Fi to check for an update…"), function()

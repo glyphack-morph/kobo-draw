@@ -5,8 +5,8 @@ asks GitHub for the latest release and downloads its files.
 Only https URLs are fetched, over TLS with the certificate chain and the
 host name checked before the request is sent (verified_tls.lua). There is
 no plain HTTP and no way to turn the checks off. Redirects are followed
-only to URLs the caller's allow() accepts, at most max_redirects hops.
-Every socket step waits at most `timeout` seconds, the whole request with
+only to URLs the caller's allow() accepts, at most MAX_REDIRECTS hops.
+Every socket step waits at most TIMEOUT seconds, the whole request with
 its redirects at most `deadline` seconds, and a body larger than
 max_bytes is refused (before reading when the server announces its size,
 else as soon as it passes the limit).
@@ -25,8 +25,6 @@ local HttpsGet = {}
 HttpsGet.TIMEOUT = 20
 -- Bytes read at a time.
 HttpsGet.BLOCK = 16384
--- The largest body taken when the caller gives no limit.
-HttpsGet.MAX_BYTES = 1024 * 1024
 -- Redirects followed at most.
 HttpsGet.MAX_REDIRECTS = 5
 -- Header lines and the length of a status or header line taken at most.
@@ -37,16 +35,15 @@ HttpsGet.USER_AGENT = "kobo-draw-updater"
 
 local REDIRECTS = { [301] = true, [302] = true, [303] = true, [307] = true, [308] = true }
 
-local function failure(kind, fields)
+-- A failure: the fields with ok = false and the kind. updater.lua makes
+-- its failures with it too.
+function HttpsGet.failure(kind, fields)
     fields = fields or {}
     fields.ok = false
     fields.kind = kind
-    return setmetatable(fields, { __tostring = function(r) return "https " .. r.kind .. ": " .. tostring(r.error) end })
+    return fields
 end
-
-local function fail(kind, fields)
-    error(failure(kind, fields), 0)
-end
+local failure = HttpsGet.failure
 
 --[[
 Splits an https URL into { host, port, path }. Returns nil and the reason
@@ -110,13 +107,6 @@ function HttpsGet.resolve_location(base, location)
     return nil
 end
 
-local function io_kind(err)
-    if err == "timeout" or err == "wantread" or err == "wantwrite" then
-        return "timeout"
-    end
-    return "lost"
-end
-
 --[[
 One request on one connection: connect, check TLS, send, read the status
 and the headers, then the body when asked. Fails by raising a failure.
@@ -124,9 +114,18 @@ and the headers, then the body when asked. Fails by raising a failure.
 local Request = {}
 Request.__index = Request
 
+-- Raises a failure of `kind` with the error text, the URL and the fields
+-- in `extra`.
+function Request:fail(kind, err, extra)
+    extra = extra or {}
+    extra.error = err
+    extra.url = self.url
+    error(failure(kind, extra), 0)
+end
+
 function Request:check_deadline()
     if self.deadline_at and self.clock() > self.deadline_at then
-        fail("timeout", { error = "took longer than " .. self.deadline .. " seconds", url = self.url })
+        self:fail("timeout", "took longer than " .. self.deadline .. " seconds")
     end
 end
 
@@ -134,23 +133,23 @@ function Request:connect()
     local socket = self.net.socket
     local ip, rerr = Tls.resolve(socket, self.target.host)
     if not ip then
-        fail("resolve", { error = tostring(rerr), url = self.url })
+        self:fail("resolve", tostring(rerr))
     end
     self:check_deadline()
     local tcp, terr = socket.tcp()
     if not tcp then
-        fail("connect", { error = tostring(terr), url = self.url })
+        self:fail("connect", tostring(terr))
     end
     self.tcp = tcp
-    tcp:settimeout(self.timeout)
+    tcp:settimeout(HttpsGet.TIMEOUT)
     local ok, err = tcp:connect(ip, self.target.port)
     if not ok then
-        fail(err == "timeout" and "timeout" or "connect", { error = tostring(err), url = self.url })
+        self:fail(err == "timeout" and "timeout" or "connect", tostring(err))
     end
-    local conn, kind, werr, made = VerifiedTls.wrap(self.net, tcp, self.target.host, self.cafile, self.timeout)
+    local conn, kind, werr, made = VerifiedTls.wrap(self.net, tcp, self.target.host, self.cafile, HttpsGet.TIMEOUT)
     self.conn = conn or made
     if not conn then
-        fail(kind, { error = werr, url = self.url })
+        self:fail(kind, werr)
     end
 end
 
@@ -178,17 +177,17 @@ function Request:send_request()
     local data = table.concat(lines, "\r\n") .. "\r\n\r\n"
     local ok, err = self.conn:send(data)
     if not ok then
-        fail(io_kind(err), { error = tostring(err), url = self.url })
+        self:fail(Tls.io_kind(err), tostring(err))
     end
 end
 
 function Request:line()
     local line, err = self.conn:receive("*l")
     if not line then
-        fail(io_kind(err), { error = tostring(err), url = self.url })
+        self:fail(Tls.io_kind(err), tostring(err))
     end
     if #line > HttpsGet.MAX_LINE then
-        fail("bad_reply", { error = "a line of the answer is too long", url = self.url })
+        self:fail("bad_reply", "a line of the answer is too long")
     end
     self:check_deadline()
     return (line:gsub("\r$", ""))
@@ -201,7 +200,7 @@ function Request:read_head()
         local status_line = self:line()
         local code = status_line:match("^HTTP/1%.[01] (%d%d%d)")
         if not code then
-            fail("bad_reply", { error = "not an HTTP answer", url = self.url })
+            self:fail("bad_reply", "not an HTTP answer")
         end
         local headers = {}
         for i = 1, HttpsGet.MAX_HEADERS + 1 do
@@ -210,11 +209,11 @@ function Request:read_head()
                 break
             end
             if i > HttpsGet.MAX_HEADERS then
-                fail("bad_reply", { error = "too many header lines", url = self.url })
+                self:fail("bad_reply", "too many header lines")
             end
             local name, value = line:match("^([^:%s]+):%s*(.-)%s*$")
             if not name then
-                fail("bad_reply", { error = "a header line is not one", url = self.url })
+                self:fail("bad_reply", "a header line is not one")
             end
             name = name:lower()
             headers[name] = headers[name] and (headers[name] .. ", " .. value) or value
@@ -224,19 +223,19 @@ function Request:read_head()
             return code, headers
         end
     end
-    fail("bad_reply", { error = "no final answer", url = self.url })
+    self:fail("bad_reply", "no final answer")
 end
 
 -- Hands a piece of the body on, counting it against the limit.
 function Request:take(chunk)
     self.bytes = self.bytes + #chunk
     if self.bytes > self.max_bytes then
-        fail("too_large", { error = "more than " .. self.max_bytes .. " bytes", limit = self.max_bytes, url = self.url })
+        self:fail("too_large", "more than " .. self.max_bytes .. " bytes", { limit = self.max_bytes })
     end
     if self.sink then
         local ok, err = self.sink(chunk)
         if not ok then
-            fail("sink", { error = tostring(err), url = self.url })
+            self:fail("sink", tostring(err))
         end
     else
         self.parts[#self.parts + 1] = chunk
@@ -247,22 +246,24 @@ function Request:take(chunk)
     self:check_deadline()
 end
 
--- Reads exactly n bytes and takes them.
-function Request:read_exact(n)
+-- Reads and takes n bytes, or with n nil everything until the server
+-- closes the connection.
+function Request:read(n)
     local left = n
-    while left > 0 do
-        local want = math.min(left, HttpsGet.BLOCK)
-        local data, err, partial = self.conn:receive(want)
+    while not left or left > 0 do
+        local data, err, partial = self.conn:receive(left and math.min(left, HttpsGet.BLOCK) or HttpsGet.BLOCK)
         local got = data or partial
         if got and #got > 0 then
-            left = left - #got
+            left = left and left - #got
             self:take(got)
         end
         if not data then
-            if err == "closed" then
-                fail("lost", { error = "the connection closed " .. left .. " bytes early", url = self.url })
+            if err ~= "closed" then
+                self:fail(Tls.io_kind(err), tostring(err))
+            elseif left then
+                self:fail("lost", "the connection closed " .. left .. " bytes early")
             end
-            fail(io_kind(err), { error = tostring(err), url = self.url })
+            return
         end
     end
 end
@@ -273,7 +274,7 @@ function Request:read_chunked()
         local hex = size_line:match("^(%x+)%s*;?.*$")
         local size = hex and #hex <= 8 and tonumber(hex, 16)
         if not size then
-            fail("bad_reply", { error = "bad chunk size", url = self.url })
+            self:fail("bad_reply", "bad chunk size")
         end
         if size == 0 then
             -- Trailer lines, up to the empty one.
@@ -282,30 +283,11 @@ function Request:read_chunked()
                     return
                 end
             end
-            fail("bad_reply", { error = "too many trailer lines", url = self.url })
+            self:fail("bad_reply", "too many trailer lines")
         end
-        if self.bytes + size > self.max_bytes then
-            fail("too_large", { error = "more than " .. self.max_bytes .. " bytes", limit = self.max_bytes, url = self.url })
-        end
-        self:read_exact(size)
+        self:read(size)
         if self:line() ~= "" then
-            fail("bad_reply", { error = "a chunk does not end where it should", url = self.url })
-        end
-    end
-end
-
-function Request:read_to_close()
-    while true do
-        local data, err, partial = self.conn:receive(HttpsGet.BLOCK)
-        local got = data or partial
-        if got and #got > 0 then
-            self:take(got)
-        end
-        if not data then
-            if err == "closed" then
-                return
-            end
-            fail(io_kind(err), { error = tostring(err), url = self.url })
+            self:fail("bad_reply", "a chunk does not end where it should")
         end
     end
 end
@@ -320,16 +302,14 @@ function Request:read_body(headers)
     if length then
         local n = length:match("^%d+$") and tonumber(length)
         if not n then
-            fail("bad_reply", { error = "bad content length", url = self.url })
+            self:fail("bad_reply", "bad content length")
         end
         if n > self.max_bytes then
-            fail("too_large", { error = n .. " bytes, more than " .. self.max_bytes, size = n, limit = self.max_bytes, url = self.url })
+            self:fail("too_large", n .. " bytes, more than " .. self.max_bytes, { size = n, limit = self.max_bytes })
         end
         self.total = n
-        self:read_exact(n)
-        return
     end
-    self:read_to_close()
+    self:read(self.total)
 end
 
 -- Runs one request. Returns status and headers; reads the body only for
@@ -348,29 +328,30 @@ end
 Gets a URL. opts:
   net        { socket, ssl }
   url        an https URL
-  allow(url) true when the URL may be fetched, else false and the reason;
-             asked for the first URL and every redirect (default: any
-             https URL)
-  max_bytes  the largest body taken (default MAX_BYTES)
+  allow(target)  true when the URL, as parse_url splits it, may be
+             fetched, else false and the reason; asked for the first URL
+             and every redirect (required)
+  max_bytes  the largest body taken (required)
   sink(chunk)  takes the body piece by piece, returns true or nil and an
              error; without one the body comes back as a string
   progress(bytes, total)  after every piece; total is nil when the
              server did not say
   accept     the Accept header (default */*)
   cafile     CA bundle (default VerifiedTls.find_cafile)
-  timeout    seconds per socket step (default TIMEOUT)
   deadline   seconds for everything, redirects included (default none)
-  clock()    seconds, for the deadline (default net.socket.gettime)
-  max_redirects  (default MAX_REDIRECTS)
 Returns { ok = true, status = 200, headers, body (without a sink), bytes,
 url (the last one) }, or { ok = false, kind, error, url, status,
-headers }. kind is one of config, no_tls, no_ca, refused (allow() said no
-or the URL is not https), redirects (too many or without a usable
-Location), resolve, connect, timeout, tls, cert, hostname, lost,
-bad_reply, too_large, sink, status (an answer other than 200 or a
-redirect; status and headers say which), or bug for an error in this code.
+headers }. kind is one of no_tls, no_ca, refused (allow() said no or the
+URL is not https), redirects (too many or without a usable Location),
+resolve, connect, timeout, tls, cert, hostname, lost, bad_reply,
+too_large, sink, status (an answer other than 200 or a redirect; status
+and headers say which), or bug for an error in this code or a call
+without allow or max_bytes.
 ]]
 function HttpsGet.get(opts)
+    if not (opts.allow and opts.max_bytes) then
+        return failure("bug", { error = "HttpsGet.get needs allow and max_bytes", url = opts.url })
+    end
     local net = opts.net
     if not (net and net.socket and net.ssl and net.ssl.wrap) then
         return failure("no_tls")
@@ -379,10 +360,8 @@ function HttpsGet.get(opts)
     if not cafile then
         return failure("no_ca")
     end
-    local clock = opts.clock or net.socket.gettime or os.time
+    local clock = net.socket.gettime or os.time
     local deadline_at = opts.deadline and (clock() + opts.deadline) or nil
-    local allow = opts.allow or function() return true end
-    local max_redirects = opts.max_redirects or HttpsGet.MAX_REDIRECTS
     local url = opts.url
     local hops = 0
     while true do
@@ -390,7 +369,7 @@ function HttpsGet.get(opts)
         if not target then
             return failure("refused", { error = why, url = url })
         end
-        local allowed, reason = allow(url, target)
+        local allowed, reason = opts.allow(target)
         if not allowed then
             return failure("refused", { error = reason or "not allowed", url = url })
         end
@@ -399,12 +378,11 @@ function HttpsGet.get(opts)
             url = url,
             target = target,
             cafile = cafile,
-            timeout = opts.timeout or HttpsGet.TIMEOUT,
             deadline = opts.deadline,
             deadline_at = deadline_at,
             clock = clock,
             accept = opts.accept,
-            max_bytes = opts.max_bytes or HttpsGet.MAX_BYTES,
+            max_bytes = opts.max_bytes,
             sink = opts.sink,
             progress = opts.progress,
             bytes = 0,
@@ -425,8 +403,8 @@ function HttpsGet.get(opts)
                 return failure("redirects", { error = "a redirect without a usable Location", url = url, status = status })
             end
             hops = hops + 1
-            if hops > max_redirects then
-                return failure("redirects", { error = "more than " .. max_redirects .. " redirects", url = url, status = status })
+            if hops > HttpsGet.MAX_REDIRECTS then
+                return failure("redirects", { error = "more than " .. HttpsGet.MAX_REDIRECTS .. " redirects", url = url, status = status })
             end
             url = next_url
         elseif status ~= 200 then

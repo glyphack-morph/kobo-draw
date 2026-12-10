@@ -94,16 +94,11 @@ function Session:log(line)
     end
 end
 
--- A socket error as a failure kind: timeout, or lost for a broken link.
-local function io_kind(err)
-    return Tls.is_fatal(err) and "lost" or "timeout"
-end
-
 function Session:write(line, shown)
     self:log("C: " .. (shown or line))
     local ok, err = self.conn:send(line .. "\r\n")
     if not ok then
-        self:fail(io_kind(err), { error = tostring(err) })
+        self:fail(Tls.io_kind(err), { error = tostring(err) })
     end
 end
 
@@ -114,7 +109,7 @@ function Session:read()
     for _ = 1, 200 do
         local line, err = self.conn:receive("*l")
         if not line then
-            self:fail(io_kind(err), { error = tostring(err) })
+            self:fail(Tls.io_kind(err), { error = tostring(err) })
         end
         line = line:gsub("\r$", "")
         self:log("S: " .. line)
@@ -284,7 +279,7 @@ function Session:write_data(message)
     local function put(data)
         local ok, err = conn:send(data)
         if not ok then
-            self:fail(io_kind(err), { error = tostring(err) })
+            self:fail(Tls.io_kind(err), { error = tostring(err) })
         end
     end
     for _, chunk in ipairs(message.chunks) do

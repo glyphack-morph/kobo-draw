@@ -2,9 +2,17 @@ local T = require("helper")
 local HttpsGet = require("kobodraw.https_get")
 local FakeHttps = require("fake_https")
 
+local function any()
+    return true
+end
+
+-- A GET through the fake web; any https URL is allowed and 1 MB taken
+-- unless opts say otherwise.
 local function get(web, opts)
     opts.net = web.net
     opts.cafile = opts.cafile or "/test/ca.pem"
+    opts.allow = opts.allow or any
+    opts.max_bytes = opts.max_bytes or 1024 * 1024
     return HttpsGet.get(opts)
 end
 
@@ -76,7 +84,7 @@ T.case("a chunked body and a body that ends when the connection closes", functio
     T.eq(r.body, body)
 end)
 
-T.case("redirects are followed only where allow() says yes, at most max_redirects hops", function()
+T.case("redirects are followed only where allow() says yes, at most MAX_REDIRECTS hops", function()
     local web = FakeHttps.new{ hosts = {
         ["github.com"] = { routes = {
             ["/a"] = { status = 302, headers = { Location = "https://cdn.test/file?sig=1" } },
@@ -90,9 +98,9 @@ T.case("redirects are followed only where allow() says yes, at most max_redirect
         ["evil.test"] = { routes = { ["/file"] = { body = "evil" } } },
     } }
     local asked = {}
-    local function allow(url)
-        asked[#asked + 1] = url
-        if url:find("evil", 1, true) then
+    local function allow(target)
+        asked[#asked + 1] = target.host .. target.path
+        if target.host == "evil.test" then
             return false, "evil.test is not GitHub"
         end
         return true
@@ -101,7 +109,7 @@ T.case("redirects are followed only where allow() says yes, at most max_redirect
     T.truthy(r.ok, tostring(r.error))
     T.eq(r.body, "data")
     T.eq(r.url, "https://cdn.test/file?sig=1")
-    T.same(asked, { "https://github.com/a", "https://cdn.test/file?sig=1" })
+    T.same(asked, { "github.com/a", "cdn.test/file?sig=1" })
 
     r = get(web, { url = "https://github.com/rel", allow = allow })
     T.truthy(r.ok, tostring(r.error))
@@ -124,21 +132,22 @@ T.case("redirects are followed only where allow() says yes, at most max_redirect
     T.eq(r.kind, "redirects")
 
     local count = #web.requests
-    r = get(web, { url = "https://github.com/loop", allow = allow, max_redirects = 3 })
-    T.eq(r.kind, "redirects")
-    T.eq(r.error, "more than 3 redirects")
-    T.eq(#web.requests - count, 4, "the first request and three hops")
-
-    count = #web.requests
     r = get(web, { url = "https://github.com/loop", allow = allow })
     T.eq(r.kind, "redirects")
-    T.eq(#web.requests - count, HttpsGet.MAX_REDIRECTS + 1)
+    T.eq(r.error, "more than 5 redirects")
+    T.eq(#web.requests - count, HttpsGet.MAX_REDIRECTS + 1, "the first request and five hops")
 end)
 
-T.case("the first URL goes through allow() too", function()
+T.case("the first URL goes through allow() too; without allow or max_bytes nothing is fetched", function()
     local web = FakeHttps.new{ hosts = { ["h.test"] = { routes = { ["/"] = { body = "x" } } } } }
     local r = get(web, { url = "https://h.test/", allow = function() return false, "no" end })
     T.eq(r.kind, "refused")
+    T.eq(#web.connections, 0)
+    r = HttpsGet.get({ net = web.net, url = "https://h.test/", cafile = "/test/ca.pem", max_bytes = 10 })
+    T.eq(r.kind, "bug")
+    T.eq(r.error, "HttpsGet.get needs allow and max_bytes")
+    r = HttpsGet.get({ net = web.net, url = "https://h.test/", cafile = "/test/ca.pem", allow = any })
+    T.eq(r.kind, "bug")
     T.eq(#web.connections, 0)
 end)
 
@@ -239,11 +248,14 @@ end)
 
 T.case("no LuaSec, no CA bundle, an unknown host and a refused connection", function()
     local web = FakeHttps.new{ hosts = { ["down.test"] = { connect_error = "connection refused" } } }
-    T.eq(HttpsGet.get({ net = { socket = web.net.socket }, url = "https://down.test/" }).kind, "no_tls")
+    local opts = { url = "https://down.test/", allow = any, max_bytes = 10 }
+    opts.net = { socket = web.net.socket }
+    T.eq(HttpsGet.get(opts).kind, "no_tls")
     local VerifiedTls = require("kobodraw.verified_tls")
     local saved = VerifiedTls.CA_PATHS
     VerifiedTls.CA_PATHS = { "/nonexistent/ca.pem" }
-    local r = HttpsGet.get({ net = web.net, url = "https://down.test/" })
+    opts.net = web.net
+    local r = HttpsGet.get(opts)
     VerifiedTls.CA_PATHS = saved
     T.eq(r.kind, "no_ca")
     T.eq(#web.connections, 0)

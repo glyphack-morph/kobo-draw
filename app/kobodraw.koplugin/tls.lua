@@ -51,6 +51,12 @@ function Tls.is_fatal(err)
     return err ~= nil and not SOFT_ERRORS[err]
 end
 
+-- The failure kind of a socket error: lost when the connection is gone,
+-- else timeout.
+function Tls.io_kind(err)
+    return Tls.is_fatal(err) and "lost" or "timeout"
+end
+
 -- A fingerprint as 64 lowercase hex characters, or nil when the text is
 -- not one. Colons and upper case are accepted.
 function Tls.normalize_fingerprint(text)
