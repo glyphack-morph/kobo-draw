@@ -290,13 +290,19 @@ function UIManager:forceRePaint()
             break
         end
     end
+    local painted = false
     for i = first, #stack do
         local w = stack[i]
         if w.widget.paintTo then
             w.widget:paintTo(bb, w.x, w.y)
+            painted = true
         end
     end
     self.dirty = {}
+    -- As KOReader's, after a repaint that painted something.
+    if painted then
+        Env.Screen:afterPaint()
+    end
 end
 
 -- KOReader's main loop repaints after running the due tasks when
@@ -425,6 +431,7 @@ local function new_screen(w, h)
     function Screen:getTouchRotation() return self.rotation end
     function Screen:scaleBySize(v) return v end
     function Screen:isColorEnabled() return false end
+    function Screen:afterPaint() end
     function Screen:_get_next_marker()
         self.marker = self.marker + 1
         return self.marker

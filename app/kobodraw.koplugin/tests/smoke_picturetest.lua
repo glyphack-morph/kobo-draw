@@ -132,6 +132,7 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
     local before = settings_snapshot()
     local refreshes = #Env.Screen.refreshes
     local real_decode, real_copy = Images.decode, Images.make_copy
+    local real_after_paint = rawget(Env.Screen, "afterPaint")
     local viewer, asked = run_test()
     Env.check_errors()
     T.eq(asked, 1)
@@ -180,6 +181,7 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
     T.falsy(exists(work_dir), "the work folder is still there")
     T.truthy(exists(folder .. "/Screen Shot 1.PNG"), "an owner's picture was deleted")
     T.truthy(Images.decode == real_decode and Images.make_copy == real_copy, "the painter is still wrapped")
+    T.truthy(rawget(Env.Screen, "afterPaint") == real_after_paint, "Screen.afterPaint is still wrapped")
     local c = Canvas.current()
     T.truthy(c and c.note.id == note_id, "the note was not opened again")
     T.eq(#c.note.elements, 1)
