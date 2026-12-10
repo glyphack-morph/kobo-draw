@@ -93,7 +93,7 @@ function Lasso.pick(note, xs, ys, n)
     end
     local ids = {}
     for __, el in ipairs(note:elements_in_box({ x1, y1, x2, y2 })) do
-        if (Selection.selectable(el) or Selection.picture(el)) and not BoundText.container_of(note, el)
+        if Selection.keeps(el) and not BoundText.container_of(note, el)
             and Lasso.encloses(el, xs, ys, n, note.measure_text) then
             ids[#ids + 1] = el.id
         end
