@@ -109,6 +109,30 @@ T.case("a picture from bytes goes on top, centred and fitted, and can be undone"
     T.eq(c:add_image("not a picture"), nil)
 end)
 
+T.case("shows_pictures answers for a screen area, through the view that shows it", function()
+    local c = new_canvas()
+    function c:shown_view() return self.view end
+    -- The view puts canvas (100, 50) at the top left, twice the size: the
+    -- picture covers the screen from (100, 100) to (300, 200).
+    assert(c:add_image(Fakes.png(200, 100), { box = { 150, 100, 250, 150 } }))
+    T.truthy(c:shows_pictures(0, 0, 1000, 600), "the whole screen")
+    T.truthy(c:shows_pictures(250, 180, 16, 16), "inside it")
+    T.falsy(c:shows_pictures(400, 100, 100, 100), "right of it")
+    T.falsy(c:shows_pictures(100, 300, 200, 100), "below it")
+    T.falsy(c:shows_pictures(100, 100, 0, 50), "an empty area")
+    -- On the card screen the header rows above the pane show the note
+    -- through their own view: here the picture at the top left.
+    c.card = { layout = { pane = { 0, 250 } }, hview = Geometry.Viewport.new(150, 100, 1) }
+    T.truthy(c:shows_pictures(0, 0, 50, 30), "in the header")
+    T.falsy(c:shows_pictures(400, 0, 100, 100), "in the header, away from it")
+    T.falsy(c:shows_pictures(100, 250, 200, 100), "in the pane, below it")
+    T.falsy(c:shows_pictures(100, 100, 200, 100), "where the pane's view would have it, under the header")
+    -- The pane's view puts the picture at rows 400 to 500.
+    c.view = Geometry.Viewport.new(100, -100, 2)
+    T.truthy(c:shows_pictures(0, 200, 400, 250), "an area across header and pane")
+    T.falsy(c:shows_pictures(0, 200, 400, 150), "the same area ending above it")
+end)
+
 T.case("the screen picture goes below everything and replaces the earlier one", function()
     local c = new_canvas()
     c:request_screenshot()

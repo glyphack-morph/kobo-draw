@@ -1708,7 +1708,7 @@ end
 -- clean ("partial") refresh of the whole screen.
 function Canvas:full_repaint(mode)
     local colored = self:redraw_all()
-    self:show_canvas(mode == "full", colored or self:shows_pictures(), mode)
+    self:show_canvas(mode == "full", colored, mode)
 end
 
 -- Refresh.
@@ -1921,7 +1921,7 @@ function Canvas:cleanup_refresh()
     end
     if not self:on_top() then
         local x, y, w, h, colored = self:take_cleanup_area()
-        local mode = (colored or self:shows_pictures()) and "full" or r.cleanup_mode
+        local mode = (colored or self:shows_pictures(x, y, w, h)) and "full" or r.cleanup_mode
         if mode ~= "off" then
             UIManager:setDirty(self, mode == "gentle" and "ui" or "partial", region(x, y, w, h))
         end
@@ -1934,7 +1934,7 @@ function Canvas:cleanup_refresh()
     end
     now = self.inflight:settle(r.cx, r.cy, r.cw, r.ch, now)
     local x, y, w, h, colored = self:take_cleanup_area()
-    colored = colored or self:shows_pictures()
+    colored = colored or self:shows_pictures(x, y, w, h)
     -- Colour only shows with the full refresh. With "off", plain black ink
     -- keeps what the fast refresh drew: pure black for Excalidraw's near
     -- black #1e1e1e when live ink is pure black, which looks the same.
@@ -3670,9 +3670,10 @@ end
 -- Ends a drag or zoom: renders the note at the new view and refreshes the
 -- whole screen once the last drag frame is done (show_canvas), without
 -- blocking, so the pen can go on at once. The refresh flashes unless the
--- setting asks for a partial one or the note holds a picture. Both drive
+-- setting asks for a partial one or a picture shows on screen. Both drive
 -- every pixel: the driver sends REAGL and Kaleido waveforms as FULL
--- updates, so the clean one also wipes what the fast frames left.
+-- updates, so the clean one also wipes what the fast frames left. Colour
+-- waveforms only when the screen shows colour: coloured ink or a picture.
 function Canvas:gesture_end()
     self:constrain_view()
     UIManager:unschedule(self.settle_fn)
@@ -3686,11 +3687,13 @@ function Canvas:gesture_end()
     if self.images then
         self.images:end_gesture()
     end
+    local before = self.renderer.pictures
     local colored = self:redraw_all()
     local partial = self.refresh.gesture_end_mode == "partial"
-    local has_background = self:shows_pictures()
+    -- A picture on screen: the colour clean refresh, never a flash.
+    local shows_picture = self.renderer.pictures > before
     self.pacer:reset()
-    self:show_canvas(not partial and not has_background, colored or has_background, partial and "partial" or "full")
+    self:show_canvas(not partial and not shows_picture, colored, partial and "partial" or "full")
     if self.sync then
         self.sync:send_view(self.note, true)
     end
