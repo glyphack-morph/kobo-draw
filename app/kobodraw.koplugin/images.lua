@@ -12,8 +12,11 @@ only the part on screen is scaled. Rotation and crop are ignored: the
 picture is stretched over the element's box.
 
 A thin outline stands in for the picture while its bytes are missing or
-cannot be decoded, and during fast drag frames (renderer.rough) when no
-copy of the right size is ready, so panning never waits on scaling.
+cannot be decoded, and during fast drag frames (renderer.rough) and while
+a selected picture is moved or resized (renderer.dragging) when no copy of
+the right size is ready, so panning and dragging never wait on scaling. A
+moved picture keeps its id and size, so its copy follows the pen; a
+resized one shows the outline until the pen lifts and is scaled once then.
 
 Everything that touches KOReader goes through `opts` so tests can fake it.
 ]]
@@ -240,8 +243,9 @@ function Images:draw(bb, el, view, renderer)
     local fits = copy and copy.file == el.fileId and copy.W == W and copy.H == H
     local covers = fits and copy.ox <= cx1 - x and copy.oy <= cy1 - y
         and copy.ox + copy.w >= cx2 - x and copy.oy + copy.h >= cy2 - y
-    if not covers and not (fits and renderer.rough) then
-        if renderer.rough then
+    local quick = renderer.rough or renderer.dragging
+    if not covers and not (fits and quick) then
+        if quick then
             self:outline(bb, renderer, x, y, W, H)
             return
         end

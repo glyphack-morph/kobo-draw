@@ -2946,10 +2946,13 @@ function Canvas:paint_selection(bb, view)
     view = view or self.view
     local colored = false
     if sel.preview then
+        -- A picture follows the pen with the copy it has ready (images.lua).
+        r.dragging = true
         for __, el in ipairs(sel.preview.elements) do
             r:draw_element(bb, el, view)
             colored = colored or Style.has_color(el)
         end
+        r.dragging = false
     end
     local x, y, w, h = sel:frame(view)
     if not x then

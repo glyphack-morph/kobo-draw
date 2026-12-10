@@ -63,6 +63,10 @@ function Renderer.new(opts)
         -- True while fast drag frames are painted: the page pattern is left
         -- out and painters may draw a cheaper stand-in.
         rough = false,
+        -- True while the moved or resized copies of a selection are painted
+        -- during the drag: a picture painter shows what it has ready, and
+        -- never scales.
+        dragging = false,
         -- Clip rect: x, y, w, h. clip_seq counts changes, so the raster
         -- target knows when to pick it up.
         cx = 0, cy = 0, cw = 0, ch = 0, clip_seq = 0,
