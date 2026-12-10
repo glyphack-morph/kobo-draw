@@ -296,7 +296,11 @@ end
 -- lets the pen close, so the dialog under it is what keeps the pen off the
 -- note while it waits: the sending must not start in the middle of a
 -- stroke. The dialog has no tap-outside close; only Cancel cancels.
-function ShareUI.when_connected(text, fn)
+-- `failed` (optional) holds the texts for Wi-Fi that does not come on
+-- (no_wifi) and for KOReader still busy connecting (busy); the email's
+-- when nil.
+function ShareUI.when_connected(text, fn, failed)
+    failed = failed or {}
     if NetworkMgr:isConnected() then
         fn()
         return
@@ -337,14 +341,14 @@ function ShareUI.when_connected(text, fn)
         local koreader_said = top_widget() ~= waiting
         UIManager:close(waiting)
         if not koreader_said then
-            tell(Messages.email_no_wifi())
+            tell(failed.no_wifi or Messages.email_no_wifi())
         end
     elseif status == nil then
         -- Another connection attempt is still going on; KOReader drops
         -- this one.
         state = "done"
         UIManager:close(waiting)
-        tell(Messages.email_wifi_busy())
+        tell(failed.busy or Messages.email_wifi_busy())
     end
 end
 

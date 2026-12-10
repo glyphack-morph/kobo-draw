@@ -800,6 +800,13 @@ function KoboDraw:picture_test()
     require("kobodraw.picturebench_ui").start(self:test_opts())
 end
 
+-- Draw > Update (update_ui.lua): checks GitHub for the latest release
+-- and installs it when asked. Only on this tap: nothing checks at plugin
+-- start or in the background. Loaded on first use.
+function KoboDraw:update()
+    require("kobodraw.update_ui").start({ net = self.shared.net })
+end
+
 function KoboDraw:show_help()
     UIManager:show(TextViewer:new{
         title = _("Draw help"),
@@ -862,6 +869,10 @@ function KoboDraw:draw_menu()
             text = _("Help"),
             keep_menu_open = true,
             callback = function() self:show_help() end,
+        }
+        items[#items + 1] = {
+            text = _("Update"),
+            callback = function() self:update() end,
         }
         return items
     end

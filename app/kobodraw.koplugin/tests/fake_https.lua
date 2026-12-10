@@ -9,6 +9,7 @@ real ones.
   } }
   HttpsGet.get{ net = web.net, url = "https://api.github.com/x", cafile = "ca" }
   web.requests      -- every request: { host, port, path, headers, raw }
+  web.on_request    -- set to a function(request) to hear of each one
   web.connections   -- every connection: { host, port, sni, received
                        (bytes the client sent), closed }
 
@@ -144,6 +145,9 @@ function FakeHttps.new(opts)
         local req = parse_request(conn.sent)
         req.host, req.port = conn.host, conn.port
         web.requests[#web.requests + 1] = req
+        if web.on_request then
+            web.on_request(req)
+        end
         local h = conn.h
         local route = h.routes and h.routes[req.path]
         local resp

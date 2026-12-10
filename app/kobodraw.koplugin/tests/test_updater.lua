@@ -1,42 +1,18 @@
 local T = require("helper")
 local Updater = require("kobodraw.updater")
 local FakeFs = require("fake_fs")
-local FakeHttps = require("fake_https")
+local FakeGithub = require("fake_github")
 local codec = require("kobodraw.jsoncodec")
 
 local tests_dir = debug.getinfo(1, "S").source:sub(2):match("^(.*)/[^/]+$")
--- KOReader's own sha2.lua from the read only KOReader checkout, as the
--- plugin loads it on the device (ffi/sha2).
-local SHA2_PATH = tests_dir .. "/../../../vendor/koreader/base/ffi/sha2.lua"
-
-local function sha2()
-    local f = io.open(SHA2_PATH, "rb")
-    if not f then
-        error("KOReader's ffi/sha2.lua is missing at " .. SHA2_PATH .. "; clone KOReader into vendor/koreader to run this check")
-    end
-    f:close()
-    package.preload["ffi/sha2"] = package.preload["ffi/sha2"] or function() return dofile(SHA2_PATH) end
-    return require("ffi/sha2")
-end
+local sha2 = FakeGithub.sha2
+local github = FakeGithub.new
+local release_files = FakeGithub.release_files
+local META, API_PATH, ASSETS = FakeGithub.META, FakeGithub.API_PATH, FakeGithub.ASSETS
 
 local ROOT = "/mnt/onboard/.adds/koreader"
 local PLUGIN = ROOT .. "/plugins/kobodraw.koplugin"
 local WORK = ROOT .. "/kobodraw-update"
-local META = 'local _ = require("gettext")\nreturn {\n    name = "kobodraw",\n    fullname = _("Draw"),\n}\n'
-local API_PATH = "/repos/glyphack-morph/kobo-draw/releases/latest"
-local ASSETS = "/github-production-release-asset/1/"
-
--- The files of a release zip of `version`.
-local function release_files(version)
-    return {
-        { path = "kobodraw.koplugin/", mode = "directory" },
-        { path = "kobodraw.koplugin/main.lua", data = "-- main " .. version },
-        { path = "kobodraw.koplugin/_meta.lua", data = META },
-        { path = "kobodraw.koplugin/version.lua", data = '-- Stamped by the release workflow.\nreturn "' .. version .. '"\n' },
-        { path = "kobodraw.koplugin/icons/", mode = "directory" },
-        { path = "kobodraw.koplugin/icons/pen.svg", data = "<svg " .. version .. "/>" },
-    }
-end
 
 -- A file system with the plugin of `version` installed (nil: a
 -- development build).
@@ -47,56 +23,6 @@ local function installed(version)
     fs:add_file(PLUGIN .. "/version.lua", version and ('return "' .. version .. '"\n') or "-- a checkout\nreturn nil\n")
     fs:add_file(PLUGIN .. "/icons/pen.svg", "<svg installed/>")
     return fs
-end
-
---[[
-GitHub as fake servers: the API's latest release, github.com's asset
-links redirecting to release-assets.githubusercontent.com, which serves
-the files. opts: tag, zip (bytes), sum (the checksum file; false: none in
-the release), no_zip, api (the API's response), zip_resp (the response
-for the zip), release (changes to the JSON). Returns the fake web, with
-the zip as web.zip.
-]]
-local function github(opts)
-    opts = opts or {}
-    local tag = opts.tag or "v0.10.0"
-    local zip = opts.zip or FakeFs.zip(release_files(tag))
-    local sum = opts.sum
-    if sum == nil then
-        sum = sha2().sha256(zip) .. "  kobodraw.koplugin.zip\n"
-    end
-    local link = "https://github.com/glyphack-morph/kobo-draw/releases/download/" .. tag .. "/"
-    local assets = {
-        { name = "kobodraw-hub-macos.zip", size = 7000000, browser_download_url = link .. "kobodraw-hub-macos.zip" },
-    }
-    if not opts.no_zip then
-        assets[#assets + 1] = { name = "kobodraw.koplugin.zip", size = #zip, browser_download_url = link .. "kobodraw.koplugin.zip" }
-    end
-    if sum then
-        assets[#assets + 1] = { name = "kobodraw.koplugin.zip.sha256", size = #sum, browser_download_url = link .. "kobodraw.koplugin.zip.sha256" }
-    end
-    local release = { tag_name = tag, name = tag, draft = false, body = "What changed", assets = assets }
-    for k, v in pairs(opts.release or {}) do
-        release[k] = v
-    end
-    local web = FakeHttps.new{ hosts = {
-        ["api.github.com"] = { routes = {
-            [API_PATH] = opts.api or { body = codec.encode(release), headers = { ["Content-Type"] = "application/json" } },
-        } },
-        ["github.com"] = { handler = function(req)
-            local name = req.path:sub(1, #link - 18) == link:sub(19) and req.path:sub(#link - 17)
-            if name then
-                return { status = 302, headers = { Location = "https://release-assets.githubusercontent.com" .. ASSETS .. name .. "?sp=r&sig=abc" } }
-            end
-            return { status = 404 }
-        end },
-        ["release-assets.githubusercontent.com"] = { routes = {
-            [ASSETS .. "kobodraw.koplugin.zip?sp=r&sig=abc"] = opts.zip_resp or { body = zip },
-            [ASSETS .. "kobodraw.koplugin.zip.sha256?sp=r&sig=abc"] = { body = sum or "" },
-        } },
-    } }
-    web.zip = zip
-    return web
 end
 
 local function context(fs, web)

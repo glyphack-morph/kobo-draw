@@ -62,6 +62,7 @@ local MODULES = {
     "sync_now",
     "tls",
     "toolbar",
+    "update_ui",
     "updater",
     "verified_tls",
     "writebox",
