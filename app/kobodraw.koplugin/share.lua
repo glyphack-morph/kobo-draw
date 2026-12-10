@@ -33,7 +33,8 @@ Share.MAX_SIDE = 4096
 Share.MAX_PIXELS = 4000000
 -- The MIME type Excalidraw gives its files.
 Share.EXCALIDRAW_MIME = "application/vnd.excalidraw+json"
--- The longest attachment name before its extension.
+-- The longest attachment name before its extension, in bytes (UTF-8);
+-- with the extension it stays well under the 255 bytes file systems take.
 Share.MAX_NAME = 100
 
 local function is_ref_kept(ref, key, keep)
@@ -176,15 +177,76 @@ function Share.document(elements, files)
     })
 end
 
--- The attachment name without extension: the note name made safe the way
--- Export makes it, at most MAX_NAME characters.
-function Share.base_name(name)
-    local s = Excalidraw.safe_name(name)
-    if #s > Share.MAX_NAME then
-        s = s:sub(1, Share.MAX_NAME):gsub("[%s%.]+$", "")
-        if s == "" then
-            s = "note"
+-- Characters file systems refuse or give a meaning of their own.
+local UNSAFE = { ["/"] = true, ["\\"] = true, [":"] = true, ["*"] = true, ["?"] = true, ['"'] = true,
+    ["<"] = true, [">"] = true, ["|"] = true }
+
+-- The length of the UTF-8 character starting at byte i of s, or nil when
+-- the bytes there are not one.
+local function utf8_length(s, i)
+    local b = s:byte(i)
+    local n
+    if b < 0x80 then
+        return 1
+    elseif b >= 0xC2 and b <= 0xDF then
+        n = 2
+    elseif b >= 0xE0 and b <= 0xEF then
+        n = 3
+    elseif b >= 0xF0 and b <= 0xF4 then
+        n = 4
+    else
+        return nil
+    end
+    for k = i + 1, i + n - 1 do
+        local c = s:byte(k)
+        if not c or c < 0x80 or c > 0xBF then
+            return nil
         end
+    end
+    return n
+end
+
+local function trim_ends(s)
+    return (s:gsub("^[ %.]+", ""):gsub("[ %.]+$", ""))
+end
+
+-- The attachment name without extension: the note name with letters of
+-- any language kept, the characters file systems refuse (/ \ : * ? " < >
+-- | and control characters) and bytes that are not UTF-8 replaced by _,
+-- no spaces or dots at either end, at most MAX_NAME bytes cut between
+-- characters, and "note" when nothing is left. Export names its files
+-- with Excalidraw.safe_name, which keeps only ASCII; mail can carry the
+-- full name (mail_mime.lua writes it as RFC 2231 with an ASCII stand-in).
+function Share.mail_name(name)
+    local s = tostring(name or "")
+    local out = {}
+    local i = 1
+    while i <= #s do
+        local n = utf8_length(s, i)
+        local ch = n and s:sub(i, i + n - 1) or "_"
+        local b = s:byte(i)
+        if not n or b < 0x20 or b == 0x7F or UNSAFE[ch] or (n == 2 and b == 0xC2 and s:byte(i + 1) < 0xA0) then
+            -- Not UTF-8, a control character (C1 ones too) or unsafe.
+            ch = "_"
+        end
+        out[#out + 1] = ch
+        i = i + (n or 1)
+    end
+    s = trim_ends(table.concat(out))
+    if #s > Share.MAX_NAME then
+        local cut, j = 0, 1
+        while j <= #s do
+            local n = utf8_length(s, j) or 1
+            if j + n - 1 > Share.MAX_NAME then
+                break
+            end
+            cut = j + n - 1
+            j = j + n
+        end
+        s = trim_ends(s:sub(1, cut))
+    end
+    if s == "" then
+        s = "note"
     end
     return s
 end

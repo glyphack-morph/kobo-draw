@@ -114,6 +114,46 @@ T.case("file names that are not ASCII get filename* and a fallback", function()
     T.truthy(h:find('filename="a\\"b\\\\c.png"', 1, true))
 end)
 
+T.case("names in other scripts come back exactly, long ones in RFC 2231 sections", function()
+    local persian = "\217\133\216\175\216\177\216\179\217\135 \216\168\216\167\216\186"
+    local chinese = "\232\138\177\229\155\173\232\174\161\229\136\146"
+    local long = string.rep(chinese, 8):sub(1, 99)
+    local names = { persian .. ".png", chinese .. ".excalidraw", long .. ".png", "Caf\195\169 \226\128\148 plan.png" }
+    local h = MailMime.attachment_headers(names[3], "image/png")
+    T.truthy(h:find("filename*0*=UTF-8''", 1, true), h)
+    T.truthy(h:find("filename*2*=", 1, true), "several sections")
+    for line in h:gmatch("([^\r\n]*)\r\n") do
+        T.truthy(#line <= 78, "a header line of " .. #line)
+    end
+    -- Sections are cut between characters: each decodes on its own.
+    for section in h:gmatch("filename%*%d%*=([^;\r]*)") do
+        local bytes = section:gsub("^UTF%-8''", ""):gsub("%%(%x%x)", function(x) return string.char(tonumber(x, 16)) end)
+        T.truthy(not bytes:find("[\192-\255][\128-\191]*$") or bytes:find("[\240-\247][\128-\191][\128-\191][\128-\191]$")
+            or bytes:find("[\224-\239][\128-\191][\128-\191]$") or bytes:find("[\192-\223][\128-\191]$"),
+            "a section ends inside a character")
+    end
+    local attachments, expected = {}, {}
+    for i, name in ipairs(names) do
+        local data = random_bytes(200 + i, i)
+        attachments[i] = { name = name, mime = "application/octet-stream", data = data }
+        expected[name] = data
+    end
+    local msg = MailMime.build({
+        from = "tablet@example.com", to = { "me@example.com" }, subject = chinese, body = persian,
+        attachments = attachments, time = 1796911200, offset = 0,
+    })
+    local r = python_check(table.concat(msg.chunks), expected)
+    T.same(r.defects, {})
+    T.truthy(r.longest_line <= 78, "lines are short: " .. r.longest_line)
+    T.eq(#r.attachments, #names)
+    for i, name in ipairs(names) do
+        T.eq(r.attachments[i].filename, name, "the exact UTF-8 name")
+        T.eq(r.attachments[i].same, true)
+    end
+    T.eq(r.subject, chinese)
+    T.eq((r.body:gsub("\r?\n$", "")), persian)
+end)
+
 T.case("the encoded length is exact", function()
     for _, n in ipairs({ 0, 1, 2, 3, 56, 57, 58, 1000, 12345 }) do
         local data = random_bytes(n, n)

@@ -148,12 +148,34 @@ T.case("the picture is at zoom 1 with a margin unless it would be too large", fu
     end
 end)
 
-T.case("attachment names are the note name made safe like Export", function()
-    T.eq(Share.base_name("Garden plan"), "Garden plan")
-    T.eq(Share.base_name("a/b:c"), "a_b_c")
-    T.eq(Share.base_name(""), "note")
-    T.eq(Share.base_name(nil), "note")
-    local long = Share.base_name(string.rep("x", 99) .. " .y" .. string.rep("z", 50))
-    T.eq(long, string.rep("x", 99))
-    T.eq(#Share.base_name(string.rep("k", 300)), 100)
+T.case("attachment names keep letters of any language and drop only what file systems refuse", function()
+    T.eq(Share.mail_name("Garden plan"), "Garden plan")
+    T.eq(Share.mail_name("Caf\195\169 plan"), "Caf\195\169 plan")
+    -- Persian and Chinese names stay as they are.
+    local persian = "\217\133\216\175\216\177\216\179\217\135 \216\168\216\167\216\186"
+    local chinese = "\232\138\177\229\155\173\232\174\161\229\136\146"
+    T.eq(Share.mail_name(persian), persian)
+    T.eq(Share.mail_name(chinese), chinese)
+    T.eq(Share.mail_name("Plan (v2) #3, 50% & more!"), "Plan (v2) #3, 50% & more!")
+    T.eq(Share.mail_name('a/b\\c:d*e?f"g<h>i|j'), "a_b_c_d_e_f_g_h_i_j")
+    T.eq(Share.mail_name("tab\there\nnew\127"), "tab_here_new_")
+    -- A C1 control character and bytes that are not UTF-8.
+    T.eq(Share.mail_name("a\194\133b"), "a_b")
+    T.eq(Share.mail_name("a\255b\195"), "a_b_")
+    -- Spaces and dots at the ends go.
+    T.eq(Share.mail_name("  ..notes.. "), "notes")
+    T.eq(Share.mail_name(" . "), "note")
+    T.eq(Share.mail_name(""), "note")
+    T.eq(Share.mail_name(nil), "note")
+    -- At most 100 bytes, cut between characters.
+    T.eq(#Share.mail_name(string.rep("k", 300)), 100)
+    T.eq(Share.mail_name(string.rep("x", 99) .. " .y" .. string.rep("z", 50)), string.rep("x", 99))
+    local long = Share.mail_name(string.rep(chinese, 20))
+    T.eq(#long, 99, "33 characters of 3 bytes")
+    T.eq(long, string.rep(chinese, 20):sub(1, 99))
+    local mixed = Share.mail_name("a" .. string.rep("\195\169", 60))
+    T.eq(#mixed, 99)
+    T.truthy(mixed:sub(-2) == "\195\169", "ends on a whole character")
+    -- Export's names are unchanged.
+    T.eq(require("kobodraw.excalidraw").safe_name("Caf\195\169"), "Caf__")
 end)

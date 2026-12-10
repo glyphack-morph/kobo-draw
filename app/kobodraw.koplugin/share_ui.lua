@@ -425,7 +425,7 @@ function ShareUI.build(ctx, job, elements, to)
         logger.warn("kobodraw: pictures missing from a share:", missing)
     end
     local doc = Share.document(elements, files)
-    local base = Share.base_name(note.name)
+    local base = Share.mail_name(note.name)
     local selection = job.ids ~= nil
     local msg, why, size = MailMime.build({
         from = ShareUI.from_address(settings),

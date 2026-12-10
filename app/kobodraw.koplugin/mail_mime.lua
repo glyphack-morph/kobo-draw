@@ -14,8 +14,9 @@ KOReader requires.
   -- msg.chunks: strings to send in order, msg.size: their total length.
 
 A subject that is not plain ASCII goes as RFC 2047 encoded words, a file
-name that is not plain ASCII as an RFC 2231 filename* with an ASCII
-fallback. Attachments are base64 in lines of 76 characters.
+name that is not plain ASCII as an RFC 2231 filename* (in numbered
+sections when long) with an ASCII fallback. Attachments are base64 in
+lines of 76 characters.
 
 The message is not dot-stuffed; the SMTP side does that.
 ]]
@@ -169,6 +170,49 @@ local function percent(s)
     end))
 end
 
+-- An RFC 2231 parameter of UTF-8 text, CRLF and space before it: one
+-- `param*=UTF-8''...` when it is short, else numbered sections
+-- (`param*0*=UTF-8''...`, `param*1*=...`) of at most 60 characters, cut
+-- only between characters, so that every header line stays within 78 and
+-- a reader that decodes each section on its own still gets whole letters.
+local function extended_param(param, value)
+    local encoded = percent(value)
+    if #encoded <= 60 then
+        return CRLF .. " " .. param .. "*=UTF-8''" .. encoded
+    end
+    -- Units that stay whole: the charset prefix, then one encoded
+    -- character each.
+    local units = { "UTF-8''" }
+    local i = 1
+    while i <= #value do
+        -- A byte and the continuation bytes after it.
+        local j = i
+        while j < #value and j < i + 3 do
+            local b = value:byte(j + 1)
+            if b < 0x80 or b > 0xBF then
+                break
+            end
+            j = j + 1
+        end
+        units[#units + 1] = percent(value:sub(i, j))
+        i = j + 1
+    end
+    local sections, current = {}, ""
+    for _, unit in ipairs(units) do
+        if #current + #unit > 60 then
+            sections[#sections + 1] = current
+            current = ""
+        end
+        current = current .. unit
+    end
+    sections[#sections + 1] = current
+    local out = {}
+    for k, section in ipairs(sections) do
+        out[k] = CRLF .. " " .. param .. "*" .. (k - 1) .. "*=" .. section
+    end
+    return table.concat(out, ";")
+end
+
 -- The Content-Type and Content-Disposition lines of an attachment.
 function MailMime.attachment_headers(name, mime)
     name = one_line(name)
@@ -182,7 +226,7 @@ function MailMime.attachment_headers(name, mime)
     if not is_ascii(name) then
         -- The full name first: readers that take the first filename get it,
         -- the rest fall back to the plain one.
-        lines[2] = "Content-Disposition: attachment;" .. CRLF .. " filename*=UTF-8''" .. percent(name)
+        lines[2] = "Content-Disposition: attachment;" .. extended_param("filename", name)
             .. ";" .. CRLF .. " filename=" .. fallback
     end
     lines[#lines + 1] = "Content-Transfer-Encoding: base64"

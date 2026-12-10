@@ -230,7 +230,7 @@ local function check_share(server, note, subject, element_count)
     T.same(r.defects, {})
     T.eq(r.subject, subject)
     T.eq(r.from, ACCOUNT)
-    local base = Share.base_name(note.name)
+    local base = Share.mail_name(note.name)
     T.eq(#r.attachments, 2)
     T.eq(r.attachments[1].filename, base .. ".png")
     T.eq(r.attachments[1].content_type, "image/png")
@@ -256,6 +256,10 @@ T.case("Share on the side bar sends the whole note with its latest strokes", fun
     local c = Canvas.current()
     Env.stroke({ 150, 300, 190, 320, 230, 340 })
     Env.stroke({ 300, 400, 340, 420, 380, 400 })
+    -- A name in other scripts goes into the subject and the file names
+    -- as it is.
+    c.note.name = "Caf\195\169 \232\138\177\229\155\173"
+    T.eq(Share.mail_name(c.note.name), c.note.name)
     local server = new_server()
     tap_side(c, "share")
     local dialog = Env.top()
