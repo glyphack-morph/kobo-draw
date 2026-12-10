@@ -74,9 +74,11 @@ SpeedTestUI.COVER_PAUSE = 1.5
 -- a smaller one).
 SpeedTestUI.SYNTHETIC = { strokes = 2000, points = 60, shapes = 120 }
 
-local function clock()
+-- Seconds on a monotonic clock.
+function SpeedTestUI.clock()
     return time.to_s((time.monotonic or time.now)())
 end
+local clock = SpeedTestUI.clock
 
 local function read_file(path, limit)
     local f = io.open(path, "r")
@@ -94,7 +96,8 @@ end
 
 -- Facts.
 
-local function bb_type_name(t)
+-- The name of a BlitBuffer type, as "TYPE_BBRGB32".
+function SpeedTestUI.bb_type_name(t)
     for k, v in pairs(Blitbuffer) do
         if type(k) == "string" and k:sub(1, 5) == "TYPE_" and v == t then
             return k
@@ -102,6 +105,7 @@ local function bb_type_name(t)
     end
     return tostring(t)
 end
+local bb_type_name = SpeedTestUI.bb_type_name
 
 local function proc_line(path, pattern)
     local text = read_file(path)

@@ -428,13 +428,7 @@ local function plural(n, word, words)
     return string.format("%d %s", n, n == 1 and word or (words or word .. "s"))
 end
 
-local function guarded(report, label, fn, ...)
-    local ok, err = pcall(fn, ...)
-    if not ok then
-        report:skip(label, "error: " .. tostring(err))
-    end
-    return ok, err
-end
+local guarded = SpeedTest.guarded
 
 -- "decode 1 picture 40 ms, scale 2 copies 30 ms", or "no decode, no
 -- scale".

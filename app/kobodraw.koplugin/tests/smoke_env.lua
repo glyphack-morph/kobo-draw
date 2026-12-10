@@ -378,6 +378,10 @@ local function load_blitbuffer()
         writeToSysfs = function(value, path) Env.sysfs[#Env.sysfs + 1] = { path, value } end,
         orderedPairs = pairs,
         usleep = function() end,
+        purgeDir = function(dir)
+            os.execute("rm -rf '" .. dir .. "'")
+            return true
+        end,
     })
     preload("ffi/posix_h", true)
     pcall(ffi.cdef, "void *malloc(size_t); void *calloc(size_t, size_t); void free(void *);")

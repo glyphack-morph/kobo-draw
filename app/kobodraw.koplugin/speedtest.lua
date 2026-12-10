@@ -609,13 +609,16 @@ end
 
 -- The plan.
 
-local function guarded(report, label, fn, ...)
+-- Runs fn(...); an error skips `label` in the report. Returns pcall's ok
+-- and the error or fn's first result.
+function SpeedTest.guarded(report, label, fn, ...)
     local ok, err = pcall(fn, ...)
     if not ok then
         report:skip(label, "error: " .. tostring(err))
     end
-    return ok
+    return ok, err
 end
+local guarded = SpeedTest.guarded
 
 -- Times one CPU test: a warm up run, then `n` runs, each after
 -- `prepare(i)` when given (not timed). Returns the time per run divided by

@@ -29,13 +29,13 @@ benchmark-pictures folder (PictureBenchUI.pictures_dir()), read as they
 are: nothing is made or encoded on the tablet.
 ]]
 
-local Blitbuffer = require("ffi/blitbuffer")
 local DataStorage = require("datastorage")
 local Device = require("device")
 local UIManager = require("ui/uimanager")
 local ffi = require("ffi")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
+local purge_dir = require("ffi/util").purgeDir
 local time = require("ui/time")
 local util = require("util")
 local _ = require("gettext")
@@ -92,9 +92,7 @@ PictureBenchUI.footer = nil
 
 -- Seconds on a monotonic clock, for every time measured. A test may
 -- replace it.
-function PictureBenchUI.clock()
-    return time.to_s((time.monotonic or time.now)())
-end
+PictureBenchUI.clock = SpeedTestUI.clock
 
 -- Seconds on the canvas's own clock, which its timers and pacing use.
 local function canvas_now()
@@ -131,29 +129,9 @@ local function list_dir(dir)
     return out
 end
 
--- Deletes a folder and everything in it. Only ever called on the work
--- folder.
-local function remove_tree(dir)
-    for __, name in ipairs(list_dir(dir)) do
-        local path = dir .. "/" .. name
-        if lfs.attributes(path, "mode") == "directory" then
-            remove_tree(path)
-        else
-            os.remove(path)
-        end
-    end
-    os.remove(dir)
-end
-
-local function read_all(path)
-    local f = io.open(path, "rb")
-    if not f then
-        return nil
-    end
-    local data = f:read("*a")
-    f:close()
-    return data
-end
+-- Reads a whole file. The painter's own, taken before the test wraps it
+-- to count the pictures' reads.
+local read_all = Images.read_file
 
 -- Memory.
 
@@ -262,15 +240,6 @@ end
 
 -- Pictures.
 
-local function bb_type_name(t)
-    for k, v in pairs(Blitbuffer) do
-        if type(k) == "string" and k:sub(1, 5) == "TYPE_" and v == t then
-            return k:sub(6)
-        end
-    end
-    return tostring(t)
-end
-
 -- The built-in pictures, read from the plugin's folder in the order of
 -- PictureBench.PICTURES.
 local function read_pictures(say)
@@ -317,7 +286,7 @@ local function picture_costs(picture, boxes, sw, sh)
                 src = bb
             end
         end
-        out.decoded_type = bb_type_name(src:getType())
+        out.decoded_type = (SpeedTestUI.bb_type_name(src:getType()):gsub("^TYPE_", ""))
         out.decoded_bytes = src:getWidth() * src:getHeight() * max(1, (src.getBpp and src:getBpp() or 32) / 8)
         for i, b in ipairs(boxes) do
             local w, h = b[1], b[2]
@@ -634,7 +603,7 @@ function Session:clear_spot(w, h)
             local clear = true
             -- Pictures count as colour (Style.has_color).
             for _, el in ipairs(c.note:elements_in_box(c.view:screen_rect_to_box(px, py, pw, ph))) do
-                if el.type == "image" or Style.has_color(el) then
+                if Style.has_color(el) then
                     clear = false
                     break
                 end
@@ -988,7 +957,7 @@ end
 
 local function build_sys(run, ui)
     local work = PictureBenchUI.work_dir()
-    remove_tree(work)
+    purge_dir(work)
     local store = new_store(work)
     local sys = { clock = clock, header = PictureBenchUI.header, memory = PictureBenchUI.memory,
         footer = PictureBenchUI.footer }
@@ -1095,7 +1064,7 @@ function PictureBenchUI.start(opts)
         after = function()
             current = nil
             unwrap_painter()
-            local ok, err = pcall(remove_tree, PictureBenchUI.work_dir())
+            local ok, err = pcall(purge_dir, PictureBenchUI.work_dir())
             if not ok then
                 logger.warn("kobodraw: the picture test's folder could not be deleted:", err)
             end
