@@ -2,7 +2,10 @@
 Notes on disk: one Excalidraw document per note at <dir>/<id>.excalidraw.
 The bytes of a note's pictures live next to it as
 <dir>/<id>.files/<file id>.png or .jpg; the document's files map holds only
-their metadata.
+their metadata. A picture larger than the screen may also have a stored
+copy there, <file id>.copy (stored_copy.lua): it is only for drawing on
+this tablet, so nothing here that reads, lists, sends or exports pictures
+ever returns it, and it goes when its picture or note goes.
 Writes go to a temporary file first and are then renamed over the old file,
 so a crash never leaves half a note. Directory listing and folder creation
 are passed in, so this module runs both inside KOReader and under plain
@@ -27,6 +30,8 @@ Store.__index = Store
 
 Store.EXT = ".excalidraw"
 Store.INDEX = ".index.json"
+-- Extension of a picture's stored copy in the note's picture folder.
+Store.COPY_EXT = "copy"
 
 -- opts: dir (notes folder), list_dir (function(dir) returning a list of file
 -- names), make_dir (function(dir)), clock (unix ms, for new elements).
@@ -138,6 +143,15 @@ function Store:has_file(id, file_id)
     return self:file_path(id, file_id) ~= nil
 end
 
+-- Path of the stored copy of a picture of a note (it may not exist), or
+-- nil for a bad file id.
+function Store:copy_path(id, file_id)
+    if not Ink.valid_file_id(file_id) then
+        return nil
+    end
+    return self:files_dir(id) .. "/" .. file_id .. "." .. Store.COPY_EXT
+end
+
 -- The bytes of a stored picture and its MIME type, or nil.
 function Store:read_file(id, file_id)
     local path, ext = self:file_path(id, file_id)
@@ -171,32 +185,46 @@ function Store:write_file(id, file_id, data)
     return mime, w, h
 end
 
--- File ids of the pictures stored for a note, with their file names.
-function Store:stored_files(id)
+-- The files the plugin keeps in a note's picture folder: pictures, their
+-- stored copies and the temporary files of a write that never finished,
+-- as a list of { name, file_id, kind = "picture", "copy" or "temp" }.
+function Store:folder_files(id)
     local out = {}
     if not self.list_dir then
         return out
     end
     for _, name in ipairs(self.list_dir(self:files_dir(id))) do
         local file_id, ext = name:match("^([%w_%-]+)%.(%a+)$")
+        local kind
         if file_id and (ext == "png" or ext == "jpg") then
-            out[file_id] = name
+            kind = "picture"
+        elseif file_id and ext == Store.COPY_EXT then
+            kind = "copy"
+        else
+            file_id, ext = name:match("^([%w_%-]+)%.(%a+)%.tmp$")
+            if file_id and (ext == "png" or ext == "jpg" or ext == Store.COPY_EXT) then
+                kind = "temp"
+            end
+        end
+        if kind then
+            out[#out + 1] = { name = name, file_id = file_id, kind = kind }
         end
     end
     return out
 end
 
--- Deletes the stored pictures no element of the note shows, and their
--- metadata. Run when a note is opened, before any undo history exists that
--- could bring an element back; never while the note is open.
+-- Deletes the stored pictures no element of the note shows, with their
+-- stored copies and metadata, and what an interrupted write left. Run when
+-- a note is opened, before any undo history exists that could bring an
+-- element back; never while the note is open.
 function Store:prune_files(note)
     local keep = {}
     for _, file_id in ipairs(note:file_ids()) do
         keep[file_id] = true
     end
-    for file_id, name in pairs(self:stored_files(note.id)) do
-        if not keep[file_id] then
-            os.remove(self:files_dir(note.id) .. "/" .. name)
+    for _, f in ipairs(self:folder_files(note.id)) do
+        if f.kind == "temp" or not keep[f.file_id] then
+            os.remove(self:files_dir(note.id) .. "/" .. f.name)
         end
     end
     for file_id in pairs(note.files) do
@@ -301,14 +329,14 @@ function Store:merge_document(doc)
     return self:save(note) == true
 end
 
--- Deletes a note and its pictures.
+-- Deletes a note and its pictures, with their stored copies.
 function Store:delete(id)
     if self.summaries then
         self.summaries[id] = nil
         self.index_dirty = true
     end
-    for __, name in pairs(self:stored_files(id)) do
-        os.remove(self:files_dir(id) .. "/" .. name)
+    for __, f in ipairs(self:folder_files(id)) do
+        os.remove(self:files_dir(id) .. "/" .. f.name)
     end
     os.remove(self:files_dir(id))
     return os.remove(self:path(id))

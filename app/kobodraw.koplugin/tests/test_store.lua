@@ -208,3 +208,69 @@ T.case("pictures are stored next to their note and deleted with it", function()
     T.falsy(store:has_file(note.id, file_id))
     T.eq(#list_dir(store:files_dir(note.id)), 0)
 end)
+
+T.case("stored copies sit next to their pictures, are never read as pictures, and go with them", function()
+    local Fakes = require("fakes")
+    local ImageFiles = require("kobodraw.image_files")
+    local note = store:create(1762700600, function() return 8 end)
+    local png = Fakes.png(4, 3)
+    local keep, drop, only_copy = string.rep("ab", 20), string.rep("cd", 20), string.rep("ef", 20)
+    store:write_file(note.id, keep, png)
+    store:write_file(note.id, drop, png)
+    local cp = store:copy_path(note.id, keep)
+    T.eq(cp, store:files_dir(note.id) .. "/" .. keep .. ".copy")
+    T.eq(store:copy_path(note.id, "../x"), nil)
+    local function put(path, data)
+        local f = assert(io.open(path, "wb"))
+        f:write(data)
+        f:close()
+    end
+    put(cp, "KDPC copy of keep")
+    put(store:copy_path(note.id, drop), "KDPC copy of drop")
+    -- A copy whose picture is gone, and what interrupted writes left.
+    put(store:copy_path(note.id, only_copy), "KDPC copy only")
+    put(cp .. ".tmp", "half a copy")
+    put(store:files_dir(note.id) .. "/" .. keep .. ".png.tmp", "half a picture")
+    put(store:files_dir(note.id) .. "/notes.txt", "not ours")
+    local kinds = {}
+    for _, f in ipairs(store:folder_files(note.id)) do
+        kinds[f.name] = f.kind
+    end
+    T.eq(kinds[keep .. ".png"], "picture")
+    T.eq(kinds[keep .. ".copy"], "copy")
+    T.eq(kinds[only_copy .. ".copy"], "copy")
+    T.eq(kinds[keep .. ".copy.tmp"], "temp")
+    T.eq(kinds[keep .. ".png.tmp"], "temp")
+    T.eq(kinds["notes.txt"], nil)
+
+    -- Only the pictures count as the note's pictures, for sync, export
+    -- and share alike.
+    T.falsy(store:has_file(note.id, only_copy))
+    T.eq(store:read_file(note.id, only_copy), nil)
+    T.same(store:missing_files(note.id, { keep, only_copy }), { only_copy })
+    local data = store:read_file(note.id, keep)
+    T.eq(data, png)
+    T.eq(store:file_size(note.id, keep), #png)
+    note:apply(Ink.change({}, { X.image("i1", keep, 0, 0, 4, 3, 1, 1), X.image("i2", only_copy, 9, 0, 4, 3, 1, 1) }))
+    note.files[keep] = ImageFiles.meta(keep, ImageFiles.PNG, 1)
+    store:save(note)
+    local exported = codec.decode(store:export_document(note.id))
+    T.eq(exported.files[keep].dataURL, ImageFiles.data_url("image/png", png))
+    T.eq(exported.files[only_copy], nil)
+
+    -- Opening prunes the picture no element shows with its copy, and the
+    -- leftovers of interrupted writes; kept pictures keep their copies.
+    store:prune_files(store:load(note.id))
+    local left = {}
+    for _, name in ipairs(list_dir(store:files_dir(note.id))) do
+        left[#left + 1] = name
+    end
+    table.sort(left)
+    T.same(left, { keep .. ".copy", keep .. ".png", only_copy .. ".copy", "notes.txt" })
+
+    -- Deleting the note deletes every picture and copy.
+    os.remove(store:files_dir(note.id) .. "/notes.txt")
+    store:delete(note.id)
+    T.eq(#list_dir(store:files_dir(note.id)), 0)
+    T.falsy(io.open(cp, "rb"))
+end)

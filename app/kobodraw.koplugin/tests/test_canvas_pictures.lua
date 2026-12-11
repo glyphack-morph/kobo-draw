@@ -12,6 +12,11 @@ package.loaded["ui/uimanager"] = (function()
         close = function() end,
         forceRePaint = function() end,
         scheduleIn = function(_, sec, fn) scheduled[#scheduled + 1] = fn end,
+        unschedule = function(_, fn)
+            for i = #scheduled, 1, -1 do
+                if scheduled[i] == fn then table.remove(scheduled, i) end
+            end
+        end,
     }
 end)()
 package.preload["logger"] = package.preload["logger"] or function()
@@ -185,4 +190,169 @@ T.case("a new offered screen picture is fetched once the pen is away", function(
     T.eq(toasts[#toasts], "The Mac has no screen picture for this note.")
     c:on_background({ t = "background", note = "other", rev = 8 })
     T.eq(#scheduled, 0)
+end)
+
+-- Stored copies: asked for when a large picture arrives, made one at a
+-- time while nothing waits.
+
+local function copy_canvas()
+    local c = new_canvas()
+    c.store.copy_path = function(_, note_id, file_id) return "/c/" .. note_id .. "/" .. file_id end
+    c.copy_queue = { list = {}, keys = {} }
+    c.copies_fn = function() c:make_copies() end
+    c.gesture, c.refresh = {}, {}
+    c.made = {}
+    c.steps = {}
+    c.images = {
+        -- Two steps a copy: the first returns false (more to come).
+        copy_step = function(_, file_id)
+            c.steps[file_id] = (c.steps[file_id] or 0) + 1
+            if c.steps[file_id] < 2 then
+                return false
+            end
+            c.made[#c.made + 1] = file_id
+            return true, 1, 10, 10
+        end,
+        forget = function() end,
+    }
+    return c
+end
+
+local function queued(c)
+    local out = {}
+    for _, job in ipairs(c.copy_queue.list) do
+        out[#out + 1] = job.note .. "/" .. job.file
+    end
+    return out
+end
+
+T.case("only a picture larger than the screen asks for a stored copy when it is added", function()
+    local c = copy_canvas()
+    for i = #scheduled, 1, -1 do scheduled[i] = nil end
+    -- The 1000 x 600 screen shows 1000 x 500 of a 2000 x 1000 picture.
+    local big = assert(c:add_image(Fakes.png(2000, 1000)))
+    assert(c:add_image(Fakes.png(900, 500)))
+    T.same(queued(c), { "n1/" .. big.fileId })
+    T.eq(#scheduled, 1)
+    T.eq(scheduled[1], c.copies_fn)
+    -- Asked again while queued: once.
+    c:want_copy("n1", big.fileId)
+    T.eq(c:copies_pending(), 1)
+    T.eq(#scheduled, 1)
+    -- Without stored copies in the store nothing is queued.
+    local plain = new_canvas()
+    plain.copy_queue = { list = {}, keys = {} }
+    plain:add_image(Fakes.png(2000, 1000))
+    T.eq(plain:copies_pending(), 0)
+end)
+
+T.case("a stored copy waits for the pen, a moving canvas and the screen, then is made", function()
+    local c = copy_canvas()
+    for i = #scheduled, 1, -1 do scheduled[i] = nil end
+    c:want_copy("n1", "f1")
+    c:want_copy("n1", "f2")
+    local near = true
+    function c:pen_near() return near end
+    c:make_copies()
+    T.eq(#c.made, 0)
+    T.eq(scheduled[#scheduled], c.copies_fn, "tried again later")
+    near = false
+    for _, busy in ipairs({
+        function() c.gesture.pan_start = { 0, 0 } end,
+        function() c.gesture.zoom_start = 1 end,
+        function() c.gesture.frame_due = true end,
+        function() c.gesture.rough = true end,
+        function() c.refresh.show = true end,
+        function() c.refresh.cw = 10 end,
+        function() c.refresh.waiting = { count = 1 } end,
+    }) do
+        c.gesture, c.refresh = {}, {}
+        busy()
+        c:make_copies()
+        T.eq(#c.made, 0)
+    end
+    c.gesture, c.refresh = {}, {}
+    c.active = false
+    c:make_copies()
+    T.eq(#c.made, 0, "not while the canvas is away")
+    c.active = true
+    c:make_copies()
+    T.eq(c.steps.f1, 1, "one step")
+    T.eq(#c.made, 0)
+    T.eq(c:copies_pending(), 2)
+    T.eq(scheduled[#scheduled], c.copies_fn, "the next step comes later")
+    -- Between steps the pen comes back: the copy waits.
+    near = true
+    c:make_copies()
+    T.eq(c.steps.f1, 1)
+    near = false
+    c:make_copies()
+    T.same(c.made, { "f1" }, "one at a time")
+    T.eq(c:copies_pending(), 1)
+    c:make_copies()
+    c:make_copies()
+    T.same(c.made, { "f1", "f2" })
+    T.eq(c:copies_pending(), 0)
+    -- Made: the same picture may be asked for again later.
+    c:want_copy("n1", "f1")
+    T.eq(c:copies_pending(), 1)
+    -- A copy that fails is logged and the queue goes on.
+    c.images.copy_step = function() error("broken") end
+    c:want_copy("n1", "f3")
+    c:make_copies()
+    T.eq(c:copies_pending(), 1)
+end)
+
+T.case("a picture of another note that arrives gets its copy from a painter of its own", function()
+    local c = copy_canvas()
+    local Images = require("kobodraw.images")
+    local new = Images.new
+    local made
+    local painters = 0
+    Images.new = function(opts)
+        local images = new(opts)
+        painters = painters + 1
+        local steps = 0
+        function images.copy_step(_, file_id)
+            steps = steps + 1
+            made = { file_id = file_id, path = opts.copy_path(file_id), budget = opts.decoded_budget,
+                write = opts.write_file ~= nil, steps = steps }
+            if steps < 3 then
+                return false
+            end
+            return true, 1, 10, 10
+        end
+        local free = images.free
+        function images.free(this)
+            made.freed = true
+            return free(this)
+        end
+        return images
+    end
+    local ok, err = pcall(function()
+        c:on_picture_file("n2", "f9")
+        T.same(queued(c), { "n2/f9" })
+        c:make_copies()
+        c:make_copies()
+        T.falsy(made.freed, "kept between steps")
+        c:make_copies()
+    end)
+    Images.new = new
+    assert(ok, err)
+    T.eq(painters, 1, "one painter for all the steps")
+    T.eq(made.steps, 3)
+    T.eq(made.file_id, "f9")
+    T.eq(made.path, "/c/n2/f9")
+    T.eq(made.budget, 0)
+    T.truthy(made.write)
+    T.truthy(made.freed)
+    T.eq(c:copies_pending(), 0)
+    T.eq(#c.made, 0, "not the open note's painter")
+    -- A picture the open note shows asks too; one it does not show is not
+    -- drawn and waits for its first decode.
+    local el = assert(c:add_image(Fakes.png(300, 200)))
+    c:on_picture_file("n1", el.fileId)
+    T.same(queued(c), { "n1/" .. el.fileId })
+    c:on_picture_file("n1", "unshown")
+    T.eq(c:copies_pending(), 1)
 end)

@@ -230,6 +230,8 @@ T.case("codec and screen texts", function()
     T.eq(PictureBench.codec_text({ decodes = 1, decode = 3, scales = 2, scale = 10 }),
         "decode 1 picture 3.00 ms, scale 2 copies 10.0 ms")
     T.eq(PictureBench.codec_text({ scales = 1, scale = 4 }), "no decode, scale 1 copy 4.00 ms")
+    T.eq(PictureBench.codec_text({ loads = 2, load = 9, scales = 2, scale = 30, ups = 1, up = 2 }),
+        "no decode, load 2 stored copies 9.00 ms, scale 2 copies 30.0 ms (1 enlarged by nearest neighbour, 2.00 ms)")
     T.eq(PictureBench.shown_text({ shown = 12, last = 700, last_kind = "clean", panel = 1300 }),
         "first full screen update after 12.0 ms; last update (clean) after 700 ms; panel done after 1300 ms")
     T.eq(PictureBench.shown_text({}), "no full screen update; panel done: n/a")
@@ -296,19 +298,28 @@ local function fake_sys(opts)
             notes = { "4 pictures in /dir" },
         }
     end
-    function sys.costs(_, boxes)
+    function sys.costs(picture, boxes)
         local copies = {}
+        -- The 16 inch Mac capture is larger than the screen: it gets a
+        -- stored copy, and its zoom 2 copy is enlarged from it.
+        local big = picture.kind == "mac_large"
         for i, b in ipairs(boxes) do
-            copies[i] = { label = b[3], w = b[1], h = b[2], ms = 5, bytes = b[1] * b[2] * 4, part = i == 3 }
+            copies[i] = { label = b[3], w = b[1], h = b[2], ms = 5, bytes = b[1] * b[2] * 4, part = i == 3,
+                enlarged = big and i == 3 }
         end
-        return { decode = { 3, 3, 4 }, decoded_type = "BBRGB24", decoded_bytes = 1280 * 326 * 3, copies = copies }
+        return { decode = { 3, 3, 4 }, decoded_type = "BBRGB24", decoded_bytes = 1280 * 326 * 3, copies = copies,
+            stored = big and { w = 1680, h = 1086, scale = 10, write = 2, bytes = 353280, load = { 2, 2, 3 },
+                type = "BBRGB24", decoded_bytes = 1680 * 1086 * 3 } or nil }
     end
     local function session(id)
         local s = { id = id }
         function s.add(_, picture, box)
             log.added[#log.added + 1] = { id = id, picture = picture, box = box }
+            -- The fake photo counts as larger than the screen.
+            local copy = picture.kind == "photo" and { n = 1, ms = 30, decode = 0, write = 4, scale = 26,
+                bytes = 204800, w = 600, h = 450, steps = 2, longest = 26 } or nil
             return { ms = 12, write = 1, decodes = 1, decode = 3, scales = 1, scale = 5, paint = 2, shown = 12,
-                last = 12, last_kind = "clean", el_id = "img" .. #log.added }
+                last = 12, last_kind = "clean", el_id = "img" .. #log.added, copy = copy }
         end
         function s.pan()
             log.pans = log.pans + 1
@@ -411,6 +422,15 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
             "text editor 1280x326 PNG: 2 KB, RGB; read in 1.50 ms\n  decode",
             "  decode: median 3.00 ms, p95 4.00, max 4.00, min 3.00, n 3  (into BBRGB24, 1.2 MB)",
             "  scaled copy at its size in a note, 1011x258: 5.00 ms, 1.0 MB",
+            "  stored copy: none, the picture fits the screen",
+            "  stored copy 1680x1086: made in 12.0 ms (scale 10.0, write 2.00), 345 KB on disk",
+            "  stored copy load: median 2.00 ms, p95 3.00, max 3.00, min 2.00, n 3  (into BBRGB24, 5.2 MB, instead of the decode)",
+            ", from the stored copy",
+            ", the part on screen, enlarged by nearest neighbour",
+            "  stored copy 600x450 made after it: 30.0 ms in 2 steps, the longest 26.0 ms (from the decoded picture, scale 26.0, write 4.00), 200 KB on disk",
+            "run                        N  copies    make    step    disk    z.in   z.out    b.in   b.out",
+            "mixed kinds, 2 pictures    2       1    30.0    26.0     200   0.000   0.000   0.000   0.000",
+            "1 text screenshot          1       0       -       -       -   0.000",
             "  scaled copy zoom 2, 2022x516: 5.00 ms, 4.0 MB, the part on screen",
             "Mac screen (mac-screen.png): skipped, could not be read from /dir",
             "photo 800x600 JPEG: 1 KB, colour type n/a; read in 3.00 ms\n  decode",

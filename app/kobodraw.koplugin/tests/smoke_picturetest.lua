@@ -166,6 +166,8 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
         "; timed here only, in no run", "window with shadow 200x137 PNG: 0 KB, RGBA; read in ",
         "photo 200x150 JPEG: 0 KB, YCbCr 4:2:0; read in ", "web page 180x112 JPEG: 0 KB, YCbCr 4:2:0; read in ",
         "  decode: median ", "  scaled copy at its size in a note, ",
+        "  stored copy: none, the picture fits the screen",
+        "run                        N  copies    make    step    disk    z.in   z.out    b.in   b.out",
         "Run 1 of 5: no pictures (baseline)", "Run 2 of 5: 1 text screenshot", "Run 3 of 5: 3 text screenshots",
         "Run 4 of 5: mixed kinds, 8 pictures", "Run 5 of 5: 4 Mac screen captures",
         "add 3 (window with shadow 200x137 PNG, on screen): ",

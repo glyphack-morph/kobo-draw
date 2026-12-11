@@ -17,6 +17,18 @@ when a delete, undo, redo, a held eraser or the hub adds or removes it.
 The eraser held still on a picture for the hold time removes it
 (erase_hold), unless that contact erased something already.
 
+Stored copies (stored_copy.lua): a picture larger than the screen can show
+gets a screen-sized copy next to its file, made once and drawn from then
+on. It is asked for when the picture arrives (add_image, which the Mac
+screen picture uses too, and the bytes of a picture fetched from the hub,
+for any note) and when a picture without one is decoded. The copies wait
+in a queue and are made one at a time, in steps of at most one decode,
+one scaling or one write (Images:copy_step) with COPY_GAP between them,
+after COPY_DELAY and only while the pen is away, no finger moves the
+canvas and no frame or refresh waits to go out (copies_wait), as the
+sync client sends pictures only while the pen is away; a copy still
+queued when the note closes is dropped and made the next time.
+
 A refresh needs the colour waveforms only where a picture shows: the
 renderer reports a picture it painted as colour (render.lua), and
 shows_pictures answers for an area refreshed without being drawn again,
@@ -39,11 +51,40 @@ local Messages = require("kobodraw.messages")
 local Pairing = require("kobodraw.pairing")
 local Protocol = require("kobodraw.protocol")
 local Selection = require("kobodraw.selection")
+local Store = require("kobodraw.store")
+local StoredCopy = require("kobodraw.stored_copy")
 
 local CanvasPictures = {}
 
 -- How much of the view a picture added without a box may fill.
 CanvasPictures.FIT = 0.8
+-- Seconds from a picture asking for its stored copy to the copy being
+-- made, and between two steps or copies, so the screen updates and any
+-- input of the moment come first.
+CanvasPictures.COPY_DELAY = 1
+CanvasPictures.COPY_GAP = 0.2
+
+-- The pixel order KOReader decodes pictures into on this tablet: MuPDF
+-- gives blue, green, red where the framebuffer takes them so
+-- (CanvasContext). A stored copy records it.
+function CanvasPictures.pixel_order()
+    local ok, Device = pcall(require, "device")
+    return ok and type(Device) == "table" and Device.hasBGRFrameBuffer and Device:hasBGRFrameBuffer() and "bgr"
+        or "rgb"
+end
+
+-- The painter options that make and use stored copies of the pictures
+-- of note `note_id` in `store`, for a screen of sw by sh.
+function CanvasPictures.copy_options(store, note_id, sw, sh)
+    return {
+        file_path = function(file_id) return store:file_path(note_id, file_id) end,
+        copy_path = store.copy_path and function(file_id) return store:copy_path(note_id, file_id) end or nil,
+        write_file = Store.write_atomic,
+        order = CanvasPictures.pixel_order(),
+        screen_w = sw,
+        screen_h = sh,
+    }
+end
 
 -- The canvas box a picture of w by h pixels gets without one asked for:
 -- centred in the view, at its pixel size unless that is larger than FIT
@@ -66,10 +107,16 @@ function CanvasPictures.install(Canvas, helpers)
         if self.store and self.store.list_dir then
             self.store:prune_files(self.note)
         end
+        local copies = self.store and self.store.copy_path
         self.images = Images.new{
             file_path = function(file_id)
                 return self.store and self.store:file_path(self.note.id, file_id)
             end,
+            copy_path = copies and function(file_id) return self.store:copy_path(self.note.id, file_id) end or nil,
+            want_copy = function(file_id) self:want_copy(self.note.id, file_id) end,
+            write_file = Store.write_atomic,
+            order = CanvasPictures.pixel_order(),
+            enlarge = true,
             screen_w = self.sw,
             screen_h = self.sh,
             on_missing = function(file_id)
@@ -79,6 +126,9 @@ function CanvasPictures.install(Canvas, helpers)
             end,
         }
         self.renderer.images = self.images
+        -- Stored copies to make, in order: { note, file }, and their keys.
+        self.copy_queue = { list = {}, keys = {} }
+        self.copies_fn = self.copies_fn or function() self:make_copies() end
     end
 
     -- The screen size changed.
@@ -90,8 +140,93 @@ function CanvasPictures.install(Canvas, helpers)
     end
 
     function Canvas:free_pictures()
+        if self.copies_fn then
+            UIManager:unschedule(self.copies_fn)
+        end
+        for _, job in ipairs(self.copy_queue and self.copy_queue.list or {}) do
+            if job.images then
+                job.images:free()
+            end
+        end
+        self.copy_queue = { list = {}, keys = {} }
         if self.images then
             self.images:free()
+        end
+    end
+
+    -- Stored copies.
+
+    -- Queues making the stored copy of a picture of a note (this one or
+    -- another whose picture just arrived).
+    function Canvas:want_copy(note_id, file_id)
+        local q = self.copy_queue
+        if not (q and self.store and self.store.copy_path) then
+            return
+        end
+        local key = note_id .. "/" .. file_id
+        if q.keys[key] then
+            return
+        end
+        q.keys[key] = true
+        q.list[#q.list + 1] = { note = note_id, file = file_id }
+        if #q.list == 1 then
+            UIManager:unschedule(self.copies_fn)
+            UIManager:scheduleIn(CanvasPictures.COPY_DELAY, self.copies_fn)
+        end
+    end
+
+    -- Stored copies still to make.
+    function Canvas:copies_pending()
+        return self.copy_queue and #self.copy_queue.list or 0
+    end
+
+    -- True while a stored copy must wait: the pen is near, fingers move
+    -- the canvas, or a frame or a refresh waits to go out.
+    function Canvas:copies_wait()
+        local g, r = self.gesture, self.refresh
+        return self:pen_near() or g.pan_start ~= nil or g.zoom_start ~= nil or g.frame_due or g.rough
+            or r.show or (r.cw or 0) > 0 or (r.waiting ~= nil and r.waiting.count > 0)
+    end
+
+    -- Takes the next step of the first queued stored copy (decode, scale
+    -- or write, see Images:copy_step) when nothing has to wait for it, and
+    -- comes back for the next step or copy, so the pen and the screen can
+    -- go first between steps.
+    function Canvas:make_copies()
+        local q = self.copy_queue
+        if not (q and #q.list > 0) then
+            return
+        end
+        if not self.active or self:copies_wait() then
+            UIManager:scheduleIn(PEN_WAIT, self.copies_fn)
+            return
+        end
+        local job = q.list[1]
+        local images = job.images
+        if job.note == self.note.id and self.images then
+            images = self.images
+        elseif not images then
+            -- A picture of another note: a painter of its own, freed when
+            -- its copy is done.
+            local opts = CanvasPictures.copy_options(self.store, job.note, self.sw, self.sh)
+            opts.decoded_budget, opts.copy_budget = 0, 0
+            images = Images.new(opts)
+            job.images = images
+        end
+        local ok, more = pcall(images.copy_step, images, job.file)
+        if not (ok and more == false) then
+            table.remove(q.list, 1)
+            q.keys[job.note .. "/" .. job.file] = nil
+            if job.images then
+                job.images:free()
+                job.images = nil
+            end
+            if not ok then
+                logger.warn("kobodraw: the stored copy of picture", job.file, "could not be made:", more)
+            end
+        end
+        if #q.list > 0 then
+            UIManager:scheduleIn(CanvasPictures.COPY_GAP, self.copies_fn)
         end
     end
 
@@ -220,6 +355,9 @@ function CanvasPictures.install(Canvas, helpers)
         if not ok then
             return nil, err
         end
+        if StoredCopy.size(w, h, self.sw, self.sh) then
+            self:want_copy(note.id, file_id)
+        end
         local box = opts.box or CanvasPictures.default_box(self.view, self.sw, self.sh, w, h)
         local now_ms = note.clock()
         local custom = {}
@@ -288,9 +426,14 @@ function CanvasPictures.install(Canvas, helpers)
         end
     end
 
-    -- The bytes of a picture arrived: redraw when this note shows it.
+    -- The bytes of a picture arrived: its stored copy is asked for, and
+    -- the canvas redraws when this note shows it.
     function Canvas:on_picture_file(note_id, file_id)
-        if not (self.active and note_id == self.note.id and self.images) then
+        if not (self.active and self.images) then
+            return
+        end
+        if note_id ~= self.note.id then
+            self:want_copy(note_id, file_id)
             return
         end
         self.images:forget(file_id)
@@ -305,6 +448,7 @@ function CanvasPictures.install(Canvas, helpers)
         if not shown then
             return
         end
+        self:want_copy(note_id, file_id)
         if not note.files[file_id] then
             local path, ext = self.store:file_path(note.id, file_id)
             if path then

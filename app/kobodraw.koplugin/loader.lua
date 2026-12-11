@@ -57,6 +57,7 @@ local MODULES = {
     "speedtest",
     "speedtest_ui",
     "store",
+    "stored_copy",
     "stretch",
     "style",
     "sync",
