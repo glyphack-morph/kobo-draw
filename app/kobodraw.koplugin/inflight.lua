@@ -65,6 +65,11 @@ Inflight.GUESS = {
     du = 0.24,
     -- A2 partial of live ink.
     a2 = 0.14,
+    -- AUTO partial of live ink and the lasso line over a picture, sent in
+    -- place of DU or A2 there (GL16 when grey levels change, 307 to 322
+    -- ms). Held back by the driver like du; kept apart from gentle below,
+    -- so the time ink took never paces the toolbar.
+    auto = 0.33,
     -- DU and A2 over an area where nothing runs: drag and zoom frames over
     -- the drag band, the frames of a selection drag and changed areas,
     -- which all wait until their area is free, with or without CFA_SKIP.
@@ -74,7 +79,7 @@ Inflight.GUESS = {
     frame_du = 0.24,
     frame_a2 = 0.14,
     -- AUTO partial: the gentle clean refresh, toolbar repaints, KOReader's
-    -- "ui" refresh.
+    -- "ui" refresh, a changed area over a picture.
     gentle = 0.33,
     -- GLR16 full: the clean refresh of black ink.
     clean = 0.34,

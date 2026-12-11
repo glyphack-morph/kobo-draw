@@ -179,6 +179,9 @@ function Hwtcon.new()
         -- Set once the driver refused an update with that flag: it is not
         -- used again while this note is open.
         no_skip = false,
+        -- Set once the driver refused live ink over a picture as AUTO:
+        -- KOReader's "ui" refresh sends it from then on.
+        no_auto = false,
     }, Hwtcon)
 end
 
@@ -259,8 +262,15 @@ end
 -- that the fast refresh already drew blinks white and back. A PARTIAL
 -- update only drives pixels whose value changed, and AUTO picks GL16 (no
 -- flash) when grey levels changed. It cannot show Kaleido colour and leaves
--- what the fast refresh left on unchanged pixels.
-function Hwtcon:send_gentle(x, y, w, h)
+-- what the fast refresh left on unchanged pixels. With `dither` it is
+-- dithered the way KOReader dithers a "ui" refresh on MTK Kobos
+-- (refresh_kobo_mtk: USE_DITHERING with Y8_Y4_S), for live ink over a
+-- picture with Dither live refresh on (Canvas:send_over_pictures).
+function Hwtcon:send_gentle(x, y, w, h, dither)
+    if dither then
+        return self:send(x, y, w, h, C.HWTCON_WAVEFORM_MODE_AUTO, C.UPDATE_MODE_PARTIAL,
+            C.HWTCON_FLAG_USE_DITHERING, C.HWTCON_FLAG_USE_DITHERING_Y8_Y4_S)
+    end
     return self:send(x, y, w, h, C.HWTCON_WAVEFORM_MODE_AUTO, C.UPDATE_MODE_PARTIAL, 0, 0)
 end
 
@@ -456,6 +466,10 @@ local function new_pen_state()
         -- The selection Delete in its menu removes when the pen lifts
         -- (delete_from_menu), or nil.
         delete_on_lift = nil,
+        -- Where the pictures are on the screen, taken at the pen down for
+        -- live ink and the lasso line (Canvas:over_pictures): x, y, w, h
+        -- for each of picture_count pictures, one flat list reused.
+        pictures = {}, picture_count = 0,
     }
 end
 
@@ -501,9 +515,12 @@ local WAIT_RANKS = { du = 1, frame = 2, gentle = 3 }
 -- The kind of update (inflight.lua) a live ink refresh mode sends: as live
 -- ink, which goes out over whatever runs and can be held back by the
 -- driver, and for a rect that waited until nothing ran over it, which
--- takes the waveform's own time.
-local LIVE_KINDS = { du = "du", a2 = "a2", a2_pen = "a2", ui = "gentle" }
-local WAITED_KINDS = { du = "frame_du", a2 = "frame_a2", a2_pen = "frame_a2", ui = "gentle" }
+-- takes the waveform's own time. "picture" is the AUTO update that goes
+-- out over a picture whatever the mode (send_over_pictures); as live ink
+-- it has an estimate of its own, so the time held back ink took never
+-- paces the toolbar or the gentle clean refresh.
+local LIVE_KINDS = { du = "du", a2 = "a2", a2_pen = "a2", ui = "gentle", picture = "auto" }
+local WAITED_KINDS = { du = "frame_du", a2 = "frame_a2", a2_pen = "frame_a2", ui = "gentle", picture = "gentle" }
 
 -- The refresh settings, by setting key, each with the function that reads
 -- it into the refresh state.
@@ -1753,7 +1770,8 @@ end
 -- only gained ink (live ink, the lasso line) and goes out at once;
 -- otherwise its pixels changed and it waits until the updates running
 -- over it are done (flush_changes), which then sends it with `waited`
--- set.
+-- set. A rect over a picture goes out with AUTO instead of DU or A2
+-- (send_over_pictures); the UI mode is AUTO already.
 function Canvas:send_fast_refresh(x, y, w, h, now, adds, waited)
     if not adds then
         self:wait_for_panel("du", x, y, w, h, now)
@@ -1767,7 +1785,9 @@ function Canvas:send_fast_refresh(x, y, w, h, now, adds, waited)
     r.cx, r.cy, r.cw, r.ch = Geometry.rect_union(r.cx, r.cy, r.cw, r.ch, ax, ay, aw, ah)
     local mode = r.mode
     local result = "sent"
-    if mode == "a2_pen" and not self.hwtcon:send_pen(ax, ay, aw, ah, r.dither) then
+    if mode ~= "ui" and self:over_pictures(ax, ay, aw, ah, waited) then
+        mode, result = "picture", self:send_over_pictures(ax, ay, aw, ah, r.dither)
+    elseif mode == "a2_pen" and not self.hwtcon:send_pen(ax, ay, aw, ah, r.dither) then
         logger.warn("kobodraw: A2 pen update rejected, using DU from now on")
         self.diag.a2_rejected = true
         r.mode = "du"
@@ -1778,7 +1798,7 @@ function Canvas:send_fast_refresh(x, y, w, h, now, adds, waited)
         Screen:refreshA2(ax, ay, aw, ah, r.dither)
     elseif mode == "ui" then
         Screen:refreshUI(ax, ay, aw, ah, r.dither)
-    elseif mode ~= "a2_pen" then
+    elseif mode ~= "a2_pen" and mode ~= "picture" then
         Screen:refreshFast(ax, ay, aw, ah, r.dither)
     end
     local kinds = waited and WAITED_KINDS or LIVE_KINDS
@@ -1789,6 +1809,57 @@ function Canvas:send_fast_refresh(x, y, w, h, now, adds, waited)
     if self.debug_log then
         self:log_refresh(mode, result, x, y, w, h, ax, ay, aw, ah)
     end
+end
+
+-- True when the screen rect of a fast refresh lands on a picture. Live ink
+-- and the lasso line, an update about every 17 ms, test the few picture
+-- rects taken at the pen down (picture_rects), without a query of the
+-- note: nothing moves a picture while the pen is down, as changes from
+-- the hub and arriving pictures wait until it is away. A rect that waited
+-- was drawn again just before, maybe after a pan, an undo or a picture
+-- that arrived, and asks the note's spatial index (shows_pictures).
+function Canvas:over_pictures(x, y, w, h, waited)
+    if waited then
+        return self:shows_pictures(x, y, w, h)
+    end
+    local pen = self.pen
+    local p = pen.pictures
+    for i = 1, 4 * pen.picture_count, 4 do
+        local px, py = p[i], p[i + 1]
+        if px < x + w and x < px + p[i + 2] and py < y + h and y < py + p[i + 3] then
+            return true
+        end
+    end
+    return false
+end
+
+-- Sends a fast refresh over a picture (live ink, the lasso line, an erased
+-- or otherwise changed area) as AUTO, a PARTIAL update. DU and A2 only
+-- drive pixels to black or white. With Dither live refresh on, KOReader
+-- asks the driver to dither DU to one bit (refresh_kobo_mtk, Y8_Y1_S),
+-- which turns every grey or coloured pixel of the rect black or white;
+-- without it, a picture pixel the driver processes differently than the
+-- colour refresh that showed it (no colour boost, no dithering) still
+-- does. So the picture showed black and white boxes around the pen until
+-- the clean refresh. AUTO drives only the pixels that changed, with DU when
+-- they all go to black or white and GL16 when grey levels change: on the
+-- Libra Colour 307 to 322 ms instead of DU's 212 to 223. It goes straight
+-- to the driver, dithered when `dither` as KOReader's "ui" refresh is,
+-- without the wait for its submission that KOReader adds after every
+-- partial update but DU and A2 (mxc_update); without the driver, or once
+-- it refused the update, through KOReader's "ui" refresh. Returns how it
+-- went out, for the log.
+function Canvas:send_over_pictures(x, y, w, h, dither)
+    local hw = self.hwtcon
+    if hw and not hw.no_auto then
+        if hw:send_gentle(x, y, w, h, dither) then
+            return "AUTO direct"
+        end
+        logger.warn("kobodraw: direct AUTO update over a picture rejected, using refreshUI from now on")
+        hw.no_auto = true
+    end
+    Screen:refreshUI(x, y, w, h, dither)
+    return "AUTO refreshUI"
 end
 
 -- The display updates still running, by area and kind (inflight.lua). On
@@ -2371,6 +2442,11 @@ function Canvas:pen_down(sx, sy, p, wanted, now)
     pen.start_sx, pen.start_sy = sx, sy
     pen.last_sx, pen.last_sy = sx, sy
     pen.mode = self:pen_mode_at(sx, sy, wanted)
+    -- Live ink and the lasso line go out with AUTO where they land on a
+    -- picture (over_pictures): where the pictures are is taken here, for
+    -- the view and the note of this contact.
+    local live = pen.mode == "draw" or pen.mode == "lasso"
+    pen.picture_count = live and self:picture_rects(pen.pictures) or 0
     self:begin_pen_mode(sx, sy, p, now)
     UIManager:unschedule(self.hold_fn)
     -- Write in box mode never selects, so a resting pen keeps writing. A

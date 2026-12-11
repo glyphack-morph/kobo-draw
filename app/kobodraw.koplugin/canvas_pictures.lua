@@ -34,7 +34,9 @@ renderer reports a picture it painted as colour (render.lua), and
 shows_pictures answers for an area refreshed without being drawn again,
 such as the clean refresh after live ink, with one query of the note's
 spatial index. A note whose pictures lie off screen refreshes like one
-without pictures.
+without pictures. Live ink and the lasso line go out with AUTO where they
+cross a picture (canvas_widget.lua, send_fast_refresh): picture_rects
+lists where the pictures are on the screen once at the pen down.
 ]]
 
 local InfoMessage = require("ui/widget/infomessage")
@@ -265,6 +267,53 @@ function CanvasPictures.install(Canvas, helpers)
         end
         local px, py, pw, ph = Geometry.rect_clip(x, y, w, h, 0, top, self.sw, self.sh - top)
         return px ~= nil and pictures_in(self.note, self:shown_view(), px, py, pw, ph)
+    end
+
+    -- Adds the screen rects of the pictures `view` shows in the screen rect
+    -- (x, y, w, h), each clipped to it, to the flat list `out` after its
+    -- first n numbers, and returns the new count of numbers. A picture's
+    -- rect is its box in the note's index (Note:bbox), which holds what
+    -- the painter draws: a turned picture too, which it draws upright
+    -- (Images:draw).
+    local function add_picture_rects(note, view, x, y, w, h, out, n)
+        local list = note:elements_in_box(view:screen_rect_to_box(x, y, w, h), found)
+        for i = 1, #list do
+            local el = list[i]
+            if el.type == "image" then
+                local b = note:bbox(el)
+                local sx1, sy1 = view:to_screen(b[1], b[2])
+                local sx2, sy2 = view:to_screen(b[3], b[4])
+                local px, py, pw, ph = Geometry.rect_clip(sx1, sy1, sx2 - sx1, sy2 - sy1, x, y, w, h)
+                if px then
+                    out[n + 1], out[n + 2], out[n + 3], out[n + 4] = px, py, pw, ph
+                    n = n + 4
+                end
+            end
+        end
+        return n
+    end
+
+    -- Writes the screen rects of the pictures the screen shows into the
+    -- flat list `out`, as x, y, w, h for each (what follows them is
+    -- cleared), and returns how many there are: every picture, a Mac
+    -- screen picture, a selected one and a book card's included. On the
+    -- card screen the header rows show the note with their own view. One
+    -- query of the note's spatial index per view; the pen down takes the
+    -- list, so live ink tests its rects against it (Canvas:over_pictures).
+    function Canvas:picture_rects(out)
+        local n
+        local c = self.card
+        if not c then
+            n = add_picture_rects(self.note, self:shown_view(), 0, 0, self.sw, self.sh, out, 0)
+        else
+            local top = c.layout.pane[2]
+            n = add_picture_rects(self.note, c.hview, 0, 0, self.sw, top, out, 0)
+            n = add_picture_rects(self.note, self:shown_view(), 0, top, self.sw, self.sh - top, out, n)
+        end
+        for i = n + 1, #out do
+            out[i] = nil
+        end
+        return n / 4
     end
 
     function Canvas:has_screen_picture()
