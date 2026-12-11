@@ -1332,17 +1332,19 @@ function Env.add_picture(c, x1, y1, x2, y2, opts)
     return el
 end
 
--- Counts the scalings of pictures while `fn` runs.
+-- Counts the scaled copies of pictures made while `fn` runs, by the
+-- scaler or, larger than the picture, by stretching (images.lua).
 function Env.scalings(c, fn)
     local images = c.images
-    local real = images.scale
+    local own = rawget(images, "make_copy")
+    local real = images.make_copy
     local n = 0
-    images.scale = function(...)
+    images.make_copy = function(...)
         n = n + 1
         return real(...)
     end
     local ok, err = pcall(fn)
-    images.scale = real
+    images.make_copy = own
     if not ok then
         error(err, 0)
     end

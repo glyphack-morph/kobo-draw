@@ -373,3 +373,282 @@ T.case("a copy of part of a large picture is stretched where it reaches, with th
     T.eq(canvas:pixel(49, 100), WHITE)
     T.eq(canvas:pixel(150, 100), WHITE)
 end)
+
+-- Stored copies (stored_copy.lua), with the disk faked: `disk` maps a
+-- copy's path to { bb, pw, ph, order }.
+
+local function copy_painter(files, disk, extra)
+    local log = { wanted = {}, reads = 0, writes = 0 }
+    local opts = {
+        copy_path = function(id) return "/c/" .. id end,
+        want_copy = function(id) log.wanted[#log.wanted + 1] = id end,
+        write_file = function() return true end,
+        order = "bgr",
+        read_copy = function(path, sw, sh, order, new_bb)
+            log.reads = log.reads + 1
+            local c = disk[path]
+            if not (c and c.order == order) then
+                return nil
+            end
+            local w, h = require("kobodraw.stored_copy").size(c.pw, c.ph, sw, sh)
+            if w ~= c.bb.w or h ~= c.bb.h then
+                return nil
+            end
+            local bb = new_bb(c.bb.w, c.bb.h, c.bb.kind)
+            bb.from_disk = true
+            return bb
+        end,
+        write_copy = function(path, bb, pw, ph, order, write_file)
+            log.writes = log.writes + 1
+            if not write_file(path, "data") then
+                return nil
+            end
+            disk[path] = { bb = bb, pw = pw, ph = ph, order = order }
+            return 1234
+        end,
+    }
+    for k, v in pairs(extra or {}) do opts[k] = v end
+    local images, plog = painter(files, opts)
+    log.decoded, log.scaled, log.missing = function() return plog.decoded end, plog.scaled, plog.missing
+    return images, log
+end
+
+T.case("a picture larger than the screen asks for its stored copy once, which then stands in for it", function()
+    local disk = {}
+    -- On the 100 x 100 test screen a 300 x 150 picture shrinks to 100 x 50.
+    local images, log = copy_painter({ f1 = "300x150", f2 = "80x60" }, disk)
+    local canvas = fake_bb(100, 100, "canvas")
+    local view = Geometry.Viewport.new(0, 0, 1)
+    images:draw(canvas, image("a", "f1", 0, 0, 60, 30), view, fake_renderer(0, 0, 100, 100))
+    images:draw(canvas, image("b", "f2", 0, 40, 40, 30), view, fake_renderer(0, 0, 100, 100))
+    T.eq(log.decoded(), 2)
+    T.same(log.wanted, { "f1" }, "only the large picture")
+    T.eq(log.reads, 2)
+    local original = images.decoded.f1.bb
+    T.truthy(images.decoded.f1.wants_copy)
+    -- Made later, while the pen is away.
+    local written, w, h = images:save_copy("f1")
+    T.eq(written, 1234)
+    T.eq(w, 100)
+    T.eq(h, 50)
+    T.truthy(original.freed, "the original is freed")
+    local entry = images.decoded.f1
+    T.eq(entry.bb:getWidth(), 100)
+    T.falsy(entry.wants_copy)
+    T.eq(images.decoded_bytes, 100 * 50 * 4 + 80 * 60 * 4)
+    T.same(log.scaled[#log.scaled], { 100, 50 })
+    local c = disk["/c/f1"]
+    T.eq(c.pw, 300)
+    T.eq(c.ph, 150)
+    T.eq(c.order, "bgr")
+    -- Asked again, or for the small picture: nothing to do.
+    T.eq(images:save_copy("f1"), nil)
+    T.eq(images:save_copy("f2"), nil)
+    T.eq(log.writes, 1)
+    -- The next time the note opens the copy loads instead of the decode,
+    -- and the scaled copy is made from its 100 x 50 pixels.
+    local again, log2 = copy_painter({ f1 = "300x150" }, disk)
+    local scaled_from
+    local scale = again.scale
+    again.scale = function(bb, sw, sh)
+        scaled_from = bb
+        return scale(bb, sw, sh)
+    end
+    again:draw(canvas, image("a", "f1", 0, 0, 60, 30), view, fake_renderer(0, 0, 100, 100))
+    T.eq(log2.decoded(), 0)
+    T.eq(#log2.wanted, 0)
+    T.truthy(scaled_from.from_disk)
+    T.eq(again:save_copy("f1"), nil, "nothing to make")
+    again:free()
+    images:free()
+end)
+
+T.case("a broken or foreign stored copy is ignored: the original is decoded and the copy made again", function()
+    local disk = {}
+    local images, log = copy_painter({ f1 = "300x150" }, disk)
+    -- A copy for another pixel order, as a broken one reads: nothing.
+    disk["/c/f1"] = { bb = fake_bb(100, 50), pw = 300, ph = 150, order = "rgb" }
+    local canvas = fake_bb(100, 100, "canvas")
+    images:draw(canvas, image("a", "f1", 0, 0, 60, 30), Geometry.Viewport.new(0, 0, 1), fake_renderer(0, 0, 100, 100))
+    T.eq(log.decoded(), 1)
+    T.same(log.wanted, { "f1" })
+    T.eq(images:save_copy("f1"), 1234)
+    T.eq(disk["/c/f1"].order, "bgr")
+    -- A write that fails leaves the copy in the cache all the same and
+    -- the next open tries again.
+    local disk2 = {}
+    local failing, flog = copy_painter({ f1 = "300x150" }, disk2, { write_file = function() return false end })
+    failing:draw(canvas, image("a", "f1", 0, 0, 60, 30), Geometry.Viewport.new(0, 0, 1), fake_renderer(0, 0, 100, 100))
+    T.eq(failing:save_copy("f1"), nil)
+    T.eq(flog.writes, 1)
+    T.eq(failing.decoded.f1.bb:getWidth(), 100)
+    T.eq(next(disk2), nil)
+end)
+
+T.case("a stored copy without its original counts as missing", function()
+    local disk = { ["/c/f1"] = { bb = fake_bb(100, 50), pw = 300, ph = 150, order = "bgr" } }
+    local images, log = copy_painter({}, disk)
+    local r = fake_renderer(0, 0, 100, 100)
+    T.falsy(images:draw(fake_bb(100, 100), image("a", "f1", 0, 0, 60, 30), Geometry.Viewport.new(0, 0, 1), r))
+    T.eq(log.reads, 0)
+    T.same(log.missing, { "f1" })
+    T.eq(#r.fills, 4, "an outline")
+end)
+
+T.case("a picture that arrives undrawn gets its copy from its file, once", function()
+    local ImageFiles = require("kobodraw.image_files")
+    local Fakes = require("fakes")
+    local disk = {}
+    local big, small = Fakes.png(300, 150), Fakes.png(80, 60)
+    local images, log = copy_painter({ f1 = big, f2 = small }, disk, {
+        decode = function(data)
+            local _, _, w, h = ImageFiles.sniff(data)
+            return fake_bb(w, h, "rgb")
+        end,
+    })
+    T.eq(images:save_copy("f2"), nil, "small enough")
+    T.eq(images:save_copy("f1"), 1234)
+    T.eq(disk["/c/f1"].bb:getWidth(), 100)
+    T.eq(images.decoded.f1.bb:getWidth(), 100, "kept for drawing")
+    T.eq(images:save_copy("gone"), nil, "no bytes")
+    T.eq(#log.wanted, 0)
+end)
+
+T.case("a stored copy is made in steps: decode, scale, write", function()
+    local ImageFiles = require("kobodraw.image_files")
+    local Fakes = require("fakes")
+    local disk = {}
+    local images, log = copy_painter({ f1 = Fakes.png(300, 150), f2 = Fakes.png(300, 150) }, disk, {
+        decode = function(data)
+            local _, _, w, h = ImageFiles.sniff(data)
+            return fake_bb(w, h, "rgb")
+        end,
+    })
+    T.eq(images:copy_step("f1"), false, "decoded")
+    local original = images.decoded.f1.bb
+    T.eq(original:getWidth(), 300)
+    T.truthy(images.decoded.f1.wants_copy)
+    T.eq(#log.scaled, 0)
+    T.eq(images:copy_step("f1"), false, "scaled")
+    T.same(log.scaled[1], { 100, 50 })
+    T.eq(log.writes, 0)
+    local done, written, w, h = images:copy_step("f1")
+    T.eq(done, true)
+    T.eq(written, 1234)
+    T.eq(w, 100)
+    T.eq(h, 50)
+    T.truthy(original.freed)
+    T.eq(images.decoded.f1.bb:getWidth(), 100)
+    T.eq(images:copy_step("f1"), nil, "nothing more")
+    -- The picture forgotten between steps (its bytes came again): the
+    -- scaled copy is freed and nothing is written.
+    images:copy_step("f2")
+    images:copy_step("f2")
+    local small = images.making.f2.bb
+    images:forget("f2")
+    T.truthy(small.freed)
+    T.eq(log.writes, 1)
+    -- Evicted between the scale and the write: the copy still goes in.
+    images:copy_step("f2")
+    images:copy_step("f2")
+    images.decoded.f2.bb:free()
+    images.decoded_bytes = images.decoded_bytes - images.decoded.f2.bytes
+    images.decoded.f2 = nil
+    T.eq(images:copy_step("f2"), true)
+    T.eq(images.decoded.f2.bb:getWidth(), 100)
+    T.eq(log.writes, 2)
+    -- Closed between the scale and the write: free() frees it.
+    images:forget("f1")
+    images:copy_step("f1")
+    images:copy_step("f1")
+    local pending = images.making.f1.bb
+    images:free()
+    T.truthy(pending.freed)
+    T.eq(next(images.making), nil)
+    T.eq(log.writes, 2)
+end)
+
+T.case("without copy_path nothing is stored, as in shares and the speed test's own painters", function()
+    local images = painter({ f1 = "300x150" })
+    images:draw(fake_bb(100, 100), image("a", "f1", 0, 0, 60, 30), Geometry.Viewport.new(0, 0, 1),
+        fake_renderer(0, 0, 100, 100))
+    T.falsy(images.decoded.f1.wants_copy)
+    T.eq(images:save_copy("f1"), nil)
+end)
+
+-- Zoomed in past a picture's own pixels, its copy is stretched from it.
+
+local function cell_painter(files, extra)
+    local images, log = memory_painter(files, extra)
+    local new_bb = images.new_bb
+    images.new_bb = function(w, h, t)
+        local bb = new_bb(w, h, t)
+        bb.free = function() end
+        return bb
+    end
+    images.decode = function(data)
+        local w, h = data:match("(%d+)x(%d+)")
+        local bb = images.new_bb(tonumber(w), tonumber(h))
+        for y = 0, bb.h - 1 do
+            for x = 0, bb.w - 1 do
+                bb.data[bb:index(x, y)] = cell(x, y)
+            end
+        end
+        return bb
+    end
+    return images, log
+end
+
+T.case("zoomed in past its pixels a picture is enlarged with nearest neighbour, not scaled", function()
+    local images, log = cell_painter({ f1 = "40x20" }, { enlarge = true })
+    local canvas = FakeBB.new(200, 200)
+    local el = image("i1", "f1", 0, 0, 40, 20)
+    -- Zoom 2.5: 100 x 50, each pixel the source pixel under its centre.
+    T.truthy(images:draw(canvas, el, Geometry.Viewport.new(0, 0, 2.5), fake_renderer(0, 0, 200, 200)))
+    T.eq(log.scaled, 0)
+    T.truthy(images.copies.i1.enlarged)
+    for _, p in ipairs({ { 0, 0 }, { 1, 1 }, { 2, 2 }, { 3, 4 }, { 99, 49 }, { 57, 23 } }) do
+        local x, y = p[1], p[2]
+        T.eq(canvas:pixel(x, y), cell(math.floor((x + 0.5) * 0.4), math.floor((y + 0.5) * 0.4)), x .. "," .. y)
+    end
+    -- At 1x, even placed larger than its pixels, the scaler makes it.
+    local big = image("i2", "f1", 0, 100, 80, 40)
+    images:draw(canvas, big, Geometry.Viewport.new(0, 0, 1), fake_renderer(0, 0, 200, 200))
+    T.eq(log.scaled, 1)
+    T.falsy(images.copies.i2.enlarged)
+    -- Zoomed in but still smaller than its pixels: the scaler.
+    local small = image("i3", "f1", 0, 0, 10, 5)
+    images:draw(canvas, small, Geometry.Viewport.new(0, 0, 2), fake_renderer(0, 0, 200, 200))
+    T.eq(log.scaled, 2)
+    -- With Safe painting the scaler makes it too.
+    Stretch.safe = true
+    local ok, err = pcall(function()
+        images:draw(canvas, image("i4", "f1", 0, 0, 40, 20), Geometry.Viewport.new(0, 0, 3), fake_renderer(0, 0, 200, 200))
+    end)
+    Stretch.safe = false
+    assert(ok, err)
+    T.eq(log.scaled, 3)
+    T.falsy(images.copies.i4.enlarged)
+    -- Without opts.enlarge (shares) as before.
+    local plain, plog = cell_painter({ f1 = "40x20" })
+    plain:draw(canvas, el, Geometry.Viewport.new(0, 0, 2.5), fake_renderer(0, 0, 200, 200))
+    T.eq(plog.scaled, 1)
+end)
+
+T.case("an enlarged copy of the part on screen takes the pixels the whole picture puts there", function()
+    local images, log = cell_painter({ f1 = "40x20" }, { enlarge = true })
+    local canvas = FakeBB.new(200, 200)
+    -- At zoom 8 the picture is 320 x 160, larger than the 200 x 200 screen
+    -- holds, and starts 160 pixels left of it: the copy holds 160..319.
+    local el = image("i1", "f1", 0, 0, 40, 20)
+    T.truthy(images:draw(canvas, el, Geometry.Viewport.new(20, 0, 8), fake_renderer(0, 0, 200, 200)))
+    T.eq(log.scaled, 0)
+    local copy = images.copies.i1
+    T.eq(copy.ox, 160)
+    T.eq(copy.w, 160)
+    for _, p in ipairs({ { 0, 0 }, { 7, 7 }, { 8, 8 }, { 159, 159 }, { 83, 41 } }) do
+        local x, y = p[1], p[2]
+        T.eq(canvas:pixel(x, y), cell(20 + math.floor(x / 8), math.floor(y / 8)), x .. "," .. y)
+    end
+    T.eq(canvas:pixel(160, 10), WHITE, "right of the picture")
+end)
