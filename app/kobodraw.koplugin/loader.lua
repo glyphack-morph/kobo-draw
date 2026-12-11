@@ -7,6 +7,7 @@ with other plugins that use the same short file names.
 local MODULES = {
     "arrowhead",
     "book",
+    "book_pictures",
     "book_ui",
     "boundtext",
     "canvas_book",

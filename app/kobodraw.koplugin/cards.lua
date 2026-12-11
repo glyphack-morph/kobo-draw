@@ -8,7 +8,7 @@ label (chapter and page) and the quote wrapped to the column width, or a
 picture of the page in place of the quote. The header elements are locked,
 never selected nor removed by the eraser, a header picture included
 (Selection.picture), and each carries
-  customData.kobodraw_card = { id, x, w, part, hl }
+  customData.kobodraw_card = { id, x, w, part, hl, pic }
     id    the card's id
     x, w  the column's left edge and width in canvas units, fixed when
           the card is made
@@ -16,6 +16,10 @@ never selected nor removed by the eraser, a header picture included
     hl    the KOReader highlight the card belongs to, or nil:
           { datetime, page, pos0, pos1 } with pos0 and pos1 xpointers for
           reflowable books, or { x, y } on page `page` for PDFs
+    pic   the picture of the book a long press made the card of, or nil:
+          { key } for a picture of a reflowable book (the key of
+          book_pictures.lua), or { page, rect = { x0, y0, x1, y1 } } for
+          a part of a page of a PDF, in page units
   customData.kobodraw_ref = the place in the book (book.lua)
 The list of cards is derived from these elements; there is no registry
 that could drift. Below the header the drawing area starts at `top`.
@@ -154,6 +158,37 @@ local function encode_link(link)
     return codec.object({ datetime = link.datetime, page = link.page, pos0 = pos(link.pos0), pos1 = pos(link.pos1) })
 end
 
+-- The picture a card was made of as plain values, or nil: { key }, or
+-- { page, rect = { x0, y0, x1, y1 } }.
+function Cards.pic(p)
+    if type(p) ~= "table" then
+        return nil
+    end
+    if str(p.key) then
+        return { key = p.key }
+    end
+    local page, r = tonumber(p.page), p.rect
+    if not (page and type(r) == "table") then
+        return nil
+    end
+    local x0, y0, x1, y1 = tonumber(r[1]), tonumber(r[2]), tonumber(r[3]), tonumber(r[4])
+    if not (x0 and y0 and x1 and y1 and x1 > x0 and y1 > y0) then
+        return nil
+    end
+    return { page = page, rect = { x0, y0, x1, y1 } }
+end
+
+local function encode_pic(pic)
+    if not pic then
+        return nil
+    end
+    if pic.key then
+        return codec.object({ key = pic.key })
+    end
+    local r = pic.rect
+    return codec.object({ page = pic.page, rect = codec.array({ r[1], r[2], r[3], r[4] }) })
+end
+
 local function same_pos(a, b)
     if type(a) == "table" and type(b) == "table" then
         return a.x == b.x and a.y == b.y
@@ -188,9 +223,10 @@ function Cards.data_of(el)
     return c
 end
 
--- Every card of a note, left to right: { id, x, w, ref, hl, label, quote,
--- picture (header elements), elements (all header elements), bottom (the
--- canvas y under the header), top (where the drawing area starts) }.
+-- Every card of a note, left to right: { id, x, w, ref, hl, pic, label,
+-- quote, picture (header elements), elements (all header elements),
+-- bottom (the canvas y under the header), top (where the drawing area
+-- starts) }.
 function Cards.list(note)
     local by_id, out = {}, {}
     for _, el in ipairs(note.elements) do
@@ -205,6 +241,7 @@ function Cards.list(note)
             card.elements[#card.elements + 1] = el
             card.ref = card.ref or Book.ref_of(el)
             card.hl = card.hl or Cards.link(c.hl)
+            card.pic = card.pic or Cards.pic(c.pic)
             if c.part == "label" or c.part == "quote" or c.part == "picture" then
                 card[c.part] = el
             end
@@ -261,6 +298,27 @@ function Cards.find_link(cards, hl)
     return nil
 end
 
+-- The newest card made of a picture, or nil. `probe` is { key } for a
+-- picture of a reflowable book, or { page, x, y } for a point on a page
+-- of a PDF, which finds a card whose rect on that page holds the point.
+-- New cards go to the right of the others, so the newest is the last.
+function Cards.find_picture(cards, probe)
+    for i = #cards, 1, -1 do
+        local pic = cards[i].pic
+        if pic and probe.key then
+            if pic.key == probe.key then
+                return cards[i]
+            end
+        elseif pic and pic.page and pic.page == probe.page and probe.x and probe.y then
+            local r = pic.rect
+            if probe.x >= r[1] and probe.x <= r[3] and probe.y >= r[2] and probe.y <= r[4] then
+                return cards[i]
+            end
+        end
+    end
+    return nil
+end
+
 -- Left edge of the next card's column.
 function Cards.next_x(cards)
     local x = nil
@@ -279,7 +337,7 @@ function Cards.title(card, n)
     if text and text ~= "" then
         return Book.short(text, n or 60)
     end
-    if card.picture then
+    if card.picture or card.pic then
         return "Picture"
     end
     return card.ref and Book.label(card.ref) or card.id
@@ -289,6 +347,7 @@ end
 --   id, x, w     card id, column left edge and width
 --   ref          the place in the book (book.lua)
 --   hl           the highlight link, or nil
+--   pic          the picture of the book the card is made of, or nil
 --   quote        the text to quote, or nil
 --   picture      { file_id, w, h } (pixel size) for a picture header
 --   picture_max  the highest the header picture may be, in canvas units
@@ -300,7 +359,8 @@ function Cards.header(args)
     local data = function(part)
         return codec.object({
             kobodraw = true,
-            kobodraw_card = codec.object({ id = args.id, x = x0, w = w, part = part, hl = encode_link(Cards.link(args.hl)) }),
+            kobodraw_card = codec.object({ id = args.id, x = x0, w = w, part = part, hl = encode_link(Cards.link(args.hl)),
+                pic = encode_pic(Cards.pic(args.pic)) }),
             kobodraw_ref = Book.encode_ref(args.ref),
         })
     end
