@@ -8,7 +8,8 @@ the element's colour.
 
 With `rough` set the picture is pure black and white for the fast drag
 frames: every stroke and text is black, fills and the page pattern are
-left out.
+left out. With `boxes` set, picture elements are drawn as black and
+white boxes (images.lua).
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -26,7 +27,7 @@ local ceil, floor, max, min, sqrt = math.ceil, math.floor, math.max, math.min, m
 local byte, find = string.byte, string.find
 local pack = Raster.pack
 local raster_fill, raster_polyline, raster_segment = Raster.fill, Raster.polyline, Raster.segment
-local raster_dots = Raster.dots
+local raster_dots, raster_diagonal = Raster.dots, Raster.diagonal
 
 local Renderer = {}
 Renderer.__index = Renderer
@@ -68,10 +69,10 @@ function Renderer.new(opts)
         -- True while fast drag frames are painted: the page pattern is left
         -- out and painters may draw a cheaper stand-in.
         rough = false,
-        -- True while the moved or resized copies of a selection are painted
-        -- during the drag: a picture painter shows what it has ready, and
-        -- never scales.
-        dragging = false,
+        -- True while the frames of a pan and the moved or resized copies
+        -- of a selection are painted: the picture painter draws a box
+        -- where each picture goes instead of the picture.
+        boxes = false,
         -- Clip rect: x, y, w, h. clip_seq counts changes, so the raster
         -- target knows when to pick it up.
         cx = 0, cy = 0, cw = 0, ch = 0, clip_seq = 0,
@@ -174,6 +175,14 @@ end
 -- Paints an axis aligned filled rect clipped to the clip rect.
 function Renderer:fill(bb, x, y, w, h, color)
     raster_fill(self:target_for(bb), x, y, w, h, pack(color), color)
+end
+
+-- Paints a diagonal of the rect (x, y, w, h), `line` pixels thick, from
+-- its top left to its bottom right corner or, with `rising`, from its
+-- bottom left to its top right corner, inside the rect and the clip rect
+-- (Raster.diagonal: row by row, only the rows inside the clip rect).
+function Renderer:diagonal(bb, x, y, w, h, line, rising, color)
+    raster_diagonal(self:target_for(bb), x, y, w, h, line, rising, pack(color), color)
 end
 
 -- Paints every `period`th pixel of a line one pixel thick that starts at

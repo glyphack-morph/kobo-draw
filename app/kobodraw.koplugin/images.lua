@@ -29,21 +29,28 @@ keep the scaler's filter, so text in screenshots at normal zoom stays as
 readable.
 
 A thin outline stands in for the picture while its bytes are missing or
-cannot be decoded, and while a selected picture is moved or resized
-(renderer.dragging) when no copy of the right size is ready, so dragging
-never waits on scaling. A moved picture keeps its id and size, so its copy
-follows the pen; a resized one shows the outline until the pen lifts and
-is scaled once then.
+cannot be decoded.
 
-Fast frames of a pan or zoom (renderer.rough) never decode or scale
-either. When the picture has a copy at another size (the zoom changed
-since it was made), they stretch that copy over the picture's box with
-nearest neighbour sampling (stretch.lua), only the part inside the clip
-rect, straight into the canvas buffer; the frames are black and white
-fast updates, so quality does not matter. Without a copy, with the Safe
-painting setting, or with a buffer stretch.lua cannot write, the outline
-stands in. A copy of only part of a large picture is stretched where it
-reaches and the outline marks the whole picture.
+While the page is panned (with a finger or the pen) and while a selected
+picture is moved or resized, a box stands in for every picture
+(renderer.boxes, see Images:box): white inside, with a black border and a
+black cross from corner to corner, drawn at the picture's place in the
+frame. Nothing is decoded, scaled, stretched or blitted for it, and the
+fast black and white updates of those frames get only pure black and
+white where the picture is. When the pan or the drag ends the picture is
+drawn again: a moved picture keeps its id and size, so its copy is
+ready; a resized one is scaled once then.
+
+Fast frames of a pinch zoom (renderer.rough without renderer.boxes) keep
+the pictures and never decode or scale either. When the picture has a
+copy at another size (the zoom changed since it was made), they stretch
+that copy over the picture's box with nearest neighbour sampling
+(stretch.lua), only the part inside the clip rect, straight into the
+canvas buffer; the frames are black and white fast updates, so quality
+does not matter. Without a copy, with the Safe painting setting, or with
+a buffer stretch.lua cannot write, the outline stands in. A copy of only
+part of a large picture is stretched where it reaches and the outline
+marks the whole picture.
 
 Stretching must not make the frames late. The canvas gives each gesture a
 budget (begin_gesture): seconds of stretching one frame may take. Every
@@ -78,6 +85,9 @@ Images.DECODED_BUDGET = 64 * 1024 * 1024
 Images.COPY_BUDGET = 48 * 1024 * 1024
 -- Colour of the stand-in outline.
 Images.OUTLINE = "#adb5bd"
+-- Width in screen pixels of the lines of the box that stands in for a
+-- picture during a pan or a drag (Images:box), at every zoom.
+Images.BOX_LINE = 2
 
 local function round(v)
     return floor(v + 0.5)
@@ -477,6 +487,35 @@ function Images:outline(bb, renderer, x, y, w, h)
     renderer:fill(bb, x + w - 1, y, 1, h, color)
 end
 
+-- The box that stands in for a picture at screen (x, y), w by h pixels,
+-- while the page is panned or the picture is dragged: the picture's place
+-- filled with white, so nothing under it shows, a black border BOX_LINE
+-- pixels wide inside its edge and its two diagonals in black of the same
+-- width, a cross from corner to corner, all clipped to the renderer's
+-- clip rect. Pure black and white, which the fast updates of those frames
+-- show as they are (A2 only knows black and white, and grey comes out
+-- either way). The cross reads as "a picture goes here", as in a
+-- wireframe, and shows the box moving whichever way the page goes: the
+-- sides that run along the move do not seem to move, and a large
+-- picture's other sides may be off the screen. Thinner lines in a box too
+-- small for them, no cross in one too small for it. Every pixel depends
+-- only on the box, never on the clip rect, so a box drawn in strips
+-- equals one drawn at once, and the strip a pan's frame renders costs
+-- only its own rows (Renderer:diagonal).
+function Images:box(bb, renderer, x, y, w, h)
+    local line = min(Images.BOX_LINE, max(1, floor(min(w, h) / 4)))
+    local black = renderer:color("#000000")
+    renderer:fill(bb, x, y, w, h, renderer:color("#ffffff"))
+    renderer:fill(bb, x, y, w, line, black)
+    renderer:fill(bb, x, y + h - line, w, line, black)
+    renderer:fill(bb, x, y, line, h, black)
+    renderer:fill(bb, x + w - line, y, line, h, black)
+    if w > 4 * line and h > 4 * line then
+        renderer:diagonal(bb, x, y, w, h, line, false, black)
+        renderer:diagonal(bb, x, y, w, h, line, true, black)
+    end
+end
+
 -- Gestures and their fast frames.
 
 -- A gesture starts: its fast frames may stretch copies, each frame for at
@@ -551,8 +590,9 @@ function Images:stretch(bb, copy, x, y, W, H, cx1, cy1, cx2, cy2)
 end
 
 -- Paints the picture element `el` for `view`, inside the renderer's clip
--- rect. Returns true when the picture itself (not its outline) was
--- painted inside the clip rect.
+-- rect: the box (Images:box) while renderer.boxes is set. Returns true
+-- when the picture itself (not its outline or box) was painted inside the
+-- clip rect.
 function Images:draw(bb, el, view, renderer)
     local x, y = view:to_screen(el.x, el.y)
     x, y = round(x), round(y)
@@ -564,6 +604,10 @@ function Images:draw(bb, el, view, renderer)
     local cx1, cy1 = max(x, renderer.cx), max(y, renderer.cy)
     local cx2, cy2 = min(x + W, renderer.cx + renderer.cw), min(y + H, renderer.cy + renderer.ch)
     if cx2 <= cx1 or cy2 <= cy1 then
+        return false
+    end
+    if renderer.boxes then
+        self:box(bb, renderer, x, y, W, H)
         return false
     end
     -- The part of the element a copy must hold: all of it when it is small
@@ -581,10 +625,10 @@ function Images:draw(bb, el, view, renderer)
     local fits = copy and copy.file == el.fileId and copy.W == W and copy.H == H
     local covers = fits and copy.ox <= cx1 - x and copy.oy <= cy1 - y
         and copy.ox + copy.w >= cx2 - x and copy.oy + copy.h >= cy2 - y
-    local quick = renderer.rough or renderer.dragging
-    if not covers and not (fits and quick) then
-        if quick then
-            local stretched = renderer.rough and copy and copy.file == el.fileId
+    local rough = renderer.rough
+    if not covers and not (fits and rough) then
+        if rough then
+            local stretched = copy and copy.file == el.fileId
                 and self:stretch(bb, copy, x, y, W, H, cx1, cy1, cx2, cy2)
             if stretched then
                 copy.used = self:tick()
@@ -594,7 +638,7 @@ function Images:draw(bb, el, view, renderer)
                 end
                 return true
             end
-            local s = renderer.rough and self.stretching
+            local s = self.stretching
             if s then
                 s.outlines = s.outlines + 1
             end

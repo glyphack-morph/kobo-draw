@@ -1,6 +1,7 @@
 --[[
-Writes pixels straight into a BlitBuffer's memory: spans, rects and thick
-segments drawn with a square brush.
+Writes pixels straight into a BlitBuffer's memory: spans, rects, thick
+segments drawn with a square brush and the diagonals of a rect drawn row
+by row.
 
 A target describes one buffer and a clip rect. For a 32 bit RGB buffer
 without the inverse flag, in any rotation, pixels are written through an
@@ -301,6 +302,35 @@ function Raster.span(t, x0, x1, y, v, c)
     if x1 > t.x1 then x1 = t.x1 end
     if x1 > x0 then
         span(t, x0, x1, y, v, c)
+    end
+end
+
+-- Paints a diagonal of the rect (x, y, w, h) (whole pixels) `line`
+-- pixels thick, inside the rect and the clip rect: from the rect's top
+-- left corner to its bottom right one, or with `rising` from its bottom
+-- left corner to its top right one. A pixel is painted when its centre
+-- lies within line / 2 of the diagonal, so each row's pixels follow from
+-- that row alone: a diagonal painted in strips equals one painted at once,
+-- and only the rows inside the clip rect are visited, so a thin strip
+-- costs a few rows however long the diagonal (a segment's squares would
+-- all be walked).
+function Raster.diagonal(t, x, y, w, h, line, rising, v, c)
+    if w <= 0 or h <= 0 then
+        return
+    end
+    local k = w / h
+    -- Half the line's width along a row.
+    local half = line / 2 * sqrt(w * w + h * h) / h
+    local lo, hi = max(x, t.x0), min(x + w, t.x1)
+    for py = max(y, t.y0), min(y + h, t.y1) - 1 do
+        local d = (py + 0.5 - y) * k
+        local cx = rising and x + w - d or x + d
+        local x0, x1 = ceil(cx - half - 0.5), floor(cx + half - 0.5) + 1
+        if x0 < lo then x0 = lo end
+        if x1 > hi then x1 = hi end
+        if x1 > x0 then
+            span(t, x0, x1, py, v, c)
+        end
     end
 end
 

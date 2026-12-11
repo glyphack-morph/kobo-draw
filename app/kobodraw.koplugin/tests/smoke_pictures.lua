@@ -2,9 +2,11 @@
 Smoke test of pictures on the canvas: loads the real main.lua and
 canvas_widget.lua over the stand-ins of tests/smoke_env.lua. Covers the
 lasso picking a picture only round all of it while a resting pen, the
-lasso tap and the erasers pass through it; a move that reuses the scaled
-copy, a resize that keeps the proportions and scales once when the pen
-lifts; Delete from the selection's menu and from the top bar; a Mac screen
+lasso tap and the erasers pass through it; a move and a resize that show
+a box where the picture goes in every frame, with the selection frame and
+its handles as always, the move landing with the scaled copy it had and
+the resize keeping the proportions and scaling once when the pen lifts;
+Delete from the selection's menu and from the top bar; a Mac screen
 picture deleted and undone with Hide screen on the side bar following; and
 the eraser held still on a picture, which removes it after half a second
 unless the contact erased ink or moved away first. Card header pictures
@@ -68,6 +70,81 @@ local function drag(x1, y1, x2, y2, steps)
         Env.pen_move(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps, 1000)
     end
     Env.pen_up(x2, y2)
+end
+
+-- Each frame of a selection drag sent while `fn` runs (send_drag_rect):
+-- { boxes (pictures being dragged), box (each showed as a box on the
+-- screen at its place in the drag), why, grey (picture pixels in the
+-- frame's rect), handles (each handle black on the screen), equal (the
+-- frame's rect equals a full render) }.
+local function drag_frames(c, fn)
+    local out = {}
+    local real = c.send_drag_rect
+    c.send_drag_rect = function(self, x, y, w, h, now)
+        real(self, x, y, w, h, now)
+        local sel = self.selection
+        local f = { boxes = 0, box = true, handles = true }
+        local side = Selection.HANDLE
+        local half = math.floor(side / 2)
+        local handles = sel and sel:handles(self.view) or {}
+        -- The handles lie on top of the box's corners.
+        local function under_handle(px, py)
+            for _, hd in ipairs(handles) do
+                if px >= hd.x - half and px < hd.x - half + side and py >= hd.y - half and py < hd.y - half + side then
+                    return true
+                end
+            end
+            return false
+        end
+        for _, el in ipairs(sel and sel.preview and sel.preview.elements or {}) do
+            if el.type == "image" and f.box then
+                f.boxes = f.boxes + 1
+                local bx, by, bw, bh = Env.screen_rect(self.view, el)
+                f.box, f.why = Env.shows_box(Env.Screen.bb, bx, by, bw, bh, under_handle)
+            end
+        end
+        for _, hd in ipairs(handles) do
+            local p = Env.Screen.bb:getPixel(hd.x - half + 1, hd.y - half + 1):getColorRGB32()
+            f.handles = f.handles and p.r == 0 and p.g == 0 and p.b == 0
+        end
+        f.grey = Env.picture_pixels(Env.Screen.bb, x, y, w, h)
+        local ref = full_render(self, false)
+        f.equal = differing(ref, Env.Screen.bb, x, y, w, h) == 0
+        ref:free()
+        out[#out + 1] = f
+    end
+    local ok, err = pcall(fn)
+    c.send_drag_rect = nil
+    if not ok then
+        error(err, 0)
+    end
+    return out
+end
+
+-- Checks the frames of a drag of one picture.
+local function shows_boxes(frames, label)
+    T.truthy(#frames >= 3, label .. ": frames went out")
+    for i, f in ipairs(frames) do
+        if f.boxes > 0 then
+            T.truthy(f.box, string.format("%s: frame %d shows the box: %s", label, i, tostring(f.why)))
+            T.eq(f.grey, 0, string.format("%s: frame %d has no picture pixel", label, i))
+            T.truthy(f.handles, string.format("%s: frame %d shows the handles", label, i))
+        end
+        T.truthy(f.equal, string.format("%s: frame %d equals a full render", label, i))
+    end
+    local n = 0
+    for _, f in ipairs(frames) do
+        n = n + (f.boxes > 0 and 1 or 0)
+    end
+    T.truthy(n >= 2, label .. ": frames with the box")
+end
+
+-- True when the screen shows the picture over all of its rect, but for a
+-- margin where the selection frame and its handles may lie.
+local function shows_picture(c, el)
+    local x, y, w, h = Env.screen_rect(c.view, el)
+    local m = Selection.HANDLE
+    return Env.picture_pixels(Env.Screen.bb, x + m, y + m, w - 2 * m, h - 2 * m) == (w - 2 * m) * (h - 2 * m)
 end
 
 -- The screen point of a corner handle of the selection.
@@ -167,36 +244,46 @@ T.case("the lasso picks a picture only round all of it; a resting pen and the la
     Env.check_errors()
 end)
 
-T.case("a lassoed picture moves with its ready copy and resizes keeping its proportions", function()
+T.case("a lassoed picture moves and resizes as a box and lands as the picture, keeping its proportions", function()
     local c = canvas()
     local pic = c.note.elements[#c.note.elements]
     T.eq(pic.type, "image")
     lasso(c, 90, 190, 310, 310)
     T.same(ids(c.selection:elements()), { pic.id })
-    -- Move: the copy follows the pen, nothing is scaled.
-    local queue
+    T.truthy(shows_picture(c, pic), "the picture shows")
+    -- Move: a box follows the pen, nothing is scaled; the picture lands
+    -- with the copy it had.
+    local queue, frames
     local n = scalings(c, function()
         queue = connected(c, function()
-            panel_check(c, "move", function() drag(200, 250, 260, 330, 8) end)
+            panel_check(c, "move", function()
+                frames = drag_frames(c, function() drag(200, 250, 260, 330, 24) end)
+            end)
         end)
     end)
+    shows_boxes(frames, "move")
     T.eq(n, 0, "no scaling for a move")
     local moved = c.note.by_id[pic.id]
     T.near(moved.x - pic.x, 60 / c.view.scale, 0.5)
     T.near(moved.y - pic.y, 80 / c.view.scale, 0.5)
     T.eq(moved.width, pic.width)
     T.truthy(moved.locked, "still locked")
+    T.truthy(shows_picture(c, moved), "the picture shows at its new place")
     T.eq(#messages(queue, "update", pic.id), 1, "the hub gets the move")
     T.truthy(c.selection, "still selected")
     -- Resize outward from the south east corner, pulled mostly sideways:
-    -- outlines while the pen moves, one scaling when it lifts.
+    -- a box while the pen moves, one scaling when it lifts.
     local ratio = pic.width / pic.height
     local hx, hy = handle(c, "se")
     n = scalings(c, function()
-        panel_check(c, "resize outward", function() drag(hx, hy, hx + 120, hy + 10, 8) end)
+        panel_check(c, "resize outward", function()
+            frames = drag_frames(c, function() drag(hx, hy, hx + 120, hy + 10, 24) end)
+        end)
     end)
+    shows_boxes(frames, "resize")
     T.eq(n, 1, "scaled once, when the pen lifted")
     local grown = c.note.by_id[pic.id]
+    T.truthy(shows_picture(c, grown), "the picture shows at its new size")
     T.near(grown.width / grown.height, ratio, 0.01)
     T.truthy(grown.width > moved.width, "grew")
     T.near(grown.x, moved.x, 0.01, "the opposite corner stays")

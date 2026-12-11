@@ -293,6 +293,49 @@ T.case("the dots of a line do not depend on where the clip rect cuts it", functi
     T.truthy(whole:pixel(0, 3) ~= Raster.pack(INK))
 end)
 
+T.case("a diagonal paints the pixels whose centres lie within half its width of it, inside its rect and the clip", function()
+    -- { x, y, w, h, line, rising } with the clip rect 3,2 30x24.
+    local diagonals = { { 4, 3, 27, 17, 2, false }, { 4, 3, 27, 17, 2, true }, { 6, 1, 13, 23, 2, false },
+        { 6, 1, 13, 23, 3, true }, { -9, -5, 31, 41, 2, false }, { 20, 10, 25, 19, 2, true },
+        { 10, 12, 9, 9, 1, false }, { 2, 2, 0, 9, 2, false } }
+    for rotation = 0, 3 do
+        for inverse = 0, 1 do
+            local a, b = new_pair(40, 30, rotation, inverse)
+            local t = Raster.bind(Raster.target(), b, 3, 2, 30, 24)
+            for __, d in ipairs(diagonals) do
+                local x, y, w, h, line, rising = d[1], d[2], d[3], d[4], d[5], d[6]
+                local len = math.sqrt(w * w + h * h)
+                for py = max(y, 2), min(y + h, 26) - 1 do
+                    for px = max(x, 3), min(x + w, 33) - 1 do
+                        local dx, dy = px + 0.5 - x, py + 0.5 - y
+                        if rising then dx = w - dx end
+                        if math.abs(dx * h - dy * w) / len <= line / 2 then
+                            a:paintRectRGB32(px, py, 1, 1, INK)
+                        end
+                    end
+                end
+                Raster.diagonal(t, x, y, w, h, line, rising, Raster.pack(INK), INK)
+            end
+            check_same(a, b, "rotation " .. rotation .. " inverse " .. inverse)
+        end
+    end
+end)
+
+T.case("a diagonal does not depend on which rows the clip rect lets through", function()
+    local whole, parts = new_pair(50, 40)
+    Raster.diagonal(Raster.bind(Raster.target(), whole), 3, 2, 44, 35, 2, false, Raster.pack(INK), INK)
+    Raster.diagonal(Raster.bind(Raster.target(), whole), 3, 2, 44, 35, 2, true, Raster.pack(INK), INK)
+    local t = Raster.target()
+    for __, rows in ipairs({ { 0, 7 }, { 7, 1 }, { 8, 13 }, { 21, 19 } }) do
+        Raster.bind(t, parts, 0, rows[1], 50, rows[2])
+        Raster.diagonal(t, 3, 2, 44, 35, 2, false, Raster.pack(INK), INK)
+        Raster.diagonal(t, 3, 2, 44, 35, 2, true, Raster.pack(INK), INK)
+    end
+    check_same(whole, parts, "cut cross")
+    T.eq(whole:pixel(3, 2), Raster.pack(INK), "starts in the corner")
+    T.eq(whole:pixel(46, 36), Raster.pack(INK), "ends in the corner")
+end)
+
 T.case("fills clip to the clip rect and snap like paintRect", function()
     local t = Raster.target()
     local white = FakeBB.color(0xFF, 0xFF, 0xFF)

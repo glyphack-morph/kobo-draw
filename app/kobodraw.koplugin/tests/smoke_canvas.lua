@@ -87,8 +87,8 @@ end)
 
 
 -- Finger pans through the drag frame code; after every frame the canvas
--- buffer must equal a full rough render of the view it shows, and the
--- screen the canvas buffer.
+-- buffer must equal a full rough render of the view it shows, with boxes
+-- for the pictures, and the screen the canvas buffer.
 local function pan_and_check(c, moves, label)
     c:onTouch()
     local x, y = 0, 0
@@ -97,7 +97,7 @@ local function pan_and_check(c, moves, label)
         Env.advance(0.03)
         c:onPan(nil, { relative = { x = x, y = y } })
         if c.gesture.frame_view and not c.gesture.frame_due then
-            local ref = full_render(c, true)
+            local ref = full_render(c, true, true)
             local n = differing(ref, c.canvas_bb, 0, 0, c.sw, c.sh)
             if n > 0 then
                 error(string.format("%s: frame %d differs from a full rough render in %d pixels", label, i, n))
