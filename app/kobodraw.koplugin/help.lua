@@ -205,7 +205,7 @@ What you see while you drag the page with a finger or with the pen key held, and
     {
         "Refresh after pan or zoom",
         [[
-What happens when a drag or zoom ends. Full flashes once and leaves a clean page. Partial does not flash but can leave faint traces of the old position. Pick Partial only if the flash bothers you. While a picture shows on the screen the refresh never flashes.]],
+What happens when a drag or zoom ends. Full flashes once and leaves a clean page, also with a picture on the screen. Partial does not flash but can leave faint traces of the old position. Pick Partial only if the flash bothers you.]],
     },
     {
         "Show pen diagnostics, Debug logging",

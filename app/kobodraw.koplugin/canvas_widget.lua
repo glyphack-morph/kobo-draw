@@ -477,6 +477,10 @@ local function new_gesture_state()
         frame_due = false,
         -- Drag frames sent since the drag began.
         frames = 0,
+        -- True when a picture showed on the screen as the drag or zoom
+        -- began (gesture_starts): the refresh that ends it uses the colour
+        -- waveforms then, even when no picture shows at its end.
+        colour = false,
     }
 end
 
@@ -2438,6 +2442,7 @@ function Canvas:begin_pen_mode(sx, sy, p, now)
     local pen = self.pen
     local mode = pen.mode
     if mode == "pan" then
+        self:gesture_starts()
         self.gesture.pan_start = self.gesture.pan_start or self.view:copy()
     elseif mode == "scroll" then
         pen.scroll_dx, pen.scroll_dy, pen.scroll_sent = 0, 0, now
@@ -3670,7 +3675,8 @@ end
 -- hub the view. The panel's previous frame and the other updates over the
 -- band are waited for first (see Pacing and Inflight). The first frame of
 -- a drag drops what waited for the panel: the frames and the refresh that
--- ends the drag show the whole band anyway.
+-- ends the drag show the whole band anyway, in colour when a dropped
+-- refresh of the whole screen was to be.
 function Canvas:send_rough_frame()
     local r = self.refresh
     local g = self.gesture
@@ -3679,6 +3685,7 @@ function Canvas:send_rough_frame()
     self.pacer:ready(now)
     now = self.inflight:settle(0, top, self.sw, band, now)
     if g.frames == 0 then
+        g.colour = g.colour or r.show and r.show_colored
         r.waiting:clear()
         r.show = false
         UIManager:unschedule(self.changes_fn)
@@ -3713,13 +3720,27 @@ function Canvas:skip_rough_frame()
     return true
 end
 
+-- A drag or zoom begins, before the view moves: notes whether a picture
+-- shows on the screen, with one query of the note's spatial index. Its
+-- pixels showed colour and then go through the black and white drag
+-- frames, so the refresh that ends the gesture uses the colour waveforms
+-- for them too, even when the picture has left the screen by then
+-- (gesture_end).
+function Canvas:gesture_starts()
+    local g = self.gesture
+    g.colour = g.colour or self:shows_pictures(0, 0, self.sw, self.sh)
+end
+
 -- Ends a drag or zoom: renders the note at the new view and refreshes the
 -- whole screen once the last drag frame is done (show_canvas), without
 -- blocking, so the pen can go on at once. The refresh flashes unless the
--- setting asks for a partial one or a picture shows on screen. Both drive
--- every pixel: the driver sends REAGL and Kaleido waveforms as FULL
--- updates, so the clean one also wipes what the fast frames left. Colour
--- waveforms only when the screen shows colour: coloured ink or a picture.
+-- setting asks for a partial one, also while a picture shows: the clean
+-- refresh without a flash drives every pixel too (the driver sends REAGL
+-- and Kaleido waveforms as FULL updates) but can leave traces of what the
+-- fast frames drew, such as a picture at its old place, which the flash
+-- clears like the Refresh button. Colour waveforms when the screen shows
+-- colour (coloured ink or a picture) or a picture showed as the gesture
+-- began.
 function Canvas:gesture_end()
     self:constrain_view()
     UIManager:unschedule(self.settle_fn)
@@ -3733,13 +3754,11 @@ function Canvas:gesture_end()
     if self.images then
         self.images:end_gesture()
     end
-    local before = self.renderer.pictures
-    local colored = self:redraw_all()
+    local colored = self:redraw_all() or g.colour
+    g.colour = false
     local partial = self.refresh.gesture_end_mode == "partial"
-    -- A picture on screen: the colour clean refresh, never a flash.
-    local shows_picture = self.renderer.pictures > before
     self.pacer:reset()
-    self:show_canvas(not partial and not shows_picture, colored, partial and "partial" or "full")
+    self:show_canvas(not partial, colored, partial and "partial" or "full")
     if self.sync then
         self.sync:send_view(self.note, true)
     end
@@ -3847,6 +3866,7 @@ function Canvas:onPan(__, ges)
     end
     local g = self.gesture
     if not g.pan_start then
+        self:gesture_starts()
         g.pan_start = self.view:copy()
         g.base_x, g.base_y = 0, 0
         if not g.fresh then
@@ -3895,6 +3915,7 @@ function Canvas:onSwipe(__, ges)
     if not dir or not ges.distance then
         return true
     end
+    self:gesture_starts()
     self.view:pan_screen(dir[1] * ges.distance, dir[2] * ges.distance)
     self:gesture_end()
     return true
@@ -3913,6 +3934,7 @@ function Canvas:zoom_to(ges)
     local start_pt = ges.start_pos or ges.pos
     local cur_pt = ges.end_pos or ges.pos
     if not g.zoom_start then
+        self:gesture_starts()
         g.zoom_start = self.view:copy()
         g.anchor_x, g.anchor_y = start_pt.x, start_pt.y
     end

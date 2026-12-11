@@ -588,7 +588,7 @@ T.case("a picture card refreshes in colour only where its picture shows", functi
             T.eq(last_kind(m, from, "clean"), "glr16", "ink away from the picture")
             clean(c, "after the ink")
             -- A pan ends with the picture of the header or the pane on
-            -- screen: the colour clean refresh, no flash.
+            -- screen: the colour flash of the Full setting.
             from = #m.updates + 1
             c:onTouch()
             for i = 1, 5 do
@@ -597,8 +597,8 @@ T.case("a picture card refreshes in colour only where its picture shows", functi
             end
             c:onPanRelease()
             Env.advance(1)
-            T.eq(last_kind(m, from, "clean"), "glrc16", "the pan ends in colour")
-            T.eq(last_kind(m, from, "full"), nil, "no flash")
+            T.eq(last_kind(m, from, "full"), "gcc16", "the pan ends in colour")
+            T.eq(last_kind(m, from, "clean"), nil, "with the flash")
             clean(c, "after the pan")
             local v = m:collisions()
             T.eq(#v, 0, table.concat(v, "\n"))
