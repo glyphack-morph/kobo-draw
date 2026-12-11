@@ -113,6 +113,47 @@ T.case("underlines, rules and lone fraction bars are no pictures, a fraction is"
         lines = { { 150, 380, 180, 392 }, { 150, 397, 180, 409 } },
     }
     T.same(BookPictures.region(f, 145, 395), { 134, 374, 196, 415 })
+    -- A display fraction: the "F =" a few points left of the bar joins.
+    f.lines[#f.lines + 1], f.lines[#f.lines + 2], f.lines[#f.lines + 3], f.lines[#f.lines + 4] = 105, 388, 137, 400
+    T.same(BookPictures.region(f, 145, 395), { 99, 374, 196, 415 })
+end)
+
+-- True when rect r holds all of rect l.
+local function covers(r, l)
+    return r[1] <= l[1] and r[2] <= l[2] and r[3] >= l[3] and r[4] >= l[4]
+end
+
+T.case("a fraction bar in a paragraph does not take the lines around it", function()
+    -- Ten lines of body text that touch each other, as MuPDF's lines do.
+    local lines = {}
+    for k = 1, 10 do
+        lines[k] = { 72, 100 + 16 * (k - 1), 540, 116 + 16 * (k - 1) }
+    end
+    local function check(bar, x, y)
+        local r = BookPictures.region(page{ vectors = { bar }, lines = lines }, x, y)
+        if r then
+            for _, k in ipairs({ 1, 2, 3, 7, 8, 9, 10 }) do
+                T.falsy(covers(r, lines[k]), "line " .. k .. " is no part of it")
+            end
+        end
+        return r
+    end
+    -- An inline bar at the end of line 5, pressed in the margin next to
+    -- it: line 5 joins, and with it the bar is too low for a picture.
+    T.eq(check({ 500, 171, 540, 172 }, 545, 171), nil)
+    -- A bar on the bottom edge of line 5 touches line 6 as well: the two
+    -- lines it touches, no more.
+    T.same(check({ 500, 179, 540, 180 }, 545, 180), { 66, 158, 546, 202 })
+end)
+
+T.case("of a caption only the line next to the picture joins", function()
+    -- Two caption lines touching each other, the first 3 points under the
+    -- picture.
+    local p = page{
+        images = { { 100, 100, 300, 250 } },
+        lines = { { 110, 253, 290, 265 }, { 110, 265, 290, 277 } },
+    }
+    T.same(BookPictures.region(p, 200, 200), { 94, 94, 306, 271 })
 end)
 
 T.case("backgrounds and scanned pages are never the picture", function()

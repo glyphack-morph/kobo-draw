@@ -25,9 +25,10 @@ BookPictures.BIG = 0.85
 -- How far from the press a drawn path may be to count, and how far apart
 -- the parts of a drawing may be: in page units (points).
 BookPictures.NEAR = 6
--- How close a text line must come to the picture to belong to it: a
--- label, an equation line, the text inside a box.
-BookPictures.TEXT_NEAR = 2
+-- How close a text line must come to the drawn part of the picture (its
+-- images and paths, not its text) to belong to it: a label, the "F =" to
+-- the left of a fraction bar, the text inside a box.
+BookPictures.TEXT_NEAR = 4
 -- A picture lower or narrower than this is a rule, an underline or a
 -- fraction bar: not a picture.
 BookPictures.MIN_H = 20
@@ -56,37 +57,45 @@ end
 --
 -- A press inside an image block starts from it. Otherwise a press on a
 -- text line finds nothing, and the drawn paths within NEAR of the press
--- start a drawing. From the start, every image or path within NEAR of
--- what was found so far and every text line within TEXT_NEAR of it joins,
--- until nothing more does: a figure with its labels, an equation with
--- its fraction bars and radicals, a box with the text inside it. Each
--- round is one pass over each list.
+-- start a drawing. Two rects grow from the start: g, the images and paths
+-- joined, and r, g with the text lines joined. An image or path joins when
+-- it comes within NEAR of r (a label may join two parts of a drawing), a
+-- text line when it comes within TEXT_NEAR of g, never because of another
+-- text line, so a rule or a fraction bar in a paragraph does not take the
+-- lines around it, which touch each other. This goes on until nothing
+-- more joins: a figure with its labels, an equation with its fraction bars
+-- and radicals, a box with the text inside it. Each round is one pass over
+-- each list.
 function BookPictures.region(page, x, y)
     local images, vectors, lines = page.images or {}, page.vectors or {}, page.lines or {}
     local area = (page.x1 - page.x0) * (page.y1 - page.y0)
     local limit = BookPictures.BIG * area
     local near, text_near = BookPictures.NEAR, BookPictures.TEXT_NEAR
+    local min, max = math.min, math.max
     local taken_images, taken_vectors, taken_lines = {}, {}, {}
     skip_big(images, limit, taken_images)
     skip_big(vectors, limit, taken_vectors)
+    -- g and r, as above. r holds g.
+    local gx0, gy0, gx1, gy1
     local x0, y0, x1, y1
+    -- Adds rect i of a list of images or paths to g and r.
     local function add(list, i, taken)
         taken[i] = true
-        if not x0 then
-            x0, y0, x1, y1 = list[i], list[i + 1], list[i + 2], list[i + 3]
+        local a, b, c, d = list[i], list[i + 1], list[i + 2], list[i + 3]
+        if not gx0 then
+            gx0, gy0, gx1, gy1 = a, b, c, d
+            x0, y0, x1, y1 = a, b, c, d
             return
         end
-        if list[i] < x0 then x0 = list[i] end
-        if list[i + 1] < y0 then y0 = list[i + 1] end
-        if list[i + 2] > x1 then x1 = list[i + 2] end
-        if list[i + 3] > y1 then y1 = list[i + 3] end
+        gx0, gy0, gx1, gy1 = min(gx0, a), min(gy0, b), max(gx1, c), max(gy1, d)
+        x0, y0, x1, y1 = min(x0, a), min(y0, b), max(x1, c), max(y1, d)
     end
     for i = 1, #images, 4 do
         if not taken_images[i] and holds(images, i, x, y, 0) then
             add(images, i, taken_images)
         end
     end
-    if not x0 then
+    if not gx0 then
         for i = 1, #lines, 4 do
             if holds(lines, i, x, y, 0) then
                 return nil
@@ -97,28 +106,42 @@ function BookPictures.region(page, x, y)
                 add(vectors, i, taken_vectors)
             end
         end
-        if not x0 then
+        if not gx0 then
             return nil
         end
     end
-    -- One pass over a list: adds what comes within d of the rect so far.
-    -- The rect grows during the pass, so a chain in list order joins in
-    -- one pass.
-    local function grow(list, taken, d)
+    -- One pass over a list of images or paths: adds what comes within NEAR
+    -- of r. r grows during the pass, so a chain in list order joins in one
+    -- pass.
+    local function grow(list, taken)
         local added = false
         for i = 1, #list, 4 do
-            if not taken[i] and list[i] <= x1 + d and list[i + 2] >= x0 - d
-                    and list[i + 1] <= y1 + d and list[i + 3] >= y0 - d then
+            if not taken[i] and list[i] <= x1 + near and list[i + 2] >= x0 - near
+                    and list[i + 1] <= y1 + near and list[i + 3] >= y0 - near then
                 add(list, i, taken)
                 added = true
             end
         end
         return added
     end
+    -- One pass over the text lines: adds to r those within TEXT_NEAR of g.
+    local function grow_text()
+        local added = false
+        for i = 1, #lines, 4 do
+            local a, b, c, d = lines[i], lines[i + 1], lines[i + 2], lines[i + 3]
+            if not taken_lines[i] and a <= gx1 + text_near and c >= gx0 - text_near
+                    and b <= gy1 + text_near and d >= gy0 - text_near then
+                taken_lines[i] = true
+                x0, y0, x1, y1 = min(x0, a), min(y0, b), max(x1, c), max(y1, d)
+                added = true
+            end
+        end
+        return added
+    end
     while true do
-        local added = grow(images, taken_images, near)
-        added = grow(vectors, taken_vectors, near) or added
-        added = grow(lines, taken_lines, text_near) or added
+        local added = grow(images, taken_images)
+        added = grow(vectors, taken_vectors) or added
+        added = grow_text() or added
         if (x1 - x0) * (y1 - y0) > limit then
             return nil
         end
@@ -131,8 +154,8 @@ function BookPictures.region(page, x, y)
     end
     local pad = BookPictures.PAD
     return {
-        math.max(page.x0, x0 - pad), math.max(page.y0, y0 - pad),
-        math.min(page.x1, x1 + pad), math.min(page.y1, y1 + pad),
+        max(page.x0, x0 - pad), max(page.y0, y0 - pad),
+        min(page.x1, x1 + pad), min(page.y1, y1 + pad),
     }
 end
 
