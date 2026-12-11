@@ -12,8 +12,8 @@ once a frame stretched longer than its budget; stretch.lua on every
 buffer type KOReader gives a screen; and the colour clean refresh only
 where a picture or coloured ink shows: ink away from a picture, over it,
 after the picture scrolled away, and a gesture that ends with a picture
-on screen or without one. The screen must equal a full render after each
-gesture. Run on its own:
+on screen, one that scrolled it away (colour too) and one without it. The
+screen must equal a full render after each gesture. Run on its own:
 
   luajit tests/smoke_picture_look.lua
 
@@ -400,10 +400,15 @@ T.case("the colour clean refresh only where a picture or coloured ink shows", fu
         T.eq(#kinds_since(m, from, "full"), 0, "no flash with the picture on screen")
         shows_full_render(c, "after a pan with the picture on screen")
         -- Scroll the picture and the coloured ink away: the gesture ends
-        -- with the plain flash the setting asks for.
+        -- with the flash the setting asks for, in colour since the picture
+        -- showed as it began. The next one, without colour at its start or
+        -- end, with the plain flash.
         from = #m.updates + 1
         pan(c, 0, -900, 8)
         T.falsy(shows_colour_at(c, el), "the picture is off screen")
+        T.eq(last_kind(m, from, "full"), colour("gcc16", "gc16"), "gesture end after the picture scrolled away")
+        from = #m.updates + 1
+        pan(c, 0, -40, 4)
         T.eq(last_kind(m, from, "full"), "gc16", "gesture end without the picture")
         shows_full_render(c, "after the picture scrolled away")
         -- Black ink right after that: plain.
