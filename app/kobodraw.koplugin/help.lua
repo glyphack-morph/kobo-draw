@@ -135,7 +135,9 @@ At the end KOReader asks to restart; an open note is saved and closed first. Unt
     {
         "Live ink refresh",
         [[
-The screen update used while the pen moves. DU is the default and the one known to work. A2 is KOReader's other fast update. A2 pen mode sends the update straight to the display driver with its handwriting flag. It is meant to be the fastest, but it is an experiment that may show no ink at all; if the driver refuses it the app falls back to DU by itself. UI is slower but can show some colour while you write. If live ink looks broken or does not show, go back to DU.]],
+The screen update used while the pen moves. DU is the default and the one known to work. A2 is KOReader's other fast update. A2 pen mode sends the update straight to the display driver with its handwriting flag. It is meant to be the fastest, but it is an experiment that may show no ink at all; if the driver refuses it the app falls back to DU by itself. UI is slower but can show some colour while you write. If live ink looks broken or does not show, go back to DU.
+
+Where you write on a picture, every mode uses the UI update instead, so the picture stays as it is around the pen rather than turning into black and white boxes until the clean-up; the ink there takes about a tenth of a second longer to finish. The lasso line and the eraser do the same over a picture.]],
     },
     {
         "Refresh every N samples, Refresh interval",

@@ -138,6 +138,50 @@ T.case("shows_pictures answers for a screen area, through the view that shows it
     T.falsy(c:shows_pictures(0, 200, 400, 150), "the same area ending above it")
 end)
 
+T.case("picture_rects lists the screen rects of the pictures on the screen, through the view that shows them", function()
+    local c = new_canvas()
+    function c:shown_view() return self.view end
+    local out = { 9, 9, 9, 9, 9 }
+    T.eq(c:picture_rects(out), 0, "no picture")
+    T.eq(#out, 0, "the list is cleared")
+    -- The picture covers the screen from (100, 100) to (300, 200), with
+    -- its box half its stroke width (2) larger; another lies off screen.
+    assert(c:add_image(Fakes.png(200, 100), { box = { 150, 100, 250, 150 } }))
+    assert(c:add_image(Fakes.png(200, 100), { box = { 3000, 100, 3100, 150 } }))
+    T.eq(c:picture_rects(out), 1)
+    T.eq(#out, 4)
+    T.near(out[1], 98, 1e-9)
+    T.near(out[2], 98, 1e-9)
+    T.near(out[3], 204, 1e-9)
+    T.near(out[4], 104, 1e-9)
+    -- A turned picture counts with its box, where the painter draws it
+    -- upright.
+    local turned = X.image("t1", "f1", 150, 175, 100, 50, 1, 1)
+    turned.angle = math.pi / 2
+    c.note:apply(Ink.change({}, { turned }))
+    T.eq(c:picture_rects(out), 2)
+    local want = { 98, 98, 204, 104, 98, 248, 204, 104 }
+    for i = 1, 8 do
+        T.near(out[i], want[i], 1e-9)
+    end
+    -- Clipped to the screen.
+    c.view = Geometry.Viewport.new(200, 50, 2)
+    T.eq(c:picture_rects(out), 2)
+    T.near(out[1], 0, 1e-9)
+    T.near(out[3], 102, 1e-9)
+    -- On the card screen the header rows show the note through their own
+    -- view, both pictures near the top left; the pane's view puts the
+    -- turned one just below the header.
+    c.view = Geometry.Viewport.new(100, 50, 2)
+    c.card = { layout = { pane = { 0, 250 } }, hview = Geometry.Viewport.new(150, 100, 1) }
+    T.eq(c:picture_rects(out), 3)
+    T.eq(#out, 12)
+    want = { 0, 0, 101, 51, 0, 74, 101, 52, 98, 250, 204, 102 }
+    for i = 1, 12 do
+        T.near(out[i], want[i], 1e-9)
+    end
+end)
+
 T.case("the screen picture goes below everything and replaces the earlier one", function()
     local c = new_canvas()
     c:request_screenshot()
