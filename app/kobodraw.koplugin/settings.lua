@@ -36,6 +36,10 @@ Settings.DEFAULTS = {
     -- Turn a pen stroke into a line, rectangle, ellipse or diamond when the
     -- pen rests still at its end (snap.lua).
     snap_shapes = true,
+    -- A long press on a picture in a book shows it in KOReader's image
+    -- viewer with Draw buttons above its own (main.lua). Off leaves the
+    -- long press to KOReader.
+    picture_hold = true,
     -- Page pattern new notes get: "none", "lined", "grid" or "dotted".
     -- Each note keeps its own (paper.lua).
     paper = "none",
