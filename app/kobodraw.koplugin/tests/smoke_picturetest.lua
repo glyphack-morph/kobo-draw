@@ -155,7 +155,7 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
     T.truthy(text:find("Saved on the tablet: " .. Env.data_dir .. "/kobodraw/reports/pictures-", 1, true), text)
     T.truthy(text:find("Not sent to a Mac: no hub address is set.", 1, true))
     for _, line in ipairs({
-        "kobo-draw picture speed test, version 3",
+        "kobo-draw picture speed test, version 4",
         "Device and settings", "picture caches: decoded pictures at most 64 MB, scaled copies at most 48 MB",
         "Pictures", "9 pictures in " .. stand_ins,
         "text editor 160x40 PNG: 0 KB, RGB; read in ", "code editor 160x100 PNG: 0 KB, RGB; read in ",
@@ -164,6 +164,8 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
         "; timed here only, in no run", "window with shadow 200x137 PNG: 0 KB, RGBA; read in ",
         "photo 200x150 JPEG: 0 KB, YCbCr 4:2:0; read in ", "web page 180x112 JPEG: 0 KB, YCbCr 4:2:0; read in ",
         "  decode: median ", "  scaled copy at its size in a note, ",
+        "  stored copy: none, the picture fits the screen",
+        "run                        N  copies    make    step    disk    z.in   z.out    b.in   b.out",
         "Run 1 of 5: no pictures (baseline)", "Run 2 of 5: 1 text screenshot", "Run 3 of 5: 3 text screenshots",
         "Run 4 of 5: mixed kinds, 8 pictures", "Run 5 of 5: 4 Mac screen captures",
         "add 3 (window with shadow 200x137 PNG, on screen): ",

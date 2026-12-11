@@ -15,9 +15,14 @@ What it touches and how it puts it back:
 - The canvases see the settings through the speed test's proxy, which
   never writes them, and have no sync client, so nothing reaches the hub.
 - While it runs, the picture painter's decode, read, copy, draw and
-  outline functions (images.lua) and Screen.afterPaint are wrapped to
-  count and time them; the wrappers are taken off at the end, also after
-  an error, so normal drawing pays nothing.
+  outline functions and its stored copies' read, write and make
+  (images.lua) and Screen.afterPaint are wrapped to count and time them;
+  the wrappers are taken off at the end, also after an error, so normal
+  drawing pays nothing.
+- The stored copies of the large pictures (stored_copy.lua) are made by
+  the canvas as in real use, while nothing else happens: after each
+  picture is added the test waits until the canvas made its copy, and
+  reports how long that took and its size on disk.
 - Pen and finger input is made up: finger gestures go to the canvas's
   gesture handlers (onTouch, onPan, onPanRelease, onZoomMove, onPinch and
   friends) as KOReader's gesture detector sends them; pen samples go
@@ -41,6 +46,7 @@ local util = require("util")
 local _ = require("gettext")
 
 local Canvas = require("kobodraw.canvas_widget")
+local CanvasPictures = require("kobodraw.canvas_pictures")
 local ImageFiles = require("kobodraw.image_files")
 local Images = require("kobodraw.images")
 local Ink = require("kobodraw.ink")
@@ -48,6 +54,7 @@ local Perf = require("kobodraw.perf")
 local PictureBench = require("kobodraw.picturebench")
 local SpeedTestUI = require("kobodraw.speedtest_ui")
 local Store = require("kobodraw.store")
+local StoredCopy = require("kobodraw.stored_copy")
 local Style = require("kobodraw.style")
 
 require("ffi/linux_input_h")
@@ -149,7 +156,11 @@ end
 -- The meter: counts and times inside the picture painter, while the test
 -- runs.
 
-local meter = { decodes = 0, decode = 0, scales = 0, scale = 0, outlines = 0, draws = 0, write = 0, render = 0 }
+local meter = { decodes = 0, decode = 0, scales = 0, scale = 0, outlines = 0, draws = 0, write = 0, render = 0,
+    loads = 0, load = 0, ups = 0, up = 0, makes = 0, make = 0, copy_write = 0, copy_bytes = 0 }
+-- The stored copies made while the test runs, in order: { ms, steps,
+-- longest (ms of the longest step), bytes, w, h }.
+local made = {}
 local wrapped = nil
 -- The session whose canvas the wrappers report to.
 local current = nil
@@ -176,7 +187,8 @@ local function wrap_painter()
         return
     end
     wrapped = { read_file = Images.read_file, decode = Images.decode, make_copy = Images.make_copy,
-        draw = Images.draw, outline = Images.outline, own_after_paint = rawget(Screen, "afterPaint") }
+        draw = Images.draw, outline = Images.outline, own_after_paint = rawget(Screen, "afterPaint"),
+        read_copy = Images.read_copy, write_copy = Images.write_copy, copy_step = Images.copy_step }
     local w = wrapped
     -- KOReader calls Screen:afterPaint() after the refreshes of each
     -- repaint: the time the canvas's paint reached the panel.
@@ -209,12 +221,57 @@ local function wrap_painter()
     Images.make_copy = function(self, ...)
         local t = clock()
         local ok, copy = pcall(w.make_copy, self, ...)
-        meter.scale = meter.scale + (clock() - t) * 1000
+        local dt = (clock() - t) * 1000
+        meter.scale = meter.scale + dt
         meter.scales = meter.scales + 1
         if not ok then
             error(copy, 0)
         end
+        if copy and copy.enlarged then
+            meter.up = meter.up + dt
+            meter.ups = meter.ups + 1
+        end
         return copy
+    end
+    -- Stored copies: loaded instead of a decode, written and made.
+    Images.read_copy = function(...)
+        local t = clock()
+        local bb, why = w.read_copy(...)
+        meter.load = meter.load + (clock() - t) * 1000
+        if bb then
+            meter.loads = meter.loads + 1
+        end
+        return bb, why
+    end
+    Images.write_copy = function(...)
+        local t = clock()
+        local bytes, err = w.write_copy(...)
+        meter.copy_write = meter.copy_write + (clock() - t) * 1000
+        meter.copy_bytes = meter.copy_bytes + (bytes or 0)
+        return bytes, err
+    end
+    -- A stored copy is made in steps: their times add up per picture,
+    -- and the longest is how long the screen waited at most.
+    local steps = {}
+    Images.copy_step = function(self, file_id)
+        local t = clock()
+        local ok, done, bytes, cw, ch = pcall(w.copy_step, self, file_id)
+        local dt = (clock() - t) * 1000
+        if not ok then
+            error(done, 0)
+        end
+        if done ~= nil then
+            meter.make = meter.make + dt
+            local s = steps[file_id] or { ms = 0, n = 0, longest = 0 }
+            s.ms, s.n, s.longest = s.ms + dt, s.n + 1, max(s.longest, dt)
+            steps[file_id] = s
+            if done then
+                steps[file_id] = nil
+                meter.makes = meter.makes + 1
+                made[#made + 1] = { ms = s.ms, steps = s.n, longest = s.longest, bytes = bytes, w = cw, h = ch }
+            end
+        end
+        return done, bytes, cw, ch
     end
     Images.draw = function(self, ...)
         meter.draws = meter.draws + 1
@@ -234,6 +291,7 @@ local function unwrap_painter()
     wrapped = nil
     Images.read_file, Images.decode, Images.make_copy = w.read_file, w.decode, w.make_copy
     Images.draw, Images.outline = w.draw, w.outline
+    Images.read_copy, Images.write_copy, Images.copy_step = w.read_copy, w.write_copy, w.copy_step
     -- nil when the screen had none of its own: its class's shows again.
     Screen.afterPaint = w.own_after_paint
 end
@@ -266,10 +324,22 @@ local function read_pictures(say)
     return { list = list, notes = { string.format("%d pictures in %s", #list, dir) } }
 end
 
--- The picture decoded three times and scaled for each box, outside any
--- note.
-local function picture_costs(picture, boxes, sw, sh)
-    local images = Images.new{ screen_w = sw, screen_h = sh }
+local function type_name(bb)
+    return (SpeedTestUI.bb_type_name(bb:getType()):gsub("^TYPE_", ""))
+end
+
+local function bb_bytes(bb)
+    return bb:getWidth() * bb:getHeight() * max(1, (bb.getBpp and bb:getBpp() or 32) / 8)
+end
+
+-- The picture decoded three times, its stored copy made and loaded three
+-- times when it is larger than the screen, and scaled for each box from
+-- what the canvas draws it from (the copy, or the decoded picture),
+-- outside any note. The copy goes to a file in `dir`, deleted after.
+local function picture_costs(picture, boxes, sw, sh, dir)
+    local cpath = dir .. "/picture-cost." .. Store.COPY_EXT
+    local order = CanvasPictures.pixel_order()
+    local images = Images.new{ screen_w = sw, screen_h = sh, enlarge = true }
     local out = { decode = {}, copies = {} }
     local src
     local ok, err = pcall(function()
@@ -286,8 +356,39 @@ local function picture_costs(picture, boxes, sw, sh)
                 src = bb
             end
         end
-        out.decoded_type = (SpeedTestUI.bb_type_name(src:getType()):gsub("^TYPE_", ""))
-        out.decoded_bytes = src:getWidth() * src:getHeight() * max(1, (src.getBpp and src:getBpp() or 32) / 8)
+        out.decoded_type = type_name(src)
+        out.decoded_bytes = bb_bytes(src)
+        local cw, ch = StoredCopy.size(src:getWidth(), src:getHeight(), sw, sh)
+        if cw then
+            -- As the canvas makes it (Images:copy_step): scaled, written.
+            local c = { w = cw, h = ch, load = {} }
+            local t = clock()
+            local small = images.scale(src, cw, ch)
+            c.scale = (clock() - t) * 1000
+            t = clock()
+            c.bytes = Images.write_copy(cpath, small, src:getWidth(), src:getHeight(), order, Store.write_atomic)
+            c.write = (clock() - t) * 1000
+            small:free()
+            if not c.bytes then
+                error("the stored copy could not be written", 0)
+            end
+            for i = 1, PictureBench.DECODES do
+                t = clock()
+                local bb = Images.read_copy(cpath, sw, sh, order, images.new_bb)
+                c.load[i] = (clock() - t) * 1000
+                if not bb then
+                    error("the stored copy did not load", 0)
+                end
+                if i < PictureBench.DECODES then
+                    bb:free()
+                else
+                    src:free()
+                    src = bb
+                end
+            end
+            c.type, c.decoded_bytes = type_name(src), bb_bytes(src)
+            out.stored = c
+        end
         for i, b in ipairs(boxes) do
             local w, h = b[1], b[2]
             local pw, ph, part = w, h, false
@@ -296,15 +397,17 @@ local function picture_costs(picture, boxes, sw, sh)
             end
             local el = { id = "cost" .. i, fileId = "cost" }
             local t = clock()
-            local copy = images:make_copy(el, src, w, h, 0, 0, pw, ph, Screen.bb:getType())
+            local copy = images:make_copy(el, src, w, h, 0, 0, pw, ph, Screen.bb:getType(), w > boxes[1][1])
             local dt = (clock() - t) * 1000
-            out.copies[i] = { label = b[3], w = w, h = h, ms = dt, bytes = copy and copy.bytes, part = part }
+            out.copies[i] = { label = b[3], w = w, h = h, ms = dt, bytes = copy and copy.bytes, part = part,
+                enlarged = copy and copy.enlarged }
             images:drop_copy(el.id)
         end
     end)
     if src then
         src:free()
     end
+    os.remove(cpath)
     images:free()
     collectgarbage()
     if not ok then
@@ -466,6 +569,8 @@ end
 local function merge(into, d)
     into.decodes, into.decode = d.decodes, d.decode
     into.scales, into.scale = d.scales, d.scale
+    into.loads, into.load = d.loads, d.load
+    into.ups, into.up = d.ups, d.up
     return into
 end
 
@@ -473,6 +578,16 @@ end
 -- screen.
 function Session:settle()
     self:wait_final(clock(), #self.updates + 1)
+end
+
+-- Waits until the canvas made the stored copies it was asked for (it
+-- makes them while nothing else happens), at most MAX_WAIT.
+function Session:wait_copies()
+    local c = self.canvas
+    local start = canvas_now()
+    while c.copies_pending and c:copies_pending() > 0 and canvas_now() - start < PictureBenchUI.MAX_WAIT do
+        self.ui.sleep(PictureBenchUI.POLL)
+    end
 end
 
 function Session:add(picture, box)
@@ -487,12 +602,28 @@ function Session:add(picture, box)
     if not el then
         error("add_image: " .. tostring(err), 0)
     end
+    -- The stored copy, made by the canvas a second after the add: while
+    -- the screen settles, or else in the wait for it below.
+    local first = #made + 1
+    local cm = meter_snapshot()
     local out = self:wait_final(t0, from)
     out.ms = (t1 - t0) * 1000
     out.write = d.write
     merge(out, d)
     out.paint = max(0, d.render - d.decode - d.scale)
     out.el_id = el.id
+    self:wait_copies()
+    local dc = meter_since(cm)
+    if #made >= first then
+        local last = made[#made]
+        local longest, n = 0, 0
+        for i = first, #made do
+            longest, n = max(longest, made[i].longest), n + made[i].steps
+        end
+        out.copy = { n = #made - first + 1, ms = dc.make, decode = dc.decode, write = dc.copy_write,
+            bytes = dc.copy_bytes, w = last.w, h = last.h, steps = n, longest = longest }
+        out.copy.scale = max(0, dc.make - dc.decode - dc.copy_write)
+    end
     return out
 end
 
@@ -938,6 +1069,10 @@ local function extra_facts(run)
     add("picture caches", string.format("decoded pictures at most %d MB, scaled copies at most %d MB",
         Images.DECODED_BUDGET / 1048576, Images.COPY_BUDGET / 1048576))
     add("picture limits", string.format("%d MB, %d pixels", ImageFiles.MAX_BYTES / 1048576, ImageFiles.MAX_PIXELS))
+    local codec = StoredCopy.codec_name()
+    local sw, sh = Screen:getWidth(), Screen:getHeight()
+    add("stored copies", string.format("pictures larger than %d x %d either way get one, written with %s%s",
+        max(sw, sh), min(sw, sh), codec, codec == "zstd" and (" level " .. StoredCopy.LEVEL) or ""))
     local mem = PictureBenchUI.memory()
     add("VmRSS at the start", mem.rss_kb and (mem.rss_kb .. " kB") or "n/a")
     add("VmHWM at the start", mem.hwm_kb and (mem.hwm_kb .. " kB") or "n/a")
@@ -966,7 +1101,7 @@ local function build_sys(run, ui)
         return read_pictures(say)
     end
     function sys.costs(picture, boxes)
-        return picture_costs(picture, boxes, sw, sh)
+        return picture_costs(picture, boxes, sw, sh, work)
     end
     local count = 0
     function sys.new_note(elements)

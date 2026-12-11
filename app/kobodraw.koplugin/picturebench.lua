@@ -15,7 +15,9 @@ drag from a still screen, then once more with the drag back up started as
 soon as the screen after the drag down went out (3. pan), zoomed with two fingers and with the zoom buttons (4. zoom), and the
 first picture (and in the mixed run first the Mac screen capture) is
 selected with the lasso, moved and resized with the pen (5. move); the
-memory is read after each run (6. memory).
+memory is read after each run (6. memory). A picture larger than the
+screen gets its stored copy (stored_copy.lua) after it is added, as in
+real use, and the note opens again from those copies.
 
 This file holds what needs no KOReader: the plan, the layout of the
 pictures, the analysis of what was recorded and the report. It talks to
@@ -32,8 +34,12 @@ KOReader and the tests from fakes:
                         read_ms } or { file, kind, name, error }
   sys.costs(picture, boxes)  the picture decoded and scaled outside any
                         note: { decode = { ms, ... }, decoded_type,
-                        decoded_bytes, copies = { { w, h, ms, bytes } } }
-                        for boxes { { w, h, label }, ... }
+                        decoded_bytes, stored, copies = { { w, h, ms,
+                        bytes, enlarged } } } for boxes { { w, h, label },
+                        ... }; stored is nil for a picture that fits the
+                        screen, else its stored copy { w, h, scale, write
+                        (ms), bytes (on disk), load = { ms, ... }, type,
+                        decoded_bytes }, and the copies are made from it
   sys.new_note(elements)     a session: a throwaway note with these
                         elements, open on the screen
   sys.open_note(id)     a session and how the note opened: { load, init,
@@ -46,7 +52,10 @@ KOReader and the tests from fakes:
 A session (one open canvas) has session.id and:
 
   session:add(picture, box)  { ms, write, decode, decodes, scale, scales,
-                        paint, shown, last, last_kind, panel, el_id }
+                        paint, shown, last, last_kind, panel, el_id, copy },
+                        copy = { n, ms, decode, scale, write, bytes, w, h,
+                        steps, longest (ms of the longest step) } when the
+                        canvas made a stored copy after the add
   session:pan(dy, seconds)   a one finger drag by dy screen pixels (up is
                         negative): { frames, moves, first_frame, during,
                         lift }, see PictureBench.frame_summary
@@ -79,10 +88,12 @@ A session (one open canvas) has session.id and:
   session:close()       closes the canvas (the note is saved)
 
 A lift record says what followed the end of a gesture or a change: { redraw
-(ms of the call that ended it), decodes, decode, scales, scale (counts and
-ms inside it), shown (ms to the first full screen update), last (ms to the
-last update before the screen stayed still), last_kind, panel (ms until
-the panel finished that update, nil without the display driver) }.
+(ms of the call that ended it), decodes, decode, loads, load (stored
+copies), scales, scale, ups, up (the scaled copies enlarged by nearest
+neighbour, part of scales and scale) (counts and ms inside it), shown (ms
+to the first full screen update), last (ms to the last update before the
+screen stayed still), last_kind, panel (ms until the panel finished that
+update, nil without the display driver) }.
 
 `ui`: ui.say(text), ui.sleep(sec), ui.progress(text, sec) (a window with
 Cancel), ui.cancelled(), ui.close_status().
@@ -98,7 +109,7 @@ local floor, max, min = math.floor, math.max, math.min
 
 local PictureBench = {}
 
-PictureBench.VERSION = 3
+PictureBench.VERSION = 4
 
 -- Pictures per run of text screenshots.
 PictureBench.COUNTS = { 0, 1, 3, 6, 10 }
@@ -125,10 +136,11 @@ PictureBench.PICTURES_MAX_BYTES = 4 * 1024 * 1024
 -- The mixed run: four kinds on the first screen (with the window that has
 -- a see-through shadow and the JPEG photo) and four below it.
 PictureBench.MIXED = { "text", "mac", "alpha", "photo", "code", "terminal", "docs", "web_jpeg" }
--- Mac screen captures in the run that overfills the cache of decoded
--- pictures: half of them on the first screen, the pan brings three more
--- into view, and seven take more than its 64 MB. Each is added as a file
--- of its own with a new file id, so the cache keeps them apart.
+-- Mac screen captures in the run of large pictures: half of them on the
+-- first screen, the pan brings three more into view. Decoded whole, six
+-- would take more than the cache's 64 MB; their stored copies all fit.
+-- Each is added as a file of its own with a new file id, so the cache
+-- keeps them apart.
 PictureBench.MAC_RUN = 8
 -- The ink and shapes of every note, over three screens.
 PictureBench.INK = { strokes = 300, points = 40, shapes = 30, seed = 7 }
@@ -430,8 +442,8 @@ end
 
 local guarded = SpeedTest.guarded
 
--- "decode 1 picture 40 ms, scale 2 copies 30 ms", or "no decode, no
--- scale".
+-- "decode 1 picture 40 ms, load 2 stored copies 9 ms, scale 2 copies 30
+-- ms (1 enlarged by nearest neighbour, 2 ms)", or "no decode, no scale".
 local function codec_text(r)
     local parts = {}
     if (r.decodes or 0) > 0 then
@@ -439,8 +451,12 @@ local function codec_text(r)
     else
         parts[#parts + 1] = "no decode"
     end
+    if (r.loads or 0) > 0 then
+        parts[#parts + 1] = string.format("load %s %s ms", plural(r.loads, "stored copy", "stored copies"), num(r.load))
+    end
     if (r.scales or 0) > 0 then
-        parts[#parts + 1] = string.format("scale %s %s ms", plural(r.scales, "copy", "copies"), num(r.scale))
+        parts[#parts + 1] = string.format("scale %s %s ms%s", plural(r.scales, "copy", "copies"), num(r.scale),
+            (r.ups or 0) > 0 and string.format(" (%d enlarged by nearest neighbour, %s ms)", r.ups, num(r.up)) or "")
     else
         parts[#parts + 1] = "no scale"
     end
@@ -597,9 +613,19 @@ local function part_pictures(sys, report, ui, ctx)
                 })
                 report:stats("  decode", c.decode, "ms", string.format("into %s, %s", tostring(c.decoded_type),
                     mb(c.decoded_bytes)))
+                local st = c.stored
+                if st then
+                    report:add(string.format("  stored copy %dx%d: made in %s ms (scale %s, write %s), %s on disk",
+                        st.w, st.h, num(st.scale + st.write), num(st.scale), num(st.write), kb(st.bytes)))
+                    report:stats("  stored copy load", st.load, "ms", string.format("into %s, %s, instead of the decode",
+                        tostring(st.type), mb(st.decoded_bytes)))
+                else
+                    report:add("  stored copy: none, the picture fits the screen")
+                end
                 for _, cp in ipairs(c.copies) do
-                    report:add(string.format("  scaled copy %s, %dx%d: %s ms, %s%s", cp.label, cp.w, cp.h, num(cp.ms),
-                        mb(cp.bytes), cp.part and ", the part on screen" or ""))
+                    report:add(string.format("  scaled copy %s, %dx%d: %s ms, %s%s%s", cp.label, cp.w, cp.h, num(cp.ms),
+                        mb(cp.bytes), cp.part and ", the part on screen" or "",
+                        cp.enlarged and ", enlarged by nearest neighbour" or (st and ", from the stored copy" or "")))
                 end
             end)
             if p.costs_only then
@@ -654,7 +680,7 @@ local function part_run(sys, report, ui, ctx, run, index, count)
     end
     local ok, failure = pcall(function()
         -- 1. Add.
-        local ids, adds = {}, {}
+        local ids, adds, makes, disk, longest = {}, {}, {}, {}, {}
         for k, p in ipairs(run.pictures) do
             ui.say(string.format("%s: adding picture %d", run.label, k))
             local where = layout[k].on_screen and "on screen" or "below the screen"
@@ -666,9 +692,21 @@ local function part_run(sys, report, ui, ctx, run, index, count)
                 end
                 report:add(string.format("add %d (%s, %s): %s ms = write %s + %s + paint %s; %s", k, p.label, where,
                     num(r.ms), num(r.write), codec_text(r), num(r.paint), shown_text(r)))
+                local cp = r.copy
+                if cp then
+                    report:add(string.format(
+                        "  stored copy %dx%d made after it: %s ms in %s, the longest %s ms (%s, scale %s, write %s), %s on disk",
+                        cp.w, cp.h, num(cp.ms), plural(cp.steps or 1, "step"), num(cp.longest or cp.ms),
+                        (cp.decode or 0) > 0 and ("decode " .. num(cp.decode)) or "from the decoded picture",
+                        num(cp.scale), num(cp.write), kb(cp.bytes)))
+                    makes[#makes + 1], disk[#disk + 1] = cp.ms, (cp.bytes or 0) / 1024
+                    longest[#longest + 1] = cp.longest or cp.ms
+                end
             end)
         end
         row.add = Stats.summary(adds)
+        row.copies = #makes
+        row.make, row.disk, row.step = Stats.summary(makes), Stats.summary(disk), Stats.summary(longest)
         close()
         if ui.cancelled() then
             return
@@ -737,6 +775,7 @@ local function part_run(sys, report, ui, ctx, run, index, count)
             row.pinch = string.format("%d/%d", f.stretch_frames, f.n)
             row.zoom = g.lift and (g.lift.last or g.lift.shown)
             row.zoom_done = g.lift and g.lift.panel
+            row.z_in = g.lift and g.lift.scale
         end)
         guarded(report, "zoomed pan down", function()
             local g = session:pan(-dy, PictureBench.PAN_SECONDS)
@@ -751,10 +790,14 @@ local function part_run(sys, report, ui, ctx, run, index, count)
         guarded(report, "pinch zoom out", function()
             local g = session:pinch(0.5, PictureBench.PINCH_SECONDS)
             PictureBench.report_gesture(report, "pinch zoom out to 1x", g)
+            row.z_out = g.lift and g.lift.scale
         end)
-        for _, b in ipairs({ { "zoom_in", "zoom button in (1.25x)" }, { "zoom_out", "zoom button out (back to 1x)" } }) do
+        for _, b in ipairs({ { "zoom_in", "zoom button in (1.25x)", "b_in" },
+                { "zoom_out", "zoom button out (back to 1x)", "b_out" } }) do
             guarded(report, b[2], function()
-                lift_line(report, b[2] .. ": redraw", session:zoom_button(b[1]))
+                local r = session:zoom_button(b[1])
+                lift_line(report, b[2] .. ": redraw", r)
+                row[b[3]] = r.scale
             end)
         end
         -- 5. Move.
@@ -857,6 +900,20 @@ local function part_summary(report, rows, ctx, sys)
             summary_value(r.b2b), r.ink_kind or "-", summary_value(r.ink_b2b), r.pinch or "-", r.zpan or "-",
             summary_value(r.move), summary_value(r.move ~= "skipped" and r.resize or r.move),
             r.evicted and tostring(r.evicted) or "-", r.rss and string.format("%.0f", r.rss / 1024) or "-"))
+    end
+    report:add("")
+    report:note("copies: stored copies made after the pictures were added (pictures larger than the screen);")
+    report:note("make: median ms to make one (decode when needed, scale, write); step: median ms of the")
+    report:note("longest step of one (the screen waits that long at most); disk: median KB of one;")
+    report:note("z.in, z.out, b.in, b.out: ms spent making scaled copies when the pinch zoom in and out")
+    report:note("ended and after the zoom buttons in and out (enlarged copies included).")
+    report:add(string.format("%-24s %3s %7s %7s %7s %7s %7s %7s %7s %7s", "run", "N", "copies", "make", "step",
+        "disk", "z.in", "z.out", "b.in", "b.out"))
+    for _, r in ipairs(rows) do
+        report:add(string.format("%-24s %3d %7s %7s %7s %7s %7s %7s %7s %7s", r.label:sub(1, 24), r.n or 0,
+            r.copies and tostring(r.copies) or "-", summary_value(r.make), summary_value(r.step),
+            summary_value(r.disk), summary_value(r.z_in), summary_value(r.z_out), summary_value(r.b_in),
+            summary_value(r.b_out)))
     end
     local mem = sys.memory() or {}
     report:add(string.format("memory: VmRSS %s at the start, %s at the end, highest seen %s; VmHWM (the process's peak) %s at the start, %s at the end",
