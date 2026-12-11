@@ -148,7 +148,7 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
     Env.stroke({ 150, 300, 190, 320, 230, 340 })
     local before = settings_snapshot()
     local refreshes = #Env.Screen.refreshes
-    local real_decode, real_copy = Images.decode, Images.make_copy
+    local real_decode, real_copy, real_box = Images.decode, Images.make_copy, Images.box
     local real_after_paint = rawget(Env.Screen, "afterPaint")
     local viewer, asked = run_test()
     Env.check_errors()
@@ -157,7 +157,7 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
     T.truthy(text:find("Saved on the tablet: " .. Env.data_dir .. "/kobodraw/reports/pictures-", 1, true), text)
     T.truthy(text:find("Not sent to a Mac: no hub address is set.", 1, true))
     for _, line in ipairs({
-        "kobo-draw picture speed test, version 4",
+        "kobo-draw picture speed test, version 5",
         "Device and settings", "picture caches: decoded pictures at most 64 MB, scaled copies at most 48 MB",
         "Pictures", "9 pictures in " .. stand_ins,
         "text editor 160x40 PNG: 0 KB, RGB; read in ", "code editor 160x100 PNG: 0 KB, RGB; read in ",
@@ -196,12 +196,17 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
         "move: during the drag ", "move: pen lift to the final screen: drop: ",
         "move: time between display updates: median ", "resize by a corner: time between display updates: ",
         "resize by a corner: preview per pen move: median ", "resize by a corner: pen lift to the final screen: drop: ",
-        "frames with outlines instead of pictures: ",
+        "frames showing boxes instead of pictures: ",
         "memory: ", "Summary", "End",
     }) do
         T.truthy(text:find(line, 1, true), "missing line " .. line .. "\n" .. text)
     end
     T.falsy(text:find("cannot select pictures", 1, true), text)
+    -- The pans with pictures on the screen show boxes, the pinch zoom in
+    -- does not, and the moved picture is a box in the previews.
+    T.truthy(text:find("pan down 1.5 screens[^\n]*\n[^=]-frames showing boxes instead of pictures: [1-9]"), text)
+    T.truthy(text:find("pinch zoom in to 2x:[^\n]*\n[^=]-frames showing boxes instead of pictures: 0 of"), text)
+    T.truthy(text:find("move: during the drag [^\n]*; [1-9]%d* picture box[^\n]* drawn in the previews"), text)
     if os.getenv("SMOKE_VERBOSE") then print(text) end
     T.falsy(text:find("your picture", 1, true), text)
     T.truthy(text:find("parts skipped: 0\n", 1, true), "skipped parts\n" .. text)
@@ -215,7 +220,8 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
     -- not, and the painter is as it was.
     T.falsy(exists(work_dir), "the work folder is still there")
     T.truthy(exists(stand_ins .. "/mac-screen.png"), "a built-in picture was deleted")
-    T.truthy(Images.decode == real_decode and Images.make_copy == real_copy, "the painter is still wrapped")
+    T.truthy(Images.decode == real_decode and Images.make_copy == real_copy and Images.box == real_box,
+        "the painter is still wrapped")
     T.truthy(rawget(Env.Screen, "afterPaint") == real_after_paint, "Screen.afterPaint is still wrapped")
     local c = Canvas.current()
     T.truthy(c and c.note.id == note_id, "the note was not opened again")

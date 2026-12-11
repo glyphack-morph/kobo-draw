@@ -18,11 +18,15 @@ local function fake_bb(w, h, kind)
     return bb
 end
 
--- A fake renderer: the clip rect, fills recorded and a colour cache.
+-- A fake renderer: the clip rect, fills and diagonals recorded and a
+-- colour cache.
 local function fake_renderer(x, y, w, h)
-    local r = { cx = x, cy = y, cw = w, ch = h, fills = {}, rough = false }
+    local r = { cx = x, cy = y, cw = w, ch = h, fills = {}, diagonals = {}, rough = false, boxes = false }
     function r:color(hex) return hex end
     function r:fill(_, fx, fy, fw, fh, c) self.fills[#self.fills + 1] = { fx, fy, fw, fh, c } end
+    function r:diagonal(_, dx, dy, dw, dh, line, rising, c)
+        self.diagonals[#self.diagonals + 1] = { dx, dy, dw, dh, line, rising, c }
+    end
     return r
 end
 
@@ -143,6 +147,75 @@ T.case("rough frames never scale: an outline stands in", function()
     T.eq(#log.scaled, 1)
     T.eq(#canvas.blits, 2)
     T.eq(canvas.blits[2].dx, 5)
+end)
+
+T.case("with boxes set a box stands in: white inside, black border and cross, nothing decoded or blitted", function()
+    local images, log = painter({ f1 = "200x100" })
+    local canvas = fake_bb(100, 100)
+    local el = image("i1", "f1", 10, 20, 40, 20)
+    local r = fake_renderer(0, 0, 100, 100)
+    r.boxes = true
+    T.falsy(images:draw(canvas, el, Geometry.Viewport.new(0, 0, 1), r), "no picture painted")
+    T.eq(log.decoded, 0)
+    T.eq(#log.scaled, 0)
+    T.eq(#canvas.blits, 0)
+    local line = Images.BOX_LINE
+    T.eq(line, 2)
+    T.same(r.fills, {
+        { 10, 20, 40, 20, "#ffffff" },
+        { 10, 20, 40, 2, "#000000" },
+        { 10, 38, 40, 2, "#000000" },
+        { 10, 20, 2, 20, "#000000" },
+        { 48, 20, 2, 20, "#000000" },
+    })
+    T.same(r.diagonals, {
+        { 10, 20, 40, 20, 2, false, "#000000" },
+        { 10, 20, 40, 20, 2, true, "#000000" },
+    })
+    -- With its copy ready, rough as a pan's frames are, still the box.
+    r.boxes = false
+    T.truthy(images:draw(canvas, el, Geometry.Viewport.new(0, 0, 1), r))
+    T.eq(#canvas.blits, 1)
+    r.fills, r.diagonals = {}, {}
+    r.boxes, r.rough = true, true
+    images:begin_gesture(1)
+    images:begin_frame()
+    T.falsy(images:draw(canvas, el, Geometry.Viewport.new(0, 0, 2), r))
+    T.eq(#canvas.blits, 1, "nothing blitted")
+    T.eq(#log.scaled, 1, "nothing scaled")
+    T.eq(images.stretching.n, 0, "nothing stretched")
+    T.eq(images.stretching.outlines, 0, "no outline counted")
+    T.same(r.fills[1], { 20, 40, 80, 40, "#ffffff" }, "the box at zoom 2")
+    images:end_gesture()
+end)
+
+T.case("a box too small for its lines gets thinner ones and no cross; outside the clip nothing", function()
+    local images = painter({ f1 = "10x10" })
+    local canvas = fake_bb(100, 100)
+    local r = fake_renderer(0, 0, 100, 100)
+    r.boxes = true
+    images:draw(canvas, image("i1", "f1", 10, 10, 6, 20), Geometry.Viewport.new(0, 0, 1), r)
+    T.eq(#r.fills, 5)
+    T.eq(r.fills[2][4], 1, "one pixel lines")
+    T.eq(#r.diagonals, 2, "a cross of one pixel lines")
+    T.eq(r.diagonals[1][5], 1)
+    r.fills, r.diagonals = {}, {}
+    images:draw(canvas, image("i0", "f1", 10, 10, 4, 20), Geometry.Viewport.new(0, 0, 1), r)
+    T.eq(r.fills[2][4], 1, "one pixel lines")
+    T.eq(#r.diagonals, 0, "no cross in a box 4 pixels wide")
+    r.fills = {}
+    images:draw(canvas, image("i2", "f1", 10, 10, 8, 8), Geometry.Viewport.new(0, 0, 1), r)
+    T.eq(r.fills[2][4], 2, "two pixel lines from 8 pixels on")
+    T.eq(#r.diagonals, 0, "no cross in an 8 pixel box")
+    r.fills = {}
+    images:draw(canvas, image("i3", "f1", 10, 10, 9, 9), Geometry.Viewport.new(0, 0, 1), r)
+    T.eq(#r.diagonals, 2, "a cross from 9 pixels on")
+    r.fills, r.diagonals = {}, {}
+    local clip = fake_renderer(60, 60, 10, 10)
+    clip.boxes = true
+    images:draw(canvas, image("i4", "f1", 0, 0, 40, 40), Geometry.Viewport.new(0, 0, 1), clip)
+    T.eq(#clip.fills, 0)
+    T.eq(#clip.diagonals, 0)
 end)
 
 T.case("caches stay inside their budgets and free() frees all", function()

@@ -199,27 +199,32 @@ end)
 
 -- Frames.
 
-T.case("frame summary splits render, copy, wait and send, and counts late and outlined frames", function()
+T.case("frame summary splits render, copy, wait and send, and counts late, boxed and outlined frames", function()
     local frames = {
         -- start, sent, send, copy, copied (us)
         { 0, 20000, 15000, 4000, 5000, outlines = 2, draws = 3, estimate = 0.13 },
-        { 130000, 300000, 290000, 280000, 282000, outlines = 0, draws = 1, estimate = 0.13 },
-        { 400000, 410000, false, false, false, draws = 0, estimate = 0.13 },
+        { 130000, 300000, 290000, 280000, 282000, outlines = 0, boxes = 3, draws = 1, estimate = 0.13 },
+        { 400000, 410000, false, false, false, boxes = 1, draws = 0, estimate = 0.13 },
+        -- Boxes moved with the page, none drawn; then a frame without.
+        { 500000, 510000, false, false, false, boxed = true, boxes = 0, draws = 0, estimate = 0.13 },
+        { 600000, 610000, false, false, false, boxed = false, boxes = 0, draws = 0, estimate = 0.13 },
     }
     local f = PictureBench.frame_summary(frames)
-    T.eq(f.n, 3)
+    T.eq(f.n, 5)
     T.same(f.render, { 4, 150 })
     T.same(f.copy, { 1, 2 })
     T.same(f.wait, { 10, 8 })
     T.same(f.send, { 5, 10 })
     -- Work leaves out the wait; without the copy times it is all of it.
-    T.same(f.work, { 10, 162, 10 })
+    T.same(f.work, { 10, 162, 10, 10, 10 })
     T.eq(f.late, 1)
     T.eq(f.outline_frames, 1)
     T.eq(f.outlines, 2)
-    T.same(f.draws, { 3, 1, 0 })
-    T.same(f.interval, { 280, 110 })
-    T.near(f.fps, 1000 * 2 / 390, 1e-9)
+    T.eq(f.box_frames, 3)
+    T.eq(f.boxes, 4)
+    T.same(f.draws, { 3, 1, 0, 0, 0 })
+    T.same(f.interval, { 280, 110, 100, 100 })
+    T.near(f.fps, 1000 * 4 / 590, 1e-9)
     T.eq(f.estimate, 0.13)
     local empty = PictureBench.frame_summary({})
     T.eq(empty.n, 0)
@@ -246,7 +251,8 @@ end
 
 -- A drag of a selection; `extra` replaces fields.
 local function drag(ms, extra)
-    local d = { previews = { ms, ms, ms * 2 }, decodes = 0, decode = 0, scales = 3, scale = 15, lift = lift(700),
+    local d = { previews = { ms, ms, ms * 2 }, decodes = 0, decode = 0, scales = 3, scale = 15, boxes = 3,
+        lift = lift(700),
         updates = { n = 3, kinds = { frame_du = 2, du = 1 }, interval = { 100, 140 }, seconds = 1 },
         estimates = { down = { du = 0.6, frame_du = 0.22, clean_color = 0.66, clean = 0.34 },
             lift = { du = 0.6, frame_du = 0.209, clean_color = 0.66, clean = 0.34 } },
@@ -257,13 +263,16 @@ local function drag(ms, extra)
     return d
 end
 
+-- A pan (boxes for the pictures) or with `stretch` a pinch (pictures
+-- stretched, then outlines).
 local function gesture(stretch)
     return {
         frames = {
-            { 0, 20000, 15000, 4000, 5000, outlines = stretch and 0 or 1, draws = 2, estimate = 0.13,
+            { 0, 20000, 15000, 4000, 5000, outlines = 0, boxes = stretch and 0 or 2, draws = 2, estimate = 0.13,
                 stretched = stretch and 2 or 0, stretch_ms = stretch and 4 or 0, stretch_budget = 0.026 },
-            { 130000, 150000, 145000, 134000, 135000, outlines = stretch and 2 or 0, draws = 2, estimate = 0.13,
-                stretched = 0, stretch_ms = 0, stretch_off = stretch, stretch_budget = 0.026 },
+            { 130000, 150000, 145000, 134000, 135000, outlines = stretch and 2 or 0, boxes = stretch and 0 or 1,
+                draws = 2, estimate = 0.13, stretched = 0, stretch_ms = 0, stretch_off = stretch,
+                stretch_budget = 0.026 },
         },
         moves = 150, seconds = 1.5, first_frame = 11,
         during = { decodes = 0, decode = 0, scales = 0, scale = 0, evicted_decoded = 0, evicted_copies = 1 },
@@ -416,7 +425,7 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
         local ui = fake_ui()
         local text = PictureBench.run(sys, ui):text()
         for _, line in ipairs({
-            "kobo-draw picture speed test, version 4", "HEADER LINE", "device model: fake tablet",
+            "kobo-draw picture speed test, version 5", "HEADER LINE", "device model: fake tablet",
             "Pictures ==\n  The plugin's own pictures (its benchmark-pictures folder), the same files on every tablet",
             "  4 pictures in /dir",
             "text editor 1280x326 PNG: 2 KB, RGB; read in 1.50 ms\n  decode",
@@ -447,7 +456,9 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
             "== Run 1 of 7: no pictures (baseline) ==\n  ink: 4 pen strokes of 5 points and 2 shapes over three screens\nopen: ",
             "\npan down 1.5 screens: 2 frames in 1.50 s",
             "  first frame sent 11.0 ms after the fingers started",
-            "  frames with outlines instead of pictures: 1 of 2 (1 outline drawn); pictures drawn per frame: median 2.00, max 2.00",
+            "  frames showing boxes instead of pictures: 2 of 2 (3 boxes drawn, the others moved with the page); with outlines: 0 of 2 (0 outlines drawn); pictures drawn per frame (as pictures, boxes or outlines): median 2.00, max 2.00",
+            "pinch zoom in to 2x: 2 frames in 1.50 s (7.69 per s), 150 finger moves\n  first frame sent 11.0 ms after the fingers started\n  render per frame: ",
+            "  frames showing boxes instead of pictures: 0 of 2 (0 boxes drawn, the others moved with the page); with outlines: 1 of 2 (2 outlines drawn); ",
             "  late frames (work longer than the pacer's frame time): 0 of 2; pacer frame time 130 ms",
             "  during the gesture: no decode, no scale; cache evictions: 0 decoded, 1 copies",
             "  lift to the final screen: redraw: 2.00 ms (no decode, no scale); first full screen update after 90.0 ms",
@@ -477,10 +488,11 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
             "  decoded pictures 1.2 MB of 64.0 MB (1), scaled copies 1.0 MB of 48.0 MB (1)",
             "  peak decoded 2.0 MB, peak copies 4.0 MB; evictions 0 decoded, 1 copies",
             "== Summary ==", "picture caches: peak decoded 2.0 MB, peak copies 4.0 MB", "parts skipped: 7",
-            "8 Mac screen captures      0       -       -       -       -        -       -       -       -       -",
+            "8 Mac screen captures      0       -       -       -       -       -       -       -       -       -       -",
             "8 Mac screen captures      0       -           -       -      -      -        -        -      -      -        -      -",
-            "no pictures (baseline)     0     560       clean     280    1/2    0/2     2.00        -    120      -        0     50",
-            "1 text screenshot          1     560       clean     280    1/2    0/2  skipped  skipped      -      -        0     50",
+            "no pictures (baseline)     0     560       clean     280    1/2    2/2     2.00        -    120      -        0     50",
+            "1 text screenshot          1     560       clean     280    1/2    2/2  skipped  skipped      -      -        0     50",
+            "move ink: during the drag no decode, scale 3 copies 15.0 ms; 3 picture boxes drawn in the previews",
         }) do
             has(text, line)
         end
@@ -514,13 +526,13 @@ T.case("a picture that can be selected gets its lasso, move and resize reported"
             "move: time between display updates: median 120 ms, p95 140, max 140, min 100, n 2  (what the eye sees)",
             "move: estimated update times (ms) at the pen down: clean_color 660, du 600, frame_du 220; at the lift: clean_color 660, du 600, frame_du 209",
             "move: waits for the panel during the drag: clean_color 1, none blocked; frame_du 13, 2 blocked: 11.0, 10.5 ms\n",
-            "move: during the drag no decode, scale 3 copies 15.0 ms",
+            "move: during the drag no decode, scale 3 copies 15.0 ms; 3 picture boxes drawn in the previews",
             "move: pen lift to the final screen: drop: 2.00 ms",
             "resize by a corner: preview per pen move: median 6.00 ms",
-            "run                        N     add    open  o.done     pan outlines    lift  l.done    zoom  z.done",
-            "1 text screenshot          1    12.0    30.0     n/a    10.0      1/2    90.0     n/a    90.0     700",
+            "run                        N     add    open  o.done     pan   p.gap   boxes    lift  l.done    zoom  z.done",
+            "1 text screenshot          1    12.0    30.0     n/a    10.0     130     2/2    90.0     n/a    90.0     700",
             "run                        N     b2b         ink   i.b2b  pinch  z.pan     move   resize  m.gap  r.gap  evicted  VmRSS",
-            "1 text screenshot          1     560       clean     280    1/2    0/2     1.00     6.00    120    120        0     50",
+            "1 text screenshot          1     560       clean     280    1/2    2/2     1.00     6.00    120    120        0     50",
         }) do
             has(text, line)
         end

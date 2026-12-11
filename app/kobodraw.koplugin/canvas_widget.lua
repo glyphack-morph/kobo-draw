@@ -471,8 +471,10 @@ local function new_gesture_state()
         -- True while the screen shows a fast drag frame instead of a clean
         -- render of the current view.
         rough = false,
-        -- During a drag, the view the canvas buffer shows (see drag_frame).
+        -- During a drag, the view the canvas buffer shows (see drag_frame),
+        -- and whether its pictures are boxes there.
         frame_view = nil,
+        frame_boxes = false,
         -- True while a drag frame is scheduled.
         frame_due = false,
         -- Drag frames sent since the drag began.
@@ -2984,13 +2986,15 @@ function Canvas:paint_selection(bb, view)
     view = view or self.view
     local colored = false
     if sel.preview then
-        -- A picture follows the pen with the copy it has ready (images.lua).
-        r.dragging = true
+        -- A moved or resized picture is a box until the pen lifts
+        -- (images.lua).
+        local boxes = r.boxes
+        r.boxes = true
         for __, el in ipairs(sel.preview.elements) do
             r:draw_element(bb, el, view)
             colored = colored or Style.has_color(el)
         end
-        r.dragging = false
+        r.boxes = boxes
     end
     local x, y, w, h = sel:frame(view)
     if not x then
@@ -3538,6 +3542,11 @@ end
 -- moved by whole pixels and only the strips it uncovered and the places
 -- the toolbar covered are rendered. The first frame, a new zoom or a Mac
 -- screen picture under the ink renders the whole screen.
+-- The frames of a pan show a box where each picture goes; those of a
+-- pinch zoom show the pictures, stretched from their copies when the zoom
+-- changed (images.lua). A pan that turns into a pinch shows the pictures
+-- from the frame the pinch starts, and that frame renders the whole drag
+-- band, so boxes and pictures never meet in one frame.
 function Canvas:drag_frame()
     local perf = self.perf
     local start = perf and perf.clock()
@@ -3551,9 +3560,11 @@ function Canvas:drag_frame()
         end
         images:begin_frame()
     end
+    local boxes = g.zoom_start == nil
     renderer.rough = true
+    renderer.boxes = boxes
     local changed = true
-    if shown and shown.scale == view.scale and Scroll.can_shift(self.canvas_bb) then
+    if shown and shown.scale == view.scale and g.frame_boxes == boxes and Scroll.can_shift(self.canvas_bb) then
         local s = view.scale
         local dx = floor((shown.x - view.x) * s + 0.5)
         local dy = floor((shown.y - view.y) * s + 0.5)
@@ -3567,12 +3578,14 @@ function Canvas:drag_frame()
         end
     else
         g.frame_view = view:copy()
+        g.frame_boxes = boxes
         local top, band = self:drag_band()
         self:render(0, top, self.sw, band)
         self:paint_chrome(self.canvas_bb)
         self:paint_diag()
     end
     renderer.rough = false
+    renderer.boxes = false
     if changed then
         if images then
             images:end_frame()
@@ -3749,8 +3762,10 @@ function Canvas:gesture_end()
     g.rough = false
     g.frame_due = false
     g.frame_view = nil
+    g.frame_boxes = false
     g.frames = 0
     self.renderer.rough = false
+    self.renderer.boxes = false
     if self.images then
         self.images:end_gesture()
     end

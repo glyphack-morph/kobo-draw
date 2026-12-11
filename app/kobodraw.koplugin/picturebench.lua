@@ -82,7 +82,9 @@ A session (one open canvas) has session.id and:
                         selected_n, lasso, move, resize }; lasso is
                         { samples, lift }, move and resize are
                         { previews = { ms, ... }, decodes, decode, scales,
-                        scale, lift, updates = { n, kinds = { kind = n },
+                        scale, boxes (pictures painted as the box that
+                        stands in for them while they are dragged),
+                        lift, updates = { n, kinds = { kind = n },
                         interval = { ms, ... }, seconds } (the display
                         updates sent while the pen moved), estimates =
                         { down, lift } (the canvas's estimates of the
@@ -121,7 +123,9 @@ local floor, max, min = math.floor, math.max, math.min
 
 local PictureBench = {}
 
-PictureBench.VERSION = 4
+-- 5: the frames of a pan and the previews of a selection drag show a box
+-- where each picture goes; the reports count the boxes.
+PictureBench.VERSION = 5
 
 -- Pictures per run of text screenshots.
 PictureBench.COUNTS = { 0, 1, 3, 6, 10 }
@@ -382,18 +386,24 @@ end
 
 -- Summary of the frames of a gesture. Each frame is { start, sent, send,
 -- copy, copied } in microseconds (perf.lua; send, copy and copied may be
--- false) plus the counts the session added: outlines (pictures drawn as an
--- outline), draws (pictures painted, from a copy or as an outline),
--- estimate (the pacer's frame time in seconds when it was sent),
--- stretched (pictures stretched from a copy at another size), stretch_ms,
--- stretch_off (stretching had stopped for the rest of the gesture) and
--- stretch_budget (seconds). Returns lists in ms (render, copy, wait, send,
--- work, interval, stretch) and counts: n, outline_frames, outlines, draws
--- (a list), late, fps, estimate, stretch_frames, stretches, fallback_at
--- (the first frame painted after stretching stopped, or nil) and budget.
+-- false) plus the counts the session added: boxed (true when the frame
+-- showed a picture as the box that stands in for it in the frames of a
+-- pan: drawn in that frame or moved with the page from the frame before),
+-- boxes (pictures drawn as that box), outlines (pictures
+-- drawn as an outline), draws (pictures the frame's renders went through:
+-- painted from a copy, as a box or as an outline, or found just outside
+-- the rect rendered), estimate (the pacer's frame time in seconds when it
+-- was sent), stretched (pictures stretched from a copy at another size),
+-- stretch_ms, stretch_off (stretching had stopped for the rest of the
+-- gesture) and stretch_budget (seconds). Returns lists in ms (render,
+-- copy, wait, send, work, interval, stretch) and counts: n, box_frames,
+-- boxes, outline_frames, outlines, draws (a list), late, fps, estimate,
+-- stretch_frames, stretches, fallback_at (the first frame painted after
+-- stretching stopped, or nil) and budget.
 function PictureBench.frame_summary(frames)
     local out = { n = #frames, render = {}, copy = {}, wait = {}, send = {}, work = {}, interval = {},
-        draws = {}, outline_frames = 0, outlines = 0, late = 0, stretch = {}, stretch_frames = 0, stretches = 0 }
+        draws = {}, box_frames = 0, boxes = 0, outline_frames = 0, outlines = 0, late = 0, stretch = {},
+        stretch_frames = 0, stretches = 0 }
     local sum = 0
     for i, f in ipairs(frames) do
         local start, sent, send, copy, copied = f[1], f[2], f[3], f[4], f[5]
@@ -411,6 +421,10 @@ function PictureBench.frame_summary(frames)
         if f.estimate and work > f.estimate * 1000 then
             out.late = out.late + 1
         end
+        if f.boxed or (f.boxed == nil and (f.boxes or 0) > 0) then
+            out.box_frames = out.box_frames + 1
+        end
+        out.boxes = out.boxes + (f.boxes or 0)
         if (f.outlines or 0) > 0 then
             out.outline_frames = out.outline_frames + 1
             out.outlines = out.outlines + f.outlines
@@ -516,8 +530,8 @@ function PictureBench.report_gesture(report, what, g)
     report:stats("  frame work", f.work, "ms", "render, copy and send call, without the wait")
     report:stats("  time between frames", f.interval, "ms")
     local draws = Stats.summary(f.draws)
-    report:add(string.format("  frames with outlines instead of pictures: %d of %d (%s drawn); pictures drawn per frame: %s",
-        f.outline_frames, f.n, plural(f.outlines, "outline"),
+    report:add(string.format("  frames showing boxes instead of pictures: %d of %d (%s drawn, the others moved with the page); with outlines: %d of %d (%s drawn); pictures drawn per frame (as pictures, boxes or outlines): %s",
+        f.box_frames, f.n, plural(f.boxes, "box", "boxes"), f.outline_frames, f.n, plural(f.outlines, "outline"),
         draws and string.format("median %s, max %s", num(draws.median), num(draws.max)) or "none"))
     report:add(string.format("  late frames (work longer than the pacer's frame time): %d of %d; pacer frame time %s ms",
         f.late, f.n, num(f.estimate and f.estimate * 1000)))
@@ -622,7 +636,8 @@ local function report_previews(report, what, p)
         report:stats(what .. ": time between display updates", u.interval or {}, "ms", "what the eye sees")
     end
     report_waits(report, what, p)
-    report:add(string.format("%s: during the drag %s", what, codec_text(p)))
+    report:add(string.format("%s: during the drag %s; %s drawn in the previews", what, codec_text(p),
+        plural(p.boxes or 0, "picture box", "picture boxes")))
     lift_line(report, what .. ": pen lift to the final screen: drop", p.lift or {})
 end
 
@@ -819,7 +834,8 @@ local function part_run(sys, report, ui, ctx, run, index, count)
             local f = PictureBench.report_gesture(report, string.format("pan down %g screens%s",
                 PictureBench.PAN_SCREENS, #layout > shown and ", bringing in the pictures below" or ""), g)
             row.pan = Stats.summary(f.work)
-            row.pan_outlines = string.format("%d/%d", f.outline_frames, f.n)
+            row.pan_boxes = string.format("%d/%d", f.box_frames, f.n)
+            row.pan_gap = Stats.summary(f.interval)
             row.pan_lift = g.lift and (g.lift.last or g.lift.shown)
             row.pan_done = g.lift and g.lift.panel
         end)
@@ -864,7 +880,7 @@ local function part_run(sys, report, ui, ctx, run, index, count)
             local g = session:pan(-dy, PictureBench.PAN_SECONDS)
             PictureBench.report_gesture(report, string.format("pan down %g screens at 2x", PictureBench.PAN_SCREENS), g)
             local f = PictureBench.frame_summary(g.frames or {})
-            row.zpan = string.format("%d/%d", f.stretch_frames, f.n)
+            row.zpan = string.format("%d/%d", f.box_frames, f.n)
         end)
         guarded(report, "zoomed pan up", function()
             local g = session:pan(dy, PictureBench.PAN_SECONDS)
@@ -968,27 +984,33 @@ local function part_summary(report, rows, ctx, sys)
     report:heading("Summary")
     report:note("add: median ms per picture added on screen; open: ms from opening until the first full")
     report:note("screen refresh call returned, which on the tablet waits until the panel finished it, so")
-    report:note("open and o.done are about the same there; pan: median frame work ms; outlines: pan frames")
-    report:note("with outlines of all frames; lift: ms from lifting the finger after the pan down to the last")
-    report:note("update sent; zoom: the same after the pinch zoom in; o.done, l.done, z.done: ms until the")
-    report:note("panel had finished, n/a where the test cannot ask the display driver.")
-    report:add(string.format("%-24s %3s %7s %7s %7s %7s %8s %7s %7s %7s %7s", "run", "N", "add", "open", "o.done",
-        "pan", "outlines", "lift", "l.done", "zoom", "z.done"))
+    report:note("open and o.done are about the same there; pan: median frame work ms of the pan down;")
+    report:note("p.gap: median ms between its frames; boxes: its frames showing boxes in place of the")
+    report:note("pictures, of all its frames (since version 5 the frames of a pan show a black and white")
+    report:note("box where each picture goes; up to version 4 this column counted outlines, which a pan")
+    report:note("no longer draws); lift: ms from lifting the finger after the pan down to the last update")
+    report:note("sent; zoom: the same after the pinch zoom in, whose frames still show the pictures;")
+    report:note("o.done, l.done, z.done: ms until the panel had finished, n/a where the test cannot ask")
+    report:note("the display driver.")
+    report:add(string.format("%-24s %3s %7s %7s %7s %7s %7s %7s %7s %7s %7s %7s", "run", "N", "add", "open",
+        "o.done", "pan", "p.gap", "boxes", "lift", "l.done", "zoom", "z.done"))
     for _, r in ipairs(rows) do
-        report:add(string.format("%-24s %3d %7s %7s %7s %7s %8s %7s %7s %7s %7s", r.label:sub(1, 24), r.n or 0,
+        report:add(string.format("%-24s %3d %7s %7s %7s %7s %7s %7s %7s %7s %7s %7s", r.label:sub(1, 24), r.n or 0,
             summary_value(r.add), summary_value(r.open), summary_value(r.open_done or r.open and "n/a"),
-            summary_value(r.pan), r.pan_outlines or "-", summary_value(r.pan_lift),
+            summary_value(r.pan), summary_value(r.pan_gap), r.pan_boxes or "-", summary_value(r.pan_lift),
             summary_value(r.pan_done or r.pan_lift and "n/a"), summary_value(r.zoom),
             summary_value(r.zoom_done or r.zoom and "n/a")))
     end
     report:add("")
     report:note("b2b: ms to the first frame of a pan started while the screen after the last pan still runs;")
     report:note("ink: the clean refresh after black ink away from the pictures; i.b2b: ms to the first frame of")
-    report:note("a pan started as soon as it went out; pinch, z.pan: frames with pictures stretched of all frames")
-    report:note("of the pinch zoom in and of the pan down at 2x; move, resize: median ms per preview of the")
-    report:note("largest picture moved (of the ink in the run without pictures); m.gap, r.gap: median ms")
-    report:note("between the display updates during the move and the resize; evicted: decoded pictures")
-    report:note("freed to keep the cache within its budget; VmRSS: MB after the run.")
+    report:note("a pan started as soon as it went out; pinch: frames with pictures stretched of all frames")
+    report:note("of the pinch zoom in; z.pan: frames showing boxes of all frames of the pan down at 2x, where")
+    report:note("up to version 4 the pictures were stretched; move, resize: median ms per preview of the")
+    report:note("largest picture moved, which the previews show as a box (of the ink in the run without")
+    report:note("pictures); m.gap, r.gap: median ms between the display updates during the move and the")
+    report:note("resize; evicted: decoded pictures freed to keep the cache within its budget; VmRSS: MB")
+    report:note("after the run.")
     report:add(string.format("%-24s %3s %7s %11s %7s %6s %6s %8s %8s %6s %6s %8s %6s", "run", "N", "b2b", "ink",
         "i.b2b", "pinch", "z.pan", "move", "resize", "m.gap", "r.gap", "evicted", "VmRSS"))
     for _, r in ipairs(rows) do

@@ -14,7 +14,7 @@ What it touches and how it puts it back:
   earlier run have been cut off).
 - The canvases see the settings through the speed test's proxy, which
   never writes them, and have no sync client, so nothing reaches the hub.
-- While it runs, the picture painter's decode, read, copy, draw and
+- While it runs, the picture painter's decode, read, copy, draw, box and
   outline functions and its stored copies' read, write and make
   (images.lua) and Screen.afterPaint are wrapped to count and time them;
   the wrappers are taken off at the end, also after an error, so normal
@@ -160,7 +160,7 @@ end
 -- The meter: counts and times inside the picture painter, while the test
 -- runs.
 
-local meter = { decodes = 0, decode = 0, scales = 0, scale = 0, outlines = 0, draws = 0, write = 0, render = 0,
+local meter = { decodes = 0, decode = 0, scales = 0, scale = 0, outlines = 0, boxes = 0, draws = 0, write = 0, render = 0,
     loads = 0, load = 0, ups = 0, up = 0, makes = 0, make = 0, copy_write = 0, copy_bytes = 0 }
 -- The stored copies made while the test runs, in order: { ms, steps,
 -- longest (ms of the longest step), bytes, w, h }.
@@ -191,7 +191,7 @@ local function wrap_painter()
         return
     end
     wrapped = { read_file = Images.read_file, decode = Images.decode, make_copy = Images.make_copy,
-        draw = Images.draw, outline = Images.outline, own_after_paint = rawget(Screen, "afterPaint"),
+        draw = Images.draw, outline = Images.outline, box = Images.box, own_after_paint = rawget(Screen, "afterPaint"),
         read_copy = Images.read_copy, write_copy = Images.write_copy, copy_step = Images.copy_step }
     local w = wrapped
     -- KOReader calls Screen:afterPaint() after the refreshes of each
@@ -285,6 +285,10 @@ local function wrap_painter()
         meter.outlines = meter.outlines + 1
         return w.outline(self, ...)
     end
+    Images.box = function(self, ...)
+        meter.boxes = meter.boxes + 1
+        return w.box(self, ...)
+    end
 end
 
 local function unwrap_painter()
@@ -294,7 +298,7 @@ local function unwrap_painter()
     end
     wrapped = nil
     Images.read_file, Images.decode, Images.make_copy = w.read_file, w.decode, w.make_copy
-    Images.draw, Images.outline = w.draw, w.outline
+    Images.draw, Images.outline, Images.box = w.draw, w.outline, w.box
     Images.read_copy, Images.write_copy, Images.copy_step = w.read_copy, w.write_copy, w.copy_step
     -- nil when the screen had none of its own: its class's shows again.
     Screen.afterPaint = w.own_after_paint
@@ -448,7 +452,14 @@ function Session:instrument()
         local d = meter_since(mark)
         mark = meter_snapshot()
         entry.outlines = d.outlines
+        entry.boxes = d.boxes
         entry.draws = d.draws
+        -- A frame of a pan shows a box for each picture in its band:
+        -- drawn in this frame, or drawn before and moved with the page.
+        if c.gesture.frame_boxes then
+            local top, band = c:drag_band()
+            entry.boxed = c:shows_pictures(0, top, c.sw, band)
+        end
         entry.estimate = c.pacer and c.pacer.estimate
         -- What the painter's stretching did in this frame (images.lua):
         -- the gesture record holds the frame's counts until the next
@@ -1042,7 +1053,7 @@ function Session:pen_drag(seconds, at)
     local updates = self:updates_between(first, lift.from - 1)
     updates.seconds = lift.lifted - lift.started
     return merge({ previews = previews, lift = lift, updates = updates, estimates = est, waits = waits,
-        broken = inflight.broken }, d)
+        broken = inflight.broken, boxes = d.boxes }, d)
 end
 
 -- fn() with the select tool on the start screen, then the pen tool again,

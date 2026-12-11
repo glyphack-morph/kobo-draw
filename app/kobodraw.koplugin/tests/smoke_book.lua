@@ -43,10 +43,11 @@ local function pan_and_check(c, moves, label)
         Env.advance(0.03)
         c:onPan(nil, { relative = { x = x, y = y } })
         if c.gesture.frame_view and not c.gesture.frame_due then
-            -- Drag frames move only the band of the drawing pane; the
-            -- pinned header above it stays as it was drawn.
+            -- Drag frames move only the band of the drawing pane, with
+            -- boxes for its pictures; the pinned header above it stays as
+            -- it was drawn.
             local top = c:drag_band()
-            local n = differing(full_render(c, true), c.canvas_bb, 0, top, c.sw, c.sh - top)
+            local n = differing(full_render(c, true, true), c.canvas_bb, 0, top, c.sw, c.sh - top)
                 + differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, top)
             if n > 0 then
                 error(string.format("%s: frame %d differs from a full rough render in %d pixels", label, i, n))

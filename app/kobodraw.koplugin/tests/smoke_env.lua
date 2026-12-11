@@ -1162,14 +1162,17 @@ end
 -- Helpers the smoke scripts share. They check with tests/helper.lua.
 
 -- A full render of the canvas at its current view into a new buffer,
--- rough as a drag frame or clean.
-function Env.full_render(c, rough)
+-- rough as a drag frame or clean; with `boxes` the pictures are the boxes
+-- of a pan's frames (images.lua).
+function Env.full_render(c, rough, boxes)
     local bb = Env.Blitbuffer.new(c.sw, c.sh, c.canvas_bb:getType())
     local saved = c.canvas_bb
     c.canvas_bb = bb
     c.renderer.rough = rough or false
+    c.renderer.boxes = boxes or false
     c:redraw_all()
     c.renderer.rough = false
+    c.renderer.boxes = false
     c.canvas_bb = saved
     return bb
 end
@@ -1330,6 +1333,105 @@ function Env.add_picture(c, x1, y1, x2, y2, opts)
     pic:free()
     Env.advance(2)
     return el
+end
+
+-- Pixels of the pictures' grey (the decoder stand-in's 0x80, see
+-- add_picture) in the rect x, y, w, h of an unrotated buffer, read
+-- through its memory: 32 bit RGB (the Libra Colour) or 8 bit grey.
+function Env.picture_pixels(bb, x, y, w, h)
+    local Blitbuffer = Env.Blitbuffer
+    assert(bb:getRotation() == 0, "an unrotated buffer")
+    local rgb = bb:getType() == Blitbuffer.TYPE_BBRGB32
+    assert(rgb or bb:getType() == Blitbuffer.TYPE_BB8, "a 32 bit RGB or 8 bit grey buffer")
+    local n = 0
+    local stride = tonumber(bb.stride)
+    local p = ffi.cast("uint8_t *", bb.data)
+    for py = y, y + h - 1 do
+        local row = py * stride
+        for px = x, x + w - 1 do
+            if rgb then
+                local i = row + 4 * px
+                if p[i] == 0x80 and p[i + 1] == 0x80 and p[i + 2] == 0x80 then
+                    n = n + 1
+                end
+            elseif p[row + px] == 0x80 then
+                n = n + 1
+            end
+        end
+    end
+    return n
+end
+
+-- The screen rect of a picture element at `view`, rounded as the picture
+-- painter rounds it (images.lua).
+function Env.screen_rect(view, el)
+    local x, y = view:to_screen(el.x, el.y)
+    local floor = math.floor
+    return floor(x + 0.5), floor(y + 0.5), floor(el.width * view.scale + 0.5), floor(el.height * view.scale + 0.5)
+end
+
+-- True when the rect x, y, w, h of a buffer shows the box that stands in
+-- for a picture during a pan or a drag (images.lua): a black border two
+-- pixels wide, a black cross from corner to corner, white elsewhere
+-- inside and nothing of the picture. Returns false and why not
+-- otherwise. Pixels for which skip(x, y) (optional) is true are not
+-- looked at, such as those under the handles of a selection.
+function Env.shows_box(bb, x, y, w, h, skip)
+    local floor = math.floor
+    local function black(px, py)
+        if skip and skip(px, py) then
+            return true
+        end
+        local p = bb:getPixel(px, py):getColorRGB32()
+        return p.r == 0 and p.g == 0 and p.b == 0
+    end
+    local function white(px, py)
+        if skip and skip(px, py) then
+            return true
+        end
+        local p = bb:getPixel(px, py):getColorRGB32()
+        return p.r == 0xFF and p.g == 0xFF and p.b == 0xFF
+    end
+    for i = 0, w - 1 do
+        for k = 0, 1 do
+            if not (black(x + i, y + k) and black(x + i, y + h - 1 - k)) then
+                return false, string.format("border not black at column %d", x + i)
+            end
+        end
+    end
+    for j = 0, h - 1 do
+        for k = 0, 1 do
+            if not (black(x + k, y + j) and black(x + w - 1 - k, y + j)) then
+                return false, string.format("border not black at row %d", y + j)
+            end
+        end
+    end
+    -- Each diagonal is black about where it should be.
+    for _, t in ipairs({ 0.2, 0.5, 0.8 }) do
+        local py = floor(y + 2 + (h - 4) * t)
+        for _, d in ipairs({ { x + 2, x + w - 2 }, { x + w - 2, x + 2 } }) do
+            local px = floor(d[1] + (d[2] - d[1]) * t)
+            local found = false
+            for dx = -2, 2 do
+                found = found or black(px + dx, py)
+            end
+            if not found then
+                return false, string.format("no cross near %d,%d", px, py)
+            end
+        end
+    end
+    -- White between the arms of the cross.
+    for _, p in ipairs({ { 0.5, 0.25 }, { 0.5, 0.75 }, { 0.2, 0.5 }, { 0.8, 0.5 } }) do
+        local px, py = floor(x + w * p[1]), floor(y + h * p[2])
+        if not white(px, py) then
+            return false, string.format("not white at %d,%d", px, py)
+        end
+    end
+    local grey = Env.picture_pixels(bb, x, y, w, h)
+    if grey > 0 then
+        return false, string.format("%d picture pixels", grey)
+    end
+    return true
 end
 
 -- Counts the scaled copies of pictures made while `fn` runs, by the

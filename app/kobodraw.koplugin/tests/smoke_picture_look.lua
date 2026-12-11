@@ -4,16 +4,20 @@ they get: loads the real main.lua and canvas_widget.lua over the stand-ins
 of tests/smoke_env.lua, with KOReader's real BlitBuffer and the panel
 model (tests/panel_model.lua) on a colour screen.
 
-Covers the fast frames of a pinch and of a pan at a new zoom showing a
-picture stretched from the copy made at the old zoom (no outline, nothing
-scaled until the fingers lift, then one scaling); the outline for a
-picture without a copy, with Safe painting, and for the rest of a gesture
-once a frame stretched longer than its budget; stretch.lua on every
-buffer type KOReader gives a screen; and the colour clean refresh only
-where a picture or coloured ink shows: ink away from a picture, over it,
-after the picture scrolled away, and a gesture that ends with a picture
-on screen, one that scrolled it away (colour too) and one without it. The
-screen must equal a full render after each gesture. Run on its own:
+Covers the fast frames of a pan with a finger and with the pen key
+showing a box where each picture goes (black border and cross, white
+inside, no picture pixel anywhere in the frame, on the panel too), also
+at a new zoom and for a picture never drawn, with the picture drawn again
+when the pan ends; the fast frames of a pinch showing a picture stretched
+from the copy made at the old zoom (no outline, nothing scaled until the
+fingers lift, then one scaling), also when a pan turns into a pinch; the
+outline for a pinch with Safe painting and for the rest of a pinch once a
+frame stretched longer than its budget; stretch.lua on every buffer type
+KOReader gives a screen; and the colour clean refresh only where a picture
+or coloured ink shows: ink away from a picture, over it, after the picture
+scrolled away, and a gesture that ends with a picture on screen, one that
+scrolled it away (colour too) and one without it. The screen must equal a
+full render after each gesture. Run on its own:
 
   luajit tests/smoke_picture_look.lua
 
@@ -41,6 +45,8 @@ T.file(BB_TYPE and "smoke_picture_grey.lua" or "smoke_picture_look.lua")
 
 local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
 local Canvas = require("kobodraw.canvas_widget")
+local Raster = require("kobodraw.raster")
+local Scroll = require("kobodraw.scroll")
 local Stretch = require("kobodraw.stretch")
 local Model = dofile(tests_dir .. "/panel_model.lua")
 
@@ -48,6 +54,7 @@ local plugin = KoboDraw:new{}
 local differing = Env.differing
 local Blitbuffer = Env.Blitbuffer
 local shows_full_render, add_picture, scalings = Env.shows_full_render, Env.add_picture, Env.scalings
+local picture_pixels, shows_box = Env.picture_pixels, Env.shows_box
 
 -- The Libra Colour with colour on: clean refreshes of colour are GLRC16.
 -- A grey Kobo has neither.
@@ -60,14 +67,15 @@ end
 
 -- A render of the canvas at the view it shows into a new buffer: rough
 -- as a drag frame (stretching without a budget or counting) or
--- clean. `off` renders the outlines of a gesture that stopped stretching.
-local function full_render(c, rough, off)
+-- clean. `off` renders the outlines of a gesture that stopped stretching,
+-- `boxes` the boxes of a pan.
+local function full_render(c, rough, off, boxes)
     local images = c.images
     local stretching = images.stretching
     if stretching then
         images.stretching = { budget = math.huge, off = off or false, frames = 0, spent = 0, n = 0, outlines = 0 }
     end
-    local bb = Env.full_render(c, rough)
+    local bb = Env.full_render(c, rough, boxes)
     images.stretching = stretching
     return bb
 end
@@ -85,10 +93,17 @@ local function shows_colour_at(c, el, view)
 end
 
 -- Each drag or zoom frame that changed while `fn` runs: { stretched,
--- outlines, off, budget, equal } from the gesture record (images.lua),
--- where off says stretching had stopped after the frame and equal that
--- the frame matched a rough full render.
-local function frames_of(c, fn)
+-- outlines, off, budget, equal, grey, box, why } from the gesture record
+-- (images.lua), where off says stretching had stopped after the frame,
+-- equal that the canvas buffer and the screen matched a rough full render
+-- of the frame and grey counts the picture pixels in the drag band of the
+-- screen. opts (optional): boxes, true when the frames should show the
+-- boxes of a pan, or a function of the frame's number that says so; el,
+-- a picture whose box the screen must show at its place in the frame
+-- (box true, or false with why); panel, a copy of what the panel shows
+-- (panel_model.lua), which must show the same box and no picture pixel.
+local function frames_of(c, fn, opts)
+    opts = opts or {}
     local out = {}
     local real = c.drag_frame
     c.drag_frame = function(self, ...)
@@ -100,10 +115,28 @@ local function frames_of(c, fn)
             -- Nothing changed: the frame was not painted.
             return
         end
-        local ref = full_render(self, true, off)
+        local boxes = opts.boxes
+        if type(boxes) == "function" then
+            boxes = boxes(#out + 1)
+        end
+        local ref = full_render(self, true, off, boxes)
         local top, band = self:drag_band()
-        out[#out + 1] = { stretched = s.n, outlines = s.outlines, off = s.off, budget = s.budget,
-            equal = differing(ref, self.canvas_bb, 0, top, self.sw, band) == 0 }
+        local f = { stretched = s.n, outlines = s.outlines, off = s.off, budget = s.budget,
+            equal = differing(ref, self.canvas_bb, 0, top, self.sw, band) == 0
+                and differing(ref, Env.Screen.bb, 0, top, self.sw, band) == 0,
+            grey = picture_pixels(Env.Screen.bb, 0, top, self.sw, band) }
+        if opts.el then
+            local x, y, w, h = Env.screen_rect(self:shown_view(), opts.el)
+            f.box, f.why = shows_box(Env.Screen.bb, x, y, w, h)
+            if f.box and opts.panel then
+                f.box, f.why = shows_box(opts.panel, x, y, w, h)
+                local grey = picture_pixels(opts.panel, 0, top, self.sw, band)
+                if f.box and grey > 0 then
+                    f.box, f.why = false, string.format("%d picture pixels on the panel", grey)
+                end
+            end
+        end
+        out[#out + 1] = f
         ref:free()
     end
     local ok, err = pcall(fn)
@@ -194,7 +227,80 @@ T.case("a pinch shows the picture stretched from its copy and scales it once whe
     Env.check_errors()
 end)
 
-T.case("a pan at a new zoom stretches the copy made at the old one; a picture without a copy is an outline", function()
+-- Checks that every frame shows the box at the picture's moving place,
+-- on the screen and on the panel, and no picture pixel anywhere.
+local function all_boxes(frames, label)
+    T.truthy(#frames >= 3, label .. ": frames went out")
+    for i, f in ipairs(frames) do
+        T.truthy(f.box, string.format("%s: frame %d shows the box: %s", label, i, tostring(f.why)))
+        T.eq(f.grey, 0, string.format("%s: frame %d has no picture pixel", label, i))
+        T.truthy(f.equal, string.format("%s: frame %d equals a full render with boxes", label, i))
+    end
+    T.eq(sum(frames, "stretched"), 0, label .. ": nothing stretched")
+    T.eq(sum(frames, "outlines"), 0, label .. ": no outline")
+end
+
+T.case("a pan shows a box where the picture goes, with a finger and with the pen key", function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    -- Ink under the picture, which the box hides as the picture does.
+    Env.stroke({ 120, 330, 300, 360, 480, 330 })
+    Env.advance(2)
+    local el = add_picture(c, 150, 250, 450, 400)
+    local m = Model.attach(Env, c)
+    local ok, err = pcall(function()
+        local frames
+        local during = scalings(c, function()
+            frames = frames_of(c, function()
+                c:onTouch()
+                for i = 1, 10 do
+                    Env.advance(0.06)
+                    c:onPan(nil, { relative = { x = -4 * i, y = -15 * i } })
+                end
+            end, { boxes = true, el = el, panel = m.panel })
+        end)
+        all_boxes(frames, "finger")
+        T.eq(during, 0, "nothing scaled while the finger moves")
+        local lift = scalings(c, function()
+            c:onPanRelease()
+            Env.advance(1)
+        end)
+        T.eq(lift, 0, "the lift draws the picture from its copy")
+        T.truthy(shows_colour_at(c, el), "the picture shows again")
+        shows_full_render(c, "after the finger pan")
+        -- The pen with its pan key, back down.
+        Env.input.stylus_highlighter_active = true
+        frames = frames_of(c, function()
+            Env.pen_down(300, 300)
+            for i = 1, 12 do
+                Env.advance(0.05)
+                Env.pen_move(300 + 3 * i, 300 + 12 * i)
+            end
+        end, { boxes = true, el = el, panel = m.panel })
+        T.eq(c.pen.mode, "pan")
+        Env.pen_up(336, 444)
+        Env.input.stylus_highlighter_active = false
+        Env.advance(1)
+        all_boxes(frames, "pen")
+        T.truthy(shows_colour_at(c, el), "the picture shows again after the pen pan")
+        shows_full_render(c, "after the pen pan")
+        local ref = full_render(c, false)
+        T.eq(differing(ref, m.panel, 0, 0, c.sw, c.sh), 0, "the panel shows the picture")
+        ref:free()
+        local v = m:collisions()
+        T.eq(#v, 0, table.concat(v, "\n"))
+    end)
+    m:detach()
+    if not ok then
+        error(err, 0)
+    end
+    c:on_button("home")
+    Env.advance(1)
+    Env.check_errors()
+end)
+
+T.case("a pan at a new zoom shows boxes too, for pictures with a copy at the old zoom and without one", function()
     plugin:new_note()
     Env.tick()
     local c = canvas()
@@ -212,19 +318,29 @@ T.case("a pan at a new zoom stretches the copy made at the old one; a picture wi
     Env.advance(1)
     T.truthy(c.images.copies[top.id].W ~= c.images.copies[below.id].W, "the copies have other sizes now")
     local frames
+    local seen = {}
     local during = scalings(c, function()
         frames = frames_of(c, function()
             c:onTouch()
             for i = 1, 20 do
                 Env.advance(0.1)
                 c:onPan(nil, { relative = { x = 0, y = -1300 * i / 20 } })
+                for _, el in ipairs({ below, never }) do
+                    local x, y, w, h = Env.screen_rect(c:shown_view(), el)
+                    if c.gesture.frame_view and y > 0 and y + h < c.sh and shows_box(Env.Screen.bb, x, y, w, h) then
+                        seen[el.id] = true
+                    end
+                end
             end
-        end)
+        end, { boxes = true })
     end)
     T.eq(during, 0, "nothing scaled while the finger moves")
-    T.truthy(sum(frames, "stretched") > 0, "the picture below is stretched")
-    T.truthy(sum(frames, "outlines") > 0, "the picture never drawn is an outline")
-    T.eq(sum(frames, "equal"), #frames, "every frame equals a rough full render")
+    T.eq(sum(frames, "stretched"), 0, "nothing stretched")
+    T.eq(sum(frames, "outlines"), 0, "no outline")
+    T.eq(sum(frames, "grey"), 0, "no picture pixel in any frame")
+    T.eq(sum(frames, "equal"), #frames, "every frame equals a rough full render with boxes")
+    T.truthy(seen[below.id], "the picture with a copy at the old zoom showed as a box")
+    T.truthy(seen[never.id], "the picture never drawn showed as a box")
     local lift = scalings(c, function()
         c:onPanRelease()
         Env.advance(1)
@@ -236,20 +352,68 @@ T.case("a pan at a new zoom stretches the copy made at the old one; a picture wi
     Env.check_errors()
 end)
 
-T.case("with Safe painting the fast frames draw the outline", function()
+T.case("a pan that turns into a pinch shows the pictures from the pinch's first frame", function()
     plugin:new_note()
     Env.tick()
     local c = canvas()
-    add_picture(c, 200, 300, 400, 420)
-    Stretch.safe = true
+    local el = add_picture(c, 200, 300, 400, 420)
+    local centre = { x = 300, y = 400 }
+    local frames = frames_of(c, function()
+        c:onTouch()
+        for i = 1, 8 do
+            Env.advance(0.1)
+            c:onPan(nil, { relative = { x = 0, y = -6 * i } })
+        end
+        -- A second finger: the pan goes on as a pinch.
+        for i = 1, 8 do
+            Env.advance(0.1)
+            c:onZoomMoveOut(nil, { span = 100 + i * 8, start_span = 100, start_pos = centre, pos = centre })
+        end
+        -- The frame still due.
+        Env.advance(0.3)
+    end, { boxes = function() return c.gesture.zoom_start == nil end, el = el })
+    local pans, pinches = 0, 0
+    for i, f in ipairs(frames) do
+        T.truthy(f.equal, "frame " .. i .. " equals a full render of its kind")
+        if f.box then
+            T.eq(pinches, 0, "no box after the pinch began")
+            T.eq(f.grey, 0, "a box and no picture in frame " .. i)
+            pans = pans + 1
+        else
+            T.eq(f.stretched, 1, "the picture stretched in frame " .. i)
+            T.truthy(f.grey > 0, "the picture shows in frame " .. i)
+            pinches = pinches + 1
+        end
+    end
+    T.truthy(pans >= 2, "the pan showed boxes")
+    T.truthy(pinches >= 2, "the pinch showed the picture")
+    c:onSpread(nil, { span = 164, start_span = 100, start_pos = centre, pos = centre })
+    Env.advance(1)
+    T.truthy(shows_colour_at(c, el), "the picture shows at the end")
+    shows_full_render(c, "after the pan and pinch")
+    c:on_button("home")
+    Env.advance(1)
+    Env.check_errors()
+end)
+
+T.case("with Safe painting a pinch draws the outline and a pan the box", function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    local el = add_picture(c, 200, 300, 400, 420)
+    Raster.safe, Scroll.safe, Stretch.safe = true, true, true
     local ok, err = pcall(function()
         local frames = frames_of(c, function() pinch(c, 1.8, 8) end)
         T.truthy(#frames >= 2)
         T.eq(sum(frames, "stretched"), 0)
         T.eq(sum(frames, "outlines"), #frames)
+        T.eq(sum(frames, "equal"), #frames)
         shows_full_render(c, "after the pinch with Safe painting")
+        frames = frames_of(c, function() pan(c, -20, -60, 15) end, { boxes = true, el = el })
+        all_boxes(frames, "pan with Safe painting")
+        shows_full_render(c, "after the pan with Safe painting")
     end)
-    Stretch.safe = false
+    Raster.safe, Scroll.safe, Stretch.safe = false, false, false
     if not ok then
         error(err, 0)
     end
