@@ -40,6 +40,8 @@ PictureBench.PINCH_SECONDS = 0.3
 PictureBench.PROGRESS = 0.2
 PictureBench.DECODES = 1
 PictureBench.MAC_RUN = 4
+PictureBenchUI.MOVE_SECONDS = 0.6
+PictureBenchUI.RESIZE_SECONDS = 0.4
 
 local plugin = KoboDraw:new{}
 local shared = plugin.shared
@@ -155,7 +157,7 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
     T.truthy(text:find("Saved on the tablet: " .. Env.data_dir .. "/kobodraw/reports/pictures-", 1, true), text)
     T.truthy(text:find("Not sent to a Mac: no hub address is set.", 1, true))
     for _, line in ipairs({
-        "kobo-draw picture speed test, version 3",
+        "kobo-draw picture speed test, version 4",
         "Device and settings", "picture caches: decoded pictures at most 64 MB, scaled copies at most 48 MB",
         "Pictures", "9 pictures in " .. stand_ins,
         "text editor 160x40 PNG: 0 KB, RGB; read in ", "code editor 160x100 PNG: 0 KB, RGB; read in ",
@@ -171,7 +173,7 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
         "add 8 (web page 180x112 JPEG, below the screen): ",
         "add 1 (text editor 160x40 PNG, on screen): ",
         "add 3 (text editor 160x40 PNG, below the screen): ",
-        "open: first full paint after ",
+        "open: the first full screen refresh returned after ",
         "pan down 1.5 screens, bringing in the pictures below: ",
         "pan back up to the start: ",
         "back to back: pan down 1.5 screens again, then back up as soon as the screen after it went out: the second touch ",
@@ -182,7 +184,10 @@ T.case("the picture speed test runs with a note open, reports, saves, cleans up 
         "frames with pictures stretched from a copy at another size: 2 of 2 (2 stretches); fallback to outlines: no",
         "stretch per frame: median ",
         "zoom button in (1.25x): redraw", "zoom button out (back to 1x): redraw",
-        "move a picture: skipped, no picture",
+        "move ink: lasso around a few lines of ink, no picture, ", "move ink: lasso: pen lift to the selection shown: ",
+        "move ink: preview per pen move: median ", "move ink: time between display updates: ",
+        "move ink: estimated update times (ms) at the pen down: ", "move ink: waits for the panel during the drag: ",
+        "move: estimated update times (ms) at the pen down: ", "resize by a corner: waits for the panel during the drag: ",
         "move a picture: lasso around text editor 160x40 PNG, ",
         "move a picture: lasso around Mac screen 320x200 PNG, ",
         "lasso: pen lift to the selection shown: ", "move: preview per pen move: median ",

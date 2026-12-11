@@ -44,7 +44,7 @@ local live_over = {}
 local function flow(m, label, fn)
     local c = Canvas.current()
     m:mark()
-    fn(c)
+    fn(c, m)
     Env.advance(3)
     Env.check_errors()
     local bad, live = m:collisions()
@@ -141,6 +141,43 @@ local FLOWS = {
         Env.advance(0.2)
         c:deselect()
     end },
+    { "drag a selection for 2 s after writing: a frame each time the panel is done", function(c, m)
+        -- The ink ran long: its second update landed on the first and was
+        -- held back. The clean refresh's wait for it learned that time.
+        write(1)
+        Env.pen_down(240, 420, 1000)
+        Env.advance(0.7)
+        T.truthy(c.selection, "the hold selected")
+        local from = #m.updates + 1
+        local started = Env.clock
+        for i = 1, 100 do
+            Env.pen_move(240 + i * 1.5, 420 + i)
+            Env.advance(0.01)
+        end
+        local lifted = Env.clock
+        Env.pen_up(390, 520)
+        local sends = {}
+        for i = from, #m.updates do
+            local u = m.updates[i]
+            if not u.live and u.start <= lifted then
+                sends[#sends + 1] = u.start
+            end
+        end
+        local gaps = {}
+        for i = 2, #sends do
+            gaps[#gaps + 1] = string.format("%.0f", (sends[i] - sends[i - 1]) * 1000)
+        end
+        local what = "ms between the updates of the drag: " .. table.concat(gaps, " ")
+        T.truthy(#sends >= 7, what)
+        -- DU takes 225 ms in the model; the frames trail the pen by at most
+        -- one pen sample.
+        for i = 3, #sends do
+            T.truthy(sends[i] - sends[i - 1] <= 0.225 + 0.03, what)
+        end
+        T.truthy(sends[1] - started <= 0.3, "the first frame " .. (sends[1] - started) .. " s after the drag started")
+        Env.advance(0.2)
+        c:deselect()
+    end },
     { "drag the page right after writing", function(c)
         write(0.35)
         c:onTouch()
@@ -201,14 +238,17 @@ end
 -- Settings changed in the menu over the note in the middle of the work,
 -- through the real menu items: the clean delay from 600 to 30 ms while a
 -- clean refresh waits, dithered live ink on and another drag refresh, then
--- back. The note stays open.
-local function drag(c)
+-- back. The note stays open. A drag goes through MOVES `rounds` times (1
+-- when nil).
+local function drag(c, rounds)
     c:onTouch()
     local x, y = 0, 0
-    for _, mv in ipairs(MOVES) do
-        x, y = x + mv[1], y + mv[2]
-        Env.advance(0.04)
-        c:onPan(nil, { relative = { x = x, y = y } })
+    for _ = 1, rounds or 1 do
+        for _, mv in ipairs(MOVES) do
+            x, y = x + mv[1], y + mv[2]
+            Env.advance(0.04)
+            c:onPan(nil, { relative = { x = x, y = y } })
+        end
     end
     c:onPanRelease()
 end
@@ -240,7 +280,9 @@ do
             -- canvas knows of; the pen comes back after it ended.
             Env.advance(0.5)
             write(0.35)
-            drag(c)
+            -- Its first frame waits for the ink, which the driver held
+            -- back where it landed on the ink before; the second is A2.
+            drag(c, 2)
             write(0.35)
             hold_select(c)
             Env.advance(0.1)

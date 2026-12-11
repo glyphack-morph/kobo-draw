@@ -14,7 +14,8 @@ opened again (2. open), is dragged down and back up with a finger, each
 drag from a still screen, then once more with the drag back up started as
 soon as the screen after the drag down went out (3. pan), zoomed with two fingers and with the zoom buttons (4. zoom), and the
 first picture (and in the mixed run first the Mac screen capture) is
-selected with the lasso, moved and resized with the pen (5. move); the
+selected with the lasso, moved and resized with the pen, in the run
+without pictures a few lines of ink instead, moved only (5. move); the
 memory is read after each run (6. memory).
 
 This file holds what needs no KOReader: the plan, the layout of the
@@ -38,7 +39,9 @@ KOReader and the tests from fakes:
                         elements, open on the screen
   sys.open_note(id)     a session and how the note opened: { load, init,
                         decode, decodes, scale, scales, painted, shown,
-                        panel } (ms; shown is the first full screen update)
+                        panel } (ms; shown is when the first full screen
+                        update's refresh call returned, which on the
+                        tablet KOReader makes wait for the panel)
   sys.delete_note(id)   deletes the note and its picture files
   sys.header            optional lines put at the top of the report
   sys.footer()          optional: a heading and lines put at the end
@@ -71,8 +74,17 @@ A session (one open canvas) has session.id and:
                         { samples, lift }, move and resize are
                         { previews = { ms, ... }, decodes, decode, scales,
                         scale, lift, updates = { n, kinds = { kind = n },
-                        interval = { ms, ... }, seconds } } (the display
-                        updates sent while the pen moved)
+                        interval = { ms, ... }, seconds } (the display
+                        updates sent while the pen moved), estimates =
+                        { down, lift } (the canvas's estimates of the
+                        update times by kind in seconds, inflight.lua),
+                        waits = { kind = { n, blocked = { ms, ... } } }
+                        (its waits for the panel during the drag by the
+                        kind waited for, nil when it cannot ask the
+                        driver), broken (why it stopped asking, or nil) }
+  session:move_ink()    lasso around a few lines of ink in a note
+                        without pictures and a move: as move, without
+                        resize
   session:memory()      { decoded_bytes, copy_bytes, decoded_n, copy_n,
                         peak_decoded, peak_copies, evicted_decoded,
                         evicted_copies, decoded_budget, copy_budget }
@@ -98,7 +110,7 @@ local floor, max, min = math.floor, math.max, math.min
 
 local PictureBench = {}
 
-PictureBench.VERSION = 3
+PictureBench.VERSION = 4
 
 -- Pictures per run of text screenshots.
 PictureBench.COUNTS = { 0, 1, 3, 6, 10 }
@@ -508,17 +520,80 @@ function PictureBench.report_gesture(report, what, g)
     return f
 end
 
--- "du 20, pen 5"
-local function kinds_text(kinds)
+local function sorted_keys(t)
     local names = {}
-    for k in pairs(kinds or {}) do
+    for k in pairs(t or {}) do
         names[#names + 1] = k
     end
     table.sort(names)
+    return names
+end
+
+-- "du 20, pen 5"
+local function kinds_text(kinds)
+    local names = sorted_keys(kinds)
     for i, k in ipairs(names) do
         names[i] = string.format("%s %d", k, kinds[k])
     end
     return table.concat(names, ", ")
+end
+
+-- At most this many lengths of blocked waits per kind in the report.
+local BLOCKED_SHOWN = 8
+
+-- The canvas's estimates of the update times at the pen down and at the
+-- lift, for du and frame_du (the kinds a selection drag can be paced by)
+-- and the kinds sent or waited for during the drag, and its waits for the
+-- panel during the drag.
+local function report_waits(report, what, p)
+    local e = p.estimates
+    if e and e.down then
+        local kinds = { du = true, frame_du = true }
+        for k in pairs(p.updates and p.updates.kinds or {}) do
+            kinds[k] = true
+        end
+        for k in pairs(p.waits or {}) do
+            kinds[k] = true
+        end
+        local names = {}
+        for _, k in ipairs(sorted_keys(kinds)) do
+            if e.down[k] then
+                names[#names + 1] = k
+            end
+        end
+        local function text(est)
+            local parts = {}
+            for i, k in ipairs(names) do
+                parts[i] = string.format("%s %s", k, num(est[k] and est[k] * 1000))
+            end
+            return table.concat(parts, ", ")
+        end
+        report:add(string.format("%s: estimated update times (ms) at the pen down: %s; at the lift: %s", what,
+            text(e.down), e.lift and text(e.lift) or "n/a"))
+    end
+    if not p.waits then
+        report:add(what .. ": waits for the panel during the drag: n/a, the canvas cannot ask the display driver")
+        return
+    end
+    local parts = {}
+    for _, k in ipairs(sorted_keys(p.waits)) do
+        local w = p.waits[k]
+        local blocked = w.blocked or {}
+        local part = string.format("%s %d, %s", k, w.n, #blocked == 0 and "none blocked"
+            or string.format("%d blocked", #blocked))
+        if #blocked > 0 then
+            local lengths = {}
+            for i = 1, min(#blocked, BLOCKED_SHOWN) do
+                lengths[i] = num(blocked[i])
+            end
+            part = part .. ": " .. table.concat(lengths, ", ") .. " ms"
+                .. (#blocked > BLOCKED_SHOWN and string.format(" and %d more", #blocked - BLOCKED_SHOWN) or "")
+        end
+        parts[#parts + 1] = part
+    end
+    report:add(string.format("%s: waits for the panel during the drag: %s%s", what,
+        #parts > 0 and table.concat(parts, "; ") or "none",
+        p.broken and ("; the canvas stopped asking the driver: " .. tostring(p.broken)) or ""))
 end
 
 local function report_previews(report, what, p)
@@ -530,8 +605,16 @@ local function report_previews(report, what, p)
             num(u.seconds), rate, u.n > 0 and (": " .. kinds_text(u.kinds)) or ""))
         report:stats(what .. ": time between display updates", u.interval or {}, "ms", "what the eye sees")
     end
+    report_waits(report, what, p)
     report:add(string.format("%s: during the drag %s", what, codec_text(p)))
     lift_line(report, what .. ": pen lift to the final screen: drop", p.lift or {})
+end
+
+-- Medians for the summary: ms per preview and between display updates.
+local function drag_medians(p)
+    local s = Stats.summary(p and p.previews or {})
+    local g = Stats.summary(p and p.updates and p.updates.interval or {})
+    return s and num(s.median) or "n/a", g and num(g.median) or "n/a"
 end
 
 -- Memory line of a run.
@@ -686,7 +769,7 @@ local function part_run(sys, report, ui, ctx, run, index, count)
             return
         end
         open = session
-        report:add(string.format("open: first full paint after %s ms: load %s, canvas set up with the first render %s (%s), painted by KOReader after %s; %s",
+        report:add(string.format("open: the first full screen refresh returned after %s ms (on the tablet KOReader's refresh call waits until the panel finished it): load %s, canvas set up with the first render %s (%s), painted by KOReader after %s; %s",
             num(times.shown or times.painted), num(times.load), num(times.init), codec_text(times), num(times.painted),
             shown_text(times)))
         row.open = times.shown or times.painted
@@ -705,7 +788,7 @@ local function part_run(sys, report, ui, ctx, run, index, count)
         guarded(report, "ink then pan", function()
             local g, why = session:ink_pair(-floor(PictureBench.INK_PAN_SCREENS * sh), PictureBench.INK_PAN_SECONDS)
             if not g then
-                report:add("black ink away from the pictures, then a pan: skipped, " .. tostring(why))
+                report:skip("black ink away from the pictures, then a pan", why)
                 return
             end
             report:add(string.format("black ink away from the pictures and from coloured ink, then a pan %g screens down as soon as its clean refresh went out: %s",
@@ -759,14 +842,25 @@ local function part_run(sys, report, ui, ctx, run, index, count)
         end
         -- 5. Move.
         if #run.pictures == 0 then
-            report:add("move a picture: skipped, no picture")
+            guarded(report, "move ink", function()
+                local m = session:move_ink()
+                if not m.selected then
+                    report:skip("move ink", "the lasso took nothing")
+                    return
+                end
+                report:add(string.format("move ink: lasso around a few lines of ink, no picture, %s, %s selected",
+                    plural(m.lasso and m.lasso.samples or 0, "pen sample"), plural(m.selected_n or 0, "element")))
+                lift_line(report, "move ink: lasso: pen lift to the selection shown", m.lasso and m.lasso.lift or {})
+                report_previews(report, "move ink", m.move or {})
+                row.move, row.move_gap = drag_medians(m.move)
+            end)
         end
         for _, k in ipairs(PictureBench.move_targets(run.pictures, layout)) do
             if ids[k] then
                 guarded(report, "move a picture", function()
                     local m = session:move(ids[k], layout[k].box)
                     if not m.selected then
-                        report:add("move a picture: skipped: this build cannot select pictures")
+                        report:skip("move a picture", "this build cannot select pictures")
                         report:add(string.format("  the lasso around it selected %s and not the picture",
                             plural(m.others or 0, "other element")))
                         row.move = row.move or "skipped"
@@ -780,17 +874,17 @@ local function part_run(sys, report, ui, ctx, run, index, count)
                     if m.resize then
                         report_previews(report, "resize by a corner", m.resize)
                     else
-                        report:add("resize by a corner: skipped, no corner handle")
+                        report:skip("resize by a corner", "no corner handle")
                     end
                     if not row.move then
-                        local s = Stats.summary(m.move and m.move.previews or {})
-                        row.move = s and num(s.median) or "n/a"
-                        s = Stats.summary(m.resize and m.resize.previews or {})
-                        row.resize = s and num(s.median) or "n/a"
+                        row.move, row.move_gap = drag_medians(m.move)
+                        if m.resize then
+                            row.resize, row.resize_gap = drag_medians(m.resize)
+                        end
                     end
                 end)
             else
-                report:add(string.format("move a picture: skipped, picture %d was not added", k))
+                report:skip("move a picture", string.format("picture %d was not added", k))
             end
         end
         -- 6. Memory.
@@ -829,11 +923,12 @@ end
 
 local function part_summary(report, rows, ctx, sys)
     report:heading("Summary")
-    report:note("add: median ms per picture added on screen; open: ms from opening to the first full screen")
-    report:note("update sent; pan: median frame work ms; outlines: pan frames with outlines of all frames;")
-    report:note("lift: ms from lifting the finger after the pan down to the last update sent; zoom: the same")
-    report:note("after the pinch zoom in; o.done, l.done, z.done: ms until the panel had finished, n/a")
-    report:note("where the test cannot ask the display driver.")
+    report:note("add: median ms per picture added on screen; open: ms from opening until the first full")
+    report:note("screen refresh call returned, which on the tablet waits until the panel finished it, so")
+    report:note("open and o.done are about the same there; pan: median frame work ms; outlines: pan frames")
+    report:note("with outlines of all frames; lift: ms from lifting the finger after the pan down to the last")
+    report:note("update sent; zoom: the same after the pinch zoom in; o.done, l.done, z.done: ms until the")
+    report:note("panel had finished, n/a where the test cannot ask the display driver.")
     report:add(string.format("%-24s %3s %7s %7s %7s %7s %8s %7s %7s %7s %7s", "run", "N", "add", "open", "o.done",
         "pan", "outlines", "lift", "l.done", "zoom", "z.done"))
     for _, r in ipairs(rows) do
@@ -848,14 +943,17 @@ local function part_summary(report, rows, ctx, sys)
     report:note("ink: the clean refresh after black ink away from the pictures; i.b2b: ms to the first frame of")
     report:note("a pan started as soon as it went out; pinch, z.pan: frames with pictures stretched of all frames")
     report:note("of the pinch zoom in and of the pan down at 2x; move, resize: median ms per preview of the")
-    report:note("largest picture moved; evicted: decoded pictures freed to keep the cache within its budget;")
-    report:note("VmRSS: MB after the run.")
-    report:add(string.format("%-24s %3s %7s %11s %7s %6s %6s %8s %8s %8s %6s", "run", "N", "b2b", "ink", "i.b2b",
-        "pinch", "z.pan", "move", "resize", "evicted", "VmRSS"))
+    report:note("largest picture moved (of the ink in the run without pictures); m.gap, r.gap: median ms")
+    report:note("between the display updates during the move and the resize; evicted: decoded pictures")
+    report:note("freed to keep the cache within its budget; VmRSS: MB after the run.")
+    report:add(string.format("%-24s %3s %7s %11s %7s %6s %6s %8s %8s %6s %6s %8s %6s", "run", "N", "b2b", "ink",
+        "i.b2b", "pinch", "z.pan", "move", "resize", "m.gap", "r.gap", "evicted", "VmRSS"))
     for _, r in ipairs(rows) do
-        report:add(string.format("%-24s %3d %7s %11s %7s %6s %6s %8s %8s %8s %6s", r.label:sub(1, 24), r.n or 0,
-            summary_value(r.b2b), r.ink_kind or "-", summary_value(r.ink_b2b), r.pinch or "-", r.zpan or "-",
-            summary_value(r.move), summary_value(r.move ~= "skipped" and r.resize or r.move),
+        local skipped = r.move == "skipped"
+        report:add(string.format("%-24s %3d %7s %11s %7s %6s %6s %8s %8s %6s %6s %8s %6s", r.label:sub(1, 24),
+            r.n or 0, summary_value(r.b2b), r.ink_kind or "-", summary_value(r.ink_b2b), r.pinch or "-",
+            r.zpan or "-", summary_value(r.move), summary_value(skipped and r.move or r.resize),
+            summary_value(not skipped and r.move_gap or nil), summary_value(not skipped and r.resize_gap or nil),
             r.evicted and tostring(r.evicted) or "-", r.rss and string.format("%.0f", r.rss / 1024) or "-"))
     end
     local mem = sys.memory() or {}
