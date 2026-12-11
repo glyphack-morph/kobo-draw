@@ -43,6 +43,7 @@ local _ = require("gettext")
 local Canvas = require("kobodraw.canvas_widget")
 local ImageFiles = require("kobodraw.image_files")
 local Images = require("kobodraw.images")
+local Inflight = require("kobodraw.inflight")
 local Ink = require("kobodraw.ink")
 local Perf = require("kobodraw.perf")
 local PictureBench = require("kobodraw.picturebench")
@@ -72,10 +73,13 @@ PictureBenchUI.PRESSURE = 2000
 -- Seconds from the update that follows a pan's lift to the next pan, in
 -- the back to back pans.
 PictureBenchUI.BACK_TO_BACK = 0.05
--- Pen samples of the move and the resize of a picture, one per input
--- interval: about a second and 0.6 s.
-PictureBenchUI.MOVE_SAMPLES = 100
-PictureBenchUI.RESIZE_SAMPLES = 60
+-- The move and the resize of a selection: seconds of pen drag, in legs
+-- there and back (an odd number, so the drop is at the far end), one pen
+-- sample per input interval.
+PictureBenchUI.MOVE_SECONDS = 3
+PictureBenchUI.MOVE_LEGS = 3
+PictureBenchUI.RESIZE_SECONDS = 3
+PictureBenchUI.RESIZE_LEGS = 5
 -- Lines put at the top of the report (the simulator says what it is).
 PictureBenchUI.header = nil
 -- False where the display driver is a stand-in whose waits mean nothing.
@@ -744,17 +748,14 @@ function Session:draw(points)
     ui.sleep(PictureBenchUI.INPUT_INTERVAL)
 end
 
--- A pen stroke through the screen points { { x, y }, ... }, one sample
--- per input interval, and what its lift brought: a lift record with the
--- time of the pen up call as its redraw.
-function Session:stroke(points)
-    local started = clock()
-    self:draw(points)
-    local last = points[#points]
+-- Lifts the pen at (sx, sy), down since `started` (clock), and returns
+-- what the lift brought: a lift record with the time of the pen up call as
+-- its redraw.
+function Session:lift_pen(sx, sy, started)
     local from = #self.updates + 1
     local m = meter_snapshot()
     local tl = clock()
-    self:pen_up(last[1], last[2])
+    self:pen_up(sx, sy)
     local redraw = (clock() - tl) * 1000
     local lift = merge(self:wait_final(tl, from), meter_since(m))
     lift.redraw = redraw
@@ -764,10 +765,19 @@ function Session:stroke(points)
     return lift
 end
 
--- Points from (x1, y1) to (x2, y2), `n` of them or about `step` pixels
--- apart, without the first.
-local function line(points, x1, y1, x2, y2, step, n)
-    n = n or max(1, math.ceil(math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) / step))
+-- A pen stroke through the screen points { { x, y }, ... }, one sample
+-- per input interval, and what its lift brought (lift_pen).
+function Session:stroke(points)
+    local started = clock()
+    self:draw(points)
+    local last = points[#points]
+    return self:lift_pen(last[1], last[2], started)
+end
+
+-- Points from (x1, y1) to (x2, y2), about `step` pixels apart, without
+-- the first.
+local function line(points, x1, y1, x2, y2, step)
+    local n = max(1, math.ceil(math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) / step))
     for i = 1, n do
         points[#points + 1] = { floor(x1 + (x2 - x1) * i / n + 0.5), floor(y1 + (y2 - y1) * i / n + 0.5) }
     end
@@ -790,10 +800,77 @@ function Session:updates_between(first, last)
     return out
 end
 
--- A pen drag that previews as it goes: preview_drag calls are timed, and
--- the display updates that went out before the pen lifted are counted.
-function Session:pen_drag(points)
+-- A path there and back between screen points a and b in `n` legs of
+-- equal time, for pen_drag: share (0 to 1) to x, y. An odd n ends at b.
+local function legs(ax, ay, bx, by, n)
+    return function(share)
+        local leg = min(n - 1, floor(share * n))
+        local t = share * n - leg
+        if leg % 2 == 1 then
+            t = 1 - t
+        end
+        return floor(ax + (bx - ax) * t + 0.5), floor(ay + (by - ay) * t + 0.5)
+    end
+end
+
+-- A copy of the canvas's estimates of how long each kind of display
+-- update takes (inflight.lua), in seconds by kind.
+local function estimates(inflight)
+    local out = {}
+    for kind, s in pairs(inflight.estimate) do
+        out[kind] = s
+    end
+    return out
+end
+
+-- Counts the waits for the panel that the canvas asks of the display
+-- driver (Inflight:settle) until the function returned second is called,
+-- by the kind of the update waited for: { kind = { n, blocked = { ms, ...
+-- } } }, blocked being the waits longer than Inflight.BLOCK. nil when the
+-- canvas cannot ask the driver.
+local function watch_waits(inflight)
+    local wait = inflight.wait
+    if not wait then
+        return nil, function() end
+    end
+    local out = {}
+    local slots_marker, slots_kind = inflight.marker, inflight.kind
+    inflight.wait = function(marker)
+        local kind = "?"
+        for i = 1, Inflight.SLOTS do
+            if slots_marker[i] == marker then
+                kind = slots_kind[i]
+                break
+            end
+        end
+        local t = inflight.clock()
+        local ok = wait(marker)
+        local spent = inflight.clock() - t
+        local k = out[kind]
+        if not k then
+            k = { n = 0, blocked = {} }
+            out[kind] = k
+        end
+        k.n = k.n + 1
+        if spent > Inflight.BLOCK then
+            k.blocked[#k.blocked + 1] = spent * 1000
+        end
+        return ok
+    end
+    return out, function()
+        inflight.wait = wait
+    end
+end
+
+-- A pen drag of `seconds` along at(share) (the share of the drag done, 0
+-- to 1, to the screen point x, y), one pen sample per input interval,
+-- that previews as it goes: preview_drag calls are timed, the display
+-- updates that went out before the pen lifted are counted, and the
+-- canvas's estimates of the update times are read at the pen down and at
+-- the lift, with its waits for the panel in between (watch_waits).
+function Session:pen_drag(seconds, at)
     local c = self.canvas
+    local ui, pressure = self.ui, PictureBenchUI.PRESSURE
     local first = #self.updates + 1
     local previews = {}
     c.preview_drag = function(canvas, ...)
@@ -801,9 +878,29 @@ function Session:pen_drag(points)
         Canvas.preview_drag(canvas, ...)
         previews[#previews + 1] = (clock() - t) * 1000
     end
+    local inflight = c.inflight
+    local est = { down = estimates(inflight) }
+    local waits, unwatch = watch_waits(inflight)
     local m = meter_snapshot()
-    local ok, lift = pcall(self.stroke, self, points)
+    local ok, lift = pcall(function()
+        local started = clock()
+        local tc0 = canvas_now()
+        local x, y = at(0)
+        self:pen_sample(x, y, pressure)
+        local share = 0
+        while share < 1 do
+            ui.sleep(PictureBenchUI.INPUT_INTERVAL)
+            share = min(1, (canvas_now() - tc0) / seconds)
+            x, y = at(share)
+            self:pen_sample(x, y, pressure)
+        end
+        ui.sleep(PictureBenchUI.INPUT_INTERVAL)
+        unwatch()
+        est.lift = estimates(inflight)
+        return self:lift_pen(x, y, started)
+    end)
     c.preview_drag = nil
+    unwatch()
     if not ok then
         error(lift, 0)
     end
@@ -813,32 +910,60 @@ function Session:pen_drag(points)
     d.scales, d.scale = d.scales - lift.scales, d.scale - lift.scale
     local updates = self:updates_between(first, lift.from - 1)
     updates.seconds = lift.lifted - lift.started
-    return merge({ previews = previews, lift = lift, updates = updates }, d)
+    return merge({ previews = previews, lift = lift, updates = updates, estimates = est, waits = waits,
+        broken = inflight.broken }, d)
 end
 
-function Session:move(el_id)
+-- fn() with the select tool on the start screen, then the pen tool again,
+-- also after an error.
+function Session:with_select(fn)
     local c = self.canvas
     c:on_button("home")
     self:settle()
     c:on_button("select")
-    local ok, result = pcall(function()
+    local ok, result = pcall(fn)
+    c:on_button("pen")
+    if not ok then
+        error(result, 0)
+    end
+    return result
+end
+
+-- A lasso loop around the screen rect (x, y, w, h) and a margin, kept
+-- clear of the bars and toggles: { samples, lift }.
+function Session:lasso(x, y, w, h)
+    local c = self.canvas
+    local margin = 30
+    local left = max(c:drawable_left(), 0) + 90
+    local top = max(c:drawable_top(), 160) + 8
+    local x1, y1 = max(left, floor(x - margin)), max(top, floor(y - margin))
+    local x2, y2 = min(c.sw - 8, floor(x + w + margin)), min(c.sh - 8, floor(y + h + margin))
+    local loop = { { x1, y1 } }
+    line(loop, x1, y1, x2, y1, 16)
+    line(loop, x2, y1, x2, y2, 16)
+    line(loop, x2, y2, x1, y2, 16)
+    line(loop, x1, y2, x1, y1 + 16, 16)
+    return { samples = #loop, lift = self:stroke(loop) }
+end
+
+-- Drags the selection from its middle down by an eighth of the screen and
+-- a little left, and back, in MOVE_LEGS legs: a pen_drag record.
+function Session:move_selection()
+    local c = self.canvas
+    local fx, fy, fw, fh = c.selection:frame(c.view)
+    local mx, my = floor(fx + fw / 2), floor(fy + fh / 2)
+    return self:pen_drag(PictureBenchUI.MOVE_SECONDS,
+        legs(mx, my, mx - floor(c.sw / 16), my + floor(c.sh / 8), PictureBenchUI.MOVE_LEGS))
+end
+
+function Session:move(el_id)
+    local c = self.canvas
+    return self:with_select(function()
         local el = c.note.by_id[el_id]
         if not el then
             error("the picture is not in the note", 0)
         end
-        local x, y, w, h = c.view:box_to_screen_rect(c.note:bbox(el))
-        -- A loop around the picture, kept clear of the bars and toggles.
-        local margin = 30
-        local left = max(c:drawable_left(), 0) + 90
-        local top = max(c:drawable_top(), 160) + 8
-        local x1, y1 = max(left, floor(x - margin)), max(top, floor(y - margin))
-        local x2, y2 = min(c.sw - 8, floor(x + w + margin)), min(c.sh - 8, floor(y + h + margin))
-        local loop = { { x1, y1 } }
-        line(loop, x1, y1, x2, y1, 16)
-        line(loop, x2, y1, x2, y2, 16)
-        line(loop, x2, y2, x1, y2, 16)
-        line(loop, x1, y2, x1, y1 + 16, 16)
-        local lasso = { samples = #loop, lift = self:stroke(loop) }
+        local lasso = self:lasso(c.view:box_to_screen_rect(c.note:bbox(el)))
         local sel = c.selection
         local picked = false
         for __, id in ipairs(sel and sel.ids or {}) do
@@ -849,14 +974,9 @@ function Session:move(el_id)
         if not picked then
             return { selected = false, others = sel and #sel.ids or 0 }
         end
-        -- Move: from the middle of the picture down by an eighth of the
-        -- screen and a little left.
-        local fx, fy, fw, fh = sel:frame(c.view)
-        local mx, my = floor(fx + fw / 2), floor(fy + fh / 2)
-        local path = { { mx, my } }
-        line(path, mx, my, mx - floor(c.sw / 16), my + floor(c.sh / 8), nil, PictureBenchUI.MOVE_SAMPLES)
-        local move = self:pen_drag(path)
-        -- Resize: the bottom right corner out and down a little.
+        local move = self:move_selection()
+        -- Resize: the bottom right corner out and down a little, and back,
+        -- in RESIZE_LEGS legs.
         local corner
         for __, hd in ipairs(c.selection and c.selection:handles(c.view) or {}) do
             if hd.name == "se" then
@@ -867,17 +987,26 @@ function Session:move(el_id)
         if corner then
             local sx, sy = floor(corner.x), floor(corner.y)
             local ex, ey = min(c.sw - 10, sx + floor(c.sw / 12)), min(c.sh - 10, sy + floor(c.sh / 24))
-            local rpath = { { sx, sy } }
-            line(rpath, sx, sy, ex, ey, nil, PictureBenchUI.RESIZE_SAMPLES)
-            resize = self:pen_drag(rpath)
+            resize = self:pen_drag(PictureBenchUI.RESIZE_SECONDS, legs(sx, sy, ex, ey, PictureBenchUI.RESIZE_LEGS))
         end
         return { selected = true, selected_n = #sel.ids, lasso = lasso, move = move, resize = resize }
     end)
-    c:on_button("pen")
-    if not ok then
-        error(result, 0)
-    end
-    return result
+end
+
+-- Ink only, in a note without pictures: a lasso around a band from a
+-- quarter to half the screen's height, three quarters of its width wide
+-- (a few lines of writing), and a move of what it took, as for a
+-- picture.
+function Session:move_ink()
+    local c = self.canvas
+    return self:with_select(function()
+        local lasso = self:lasso(floor(c.sw / 8), floor(c.sh / 4), floor(c.sw * 3 / 4), floor(c.sh / 4))
+        local sel = c.selection
+        if not (sel and #sel.ids > 0) then
+            return { selected = false, others = 0 }
+        end
+        return { selected = true, selected_n = #sel.ids, lasso = lasso, move = self:move_selection() }
+    end)
 end
 
 function Session:memory()
@@ -927,13 +1056,15 @@ local function new_store(dir)
     }
 end
 
-local function extra_facts(run)
+-- The picture test's own facts, put after the speed test's
+-- (SpeedTestUI.facts). `hw` is the canvas's display driver
+-- (Canvas.new_hwtcon) or nil.
+local function extra_facts(run, hw)
     local out = {}
     local function add(label, value)
         out[#out + 1] = { label, value }
     end
-    local hw_ok, hw = pcall(Canvas.new_hwtcon)
-    add("direct display driver", (hw_ok and hw) and (run.settings:get("koreader_updates")
+    add("direct display driver", hw and (run.settings:get("koreader_updates")
         and "present, but Screen updates through KOReader is on" or "yes") or "no, updates go through KOReader")
     add("picture caches", string.format("decoded pictures at most %d MB, scaled copies at most %d MB",
         Images.DECODED_BUDGET / 1048576, Images.COPY_BUDGET / 1048576))
@@ -956,8 +1087,13 @@ local function build_sys(run, ui)
         return sw, sh
     end
     function sys.facts()
-        local list = SpeedTestUI.facts(run)
-        for __, f in ipairs(extra_facts(run)) do
+        local ok, hw = pcall(Canvas.new_hwtcon)
+        hw = ok and hw or nil
+        -- The speed test's facts read the driver from its own run, which
+        -- this test does not set up.
+        local list = SpeedTestUI.facts({ settings = run.settings, hwtcon = hw ~= nil,
+            hw = { get_delay = function() return hw:get_powerdown_delay() end } })
+        for __, f in ipairs(extra_facts(run, hw)) do
             list[#list + 1] = f
         end
         return list
@@ -1015,7 +1151,7 @@ end
 
 -- The text of the question before the test starts.
 PictureBenchUI.START_TEXT = [[
-The picture speed test measures how fast notes with pictures add, open, pan, zoom and move, and how much memory the pictures take. It uses pictures that come with the plugin. It runs by itself for about nine minutes: do not touch the screen while it runs. A Cancel button shows between the steps.
+The picture speed test measures how fast notes with pictures add, open, pan, zoom and move, and how much memory the pictures take. It uses pictures that come with the plugin. It runs by itself for about ten minutes: do not touch the screen while it runs. A Cancel button shows between the steps.
 
 It works on throwaway notes in a folder of its own, which it deletes at the end, and never touches your notes.
 

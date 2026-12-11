@@ -242,6 +242,19 @@ local function lift(ms, panel)
         panel = panel }
 end
 
+-- A drag of a selection; `extra` replaces fields.
+local function drag(ms, extra)
+    local d = { previews = { ms, ms, ms * 2 }, decodes = 0, decode = 0, scales = 3, scale = 15, lift = lift(700),
+        updates = { n = 3, kinds = { frame_du = 2, du = 1 }, interval = { 100, 140 }, seconds = 1 },
+        estimates = { down = { du = 0.6, frame_du = 0.22, clean_color = 0.66, clean = 0.34 },
+            lift = { du = 0.6, frame_du = 0.209, clean_color = 0.66, clean = 0.34 } },
+        waits = { frame_du = { n = 13, blocked = { 11, 10.5 } }, clean_color = { n = 1, blocked = {} } } }
+    for k, v in pairs(extra or {}) do
+        d[k] = v
+    end
+    return d
+end
+
 local function gesture(stretch)
     return {
         frames = {
@@ -258,7 +271,7 @@ end
 
 local function fake_sys(opts)
     opts = opts or {}
-    local log = { notes = 0, added = {}, opened = {}, deleted = {}, closed = 0, moved = {}, pans = 0 }
+    local log = { notes = 0, added = {}, opened = {}, deleted = {}, closed = 0, moved = {}, pans = 0, inked = 0 }
     local sys = { header = { "HEADER LINE" } }
     function sys.clock() return 0 end
     function sys.facts() return { { "device model", "fake tablet" } } end
@@ -328,6 +341,11 @@ local function fake_sys(opts)
             log.moved[#log.moved + 1] = { el_id = el_id, box = box }
             return opts.move or { selected = false, others = 3 }
         end
+        function s.move_ink()
+            log.inked = log.inked + 1
+            return opts.move_ink or { selected = true, selected_n = 5, lasso = { samples = 90, lift = lift(650) },
+                move = drag(2) }
+        end
         function s.memory()
             return { decoded_bytes = 1251840, copy_bytes = 1048576, decoded_n = 1, copy_n = 1, peak_decoded = 2097152,
                 peak_copies = 4194304, evicted_decoded = 0, evicted_copies = 1, decoded_budget = 64 * 1048576,
@@ -387,7 +405,7 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
         local ui = fake_ui()
         local text = PictureBench.run(sys, ui):text()
         for _, line in ipairs({
-            "kobo-draw picture speed test, version 3", "HEADER LINE", "device model: fake tablet",
+            "kobo-draw picture speed test, version 4", "HEADER LINE", "device model: fake tablet",
             "Pictures ==\n  The plugin's own pictures (its benchmark-pictures folder), the same files on every tablet",
             "  4 pictures in /dir",
             "text editor 1280x326 PNG: 2 KB, RGB; read in 1.50 ms\n  decode",
@@ -404,7 +422,7 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
             "add 1 (text editor 1280x326 PNG, on screen): 12.0 ms = write 1.00 + decode 1 picture 3.00 ms, scale 1 copy 5.00 ms + paint 2.00; first full screen update after 12.0 ms",
             "add 10 (text editor 1280x326 PNG, below the screen): ",
             "add 2 (photo 800x600 JPEG, below the screen): ",
-            "open: first full paint after 30.0 ms: load 10.0, canvas set up with the first render 14.0 (decode 1 picture 3.00 ms, scale 1 copy 5.00 ms), painted by KOReader after 30.0",
+            "open: the first full screen refresh returned after 30.0 ms (on the tablet KOReader's refresh call waits until the panel finished it): load 10.0, canvas set up with the first render 14.0 (decode 1 picture 3.00 ms, scale 1 copy 5.00 ms), painted by KOReader after 30.0",
             "pan down 1.5 screens, bringing in the pictures below: 2 frames in 1.50 s (7.69 per s), 150 finger moves",
             "== Run 1 of 7: no pictures (baseline) ==\n  ink: 4 pen strokes of 5 points and 2 shapes over three screens\nopen: ",
             "\npan down 1.5 screens: 2 frames in 1.50 s",
@@ -425,15 +443,24 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
             "back to back: pan down 1.5 screens again, then back up as soon as the screen after it went out: the second touch 120 ms after the lift, 60.0 ms after that update (flash_color)",
             "pan back up right after: 2 frames in 1.50 s (7.69 per s), 150 finger moves\n  first frame sent 560 ms after the fingers started",
             "zoom button in (1.25x): redraw: 2.00 ms", "zoom button out (back to 1x): redraw: 2.00 ms",
-            "move a picture: skipped, no picture",
-            "move a picture: skipped: this build cannot select pictures",
+            "move ink: lasso around a few lines of ink, no picture, 90 pen samples, 5 elements selected",
+            "move ink: lasso: pen lift to the selection shown: 2.00 ms (no decode, no scale); first full screen update after 650 ms",
+            "move ink: preview per pen move: median 2.00 ms, p95 4.00, max 4.00, min 2.00, n 3",
+            "move ink: 3 display updates during the drag of 1.00 s (3.00 per s): du 1, frame_du 2",
+            "move ink: time between display updates: median 120 ms",
+            "move ink: estimated update times (ms) at the pen down: clean_color 660, du 600, frame_du 220; at the lift: clean_color 660, du 600, frame_du 209",
+            "move ink: waits for the panel during the drag: clean_color 1, none blocked; frame_du 13, 2 blocked: 11.0, 10.5 ms\n",
+            "move ink: pen lift to the final screen: drop: 2.00 ms",
+            "move a picture: skipped, this build cannot select pictures",
             "  the lasso around it selected 3 other elements and not the picture",
             "memory: VmRSS 50 MB (+0 MB since the start), Lua heap 2.0 MB",
             "  decoded pictures 1.2 MB of 64.0 MB (1), scaled copies 1.0 MB of 48.0 MB (1)",
             "  peak decoded 2.0 MB, peak copies 4.0 MB; evictions 0 decoded, 1 copies",
-            "== Summary ==", "picture caches: peak decoded 2.0 MB, peak copies 4.0 MB", "parts skipped: 2",
+            "== Summary ==", "picture caches: peak decoded 2.0 MB, peak copies 4.0 MB", "parts skipped: 7",
             "8 Mac screen captures      0       -       -       -       -        -       -       -       -       -",
-            "8 Mac screen captures      0       -           -       -      -      -        -        -        -      -",
+            "8 Mac screen captures      0       -           -       -      -      -        -        -      -      -        -      -",
+            "no pictures (baseline)     0     560       clean     280    1/2    0/2     2.00        -    120      -        0     50",
+            "1 text screenshot          1     560       clean     280    1/2    0/2  skipped  skipped      -      -        0     50",
         }) do
             has(text, line)
         end
@@ -447,6 +474,7 @@ T.case("the whole test adds, opens, pans, zooms, moves and reads memory per run,
         T.eq(log.elements, 4 + 2)
         -- The first picture of each run is the one moved, in its box.
         T.eq(#log.moved, 5)
+        T.eq(log.inked, 1)
         T.eq(log.moved[1].el_id, "img1")
         T.same(log.moved[1].box, log.added[1].box)
         T.falsy(text:find("\226\128\148", 1, true), "an em dash in the report")
@@ -455,10 +483,6 @@ end)
 
 T.case("a picture that can be selected gets its lasso, move and resize reported", function()
     with_small_ink(function()
-        local function drag(ms)
-            return { previews = { ms, ms, ms * 2 }, decodes = 0, decode = 0, scales = 3, scale = 15, lift = lift(700),
-                updates = { n = 3, kinds = { pen = 2, du = 1 }, interval = { 100, 140 }, seconds = 1 } }
-        end
         local sys = fake_sys({ move = { selected = true, selected_n = 4, lasso = { samples = 120, lift = lift(800) },
             move = drag(1), resize = drag(6) } })
         local text = PictureBench.run(sys, fake_ui()):text()
@@ -466,19 +490,40 @@ T.case("a picture that can be selected gets its lasso, move and resize reported"
             "move a picture: lasso around text editor 1280x326 PNG, 120 pen samples, 4 elements selected",
             "lasso: pen lift to the selection shown: 2.00 ms (no decode, no scale); first full screen update after 800 ms",
             "move: preview per pen move: median 1.00 ms, p95 2.00, max 2.00, min 1.00, n 3",
-            "move: 3 display updates during the drag of 1.00 s (3.00 per s): du 1, pen 2",
+            "move: 3 display updates during the drag of 1.00 s (3.00 per s): du 1, frame_du 2",
             "move: time between display updates: median 120 ms, p95 140, max 140, min 100, n 2  (what the eye sees)",
+            "move: estimated update times (ms) at the pen down: clean_color 660, du 600, frame_du 220; at the lift: clean_color 660, du 600, frame_du 209",
+            "move: waits for the panel during the drag: clean_color 1, none blocked; frame_du 13, 2 blocked: 11.0, 10.5 ms\n",
             "move: during the drag no decode, scale 3 copies 15.0 ms",
             "move: pen lift to the final screen: drop: 2.00 ms",
             "resize by a corner: preview per pen move: median 6.00 ms",
             "run                        N     add    open  o.done     pan outlines    lift  l.done    zoom  z.done",
             "1 text screenshot          1    12.0    30.0     n/a    10.0      1/2    90.0     n/a    90.0     700",
-            "run                        N     b2b         ink   i.b2b  pinch  z.pan     move   resize  evicted  VmRSS",
-            "1 text screenshot          1     560       clean     280    1/2    0/2     1.00     6.00        0     50",
+            "run                        N     b2b         ink   i.b2b  pinch  z.pan     move   resize  m.gap  r.gap  evicted  VmRSS",
+            "1 text screenshot          1     560       clean     280    1/2    0/2     1.00     6.00    120    120        0     50",
         }) do
             has(text, line)
         end
         T.falsy(text:find("cannot select pictures", 1, true))
+        T.truthy(text:find("parts skipped: 2\n", 1, true), text)
+    end)
+end)
+
+T.case("the waits of a drag say when the driver cannot be asked or stopped answering, and cut long lists", function()
+    with_small_ink(function()
+        local blocked = {}
+        for i = 1, 10 do
+            blocked[i] = i
+        end
+        local sys = fake_sys({ move_ink = { selected = true, selected_n = 2, lasso = { samples = 9, lift = lift(1) },
+            move = drag(2, { waits = { frame_du = { n = 12, blocked = blocked } }, broken = "the wait call failed" }) },
+            move = { selected = true, selected_n = 1, lasso = { samples = 9, lift = lift(1) },
+                move = drag(1, { waits = false, estimates = false }), resize = drag(1, { waits = {} }) } })
+        local text = PictureBench.run(sys, fake_ui()):text()
+        has(text, "move ink: waits for the panel during the drag: frame_du 12, 10 blocked: 1.00, 2.00, 3.00, 4.00, 5.00, 6.00, 7.00, 8.00 ms and 2 more; the canvas stopped asking the driver: the wait call failed\n")
+        has(text, "move: waits for the panel during the drag: n/a, the canvas cannot ask the display driver\n")
+        T.falsy(text:find("move: estimated update times", 1, true), text)
+        has(text, "resize by a corner: waits for the panel during the drag: none\n")
     end)
 end)
 
@@ -531,6 +576,9 @@ T.case("black ink without a clear spot is skipped and the run goes on", function
         local text = PictureBench.run(sys, fake_ui()):text()
         has(text, "black ink away from the pictures, then a pan: skipped, no spot without pictures and coloured ink on the screen")
         has(text, "pan back up to the start: ")
+        -- Each run that could not draw its ink counts as a skipped part, as do
+        -- the five moves of a picture the fakes cannot select.
+        has(text, "parts skipped: 13\n")
     end)
 end)
 

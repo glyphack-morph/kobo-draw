@@ -55,16 +55,22 @@ Inflight.__index = Inflight
 -- call's return these do not grow with the area: the send call itself
 -- does the colour processing, up to 66 ms for the full screen.
 Inflight.GUESS = {
-    -- DU partial: live ink, changed areas and drag frames, also through
-    -- KOReader's fast refresh, with or without CFA_SKIP.
+    -- DU partial of live ink, also through KOReader's fast refresh. Live
+    -- ink goes out over whatever runs, and the driver redraws the pixels
+    -- it lands on after the running update with a slow waveform, so an ink
+    -- update can take far longer than DU: on the Libra Colour the clean
+    -- refresh after a black zigzag went out 0.6 to 0.8 s after the pen
+    -- lift with a clean delay of 30 ms (picture speed test of 2026-12-11),
+    -- which fits its wait for the ink blocking that long.
     du = 0.24,
-    -- A2 partial.
+    -- A2 partial of live ink.
     a2 = 0.14,
-    -- Drag and zoom frames, DU and A2 over the drag band, apart from live
-    -- ink. A frame never starts over a running update, so the driver's
-    -- answer is the waveform's own time. Live ink does, and the driver
-    -- redraws the overlapped pixels after the running update, so an ink
-    -- update can take longer; on the kinds above it would slow drags.
+    -- DU and A2 over an area where nothing runs: drag and zoom frames over
+    -- the drag band, the frames of a selection drag and changed areas,
+    -- which all wait until their area is free, with or without CFA_SKIP.
+    -- The driver's answer is the waveform's own time. On the kinds above
+    -- the time ink took would pace them: a selection drag sent as "du" got
+    -- a frame only every 0.38 to 0.79 s on the Libra Colour.
     frame_du = 0.24,
     frame_a2 = 0.14,
     -- AUTO partial: the gentle clean refresh, toolbar repaints, KOReader's

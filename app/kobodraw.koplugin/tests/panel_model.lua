@@ -15,6 +15,14 @@ when the refresh is dithered (the canvas widget is). The model records:
 - every update that starts over a rect where an earlier update still runs
   (a collision on the device: the driver would redraw those pixels later
   with a slow waveform), except live ink over live ink;
+- that slow redraw: an update that starts where another one still drives
+  its own waveform is held there and redrawn when that waveform ends,
+  with GCC16 (GC16 with colour off), so it ends that much later and the
+  driver's wait for it blocks that long. Live ink does this to the ink
+  before it, as on the device, where the clean refresh after a black
+  zigzag went out 0.6 to 0.8 s after the pen lift with a clean delay of
+  30 ms, which fits the canvas's wait for the ink blocking that long
+  (picture speed test of 2026-12-11);
 - a copy of what the panel shows: the framebuffer's pixels of each update's
   rect at the moment it starts, the way e-ink keeps whatever no update
   touched.
@@ -62,7 +70,7 @@ function Model.attach(Env, canvas)
     end
     local self = setmetatable({
         Env = Env, canvas = canvas, updates = {}, violations = {}, live_over = {}, saved = {}, live = false,
-        by_marker = {},
+        by_marker = {}, colour = colour,
     }, Model)
     local sw, sh = Screen:getWidth(), Screen:getHeight()
     self.panel = Env.Blitbuffer.new(sw, sh, Screen.bb:getType())
@@ -182,15 +190,22 @@ function Model.attach(Env, canvas)
     return self
 end
 
--- An update starts now over the rect.
+-- An update starts now over the rect. Where it lands on an update that
+-- still drives its own waveform it is held, and redrawn with the slow
+-- waveform once that one's waveform ended.
 function Model:start(kind, via, x, y, w, h, marker)
     local Env = self.Env
     local now = Env.clock
-    local u = { kind = kind, via = via, x = x, y = y, w = w, h = h, start = now,
-        finish = now + Model.TIME[kind], live = self.live, marker = marker }
+    local own = now + Model.TIME[kind]
+    local u = { kind = kind, via = via, x = x, y = y, w = w, h = h, start = now, own = own,
+        finish = own, live = self.live, marker = marker }
+    local redraw = Model.TIME[self.colour() and "gcc16" or "gc16"]
     for _, v in ipairs(self.updates) do
-        if v.finish > now and x < v.x + v.w and v.x < x + w and y < v.y + v.h and v.y < y + h
-            and not (u.live and v.live) then
+        local over = v.finish > now and x < v.x + v.w and v.x < x + w and y < v.y + v.h and v.y < y + h
+        if over and v.own > now then
+            u.finish = math.max(u.finish, v.own + redraw)
+        end
+        if over and not (u.live and v.live) then
             -- Live ink never waits, by design: it only adds black pixels and
             -- its latency comes first. Kept apart from the rest.
             local list = u.live and self.live_over or self.violations

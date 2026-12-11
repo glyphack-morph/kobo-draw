@@ -1140,7 +1140,11 @@ T.case("refresh settings changed in the menu apply to the open note at once", fu
     Env.type_setting(plugin, "Clean refresh delay", 30)
     T.eq(c.refresh, r, "the refresh state is the same table")
     T.near(r.cleanup_delay, 0.03, 1e-9)
-    T.eq(r.cw, 0, "the clean refresh that waited went out at once with the shorter delay")
+    -- Under the menu too it waits until the ink below is done (live ink
+    -- runs for about a quarter of a second), then goes out, well before
+    -- the old delay of 0.6 s.
+    Env.advance(0.3)
+    T.eq(r.cw, 0, "the clean refresh that waited went out with the shorter delay once the ink was done")
     Env.choose_setting(plugin, "Live ink refresh", "A2 pen mode")
     T.eq(r.mode, "a2_pen")
     Env.type_setting(plugin, "Refresh every N samples", 5)
