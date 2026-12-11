@@ -392,12 +392,12 @@ T.case("the colour clean refresh only where a picture or coloured ink shows", fu
         Env.advance(2)
         T.eq(last_kind(m, from, "clean"), colour("glrc16", "glr16"), "coloured ink")
         c.state.color = "#1e1e1e"
-        -- A pan that ends with the picture on screen: the colour clean
-        -- refresh, no flash.
+        -- A pan that ends with the picture on screen: the colour flash of
+        -- the Full setting, as the Refresh button sends it.
         from = #m.updates + 1
         pan(c, 0, 40, 4)
-        T.eq(last_kind(m, from, "clean"), colour("glrc16", "glr16"), "gesture end with the picture on screen")
-        T.eq(#kinds_since(m, from, "full"), 0, "no flash with the picture on screen")
+        T.eq(last_kind(m, from, "full"), colour("gcc16", "gc16"), "gesture end with the picture on screen")
+        T.eq(#kinds_since(m, from, "clean"), 0, "a flash with the picture on screen")
         shows_full_render(c, "after a pan with the picture on screen")
         -- Scroll the picture and the coloured ink away: the gesture ends
         -- with the flash the setting asks for, in colour since the picture

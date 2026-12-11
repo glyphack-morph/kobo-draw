@@ -276,9 +276,10 @@ do
 end
 
 -- With colour on, as on the Libra Colour: the screen after a drag over a
--- picture is GLRC16 (GCC16 when it flashes), which runs about twice as
--- long as GLR16; nothing may start over it either, also with a second
--- drag right after the first.
+-- picture is GCC16, the colour flash of the Full setting, which runs about
+-- one and a half times as long as GC16 (GLRC16 with Partial, about twice
+-- GLR16); nothing may start over it either, also with a second drag right
+-- after the first.
 local function png(w, h)
     local function u32(v)
         return string.char(math.floor(v / 16777216) % 256, math.floor(v / 65536) % 256, math.floor(v / 256) % 256,
@@ -297,7 +298,7 @@ do
     local m = Model.attach(Env, c)
     Env.advance(3)
     m:collisions()
-    T.case("colour on: the screens after drags over a picture are GLRC16 and nothing starts over them", function()
+    T.case("colour on: the screens after drags over a picture are GCC16 and nothing starts over them", function()
         flow(m, "colour on, drags over a picture", function()
             T.truthy(c:add_image(png(200, 100), { box = { 100, 300, 400, 450 } }))
             Env.advance(1)
@@ -309,7 +310,7 @@ do
         for _, u in ipairs(m.updates) do
             kinds[u.kind] = (kinds[u.kind] or 0) + 1
         end
-        T.truthy((kinds.glrc16 or 0) >= 2, "no GLRC16 after the drags")
+        T.truthy((kinds.gcc16 or 0) >= 2, "no GCC16 after the drags")
         T.falsy(kinds.gc16, "a GC16 with colour on")
         T.falsy(kinds.glr16, "a GLR16 with colour on")
     end)

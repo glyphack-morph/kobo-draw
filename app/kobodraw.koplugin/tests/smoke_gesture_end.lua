@@ -13,9 +13,12 @@ drives every pixel (GLR16, GLRC16, GC16 or GCC16, all sent as full
 updates). A point that showed a picture in colour (at the start, or after
 a colour refresh) and was then covered or changed must afterwards get a
 colour one (GLRC16 or GCC16): whether a black and white waveform clears
-what a colour picture leaves on the Kaleido panel is not known. The panel
-must also equal a full render at the end, and no update may start over a
-running one.
+what a colour picture leaves on the Kaleido panel is not known. With the
+Full setting a point a fast update covered must get a flash (GC16 or
+GCC16): the clean refresh without one can leave traces of the fast frames,
+which the flash, like the Refresh button, clears. The panel must also
+equal a full render at the end, and no update may start over a running
+one.
 
 The cases: finger pans and pen pans with the pan key that leave the
 picture on screen, partly off and fully off, each with a pause after and
@@ -24,7 +27,8 @@ lifts; a pinch that keeps the picture and one that zooms it away; a pan
 that ends as a pinch; and a second pan whose first frame goes out while
 the refresh after the first still waits, as when the finger comes back
 just as that refresh is due. Each with the owner's settings (upright, Lock
-off for the fingers) and with the defaults. Run on its own:
+off for the fingers), with the defaults, and with the owner's settings but
+Partial. Run on its own:
 
   luajit tests/smoke_gesture_end.lua
 
@@ -56,6 +60,7 @@ Env.Device.hasKaleidoWfm = function() return true end
 local FAST = { du = true, du_skip = true, a2 = true }
 local CLEAN = { glr16 = true, glrc16 = true, gc16 = true, gcc16 = true }
 local COLOUR = { glrc16 = true, gcc16 = true }
+local FLASH = { gc16 = true, gcc16 = true }
 local STEP = 8
 
 -- True when the pixel shows a picture: the decoder stand-in paints every
@@ -86,17 +91,20 @@ end
 
 -- Checks every update the model starts from now on against the grid.
 -- Returns a function that stops and returns the points left without the
--- clean refresh they need and those left without the colour one.
+-- clean refresh they need, those left without the colour one and those
+-- left without a flash after a fast update.
 local function watch(m, sw, sh)
     local gw, gh = math.floor(sw / STEP), math.floor(sh / STEP)
     -- Per point: covered or changed since its last clean refresh, showed a
-    -- picture in colour, and showed one and was covered or changed since
-    -- its last colour refresh.
-    local dirty, colour, needs_colour = {}, {}, {}
+    -- picture in colour, showed one and was covered or changed since its
+    -- last colour refresh, and covered by a fast update since its last
+    -- flash.
+    local dirty, colour, needs_colour, needs_flash = {}, {}, {}, {}
     for i = 0, gw * gh - 1 do
         dirty[i] = false
         colour[i] = picture_at(m.panel, (i % gw) * STEP, math.floor(i / gw) * STEP)
         needs_colour[i] = false
+        needs_flash[i] = false
     end
     local real = m.start
     m.start = function(self, kind, via, x, y, w, h, marker)
@@ -104,6 +112,11 @@ local function watch(m, sw, sh)
         for gy = math.max(0, math.ceil(y / STEP)), math.min(gh - 1, math.floor((y + h - 1) / STEP)) do
             for gx = math.max(0, math.ceil(x / STEP)), math.min(gw - 1, math.floor((x + w - 1) / STEP)) do
                 local i, px, py = gy * gw + gx, gx * STEP, gy * STEP
+                if FLASH[kind] then
+                    needs_flash[i] = false
+                elseif FAST[kind] then
+                    needs_flash[i] = true
+                end
                 if COLOUR[kind] then
                     dirty[i], needs_colour[i] = false, false
                     colour[i] = picture_at(fb, px, py)
@@ -122,12 +135,13 @@ local function watch(m, sw, sh)
     end
     return function()
         m.start = real
-        local unclean, uncoloured = 0, 0
+        local unclean, uncoloured, unflashed = 0, 0, 0
         for i = 0, gw * gh - 1 do
             unclean = unclean + (dirty[i] and 1 or 0)
             uncoloured = uncoloured + (needs_colour[i] and 1 or 0)
+            unflashed = unflashed + (needs_flash[i] and 1 or 0)
         end
-        return unclean, uncoloured
+        return unclean, uncoloured, unflashed
     end
 end
 
@@ -269,13 +283,17 @@ local OWNER = {
     pan_button = "btn332", safe_painting = false, koreader_updates = false, hover_cursor = true,
 }
 
-for _, combo in ipairs({ "owner's settings", "defaults" }) do
+for _, combo in ipairs({ "owner's settings", "defaults", "owner's settings but Partial" }) do
     for k, v in pairs(OWNER) do
         if combo == "defaults" then
             v = nil
         end
         settings:set(k, v)
     end
+    if combo == "owner's settings but Partial" then
+        settings:set("gesture_end_refresh", "partial")
+    end
+    local full = settings:get("gesture_end_refresh") == "full"
     for _, case in ipairs(CASES) do
         local label = combo .. ": " .. case[1]
         T.case(label, function()
@@ -291,7 +309,7 @@ for _, combo in ipairs({ "owner's settings", "defaults" }) do
                 local finish = watch(m, c.sw, c.sh)
                 case[2](c)
                 Env.advance(3)
-                local unclean, uncoloured = finish()
+                local unclean, uncoloured, unflashed = finish()
                 Env.check_errors()
                 local bad = m:collisions()
                 if verbose then
@@ -303,6 +321,9 @@ for _, combo in ipairs({ "owner's settings", "defaults" }) do
                 T.eq(#bad, 0, "updates started over running ones:\n" .. table.concat(bad, "\n"))
                 T.eq(unclean, 0, "points left without a clean refresh")
                 T.eq(uncoloured, 0, "points that showed the picture left without a colour refresh")
+                if full then
+                    T.eq(unflashed, 0, "points a fast frame covered left without the flash of Full")
+                end
                 local ref = Env.full_render(c)
                 T.eq(differing_points(ref, m.panel, c.sw, c.sh), 0, "the panel after 3 s")
                 ref:free()

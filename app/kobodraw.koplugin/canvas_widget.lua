@@ -3675,11 +3675,13 @@ end
 -- Ends a drag or zoom: renders the note at the new view and refreshes the
 -- whole screen once the last drag frame is done (show_canvas), without
 -- blocking, so the pen can go on at once. The refresh flashes unless the
--- setting asks for a partial one or a picture shows on screen. Both drive
--- every pixel: the driver sends REAGL and Kaleido waveforms as FULL
--- updates, so the clean one also wipes what the fast frames left. Colour
--- waveforms when the screen shows colour (coloured ink or a picture) or a
--- picture showed as the gesture began.
+-- setting asks for a partial one, also while a picture shows: the clean
+-- refresh without a flash drives every pixel too (the driver sends REAGL
+-- and Kaleido waveforms as FULL updates) but can leave traces of what the
+-- fast frames drew, such as a picture at its old place, which the flash
+-- clears like the Refresh button. Colour waveforms when the screen shows
+-- colour (coloured ink or a picture) or a picture showed as the gesture
+-- began.
 function Canvas:gesture_end()
     self:constrain_view()
     UIManager:unschedule(self.settle_fn)
@@ -3693,14 +3695,11 @@ function Canvas:gesture_end()
     if self.images then
         self.images:end_gesture()
     end
-    local before = self.renderer.pictures
     local colored = self:redraw_all() or g.colour
     g.colour = false
     local partial = self.refresh.gesture_end_mode == "partial"
-    -- A picture on screen: the colour clean refresh, never a flash.
-    local shows_picture = self.renderer.pictures > before
     self.pacer:reset()
-    self:show_canvas(not partial and not shows_picture, colored, partial and "partial" or "full")
+    self:show_canvas(not partial, colored, partial and "partial" or "full")
     if self.sync then
         self.sync:send_view(self.note, true)
     end
