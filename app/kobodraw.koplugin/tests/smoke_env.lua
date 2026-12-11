@@ -752,7 +752,110 @@ local function setup_modules(opts)
         end
     end
     preload("ui/widget/menu", Menu)
-    preload("ui/widget/buttontable", recorded("buttontable"))
+    -- ButtonTable keeps its rows in `buttons` and finds a button by id,
+    -- as KOReader's does.
+    local ButtonTable = recorded("buttontable")
+    local record_table = ButtonTable.init
+    function ButtonTable:init()
+        record_table(self)
+        self.button_by_id = {}
+        for _, row in ipairs(self.buttons or {}) do
+            for _, b in ipairs(row) do
+                if b.id then
+                    self.button_by_id[b.id] = { id = b.id, text = b.text, width = 100,
+                        setText = function(button, text) button.text = text end }
+                end
+            end
+        end
+    end
+    function ButtonTable:getButtonById(id) return self.button_by_id[id] end
+    function ButtonTable:getSize() return { w = self.width or 100, h = 40 * #(self.buttons or {}) } end
+    function ButtonTable:free() self.freed = true end
+    preload("ui/widget/buttontable", ButtonTable)
+    preload("ui/widget/container/centercontainer", Widget:extend{})
+    -- KOReader's ImageViewer, as far as picture_viewer.lua builds on it:
+    -- init takes over the image (a BlitBuffer, a list of frames, or the
+    -- drawing function of an SVG, called with 1 for its own size), builds
+    -- the row Scale, Rotate, Close as a ButtonTable in button_table inside
+    -- button_container and ends with update, which reads the scale and
+    -- rotate buttons back by id while buttons_visible is set. Closing
+    -- frees the image as KOReader's does: the BlitBuffer, the list (its
+    -- free) and the SVG (its function called with false). With
+    -- `ImageViewer.other_layout` set it keeps its buttons under another
+    -- name, as a future KOReader might.
+    local ImageViewer = Widget:extend{ kind = "imageviewer", image_disposable = true, buttons_visible = false,
+        button_padding = 5 }
+    function ImageViewer:init()
+        Env.widgets[#Env.widgets + 1] = self
+        if type(self.image) == "table" then
+            self._images_list = self.image
+            self.image = self._images_list[1]
+            if type(self.image) == "function" then
+                self.image = self.image()
+            end
+            self._images_list_disposable = self.image_disposable
+            self.image_disposable = self._images_list.image_disposable
+        end
+        if type(self.image) == "function" then
+            self._scaled_image_func = self.image
+            self.image = self._scaled_image_func(1)
+        end
+        self.width = Env.Screen:getWidth()
+        self._scale_to_fit = true
+        local rows = {
+            {
+                { id = "scale", text = "Original size", callback = function()
+                    self._scale_to_fit = not self._scale_to_fit
+                    self:update()
+                end },
+                { id = "rotate", text = "Rotate", callback = function()
+                    self.rotated = not self.rotated
+                    self:update()
+                end },
+                { id = "close", text = "Close", callback = function() self:onClose() end },
+            },
+        }
+        local table_ = ButtonTable:new{ width = self.width - 2 * self.button_padding, buttons = rows,
+            zero_sep = true, show_parent = self }
+        local container = require("ui/widget/container/centercontainer"):new{ table_ }
+        if self.other_layout then
+            self.buttons_table, self.buttons_container = table_, container
+        else
+            self.button_table, self.button_container = table_, container
+        end
+        self:update()
+    end
+    function ImageViewer:update()
+        self.layouts = (self.layouts or 0) + 1
+        local bt = self.other_layout and self.buttons_table or self.button_table
+        if self.buttons_visible then
+            bt:getButtonById("scale"):setText(self._scale_to_fit and "Original size" or "Scale")
+            bt:getButtonById("rotate"):setText(self.rotated and "No rotation" or "Rotate")
+        end
+        UIManager:setDirty(self, "ui")
+    end
+    function ImageViewer:onClose()
+        UIManager:close(self)
+        return true
+    end
+    function ImageViewer:onCloseWidget()
+        if self.image and self.image_disposable and self.image.free then
+            self.image:free()
+            self.image = nil
+        end
+        if self._images_list and self._images_list_disposable and self._images_list.free then
+            self._images_list:free()
+        end
+        if self._scaled_image_func then
+            self._scaled_image_func(false)
+            self._scaled_image_func = nil
+        end
+        local container = self.other_layout and self.buttons_container or self.button_container
+        container:free()
+        self.closed = (self.closed or 0) + 1
+    end
+    Env.ImageViewer = ImageViewer
+    preload("ui/widget/imageviewer", ImageViewer)
     preload("ui/widget/textwidget", recorded("text"))
     preload("ui/widget/verticalgroup", Widget:extend{})
     local Frame = Widget:extend{}
@@ -1301,7 +1404,9 @@ function Env.press_top(text)
         end
     end
     local texts = {}
-    for _, row in ipairs(top.buttons or {}) do
+    -- An image viewer keeps its buttons in a button table.
+    local rows = top.buttons or (top.button_table and top.button_table.buttons) or {}
+    for _, row in ipairs(rows) do
         for _, b in ipairs(row) do
             if b.text == text then
                 b.callback()

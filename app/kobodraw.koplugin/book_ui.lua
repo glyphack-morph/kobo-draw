@@ -56,6 +56,15 @@ function BookUI.book_of(ui)
     return Book.block{ title = title, authors = props.authors, file = doc.file, id = id }
 end
 
+-- The title of the chapter at a page number or xpointer, or "".
+local function chapter_at(ui, where)
+    if not ui.toc then
+        return ""
+    end
+    local ok, title = pcall(ui.toc.getTocTitleByPage, ui.toc, where)
+    return ok and type(title) == "string" and title or ""
+end
+
 -- The place in the book the reader shows: page number, chapter title and,
 -- for a reflowable book, the xpointer of the top of the page.
 function BookUI.here(ui, book)
@@ -64,12 +73,14 @@ function BookUI.here(ui, book)
         xp = ui.document:getXPointer()
     end
     local page = ui:getCurrentPage()
-    local chapter = ""
-    if ui.toc then
-        local ok, title = pcall(ui.toc.getTocTitleByPage, ui.toc, xp or page)
-        chapter = ok and type(title) == "string" and title or ""
-    end
-    return Book.ref{ file = book.file, id = book.id, title = book.title, page = page, xp = xp, chapter = chapter }
+    return Book.ref{ file = book.file, id = book.id, title = book.title, page = page, xp = xp,
+        chapter = chapter_at(ui, xp or page) }
+end
+
+-- The place of page `page` of a page based book, which in scroll mode
+-- need not be the page the reader counts as shown.
+function BookUI.page_ref(ui, book, page)
+    return Book.ref{ file = book.file, id = book.id, title = book.title, page = page, chapter = chapter_at(ui, page) }
 end
 
 -- Highlights.
@@ -163,10 +174,18 @@ end
 function BookUI.png_of(bb, r, dir)
     local part = Blitbuffer.new(r.w, r.h, bb:getType())
     part:blitFrom(bb, 0, 0, r.x, r.y, r.w, r.h)
-    local path = dir .. "/.page-" .. tostring(os.time()) .. ".png"
-    -- A copy of the screen has its colours in the screen's own order.
-    local ok, err = pcall(part.writePNG, part, path, Device:hasBGRFrameBuffer())
+    local data, err = BookUI.png_bytes(part, dir)
     part:free()
+    return data, err
+end
+
+-- The PNG bytes of a whole BlitBuffer, written through a file in `dir`.
+-- Returns the bytes, or nil and why not. Whatever KOReader shows on the
+-- screen (a copy of the screen, a page or a picture of the book) has its
+-- colours in the screen's own order.
+function BookUI.png_bytes(bb, dir)
+    local path = dir .. "/.page-" .. tostring(os.time()) .. ".png"
+    local ok, err = pcall(bb.writePNG, bb, path, Device:hasBGRFrameBuffer())
     local f = ok and io.open(path, "rb")
     local data = f and f:read("*a")
     if f then

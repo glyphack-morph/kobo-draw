@@ -27,7 +27,7 @@ local function add_card(note, args)
     local cards = Cards.list(note)
     local id = args.id or ("c" .. (#cards + 1))
     local els = Cards.header{
-        id = id, x = Cards.next_x(cards), w = args.w or 600, ref = args.ref or REF, hl = args.hl,
+        id = id, x = Cards.next_x(cards), w = args.w or 600, ref = args.ref or REF, hl = args.hl, pic = args.pic,
         quote = args.quote, picture = args.picture, picture_max = args.picture_max,
         next_id = function(t) return note:next_id(t) end,
         next_seed = function() return note:next_seed() end,
@@ -191,4 +191,54 @@ T.case("picture cards: the header picture fits its share and a drawn on picture 
     T.eq(box.y, plain.top)
     T.eq(box.w, plain.w - 2 * Cards.PAD)
     T.near(box.h, box.w / 2, 0.001)
+end)
+
+T.case("cards made of a picture keep it and are found by it, the newest first", function()
+    local note = new_note()
+    local key = "img:4096:0badf00d"
+    add_card(note, { pic = { key = key } })
+    add_card(note, { pic = { page = 12, rect = { 100.5, 200, 300, 400.25 } } })
+    add_card(note, { quote = "text" })
+    add_card(note, { pic = { key = key }, picture = { file_id = "f1", w = 10, h = 10 } })
+    add_card(note, { pic = { page = 12, rect = { 90, 190, 310, 410 } } })
+    -- Kept through an encode round trip, on every header element.
+    local back = assert(Ink.note_from_table(codec.decode(codec.encode(note:to_table()))))
+    local cards = Cards.list(back)
+    T.eq(#cards, 5)
+    T.same(cards[1].pic, { key = key })
+    T.same(cards[2].pic, { page = 12, rect = { 100.5, 200, 300, 400.25 } })
+    T.eq(cards[3].pic, nil)
+    for _, el in ipairs(back.elements) do
+        local c = Cards.data_of(el)
+        if c and c.id == "c4" then
+            T.eq(c.pic.key, key, "the picture is on the " .. c.part)
+        end
+    end
+    -- The newest card of the picture.
+    T.eq(Cards.find_picture(cards, { key = key }).id, "c4")
+    T.eq(Cards.find_picture(cards, { key = "img:1:e40c292c" }), nil)
+    -- A point on the page inside a rect; the newest rect that holds it.
+    T.eq(Cards.find_picture(cards, { page = 12, x = 200, y = 300 }).id, "c5")
+    T.eq(Cards.find_picture(cards, { page = 12, x = 95, y = 300 }).id, "c5")
+    T.eq(Cards.find_picture(cards, { page = 12, x = 50, y = 300 }), nil)
+    T.eq(Cards.find_picture(cards, { page = 13, x = 200, y = 300 }), nil)
+    -- A key never matches a page, nor a page a key.
+    T.eq(Cards.find_picture({ cards[2] }, { key = key }), nil)
+    T.eq(Cards.find_picture({ cards[1] }, { page = 12, x = 200, y = 300 }), nil)
+    -- Lists and dialogs call them Picture.
+    T.eq(Cards.title(cards[1]), "Picture")
+    T.eq(Cards.title(cards[2]), "Picture")
+    T.eq(Cards.title(cards[3]), "text")
+end)
+
+T.case("a stored picture is read back only when it is whole", function()
+    T.same(Cards.pic({ key = "img:1:x", page = 3 }), { key = "img:1:x" })
+    T.same(Cards.pic({ page = "4", rect = { "1", 2, 3, 4 } }), { page = 4, rect = { 1, 2, 3, 4 } })
+    T.eq(Cards.pic({ key = "" }), nil)
+    T.eq(Cards.pic({ page = 4 }), nil)
+    T.eq(Cards.pic({ page = 4, rect = { 1, 2, 3 } }), nil)
+    T.eq(Cards.pic({ page = 4, rect = { 3, 2, 1, 4 } }), nil)
+    T.eq(Cards.pic({ rect = { 1, 2, 3, 4 } }), nil)
+    T.eq(Cards.pic("img:1:x"), nil)
+    T.eq(Cards.pic(nil), nil)
 end)

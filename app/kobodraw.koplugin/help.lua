@@ -73,6 +73,19 @@ The page shows with a bar at the bottom. Drag over the part to keep, with the pe
 Cancel drags again. The drawing is kept in the book's note and listed under Drawings in this book.]],
     },
     {
+        "Draw buttons on pictures in books",
+        [[
+Hold your finger or the pen on a picture in a book: a figure, a worked example, an equation. The picture opens full screen, as in KOReader, with a row of buttons above KOReader's own (Scale, Rotate, Close):
+- Draw on it: the picture goes at the top of the drawing space, as wide as the screen, and you write on it, for example to work through the example with its numbers.
+- Draw under it: the picture stays at the top of the screen, with the chapter and page, and you draw under it.
+- Open drawing: only when you made a drawing of this picture before; it opens the newest one.
+Close goes back to the book. The drawing is kept in the book's note and listed under Drawings in this book.
+
+In a PDF the picture is found around the place you hold. A picture made of drawn lines, such as a diagram or an equation, is found by its lines and by the labels and text that touch them. The viewer shows what was found, so you can check it before you draw. Holding text still selects text. When the picture is not found the way you want, use Picture of this page, which lets you keep any part of the page.
+
+This is on by default. Off, a long press does what KOReader does: the plain picture viewer in EPUB and other reflowable books, and nothing new in PDFs.]],
+    },
+    {
         "Hub address, Hub port, Pair with Mac, Forget this Mac, Test connection",
         [[
 The address of the computer that runs the hub. Tap Hub address to type a new one or pick one you used before; the last 8 are kept. Remove the other addresses, at the end of that list, drops every address but the one in use; your pairing with the Mac is kept. Use the IP address, not a name: a name is looked up every time a note opens and the screen waits for it. The port is 8788 unless you started the hub with another one.

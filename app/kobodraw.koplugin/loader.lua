@@ -7,6 +7,8 @@ with other plugins that use the same short file names.
 local MODULES = {
     "arrowhead",
     "book",
+    "book_pictures",
+    "book_pictures_ui",
     "book_ui",
     "boundtext",
     "canvas_book",
@@ -42,6 +44,7 @@ local MODULES = {
     "perf",
     "picturebench",
     "picturebench_ui",
+    "picture_viewer",
     "protocol",
     "raster",
     "render",

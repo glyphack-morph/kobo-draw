@@ -30,6 +30,8 @@ local T = require("ffi/util").template
 local _ = require("gettext")
 
 local Book = require("kobodraw.book")
+local BookPictures = require("kobodraw.book_pictures")
+local BookPicturesUI = require("kobodraw.book_pictures_ui")
 local BookUI = require("kobodraw.book_ui")
 local Canvas = require("kobodraw.canvas_widget")
 local Cards = require("kobodraw.cards")
@@ -176,6 +178,7 @@ function KoboDraw:init()
     end
     if self.ui and self.ui.highlight then
         self:hook_highlights(self.ui.highlight)
+        self:hook_picture_hold(self.ui.highlight)
     end
 end
 
@@ -406,8 +409,8 @@ function KoboDraw:draw_note_for_selection(hl, index)
 end
 
 -- Adds a card to a note, to the right of the other cards, and saves the
--- note. args: ref, hl, quote, picture, picture_max (cards.lua). Returns
--- the new card.
+-- note. args: ref, hl, pic, quote, picture, picture_max (cards.lua).
+-- Returns the new card.
 function KoboDraw:add_card(note, cards, args)
     local screen = Device.screen
     local renderer = Renderer.new{}
@@ -513,10 +516,12 @@ function KoboDraw:ask_picture_use(crop, shot, r, ref)
     UIManager:show(dialog)
 end
 
--- Makes a card from PNG bytes and opens it. With `on_it` the header has
--- only the label and the picture is a locked image at the top of the
--- drawing area; otherwise the picture is the header.
-function KoboDraw:add_picture_card(data, ref, on_it)
+-- Makes a card from PNG or JPEG bytes and opens it. With `on_it` the
+-- header has only the label and the picture is a locked image at the top
+-- of the drawing area; otherwise the picture is the header. `pic` is the
+-- picture of the book it was made of, for a long press to find the card
+-- again (cards.lua), or nil.
+function KoboDraw:add_picture_card(data, ref, on_it, pic)
     local note, cards = self:book_cards(true)
     if not note then
         tell(_("The note of this book cannot be opened."))
@@ -537,7 +542,7 @@ function KoboDraw:add_picture_card(data, ref, on_it)
     note.files[file_id] = ImageFiles.meta(file_id, mime, note.clock())
     local card
     if on_it then
-        card = self:add_card(note, cards, { ref = ref })
+        card = self:add_card(note, cards, { ref = ref, pic = pic })
         local box = Cards.picture_box(card, w, h)
         note:apply(Ink.change(nil, {
             Excalidraw.image(note:next_id("image"), file_id, box.x, box.y, box.w, box.h,
@@ -545,11 +550,157 @@ function KoboDraw:add_picture_card(data, ref, on_it)
         }))
         store:save(note)
     else
-        card = self:add_card(note, cards, { ref = ref, picture = { file_id = file_id, w = w, h = h } })
+        card = self:add_card(note, cards, { ref = ref, pic = pic, picture = { file_id = file_id, w = w, h = h } })
     end
     if card then
         self:open_card(note.id, card.id)
     end
+end
+
+-- Long press on a picture in a book.
+
+-- Gives the reader's ReaderHighlight its own onHold: a long press on a
+-- picture shows it in KOReader's image viewer with the Draw buttons above
+-- KOReader's own. Anything else, the setting off and any failure go to
+-- KOReader's own long press.
+function KoboDraw:hook_picture_hold(hl)
+    local original = hl.onHold
+    if type(original) ~= "function" then
+        return
+    end
+    hl.onHold = function(this, arg, ges)
+        if self.shared.settings:get("picture_hold") then
+            local ok, shown = pcall(self.offer_picture, self, this, ges)
+            if not ok then
+                logger.warn("kobodraw: cannot offer the picture under a long press:", shown)
+            elseif shown then
+                return true
+            end
+        end
+        return original(this, arg, ges)
+    end
+end
+
+-- Shows the picture under a long press with the Draw buttons. Returns
+-- false when there is none.
+function KoboDraw:offer_picture(hl, ges)
+    local pic = BookPicturesUI.find(hl.ui, hl, ges)
+    if not pic then
+        return false
+    end
+    local ok, err = pcall(self.show_picture, self, hl, pic)
+    if not ok then
+        -- KOReader's long press runs instead and gets the picture again.
+        BookPicturesUI.drop(pic)
+        error(err, 0)
+    end
+    return true
+end
+
+-- The viewer with the Draw row: Open drawing (when a card was made of
+-- this picture), Draw on it, Draw under it. Its own Close is the way out.
+-- The viewer takes over the picture; until it does, a failure leaves the
+-- picture to the caller.
+function KoboDraw:show_picture(hl, pic)
+    local book = assert(self:open_book(), "no book")
+    pic.ref = BookPicturesUI.ref(self.ui, book, pic)
+    local note, cards = self:book_cards(false)
+    local card = BookPicturesUI.card_of(self.ui, pic, cards)
+    local viewer
+    local row = {}
+    if card then
+        row[1] = {
+            text = _("Open drawing"),
+            callback = function()
+                viewer:finish()
+                UIManager:nextTick(function()
+                    UIManager:forceRePaint()
+                    self:open_card(note.id, card.id)
+                end)
+            end,
+        }
+    end
+    row[#row + 1] = { text = _("Draw on it"), callback = function() self:draw_picture(viewer, pic, true) end }
+    row[#row + 1] = { text = _("Draw under it"), callback = function() self:draw_picture(viewer, pic, false) end }
+    -- What KOReader's long press does when it shows a picture.
+    hl:clear()
+    hl.hold_pos = nil
+    hl._hold_from_keyselection = nil
+    if hl.ui.keyselection then
+        hl.ui.keyselection:stopHighlightIndicator()
+    end
+    -- Loaded on first use, so plugin start does not pay for KOReader's
+    -- image viewer.
+    local PictureViewer = require("kobodraw.picture_viewer")
+    if type(pic.image) == "function" then
+        -- An SVG: drawn again larger for a card (book_pictures_ui.lua).
+        pic.svg = pic.image
+    end
+    viewer = PictureViewer:new{
+        image = pic.image,
+        with_title_bar = false,
+        fullscreen = true,
+        buttons_visible = true,
+        draw_row = row,
+    }
+    pic.image = nil
+    if viewer.draw_row_failed then
+        self:picture_dialog(viewer, row)
+        return
+    end
+    UIManager:show(viewer)
+end
+
+-- Draw on it or Draw under it: the picture is written while the viewer
+-- still holds it, the viewer closes, and once the reader is painted again
+-- the card is made and opened.
+function KoboDraw:draw_picture(viewer, pic, on_it)
+    local ok, data, err = pcall(BookPicturesUI.image_data, self.ui, pic, viewer, self.shared.store.dir)
+    if not ok then
+        data, err = nil, data
+    end
+    viewer:finish()
+    UIManager:nextTick(function()
+        UIManager:forceRePaint()
+        if not data then
+            logger.warn("kobodraw: cannot make the picture of a long press:", err)
+            tell(_("The picture could not be made."))
+            return
+        end
+        self:add_picture_card(data, pic.ref, on_it, BookPictures.identity(pic))
+    end)
+end
+
+-- The Draw row in a dialog over the book, for a KOReader whose image
+-- viewer did not take the row (picture_viewer.lua): its buttons, then
+-- Show picture (the viewer as KOReader shows it) and Cancel.
+function KoboDraw:picture_dialog(viewer, row)
+    local dialog
+    local function button(entry)
+        return {
+            text = entry.text,
+            callback = function()
+                UIManager:close(dialog)
+                entry.callback()
+            end,
+        }
+    end
+    local buttons = {}
+    if #row == 3 then
+        buttons[1] = { button(row[1]) }
+    end
+    buttons[#buttons + 1] = { button(row[#row - 1]), button(row[#row]) }
+    buttons[#buttons + 1] = {
+        button({ text = _("Show picture"), callback = function() viewer:show_plain() end }),
+        button({ text = _("Cancel"), callback = function() viewer:finish() end }),
+    }
+    dialog = ButtonDialog:new{
+        title = _("Picture"),
+        title_align = "center",
+        buttons = buttons,
+        tap_close_callback = function() viewer:finish() end,
+    }
+    UIManager:show(dialog)
 end
 
 -- The "Drawings in this book" list: one entry per card, left to right.
@@ -1508,6 +1659,9 @@ function KoboDraw:settings_menu()
         self:choice_item(_("Pen key that pans"), "pan_button", {
             { "btn331", _("Key 331 (BTN_STYLUS)") },
             { "btn332", _("Key 332 (BTN_STYLUS2)") },
+        }),
+        self:toggle_item(_("Draw buttons on pictures in books"), "picture_hold", {
+            help = _("A long press on a picture in a book shows it full screen with Draw on it, Draw under it and Open drawing above KOReader's own buttons. Off, a long press does what KOReader does."),
         }),
         self:toggle_item(_("Snap shapes when the pen rests"), "snap_shapes"),
         self:toggle_item(_("Pen reports no pressure"), "pen_no_pressure"),
