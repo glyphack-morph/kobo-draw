@@ -99,6 +99,13 @@ function CanvasPictures.default_box(view, sw, sh, w, h)
     return { x, y, x + bw, y + bh }
 end
 
+-- The largest box of a picture of w by h pixels that fits in box (x1, y1,
+-- x2, y2) from its top left corner, keeping its proportions.
+function CanvasPictures.fit_box(box, w, h)
+    local f = math.min((box[3] - box[1]) / w, (box[4] - box[2]) / h)
+    return { box[1], box[2], box[1] + w * f, box[2] + h * f }
+end
+
 function CanvasPictures.install(Canvas, helpers)
     local toast, close_if_shown = helpers.toast, helpers.close_if_shown
     local PEN_WAIT = helpers.pen_wait or 1
@@ -382,6 +389,8 @@ function CanvasPictures.install(Canvas, helpers)
     -- syncs. opts (all optional):
     --   box           canvas box { x1, y1, x2, y2 } it is stretched over;
     --                 default: its pixel size, centred in the view
+    --   fit_in        canvas box it is fitted into from the top left,
+    --                 keeping its proportions (in place of box)
     --   at            "bottom" (below everything) or "top" (the default)
     --   role          customData.kobodraw_role of the new element
     --   replace_role  pictures of this role are removed in the same change
@@ -407,7 +416,8 @@ function CanvasPictures.install(Canvas, helpers)
         if StoredCopy.size(w, h, self.sw, self.sh) then
             self:want_copy(note.id, file_id)
         end
-        local box = opts.box or CanvasPictures.default_box(self.view, self.sw, self.sh, w, h)
+        local box = opts.box or (opts.fit_in and CanvasPictures.fit_box(opts.fit_in, w, h))
+            or CanvasPictures.default_box(self.view, self.sw, self.sh, w, h)
         local now_ms = note.clock()
         local custom = {}
         for k, v in pairs(opts.custom or {}) do
@@ -654,9 +664,11 @@ function CanvasPictures.install(Canvas, helpers)
         return image
     end
 
-    -- Places a downloaded screen picture below everything, over the canvas
-    -- area shown when it was asked for (or shown now), in place of the
-    -- earlier one.
+    -- Places a downloaded screen picture below everything, in place of the
+    -- earlier one, fitted from the top left into the canvas area shown when
+    -- it was asked for (or shown now). The Mac sends its whole screen at the
+    -- size of the tablet on its side: sideways it fills the width and lines
+    -- up with the Mac screen; upright the whole screen shows across the top.
     function Canvas:place_screen(image, file_id)
         local req = self.screen_request
         local box
@@ -667,7 +679,7 @@ function CanvasPictures.install(Canvas, helpers)
             box = { x, y, x + w, y + h }
         end
         self.screen_request = nil
-        local el, err = self:add_image(image.data, { box = box, at = "bottom", role = ImageFiles.SCREEN,
+        local el, err = self:add_image(image.data, { fit_in = box, at = "bottom", role = ImageFiles.SCREEN,
             replace_role = ImageFiles.SCREEN, file_id = file_id,
             custom = { kobodraw_rev = Protocol.whole_number(image.rev) } })
         if not el then

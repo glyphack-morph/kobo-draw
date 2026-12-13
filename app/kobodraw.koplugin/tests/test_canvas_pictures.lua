@@ -226,6 +226,26 @@ T.case("the screen picture goes below everything and replaces the earlier one", 
     T.truthy(cleared)
 end)
 
+T.case("the Mac's whole screen fits the view from its top left, keeping its proportions", function()
+    local c = new_canvas()
+    c:request_screenshot()
+    -- Wider than the view (the tablet upright): the whole width, at the top.
+    c:place_screen({ data = Fakes.png(2000, 800), rev = 1 }, nil)
+    local pic = ImageFiles.with_role(c.note, "screen")[1]
+    T.eq(pic.x, 100)
+    T.eq(pic.y, 50)
+    T.near(pic.width, 500, 1e-9)
+    T.near(pic.height, 200, 1e-9)
+    -- Taller than the view: the whole height, at the left.
+    c:request_screenshot()
+    c:place_screen({ data = Fakes.png(600, 600), rev = 2 }, nil)
+    pic = ImageFiles.with_role(c.note, "screen")[1]
+    T.eq(pic.x, 100)
+    T.eq(pic.y, 50)
+    T.near(pic.width, 300, 1e-9)
+    T.near(pic.height, 300, 1e-9)
+end)
+
 T.case("a new offered screen picture is fetched once the pen is away", function()
     local c = new_canvas()
     c:on_background({ t = "background", note = "n1", rev = 7, file = string.rep("1a", 20) })
