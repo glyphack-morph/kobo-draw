@@ -81,11 +81,11 @@ Press the chooser hotkey (hyper P with the snippet above) to open a searchable l
 - Open live page: opens the hub's live Excalidraw page as http://localhost:8787/#t=<local token>. The page saves the token and removes it from the address bar. The part after # never reaches the server. The line below the entry shows the address without the token. When the token file cannot be read, the page opens without it and asks for the token itself.
 - Show frame or Hide frame: shows or hides the frame outline and its two handles.
 - Reset frame: puts the frame back to the largest tablet shaped area centred on the screen.
-- Send Mac screen to tablet: captures the screen inside the frame and sends it to the tablet, which places it in the note as the Mac screen picture.
+- Send Mac screen to tablet: captures the whole screen (scaled to fit the tablet's screen on its side, whichever way the tablet is turned) and sends it to the tablet, which places it in the note as the Mac screen picture.
 - Clear tablet background: removes the Mac screen picture from the note.
 - Hover cursor: on or off: asks the tablet to start or stop sending the pen's hover position. The label shows the state the hub last reported.
 - Allow tablet mouse: on or off: whether pen taps and pen scrolls from the tablet click and scroll on the Mac. Off by default. See Mac switches.
-- Allow screen pictures: on or off: whether the tablet may ask for the screen inside the frame. Off by default. See Mac switches.
+- Allow screen pictures: on or off: whether the tablet may ask for the screen. Off by default. See Mac switches.
 - Pair a tablet: opens pairing on the hub for 3 minutes (POST /api/pair/arm with the local token). An alert says to tap Pair with Mac on the tablet now. While pairing is closed after failed tries, the alert says so and for how long. See Pairing a tablet.
 - Paired tablets: the tablets that may connect to this hub. The line below the entry shows how many are paired and connected, from the list fetched when the chooser opened. Picking it fetches the list again and shows each tablet with its name, the day it was paired and whether it is connected now. Picking a tablet asks "Forget <name>?" and, after Forget, tells the hub to forget it. The hub closes that tablet's connections and it must pair again. Cancel is the default button.
 - Toggle overlay: shows or hides the ink on the Mac screen. The text is always the same, so typing "toggle" finds it; the line below it says whether the overlay is shown now.
@@ -97,7 +97,7 @@ Press the chooser hotkey (hyper P with the snippet above) to open a searchable l
 
 ## The frame
 
-The frame is the rectangle on the Mac screen that the tablet screen maps onto. It always has the tablet's shape, 1264 by 1680. Whatever the tablet shows lands inside the frame on the Mac, and whatever is inside the frame on the Mac is what Send Mac screen to tablet captures.
+The frame is the rectangle on the Mac screen that the tablet screen maps onto. It always has the tablet's shape, 1264 by 1680. Whatever the tablet shows lands inside the frame on the Mac. Send Mac screen to tablet always captures the whole screen, not only the frame.
 
 - By default it is the largest tablet shaped area centred on the screen.
 - Show it from the chooser. A thin grey outline with a small "Kobo" label appears, plus two handles of the same size, 26 by 26 points.
@@ -156,10 +156,10 @@ When the tablet sends a selection with Send to computer, the hub saves it as an 
 Send Mac screen to tablet, or the screenshot button on the tablet, does this:
 
 1. Hides every overlay window for a moment.
-2. Captures the screen inside the frame and scales it to exactly 1264 by 1680 pixels, also on a Retina screen. With the tablet on its side it captures the whole screen at the tablet's scale, 1680 pixels wide on a screen that is wider in shape than the tablet.
+2. Captures the whole screen and scales it to fit the tablet's screen lying on its side, also on a Retina screen and also while the tablet is upright: 1680 pixels wide on a screen that is wider in shape than the tablet (1680 x 1050 for 16:10), 1264 high on one that is narrower. With the tablet on its side that is the tablet's own scale, so the picture lines up with the mapping. Up to 0.11.0 an upright tablet got only the screen inside the frame.
 3. Shows the overlay again.
-4. Flashes the captured area white with a blue edge for a moment and shows the alert "Sending screen to tablet". This happens on every capture, also while the overlay is hidden, so a capture never goes unnoticed.
-5. Posts the PNG to the hub at /api/notes/<note id>/background with the local token. The hub sends it to the tablet, which puts it in the note as a locked picture (an Excalidraw image element) below the ink, over the part of the page it showed when it asked (or shows now, when you sent it from the chooser). A new one replaces the earlier one. The picture is then part of the note: the live page shows it and it is saved and exported with the note. The overlay does not draw pictures; it skips image elements like other unknown types.
+4. Flashes the whole screen white with a blue edge for a moment and shows the alert "Sending screen to tablet". This happens on every capture, also while the overlay is hidden, so a capture never goes unnoticed.
+5. Posts the PNG to the hub at /api/notes/<note id>/background with the local token. The hub sends it to the tablet, which puts it in the note as a locked picture (an Excalidraw image element) below the ink, fitted with its own proportions into the part of the page it showed when it asked (or shows now, when you sent it from the chooser), from the top left corner. A new one replaces the earlier one. The picture is then part of the note: the live page shows it and it is saved and exported with the note. The overlay does not draw pictures; it skips image elements like other unknown types.
 
 - A request from the tablet is only served while Allow screen pictures is on. Send Mac screen to tablet in the chooser works either way, since you start it yourself.
 - When no note is open on the tablet it shows "No note open on the tablet".

@@ -1,5 +1,6 @@
 -- Tests for the pure parts of KoboDraw.spoon/frame.lua that need no
--- Hammerspoon: where a tablet click or scroll may act on the Mac.
+-- Hammerspoon: where a tablet click or scroll may act on the Mac, and the
+-- size of the screen picture.
 -- Run from the project folder: luajit hammerspoon/tests/test_frame.lua
 
 local here = debug.getinfo(1, "S").source:match("^@(.*/)") or "./"
@@ -94,6 +95,19 @@ case("the canvas mapping reaches the tablet view's area on the screen", function
     check(point(frame, HOME, 1264, 10, true) == nil, "right of the view")
     check(point(frame, HOME, 10, 1000, true) == nil, "below the screen")
     check(point(frame, HOME, -1, 10, true) == nil, "left of the screen")
+end)
+
+case("the screen picture is the whole screen at the sideways tablet's size, either way", function()
+    local frame = uprightFrame()
+    local size = frame:captureSize()
+    check(size.w == 1680 and size.h == 1050, "upright got " .. size.w .. "x" .. size.h)
+    frame:setTablet(1680, 1264)
+    size = frame:captureSize()
+    check(size.w == 1680 and size.h == 1050, "sideways got " .. size.w .. "x" .. size.h)
+    -- A screen taller than the tablet on its side fills its height.
+    local square = Frame.new(fakeScreen(1000, 1000))
+    size = square:captureSize()
+    check(size.w == 1264 and size.h == 1264, "square screen got " .. size.w .. "x" .. size.h)
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))
