@@ -92,6 +92,29 @@ func TestExporterWritesAndRenames(t *testing.T) {
 	}
 }
 
+// TestRenameOnlyInCase: on macOS, which ignores case in file names, the
+// file of the old name is the note's file under the new name. A hard link
+// stands in for that here. The hub must not remove it after writing.
+func TestRenameOnlyInCase(t *testing.T) {
+	for _, obsidian := range []bool{false, true} {
+		dir := t.TempDir()
+		ex, _ := newExporter(dir, obsidian, nil)
+		n := note.New("a1", "meeting", 1)
+		old := export(t, ex, n)
+		renamed := filepath.Join(dir, "Meeting"+ex.ext())
+		if err := os.Link(old, renamed); err != nil {
+			t.Skip("no hard links here")
+		}
+		n.Rename("Meeting")
+		if p := export(t, ex, n); p != renamed {
+			t.Fatalf("written to %s", p)
+		}
+		if !exists(old) {
+			t.Errorf("obsidian %v: the file of the old name, the same file as the new one, was removed", obsidian)
+		}
+	}
+}
+
 func TestExporterObsidian(t *testing.T) {
 	dir := t.TempDir()
 	ex, _ := newExporter(dir, true, nil)
@@ -313,6 +336,7 @@ func TestObsidianExportRemovesPicturesNoNoteShows(t *testing.T) {
 	b.Elements = nil
 	ex2, _ := newExporter(dir, true, files)
 	ex2.Reserve([]*note.Note{a, b})
+	ex2.RemoveUnshownPictures()
 	if _, err := os.Stat(filepath.Join(pics, id2+".png")); !os.IsNotExist(err) {
 		t.Error("after a restart a picture no note shows is still there")
 	}
@@ -346,6 +370,7 @@ func startObsidian(dir string, files *fileStore, notes []*note.Note) *exporter {
 	ex.dailyLink = false
 	ex.Reserve(notes)
 	ex.ReplacePlainFiles(notes)
+	ex.RemoveUnshownPictures()
 	return ex
 }
 
@@ -458,13 +483,22 @@ func TestObsidianStartKeepsPlainFileWithoutPictures(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := pictureNote("p4", 5, pic)
+	state := t.TempDir()
 	plain, _ := newExporter(dir, false, files)
+	plain.loadState(state)
 	p := export(t, plain, n)
 	// A file holds the name of the pictures folder.
 	writeString(t, filepath.Join(dir, picturesDir), "not a folder")
-	startObsidian(dir, files, []*note.Note{n})
-	if !exists(p) || !strings.Contains(readString(t, p), "data:image/png;base64,") {
-		t.Error("the plain file holding the picture was removed though the picture file was not written")
+	// The second start finds the Obsidian file of the first up to date,
+	// and it still lacks the picture.
+	for start := 1; start <= 2; start++ {
+		ex, _ := newExporter(dir, true, files)
+		ex.loadState(state)
+		ex.Reserve([]*note.Note{n})
+		ex.ReplacePlainFiles([]*note.Note{n})
+		if !exists(p) || !strings.Contains(readString(t, p), "data:image/png;base64,") {
+			t.Fatalf("start %d removed the plain file holding the picture, though the picture file was not written", start)
+		}
 	}
 }
 
@@ -546,5 +580,47 @@ func TestObsidianHubThatCannotStartLeavesTheFolder(t *testing.T) {
 	}
 	if !exists(plainPath) || exists(filepath.Join(h.exportDir, "Plan.excalidraw.md")) {
 		t.Error("a hub that could not start replaced the plain file")
+	}
+}
+
+// TestObsidianHubThatCannotStartKeepsPictures: a hub that cannot start
+// deletes none of the hub's picture files, also one that no note of its
+// own data folder shows. A hub that starts deletes it.
+func TestObsidianHubThatCannotStartKeepsPictures(t *testing.T) {
+	h := startHub(t)
+	exportDir, data := t.TempDir(), t.TempDir()
+	pics := filepath.Join(exportDir, picturesDir)
+	os.MkdirAll(pics, 0o755)
+	png := testImage(t, "png", 1, 1)
+	pic := filepath.Join(pics, fileIDOf(png)+".png")
+	if err := os.WriteFile(pic, png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := loadManifest(pics)
+	m.add(filepath.Base(pic), png)
+	m.save()
+
+	h2, err := New(Config{HTTPAddr: h.HTTPAddr().String(), TCPAddr: "127.0.0.1:0", DataDir: data, ExportDir: exportDir, Obsidian: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h2.Start(); err == nil {
+		h2.Close()
+		t.Fatal("a second hub started on a taken port")
+	}
+	if !exists(pic) {
+		t.Fatal("a hub that could not start deleted a picture file")
+	}
+
+	h3, err := New(Config{HTTPAddr: "127.0.0.1:0", TCPAddr: "127.0.0.1:0", DataDir: data, ExportDir: exportDir, Obsidian: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h3.Start(); err != nil {
+		t.Fatal(err)
+	}
+	h3.Close()
+	if exists(pic) {
+		t.Error("a hub that started kept a picture file no note shows")
 	}
 }

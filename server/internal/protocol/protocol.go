@@ -86,18 +86,21 @@ type Begin struct {
 }
 
 // Pts appends points, relative to the element's x and y, and their pressures
-// to a freedraw element.
+// to a freedraw element. Version is the stroke's version once the hub
+// stored them, sent to viewers only.
 type Pts struct {
 	Note      string             `json:"note"`
 	ID        string             `json:"id"`
 	Points    []excalidraw.Point `json:"points"`
 	Pressures []float64          `json:"pressures"`
+	Version   int64              `json:"version,omitempty"`
 }
 
-// End closes a stroke.
+// End closes a stroke. Version is as in Pts.
 type End struct {
-	Note string `json:"note"`
-	ID   string `json:"id"`
+	Note    string `json:"note"`
+	ID      string `json:"id"`
+	Version int64  `json:"version,omitempty"`
 }
 
 // Add adds a complete element.
@@ -106,16 +109,21 @@ type Add struct {
 	El   excalidraw.Element `json:"el"`
 }
 
-// Update replaces a complete element.
+// Update replaces a complete element. Base, from a live page only, is the
+// version of the hub's copy the page changed; none for an element the page
+// made.
 type Update struct {
 	Note string             `json:"note"`
 	El   excalidraw.Element `json:"el"`
+	Base *int64             `json:"base,omitempty"`
 }
 
-// Delete removes elements.
+// Delete removes elements. Base, from a live page only, holds the version
+// of the hub's copy of each element the page deleted.
 type Delete struct {
-	Note string   `json:"note"`
-	IDs  []string `json:"ids"`
+	Note string           `json:"note"`
+	IDs  []string         `json:"ids"`
+	Base map[string]int64 `json:"base,omitempty"`
 }
 
 // View sets the tablet view of a note in Excalidraw's terms.
