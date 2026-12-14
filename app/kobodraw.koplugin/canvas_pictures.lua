@@ -52,7 +52,6 @@ local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
 local Pairing = require("kobodraw.pairing")
 local Protocol = require("kobodraw.protocol")
-local Selection = require("kobodraw.selection")
 local Store = require("kobodraw.store")
 local StoredCopy = require("kobodraw.stored_copy")
 
@@ -343,20 +342,6 @@ function CanvasPictures.install(Canvas, helpers)
             return
         end
         self:repaint_toolbar()
-    end
-
-    -- The topmost picture at a canvas point that the eraser may remove
-    -- (Selection.picture: not one in a card header), or nil.
-    function Canvas:picture_at(cx, cy)
-        local hits = self.note:elements_in_box({ cx, cy, cx, cy })
-        for i = #hits, 1, -1 do
-            local el = hits[i]
-            if Selection.picture(el) and Geometry.in_turned_box(cx, cy, el.x, el.y, tonumber(el.width) or 0,
-                    tonumber(el.height) or 0, el.angle) then
-                return el
-            end
-        end
-        return nil
     end
 
     -- The eraser rested for the hold time on a picture: removes the
