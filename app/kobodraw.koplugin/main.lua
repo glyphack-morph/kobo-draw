@@ -156,7 +156,8 @@ local function shared()
     -- paired Macs, shared with the sync client. pair_run is the pairing in
     -- progress: { session, dialog, dialog_open, host, port, fallback,
     -- discovered }. pair_search is true while pairing asks the network
-    -- for a Mac. finder searches the network for hubs.
+    -- for a Mac. finder searches the network for hubs. home is the Draw
+    -- window shown after a note closed (show_home), while it shows.
     s = { settings = settings, store = store, sync = sync, net = sync.net, macs = macs, pair_run = nil,
         pair_search = false, finder = finder }
     PluginShare.kobodraw = s
@@ -796,6 +797,9 @@ function KoboDraw:open_note(id, opts)
     if open then
         UIManager:close(open)
     end
+    -- The Draw window of a note closed before, when a gesture opens a note
+    -- while it shows: closing this note shows a new one.
+    self:close_home()
     local note, err, kind = s.store:load(id)
     if not note then
         -- The list shows the note marked as one that cannot be read; the
@@ -951,9 +955,21 @@ function KoboDraw:email_menu()
     return items
 end
 
+-- Closes the Draw window of show_home when it shows.
+function KoboDraw:close_home()
+    local home = self.shared.home
+    self.shared.home = nil
+    if home and UIManager:isWidgetShown(home) then
+        UIManager:close(home)
+    end
+end
+
 -- Dialog shown after a note is closed: the same first choices as the Draw
--- menu, so the next note is one tap away.
+-- menu, so the next note is one tap away. There is one at most: the
+-- shared state of the plugin instances keeps it, and showing it again or
+-- opening a note closes the one shown.
 function KoboDraw:show_home()
+    self:close_home()
     local dialog
     local function button(text, fn)
         return {
@@ -982,6 +998,7 @@ function KoboDraw:show_home()
             },
         },
     }
+    self.shared.home = dialog
     UIManager:show(dialog)
 end
 

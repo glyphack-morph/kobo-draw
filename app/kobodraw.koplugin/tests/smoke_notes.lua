@@ -736,5 +736,41 @@ T.case("Send to Mac, Rename and Delete on page 2 stay on page 2", function()
     Env.check_errors()
 end)
 
+T.case("a note opened by a gesture over the Draw window: one Draw window after Close", function()
+    local ids = make_notes(2)
+    settings:set("last_note", ids[1])
+    local function draw_windows()
+        local n = 0
+        for _, entry in ipairs(Env.UIManager._window_stack) do
+            if entry.widget.title == "Draw" then
+                n = n + 1
+            end
+        end
+        return n
+    end
+    plugin:open_note(ids[2])
+    Env.tick()
+    Canvas.current():on_button("close")
+    Env.tick()
+    local home = Env.top()
+    T.eq(home.title, "Draw", "the Draw window after Close")
+    -- A gesture opens the last note while the Draw window shows.
+    plugin:onKoboDrawOpen()
+    Env.tick()
+    local c = Canvas.current()
+    T.truthy(c, "the note opened")
+    T.falsy(Env.shown(home), "the Draw window went when the note opened")
+    c:on_button("close")
+    Env.tick()
+    T.eq(draw_windows(), 1, "one Draw window")
+    -- However it comes to be shown twice, one stays.
+    plugin:show_home()
+    T.eq(draw_windows(), 1, "still one")
+    Env.press_top("Close")
+    T.eq(Env.top(), nil)
+    settings:set("last_note", nil)
+    Env.check_errors()
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)
