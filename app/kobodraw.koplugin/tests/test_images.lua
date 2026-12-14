@@ -21,8 +21,12 @@ end
 -- A fake renderer: the clip rect, fills and diagonals recorded and a
 -- colour cache.
 local function fake_renderer(x, y, w, h)
-    local r = { cx = x, cy = y, cw = w, ch = h, fills = {}, diagonals = {}, rough = false, boxes = false }
+    local r = { cx = x, cy = y, cw = w, ch = h, fills = {}, diagonals = {}, polygons = {}, rough = false,
+        boxes = false }
     function r:color(hex) return hex end
+    function r:fill_polygon(_, flat, c)
+        self.polygons[#self.polygons + 1] = { n = #flat, c = c }
+    end
     function r:fill(_, fx, fy, fw, fh, c) self.fills[#self.fills + 1] = { fx, fy, fw, fh, c } end
     function r:diagonal(_, dx, dy, dw, dh, line, rising, c)
         self.diagonals[#self.diagonals + 1] = { dx, dy, dw, dh, line, rising, c }
@@ -724,4 +728,175 @@ T.case("an enlarged copy of the part on screen takes the pixels the whole pictur
         T.eq(canvas:pixel(x, y), cell(20 + math.floor(x / 8), math.floor(y / 8)), x .. "," .. y)
     end
     T.eq(canvas:pixel(160, 10), WHITE, "right of the picture")
+end)
+
+-- Turned pictures (Excalidraw's angle).
+
+T.case("Stretch.turned maps each pixel onto the source through the affine map, only inside it, at 8, 24 and 32 bits", function()
+    local ffi = require("ffi")
+    local function raw(w, h, bytes)
+        -- A row one byte longer than its pixels at 24 bits, as strides may be.
+        local stride = w * bytes + (bytes == 3 and 1 or 0)
+        local data = ffi.new("uint8_t[?]", stride * h)
+        return { data = data, stride = stride,
+            getWidth = function() return w end, getHeight = function() return h end,
+            getBpp = function() return bytes * 8 end }
+    end
+    local function byte_at(bb, bytes, x, y, k)
+        return bb.data[y * bb.stride + x * bytes + k]
+    end
+    for _, bytes in ipairs({ 1, 3, 4 }) do
+        local src, dst = raw(23, 11, bytes), raw(60, 50, bytes)
+        for y = 0, 10 do
+            for x = 0, 22 do
+                for k = 0, bytes - 1 do
+                    src.data[y * src.stride + x * bytes + k] = (x * 7 + y * 31 + k * 3) % 250 + 1
+                end
+            end
+        end
+        ffi.fill(dst.data, dst.stride * 50, 0)
+        -- Turned by 0.3 and shrunk to 0.8 of a source pixel per pixel.
+        local c, s, k = math.cos(0.3) * 0.8, math.sin(0.3) * 0.8, 0.8
+        local u0, v0 = -5.3, 3.7
+        local n = Stretch.turned(dst, 5, 4, 55, 45, src, u0, c, s, v0, -s, c)
+        -- Positions step in 1/65536 of a pixel, so one within a hundredth
+        -- of a pixel edge may land on either side of it.
+        local function matches(x, y, u, v)
+            for _, du in ipairs({ -0.01, 0.01 }) do
+                for _, dv in ipairs({ -0.01, 0.01 }) do
+                    local fu, fv = math.floor(u + du), math.floor(v + dv)
+                    local same = true
+                    for b = 0, bytes - 1 do
+                        local want = 0
+                        if x >= 5 and x < 55 and y >= 4 and y < 45 and fu >= 0 and fu < 23 and fv >= 0 and fv < 11 then
+                            want = byte_at(src, bytes, fu, fv, b)
+                        end
+                        same = same and byte_at(dst, bytes, x, y, b) == want
+                    end
+                    if same then
+                        return true
+                    end
+                end
+            end
+            return false
+        end
+        local inside = 0
+        for y = 0, 49 do
+            for x = 0, 59 do
+                local u = u0 + c * (x + 0.5) + s * (y + 0.5)
+                local v = v0 - s * (x + 0.5) + c * (y + 0.5)
+                if not matches(x, y, u, v) then
+                    error(string.format("%d bytes: pixel %d,%d (source %.3f, %.3f)", bytes, x, y, u, v))
+                end
+                if byte_at(dst, bytes, x, y, 0) ~= 0 then
+                    inside = inside + 1
+                end
+            end
+        end
+        T.eq(n, inside, bytes .. " bytes: the pixels written")
+        T.truthy(inside > 100 / k, "a fair share of the rect")
+    end
+end)
+
+T.case("a turned picture is drawn from its upright copy, each pixel taking the copy pixel it turns back onto", function()
+    local images, log = memory_painter({ f1 = "40x20" })
+    local canvas = FakeBB.new(200, 200)
+    -- 40 by 20 at (50, 50), a quarter turned around (70, 60): it shows from
+    -- x 60 to 80 and from y 40 to 80. The clip ends at x 75.
+    local el = image("i1", "f1", 50, 50, 40, 20)
+    el.angle = math.pi / 2
+    local c, s = math.cos(el.angle), math.sin(el.angle)
+    T.truthy(images:draw(canvas, el, Geometry.Viewport.new(0, 0, 1), fake_renderer(0, 0, 75, 200)))
+    T.eq(log.scaled, 1)
+    local copy = images.copies.i1
+    T.same({ copy.W, copy.H, copy.w, copy.h }, { 40, 20, 40, 20 }, "the copy is upright, as for any picture")
+    local function want(x, y, cx, cy, k, W, H)
+        local dx, dy = x + 0.5 - cx, y + 0.5 - cy
+        local u, v = W / 2 + c * dx + s * dy, H / 2 - s * dx + c * dy
+        if u < 0 or u >= W or v < 0 or v >= H then
+            return WHITE
+        end
+        return cell(math.floor(u * k), math.floor(v * k))
+    end
+    for y = 30, 90 do
+        for x = 40, 100 do
+            local w = x < 75 and want(x, y, 70, 60, 1, 40, 20) or WHITE
+            if canvas:pixel(x, y) ~= w then
+                error(string.format("pixel %d,%d is %x, want %x", x, y, canvas:pixel(x, y), w))
+            end
+        end
+    end
+    T.eq(canvas:pixel(55, 60), WHITE, "nothing where its left end was upright")
+    T.truthy(canvas:pixel(70, 45) ~= WHITE, "it shows where it turned to")
+    -- A rough frame at zoom 2 stretches that copy, turned.
+    canvas:fill(WHITE)
+    images:begin_gesture(1)
+    images:begin_frame()
+    local r = fake_renderer(0, 0, 200, 200)
+    r.rough = true
+    T.truthy(images:draw(canvas, el, Geometry.Viewport.new(0, 0, 2), r))
+    images:end_frame()
+    T.eq(log.scaled, 1, "nothing scaled")
+    T.eq(images.stretching.n, 1)
+    T.eq(#r.polygons, 0, "no outline")
+    for y = 70, 170, 3 do
+        for x = 110, 170, 3 do
+            T.eq(canvas:pixel(x, y), want(x, y, 140, 120, 0.5, 80, 40), x .. "," .. y)
+        end
+    end
+    images:end_gesture()
+end)
+
+T.case("a turned picture's box and outline are turned polygons; with Safe painting the outline stands in", function()
+    local images = memory_painter({ f1 = "40x20" })
+    local canvas = FakeBB.new(200, 200)
+    local el = image("i1", "f1", 50, 50, 40, 20)
+    el.angle = 0.4
+    local r = fake_renderer(0, 0, 200, 200)
+    r.boxes = true
+    T.falsy(images:draw(canvas, el, Geometry.Viewport.new(0, 0, 1), r))
+    T.eq(#r.fills, 0, "no upright fill")
+    T.eq(#r.diagonals, 0, "no upright diagonal")
+    T.eq(#r.polygons, 4, "white inside, the border ring and two diagonals")
+    T.same({ r.polygons[1].n, r.polygons[1].c }, { 8, "#ffffff" })
+    T.same({ r.polygons[2].n, r.polygons[2].c }, { 20, "#000000" })
+    T.same({ r.polygons[3].n, r.polygons[4].n }, { 8, 8 })
+    Stretch.safe = true
+    r = fake_renderer(0, 0, 200, 200)
+    local ok, painted = pcall(images.draw, images, canvas, el, Geometry.Viewport.new(0, 0, 1), r)
+    Stretch.safe = false
+    assert(ok, painted)
+    T.falsy(painted)
+    T.eq(#r.polygons, 1)
+    T.same({ r.polygons[1].n, r.polygons[1].c }, { 20, Images.OUTLINE })
+    -- A clip rect in a corner of the turned picture's box that the
+    -- picture does not reach paints nothing.
+    r = fake_renderer(50, 40, 3, 3)
+    T.falsy(images:draw(canvas, el, Geometry.Viewport.new(0, 0, 1), r))
+end)
+
+T.case("a turned picture larger than the screen gets a copy of the part the screen shows, turned back", function()
+    local images = memory_painter({ f1 = "40x20" })
+    local canvas = FakeBB.new(200, 200)
+    -- At zoom 8 the picture is 320 by 160 around (160, 80); a quarter turn
+    -- shows it from x 80 to 240 and from y -80 to 240. Turned back, the
+    -- 200 by 200 screen shows the part from u 80 to 280 and from v 40 to
+    -- 160 of it.
+    local el = image("i1", "f1", 0, 0, 40, 20)
+    el.angle = math.pi / 2
+    local c, s = math.cos(el.angle), math.sin(el.angle)
+    T.truthy(images:draw(canvas, el, Geometry.Viewport.new(0, 0, 8), fake_renderer(0, 0, 200, 200)))
+    local copy = images.copies.i1
+    T.same({ copy.ox, copy.oy, copy.w, copy.h }, { 80, 40, 200, 120 })
+    for y = 0, 199, 7 do
+        for x = 0, 199, 7 do
+            local dx, dy = x + 0.5 - 160, y + 0.5 - 80
+            local u, v = 160 + c * dx + s * dy, 80 - s * dx + c * dy
+            local want = WHITE
+            if u >= 0 and u < 320 and v >= 0 and v < 160 then
+                want = cell(math.floor(u) - 80, math.floor(v) - 40)
+            end
+            T.eq(canvas:pixel(x, y), want, x .. "," .. y)
+        end
+    end
 end)

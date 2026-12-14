@@ -215,6 +215,81 @@ T.case("a move, a resize, a restyle and the pixel eraser keep the angle and the 
     Env.check_errors()
 end)
 
+-- A picture turned on the Mac: the note's picture again with an angle and
+-- a later update time. Returns the note's copy.
+local function turn_picture(c, pic, angle)
+    local el = {}
+    for k, v in pairs(pic) do
+        el[k] = v
+    end
+    el.version = (pic.version or 1) + 1
+    return from_mac(c, el, angle)
+end
+
+-- Finger pans through the drag frames; each frame must equal a full rough
+-- render with boxes for the pictures.
+local function pan(c, label)
+    c:onTouch()
+    local x, y = 0, 0
+    for i = 1, 12 do
+        x, y = x + (i % 3 - 1) * 7.3, y + (i % 5 - 2) * 5.1
+        Env.advance(0.03)
+        c:onPan(nil, { relative = { x = x, y = y } })
+        if c.gesture.frame_view and not c.gesture.frame_due then
+            local ref = Env.full_render(c, true, true)
+            T.eq(Env.differing(ref, c.canvas_bb, 0, 0, c.sw, c.sh), 0, label .. ": pan frame " .. i)
+            ref:free()
+        end
+    end
+    c:onPanRelease()
+    Env.advance(1)
+end
+
+T.case("a turned picture shows turned, as a turned box in a pan and turned in the frames of a pinch", function()
+    local c = new_canvas()
+    -- 300 by 100 around (300, 350); a quarter turn shows it from x 250 to
+    -- 350 and from y 200 to 500.
+    local pic = turn_picture(c, Env.add_picture(c, 150, 300, 450, 400), pi / 2)
+    local x, y, w, h = Env.screen_rect(c.view, pic)
+    T.same({ x, y, w, h }, { 150, 300, 300, 100 })
+    T.eq(Env.picture_pixels(c.canvas_bb, 252, 202, 96, 296), 96 * 296, "the picture fills where it shows")
+    T.eq(Env.picture_pixels(c.canvas_bb, 150, 300, 98, 100), 0, "nothing of it where its left end was")
+    T.eq(Env.picture_pixels(c.canvas_bb, 352, 300, 98, 100), 0, "nor where its right end was")
+    Env.shows_full_render(c, "turned picture")
+    -- A pan shows the turned box, white with a border and a cross.
+    local boxes = Env.full_render(c, true, true)
+    T.truthy(Env.shows_box(boxes, 250, 200, 100, 300))
+    T.eq(Env.picture_pixels(boxes, 150, 300, 300, 100), 0)
+    boxes:free()
+    pan(c, "quarter turn")
+    Env.shows_full_render(c, "after the pan")
+    -- An eighth turn: nothing of the picture outside the turned rect.
+    pic = turn_picture(c, c.note.by_id[pic.id], pi / 4)
+    T.eq(Env.picture_pixels(c.canvas_bb, 150, 300, 20, 20), 0, "its corner was cut off by the turn")
+    T.eq(Env.picture_pixels(c.canvas_bb, 290, 340, 20, 20), 400, "its middle still shows")
+    T.truthy(Env.picture_pixels(c.canvas_bb, 300 - 106, 340, 20, 20) == 0, "its left end turned away")
+    T.truthy(Env.picture_pixels(c.canvas_bb, 300 - 80, 350 - 80, 10, 10) == 100, "and up")
+    Env.shows_full_render(c, "eighth turn")
+    pan(c, "eighth turn")
+    -- Pinch frames stretch the copy made before, turned.
+    c:onTouch()
+    local stretched = 0
+    for i = 1, 6 do
+        Env.advance(0.04)
+        c:onZoomMoveOut(nil, { span = 100 + i * 10, start_span = 100, start_pos = { x = 300, y = 400 },
+            pos = { x = 300, y = 400 } })
+        if c.gesture.frame_view and not c.gesture.frame_due then
+            stretched = stretched + c.images.stretching.n
+            T.eq(Env.differing(Env.full_render(c, true), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "zoom frame " .. i)
+        end
+    end
+    T.truthy(stretched > 0, "a frame stretched the turned picture")
+    c:onSpread(nil, { span = 160, start_span = 100, start_pos = { x = 300, y = 400 }, pos = { x = 300, y = 400 } })
+    Env.advance(1)
+    Env.shows_full_render(c, "after the pinch")
+    Env.check_errors()
+end)
+
 T.case("the angle survives saving and opening the note again", function()
     local c = new_canvas()
     local r = rect(c, 100, 300, 300, 320, 0.5)

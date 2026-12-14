@@ -15,16 +15,22 @@ a table of source columns worked out once per call, and a row that takes
 the same source row as the one above it (zooming in) is one memory copy
 of that row.
 
+Stretch.turned paints through any affine map instead, for a picture
+turned on the computer (images.lua): each destination row works out the
+run of pixels whose source lies inside the source buffer and copies that
+run one pixel at a time, two additions and two shifts a pixel.
+
 With Stretch.safe set (the "Safe painting" setting) nothing is written
 through a pointer and Stretch.can says no, so the caller draws the outline
 instead.
 
-No KOReader requires, only the FFI.
+No KOReader requires, only the FFI and bit.
 ]]
 
 local ffi = require("ffi")
 
-local floor = math.floor
+local ceil, floor, max, min = math.ceil, math.floor, math.max, math.min
+local rshift = require("bit").rshift
 
 local Stretch = {}
 
@@ -147,6 +153,91 @@ function Stretch.blit(dst, x1, y1, x2, y2, src, fx, fy, kx, ky)
         end
     end
     return n * (y2 - y1)
+end
+
+-- Stretch.turned keeps source positions in fixed point, FIX (2 ^ SHIFT)
+-- units a pixel, so a pixel's source column is a shift of a whole number:
+-- math.floor is a function call in the JIT's code for 32 bit ARM (the
+-- Kobo's), and a row of whole numbers is exact, so the ends of its run
+-- are checked once and the pixels between them not at all.
+local SHIFT = 16
+local FIX = 2 ^ SHIFT
+
+-- Narrows the run lo <= i <= hi of whole numbers to where a + d * i
+-- (whole numbers) lies in 0 .. size - 1. The bounds are worked out in
+-- floating point a pixel wide and then checked exactly at the ends; a +
+-- d * i only grows or only shrinks, so every i between two ends inside
+-- is inside too.
+local function narrow(lo, hi, a, d, size)
+    local last = size - 1
+    if d > 0 then
+        lo, hi = max(lo, ceil(-a / d) - 1), min(hi, floor((last - a) / d) + 1)
+    elseif d < 0 then
+        lo, hi = max(lo, ceil((last - a) / d) - 1), min(hi, floor(-a / d) + 1)
+    elseif a < 0 or a > last then
+        return 1, 0
+    end
+    while lo <= hi and (a + d * lo < 0 or a + d * lo > last) do
+        lo = lo + 1
+    end
+    while hi >= lo and (a + d * hi < 0 or a + d * hi > last) do
+        hi = hi - 1
+    end
+    return lo, hi
+end
+
+-- Paints the rect x1 <= x < x2, y1 <= y < y2 of dst (whole pixels, inside
+-- dst) from src through an affine map: the destination pixel whose centre
+-- is (X, Y) takes the source pixel (floor(u), floor(v)), where
+-- u = u0 + ux * X + uy * Y and v = v0 + vx * X + vy * Y, when that lies
+-- inside src; the other pixels stay as they are. Along a row u and v step
+-- by ux and vx rounded to 1 / FIX of a pixel, so across a whole screen a
+-- position strays less than a hundredth of a pixel. Sources of 32768
+-- pixels or more a side are not painted (the copies images.lua makes are
+-- the size of the screen at most). Call Stretch.can first. Returns the
+-- number of pixels written.
+function Stretch.turned(dst, x1, y1, x2, y2, src, u0, ux, uy, v0, vx, vy)
+    local n = x2 - x1
+    local sw, sh = src:getWidth(), src:getHeight()
+    if n <= 0 or y2 <= y1 or sw >= 32768 or sh >= 32768 then
+        return 0
+    end
+    local bytes = pixel_bytes(dst)
+    local dstride, sstride = tonumber(dst.stride), tonumber(src.stride)
+    local ptype = bytes == 4 and uint32pt or bytes == 2 and uint16pt or uint8pt
+    local d, s = ffi.cast(ptype, dst.data), ffi.cast(ptype, src.data)
+    -- Pixels a row of each buffer (for 3 bytes a pixel: bytes a row).
+    local per = bytes == 3 and 1 or bytes
+    local dpitch, spitch = dstride / per, sstride / per
+    local du, dv = floor(ux * FIX + 0.5), floor(vx * FIX + 0.5)
+    local uw, vh = sw * FIX, sh * FIX
+    local X = x1 + 0.5
+    local written = 0
+    for y = y1, y2 - 1 do
+        local Y = y + 0.5
+        local ur, vr = floor((u0 + ux * X + uy * Y) * FIX), floor((v0 + vx * X + vy * Y) * FIX)
+        local lo, hi = narrow(0, n - 1, ur, du, uw)
+        lo, hi = narrow(lo, hi, vr, dv, vh)
+        if lo <= hi then
+            local u, v = ur + du * lo, vr + dv * lo
+            if bytes == 3 then
+                local di = y * dstride + 3 * (x1 + lo)
+                for _ = lo, hi do
+                    local si = rshift(v, SHIFT) * sstride + 3 * rshift(u, SHIFT)
+                    d[di], d[di + 1], d[di + 2] = s[si], s[si + 1], s[si + 2]
+                    di, u, v = di + 3, u + du, v + dv
+                end
+            else
+                local drow = y * dpitch + x1
+                for i = lo, hi do
+                    d[drow + i] = s[rshift(v, SHIFT) * spitch + rshift(u, SHIFT)]
+                    u, v = u + du, v + dv
+                end
+            end
+            written = written + hi - lo + 1
+        end
+    end
+    return written
 end
 
 return Stretch
