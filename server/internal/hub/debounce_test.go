@@ -70,3 +70,32 @@ func TestDebouncerFlush(t *testing.T) {
 		t.Fatal("second flush ran again")
 	}
 }
+
+// TestDebouncerFlushWaitsForARun: a key whose quiet period ended just
+// before Flush is still running; Flush returns only once it is done, so a
+// hub that shuts down never exits in the middle of saving a note.
+func TestDebouncerFlushWaitsForARun(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	d := newDebouncer(time.Millisecond, time.Second, func(string) {
+		close(started)
+		<-release
+	})
+	d.Touch("a")
+	<-started
+	flushed := make(chan struct{})
+	go func() {
+		d.Flush()
+		close(flushed)
+	}()
+	select {
+	case <-flushed:
+		t.Fatal("Flush returned while a key was still running")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-flushed:
+	case <-time.After(time.Second):
+		t.Fatal("Flush did not return after the run ended")
+	}
+}
