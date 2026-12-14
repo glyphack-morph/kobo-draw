@@ -664,6 +664,42 @@ T.case("a note that breaks while the list shows it: open, rename, export, share 
     Env.check_errors()
 end)
 
+T.case("Export: two notes whose names give one file name get a file each", function()
+    local ids = make_notes(2)
+    local out = Env.data_dir .. "/export-names"
+    settings:set("export_dir", out)
+    -- Both names become Plan_ in a file name.
+    for i, name in ipairs({ "Plan?", "Plan*" }) do
+        local note = assert(store:load(ids[i]))
+        note.name = name
+        assert(store:save(note))
+    end
+    local paths = {}
+    for i, name in ipairs({ "Plan?", "Plan*", "Plan?" }) do
+        open_list()
+        Env.hold_item(name)
+        Env.press("Export")
+        local text = Env.top().text
+        paths[i] = text:match("Exported to\n(.*)$")
+        T.truthy(paths[i], tostring(text))
+        Env.UIManager:close(Env.top())
+        Env.tick()
+        close_list()
+    end
+    T.eq(paths[1], out .. "/Plan_.excalidraw")
+    T.eq(paths[2], out .. "/Plan_ (2).excalidraw", "the second note does not write over the first")
+    T.eq(paths[3], paths[1], "a note writes over its own export again")
+    local codec = require("kobodraw.jsoncodec")
+    for i = 1, 2 do
+        local f = assert(io.open(paths[i], "rb"))
+        T.eq(codec.decode(f:read("*a")).kobodraw.id, ids[i])
+        f:close()
+    end
+    os.execute('rm -rf "' .. out .. '"')
+    settings:set("export_dir", nil)
+    Env.check_errors()
+end)
+
 T.case("Rename: a failed save says so and keeps the old name; ink stored meanwhile stays", function()
     local ids = make_notes(1)
     local menu = open_list()

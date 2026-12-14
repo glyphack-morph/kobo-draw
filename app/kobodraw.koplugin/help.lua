@@ -262,7 +262,7 @@ While the pen floats just above the screen its position is sent to the computer,
     {
         "Export folder",
         [[
-Where Export in the notes list puts .excalidraw files. Empty means a kobodraw folder in the KOReader home folder, or /mnt/onboard/kobodraw when no home folder is set.]],
+Where Export in the notes list puts .excalidraw files, named after the note. A file there is replaced only by a new export of the same note; another note of the same name gets a name with (2), (3) and so on. Empty means a kobodraw folder in the KOReader home folder, or /mnt/onboard/kobodraw when no home folder is set.]],
     },
     {
         "Email",

@@ -544,3 +544,45 @@ T.case("elements the tablet cannot read survive save, load, merge, export and pr
     T.eq(exported.files[hidden].dataURL, ImageFiles.data_url("image/png", png))
     store:delete(note.id)
 end)
+
+T.case("Export never writes over another note's export or another file", function()
+    local function read(path)
+        local f = assert(io.open(path, "rb"))
+        local data = f:read("*a")
+        f:close()
+        return data
+    end
+    local out = dir .. "-export"
+    make_dir(out)
+    local a = store:create(1762700000, function() return 5 end)
+    local b = store:create(1762700001, function() return 6 end)
+    a.name, b.name = "Plan", "Plan"
+    T.truthy(store:save(a) and store:save(b))
+    -- The first takes the plain name, the second the next free one.
+    local pa = assert(store:export(a.id, out))
+    T.eq(pa, out .. "/Plan.excalidraw")
+    local pb = assert(store:export(b.id, out))
+    T.eq(pb, out .. "/Plan (2).excalidraw")
+    T.eq(codec.decode(read(pa)).kobodraw.id, a.id, "the first note's export is still there")
+    T.eq(codec.decode(read(pb)).kobodraw.id, b.id)
+    -- Each note writes over its own export again.
+    T.eq(store:export(b.id, out), pb)
+    T.eq(store:export(a.id, out), pa)
+    -- A file that is no export of the note (edited on the computer, or
+    -- anything else) is never written over.
+    local c = store:create(1762700002, function() return 7 end)
+    c.name = "Plan"
+    T.truthy(store:save(c))
+    local other = out .. "/Plan (3).excalidraw"
+    local f = assert(io.open(other, "wb"))
+    f:write('{"type":"excalidraw","elements":[]}')
+    f:close()
+    T.eq(store:export(c.id, out), out .. "/Plan (4).excalidraw")
+    T.eq(read(other), '{"type":"excalidraw","elements":[]}')
+    -- A note that does not load exports nothing.
+    T.eq(store:export("20200101-000000-none", out), nil)
+    for _, note in ipairs({ a, b, c }) do
+        store:delete(note.id)
+    end
+    os.execute('rm -rf "' .. out .. '"')
+end)

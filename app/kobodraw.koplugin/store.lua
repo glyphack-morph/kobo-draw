@@ -20,6 +20,7 @@ never takes its id, and nothing saves a note that did not load.
 
 local Book = require("kobodraw.book")
 local DocJson = require("kobodraw.docjson")
+local Excalidraw = require("kobodraw.excalidraw")
 local ImageFiles = require("kobodraw.image_files")
 local Ink = require("kobodraw.ink")
 local codec = require("kobodraw.jsoncodec")
@@ -270,7 +271,8 @@ end
 -- into the files map as data URLs, so excalidraw.com shows them, also
 -- those of picture elements the tablet cannot read, which the document
 -- holds as the note's file does. Pictures whose bytes the tablet lacks
--- are left out of the map. Returns the JSON text, or nil and an error.
+-- are left out of the map. Returns the JSON text and the note, or nil and
+-- an error.
 function Store:export_document(id)
     local note, err = self:load(id)
     if not note then
@@ -292,7 +294,37 @@ function Store:export_document(id)
         end
     end
     t.files = codec.object(files)
-    return codec.encode(t)
+    return codec.encode(t), note
+end
+
+-- How many file names Export tries for one note.
+Store.EXPORT_TRIES = 100
+
+-- Writes note `id` as a document of its own (export_document) into the
+-- folder `dir`, named after the note (Excalidraw.safe_name):
+-- <name>.excalidraw, else <name> (2).excalidraw and so on. A file there
+-- is written over only when it holds this note's own earlier export (its
+-- kobodraw.id), so two notes of one name never share a file and nothing
+-- else in the folder is lost. Returns the path, or nil and an error.
+function Store:export(id, dir)
+    local raw, note = self:export_document(id)
+    if not raw then
+        return nil, note
+    end
+    local base = dir .. "/" .. Excalidraw.safe_name(note.name)
+    for n = 1, Store.EXPORT_TRIES do
+        local path = base .. (n > 1 and " (" .. n .. ")" or "") .. Store.EXT
+        local data, __, code = read_file(path)
+        local t = data and codec.decode(data)
+        if code == ENOENT or (type(t) == "table" and type(t.kobodraw) == "table" and t.kobodraw.id == id) then
+            local ok, err = Store.write_atomic(path, raw)
+            if not ok then
+                return nil, err
+            end
+            return path
+        end
+    end
+    return nil, "no free file name"
 end
 
 -- Loads a note by id. Returns the note, or nil, an error and what kind of
