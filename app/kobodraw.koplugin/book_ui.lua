@@ -115,29 +115,10 @@ end
 -- The link of a card to a KOReader annotation (cards.lua).
 function BookUI.item_link(ui, item)
     if ui.paging then
-        return Cards.link{ datetime = item.datetime, page = item.page, pos0 = xy(item.pos0), pos1 = xy(item.pos1) }
+        return Cards.link{ datetime = item.datetime, page = item.page, pos0 = xy(item.pos0), pos1 = xy(item.pos1),
+            boxes = item.pboxes }
     end
     return Cards.link{ datetime = item.datetime, page = item.page, pos0 = item.pos0, pos1 = item.pos1 }
-end
-
--- How far apart, in page units, two word boxes may be and still be the
--- same: KOReader writes its settings with 14 digits.
-local BOX_SLACK = 0.01
-
--- True when two lists of boxes { x, y, w, h } are the same.
-local function same_boxes(a, b)
-    if type(a) ~= "table" or type(b) ~= "table" or #a == 0 or #a ~= #b then
-        return false
-    end
-    for i = 1, #a do
-        for __, k in ipairs({ "x", "y", "w", "h" }) do
-            local u, v = tonumber(a[i][k]), tonumber(b[i][k])
-            if not (u and v) or math.abs(u - v) > BOX_SLACK then
-                return false
-            end
-        end
-    end
-    return true
 end
 
 -- The highlight of a page based book on page `page` whose text has the
@@ -148,7 +129,7 @@ local function highlight_with_boxes(ui, page, boxes)
         return nil
     end
     for __, item in ipairs(annotations) do
-        if item.page == page and same_boxes(item.pboxes, boxes) then
+        if item.page == page and Cards.same_boxes(item.pboxes, boxes) then
             return item
         end
     end
@@ -159,12 +140,13 @@ end
 -- in a reflowable book, the positions KOReader's Highlight would save
 -- (extended to the sentence segment). In a page based book the positions
 -- are where the finger went down and up, so the same words selected again
--- have others: there the highlight of the same words on that page, when
--- there is one, gives its link too.
+-- have others: there the link carries the word boxes, which a card keeps
+-- too, and the highlight of the same words on that page, when there is
+-- one, gives its link as well (for cards made before they kept boxes).
 function BookUI.selection_links(ui, sel)
     if ui.paging then
         local page = type(sel.pos0) == "table" and sel.pos0.page or nil
-        local out = { Cards.link{ page = page, pos0 = xy(sel.pos0), pos1 = xy(sel.pos1) } }
+        local out = { Cards.link{ page = page, pos0 = xy(sel.pos0), pos1 = xy(sel.pos1), boxes = sel.pboxes } }
         local item = highlight_with_boxes(ui, page, sel.pboxes)
         if item then
             out[2] = BookUI.item_link(ui, item)

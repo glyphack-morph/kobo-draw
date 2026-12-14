@@ -15,8 +15,11 @@ never selected nor removed by the eraser, a header picture included
           the card is made
     part  "label", "quote" or "picture"
     hl    the KOReader highlight the card belongs to, or nil:
-          { datetime, page, pos0, pos1 } with pos0 and pos1 xpointers for
-          reflowable books, or { x, y } on page `page` for PDFs
+          { datetime, page, pos0, pos1, boxes } with pos0 and pos1
+          xpointers for reflowable books, or { x, y } on page `page` for
+          PDFs; there boxes are KOReader's word boxes of the text
+          ({ x, y, w, h } in page units), so the same words selected
+          again find the card even when their highlight was deleted
     pic   the picture of the book a long press made the card of, or nil:
           { key } for a picture of a reflowable book (the key of
           book_pictures.lua), or { page, rect = { x0, y0, x1, y1 } } for
@@ -139,11 +142,50 @@ function Cards.link(hl)
         page = tonumber(hl.page) or str(hl.page),
         pos0 = pos(hl.pos0),
         pos1 = pos(hl.pos1),
+        boxes = Cards.boxes(hl.boxes),
     }
     if not (link.datetime or link.pos0) then
         return nil
     end
     return link
+end
+
+-- A list of word boxes { x, y, w, h } as plain numbers, or nil when it is
+-- not one.
+function Cards.boxes(list)
+    if type(list) ~= "table" or #list == 0 then
+        return nil
+    end
+    local out = {}
+    for i, b in ipairs(list) do
+        local x, y, w, h = type(b) == "table" and tonumber(b.x), type(b) == "table" and tonumber(b.y),
+            type(b) == "table" and tonumber(b.w), type(b) == "table" and tonumber(b.h)
+        if not (x and y and w and h) then
+            return nil
+        end
+        out[i] = { x = x, y = y, w = w, h = h }
+    end
+    return out
+end
+
+-- How far apart, in page units, two word boxes may be and still be the
+-- same: KOReader writes its settings with 14 digits.
+local BOX_SLACK = 0.01
+
+-- True when two lists of word boxes { x, y, w, h } are the same.
+function Cards.same_boxes(a, b)
+    a, b = Cards.boxes(a), Cards.boxes(b)
+    if not (a and b) or #a ~= #b then
+        return false
+    end
+    for i = 1, #a do
+        for __, k in ipairs({ "x", "y", "w", "h" }) do
+            if math.abs(a[i][k] - b[i][k]) > BOX_SLACK then
+                return false
+            end
+        end
+    end
+    return true
 end
 
 local function encode_link(link)
@@ -156,7 +198,16 @@ local function encode_link(link)
         end
         return p
     end
-    return codec.object({ datetime = link.datetime, page = link.page, pos0 = pos(link.pos0), pos1 = pos(link.pos1) })
+    local boxes
+    if link.boxes then
+        boxes = {}
+        for i, b in ipairs(link.boxes) do
+            boxes[i] = codec.object({ x = b.x, y = b.y, w = b.w, h = b.h })
+        end
+        boxes = codec.array(boxes)
+    end
+    return codec.object({ datetime = link.datetime, page = link.page, pos0 = pos(link.pos0), pos1 = pos(link.pos1),
+        boxes = boxes })
 end
 
 -- The picture a card was made of as plain values, or nil: { key }, or
@@ -199,7 +250,7 @@ end
 
 -- True when a highlight link (from KOReader's annotation or selection)
 -- names the same highlight as a card's link: the same datetime, or else
--- the same page and positions.
+-- the same page and positions, or in a PDF the same page and word boxes.
 function Cards.same_link(a, b)
     a, b = Cards.link(a), Cards.link(b)
     if not (a and b) then
@@ -211,7 +262,7 @@ function Cards.same_link(a, b)
     if type(a.pos0) == "table" and a.page ~= b.page then
         return false
     end
-    return same_pos(a.pos0, b.pos0) and same_pos(a.pos1, b.pos1)
+    return (same_pos(a.pos0, b.pos0) and same_pos(a.pos1, b.pos1)) or Cards.same_boxes(a.boxes, b.boxes)
 end
 
 -- The card data of a header element, or nil.

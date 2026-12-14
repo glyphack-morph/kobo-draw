@@ -707,6 +707,17 @@ T.case("in a PDF, Draw note on highlighted text selected again opens its card", 
     local id3, cards3 = draw_note(76, 303, 120, 308, { { x = 72 + 1 / 3, y = 300.1, w = 80, h = 12.7 } })
     T.truthy(id3 ~= id, "another card")
     T.eq(cards3, cards + 1)
+    -- The highlight deleted in KOReader: the same words selected again
+    -- still open their card, found by its own copy of the word boxes.
+    for i, it in ipairs(reader.annotation.annotations) do
+        if it == item then
+            table.remove(reader.annotation.annotations, i)
+            break
+        end
+    end
+    local id4, cards4 = draw_note(78, 304, 182, 321, again)
+    T.eq(id4, id, "the same card opened after its highlight was deleted")
+    T.eq(cards4, cards + 1, "no new card")
     Env.check_errors()
 end)
 

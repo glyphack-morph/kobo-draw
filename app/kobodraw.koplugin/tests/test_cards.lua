@@ -94,6 +94,25 @@ T.case("a new column goes clear of every element, cards or not", function()
         "right of the column or the ink, whichever ends later")
 end)
 
+T.case("a PDF card keeps the word boxes of its text and is found by them", function()
+    local note = new_note()
+    local boxes = { { x = 72.25, y = 300.1, w = 400.5, h = 12.7 }, { x = 72.25, y = 316.1, w = 120, h = 12.7 } }
+    add_card(note, { quote = "pdf", hl = { datetime = "d9", page = 4, pos0 = { x = 80, y = 305 }, pos1 = { x = 180, y = 320 },
+        boxes = boxes } })
+    local back = Cards.list(Ink.note_from_table(codec.decode(codec.encode(note:to_table()))))
+    T.same(back[1].hl.boxes, boxes, "kept in the file")
+    -- The same words selected again: other positions, the same boxes.
+    local again = { page = 4, pos0 = { x = 76, y = 303 }, pos1 = { x = 185, y = 322 },
+        boxes = { { x = 72.25, y = 300.1, w = 400.5, h = 12.7 }, { x = 72.25, y = 316.1000000001, w = 120, h = 12.7 } } }
+    T.eq(Cards.find_link(back, again).id, "c1")
+    again.page = 5
+    T.eq(Cards.find_link(back, again), nil, "another page")
+    again.page, again.boxes = 4, { boxes[1] }
+    T.eq(Cards.find_link(back, again), nil, "other words")
+    T.truthy(Cards.same_boxes(boxes, { boxes[1], boxes[2] }))
+    T.falsy(Cards.same_boxes(boxes, {}))
+end)
+
 T.case("columns sit side by side and are found by point, box and highlight", function()
     local note = new_note()
     add_card(note, { quote = "first", hl = { datetime = "d1", pos0 = "a", pos1 = "b" } })
