@@ -22,12 +22,55 @@ local function check(cond, text)
     if not cond then error(text or "check failed", 2) end
 end
 
--- A fake Mac: hub processes that the shell commands start and stop, and
+-- A fake Mac: processes that the shell commands start and stop, and
 -- timers on a clock that only moves in run.
 local mac
 
 local function newMac()
-    mac = { now = 0, timers = {}, hubs = 0, exitSeconds = 0, commands = {} }
+    -- procs are the processes, each with its command line as pgrep -f
+    -- sees it and when it started in os.time seconds; binaryModified is
+    -- when the hub binary was last written; settings is what hs.settings
+    -- keeps across config reloads.
+    mac = { now = 0, timers = {}, procs = {}, exitSeconds = 0, commands = {},
+        binaryModified = os.time() - 1000, settings = {} }
+end
+
+-- Starts a process with the command line cmdline.
+local function spawn(cmdline)
+    mac.procs[#mac.procs + 1] = { cmdline = cmdline, started = os.time() }
+end
+
+-- Whether a process has exited by now on the fake clock.
+local function exited(p)
+    return p.exitAt ~= nil and p.exitAt <= mac.now
+end
+
+-- The number of processes running.
+local function hubs()
+    local n = 0
+    for _, p in ipairs(mac.procs) do
+        if not exited(p) then n = n + 1 end
+    end
+    return n
+end
+
+-- The running processes whose command line matches an extended regular
+-- expression, the way pgrep and pkill read their pattern, oldest first.
+local function matching(pattern)
+    local out = {}
+    for _, p in ipairs(mac.procs) do
+        if not exited(p) then
+            local check = io.popen("printf '%s\\n' '" .. p.cmdline .. "' | grep -Eq " .. pattern .. " && echo yes")
+            if check:read("a") == "yes\n" then out[#out + 1] = p end
+            check:close()
+        end
+    end
+    return out
+end
+
+-- A config reload: Hammerspoon stops every timer of the old config.
+local function reload()
+    mac.timers = {}
 end
 
 local function later(seconds, fn)
@@ -63,27 +106,29 @@ utf8 = utf8 or { char = function() return "\239\191\189" end }
 hs = {
     execute = function(command)
         mac.commands[#mac.commands + 1] = command
+        local pattern = command:match("pgrep %-o %-f ('.-')%)") or command:match("^pgrep %-f ('.-') >/dev/null$")
+            or command:match("^pkill %-f ('.-')$")
+        if command:match("^ps %-o etime= ") then
+            local p = matching(pattern)[1]
+            if not p then return "", false end
+            local age = os.time() - p.started
+            return string.format("%02d:%02d:%02d\n", math.floor(age / 3600), math.floor(age / 60) % 60, age % 60), true
+        end
         if command:match("^pgrep ") then
-            if mac.hubs == 0 then return "", false end
-            -- pgrep reads its pattern as an extended regular expression;
-            -- grep -E reads it the same way.
-            local pattern = command:match("^pgrep %-f ('.*') >/dev/null$")
-            local check = io.popen("printf '%s\\n' " .. mac.cmdline .. " | grep -Eq " .. pattern .. " && echo yes")
-            local found = check:read("a") == "yes\n"
-            check:close()
-            return "", found
+            return "", #matching(pattern) > 0
         end
         if command:match("^pkill ") then
             -- A hub saves and exports pending notes before it exits.
-            local count = mac.hubs
-            later(mac.exitSeconds, function() mac.hubs = mac.hubs - count end)
-            return "", count > 0
+            local procs = matching(pattern)
+            for _, p in ipairs(procs) do
+                p.exitAt = math.min(p.exitAt or math.huge, mac.now + mac.exitSeconds)
+            end
+            return "", #procs > 0
         end
         if command:match("^nohup ") then
-            -- The hub's command line, as pgrep -f sees it: nohup runs the
-            -- binary with the options after it.
-            mac.hubs = mac.hubs + 1
-            mac.cmdline = "'" .. command:match("^nohup '(.-)' >>"):gsub("' ", " "):gsub(" '", " ") .. "'"
+            -- The hub's command line: nohup runs the binary with the
+            -- options after it.
+            spawn((command:match("^nohup '(.-)' >>"):gsub("' ", " "):gsub(" '", " ")))
         end
         return "", true
     end,
@@ -96,6 +141,12 @@ hs = {
         end,
     },
     http = { doAsyncRequest = function() end },
+    settings = {
+        get = function(key) return mac.settings[key] end,
+        set = function(key, value) mac.settings[key] = value end,
+        clear = function(key) mac.settings[key] = nil end,
+    },
+    fs = { attributes = function(_, name) return name == "modification" and mac.binaryModified or nil end },
 }
 
 -- A fresh copy of hub.lua with the parts it imports.
@@ -125,7 +176,7 @@ case("Restart hub starts the hub again when the old one takes seconds to exit", 
     mac.exitSeconds = 3
     Hub.restart()
     run(15)
-    check(mac.hubs == 1, "hubs running: " .. mac.hubs)
+    check(hubs() == 1, "hubs running: " .. hubs())
     local s = started()
     check(#s == 2 and s[2]:find("-export '/notes'", 1, true), "second start: " .. tostring(s[2]))
 end)
@@ -136,7 +187,7 @@ case("Restart hub starts the hub again when the old one exits at once", function
     Hub.start({ bin = "/bin/kobodraw-hub" })
     Hub.restart()
     run(15)
-    check(mac.hubs == 1 and #started() == 2, "hubs " .. mac.hubs .. ", starts " .. #started())
+    check(hubs() == 1 and #started() == 2, "hubs " .. hubs() .. ", starts " .. #started())
 end)
 
 case("a second start while the hub runs starts nothing", function()
@@ -144,16 +195,16 @@ case("a second start while the hub runs starts nothing", function()
     local Hub = loadHub()
     check(Hub.start({ bin = "/bin/kobodraw-hub" }), "first start")
     check(not Hub.start({ bin = "/bin/kobodraw-hub" }), "second start")
-    check(mac.hubs == 1, "hubs running: " .. mac.hubs)
+    check(hubs() == 1, "hubs running: " .. hubs())
 end)
 
 case("Restart hub leaves alone a hub the Spoon did not start (hub = false)", function()
     newMac()
     local Hub = loadHub()
-    mac.hubs = 1
+    spawn("/bin/kobodraw-hub")
     Hub.restart()
     run(15)
-    check(mac.hubs == 1, "hubs running: " .. mac.hubs)
+    check(hubs() == 1, "hubs running: " .. hubs())
     for _, c in ipairs(mac.commands) do
         check(not c:match("^pkill ") and not c:match("^nohup "), "ran " .. c)
     end
@@ -166,6 +217,66 @@ case("a hub from a binary whose path has ( ), + or . in it is found running", fu
     check(Hub.start({ bin = bin }), "first start")
     check(Hub.running(bin), "the running hub was not found")
     check(not Hub.start({ bin = bin }), "a second hub was started")
+end)
+
+case("Restart hub waits as long as the old hub takes to save before it exits", function()
+    newMac()
+    local Hub = loadHub()
+    Hub.start({ bin = "/bin/kobodraw-hub" })
+    mac.exitSeconds = 40
+    Hub.restart()
+    run(60)
+    check(hubs() == 1 and #started() == 2, "hubs " .. hubs() .. ", starts " .. #started())
+end)
+
+case("a config reload while Restart hub waits still starts the hub once the old one exits", function()
+    newMac()
+    local Hub = loadHub()
+    Hub.start({ bin = "/bin/kobodraw-hub" })
+    mac.exitSeconds = 5
+    Hub.restart()
+    run(1)
+    reload()
+    check(not loadHub().start({ bin = "/bin/kobodraw-hub" }), "a second hub was started while the old one saved")
+    run(30)
+    check(hubs() == 1 and #started() == 2, "hubs " .. hubs() .. ", starts " .. #started())
+end)
+
+case("Restart hub twice while the old hub saves starts one hub", function()
+    newMac()
+    local Hub = loadHub()
+    Hub.start({ bin = "/bin/kobodraw-hub" })
+    mac.exitSeconds = 5
+    Hub.restart()
+    run(1)
+    Hub.restart()
+    run(60)
+    check(hubs() == 1 and #started() == 2, "hubs " .. hubs() .. ", starts " .. #started())
+end)
+
+case("a start finds a hub older than its binary and restarts it", function()
+    newMac()
+    local Hub = loadHub()
+    Hub.start({ bin = "/bin/kobodraw-hub" })
+    mac.procs[1].started, mac.binaryModified = os.time() - 100, os.time() - 10
+    reload()
+    Hub = loadHub()
+    Hub.start({ bin = "/bin/kobodraw-hub" })
+    run(15)
+    check(hubs() == 1 and #started() == 2, "hubs " .. hubs() .. ", starts " .. #started())
+    -- The new hub is newer than its binary: the next start leaves it.
+    reload()
+    loadHub().start({ bin = "/bin/kobodraw-hub" })
+    run(15)
+    check(#started() == 2, "starts " .. #started())
+end)
+
+case("kobodraw-hub pair, or another subcommand, is no running hub", function()
+    newMac()
+    local Hub = loadHub()
+    spawn("/bin/kobodraw-hub pair")
+    check(not Hub.running("/bin/kobodraw-hub"), "a subcommand was taken for the hub")
+    check(Hub.start({ bin = "/bin/kobodraw-hub" }), "the hub was not started")
 end)
 
 print(string.format("%d passed, %d failed", passed, failed))

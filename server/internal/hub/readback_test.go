@@ -534,8 +534,9 @@ func TestRecordFromBeforeGenerations(t *testing.T) {
 	n := note.New(testNote, "Board", 1)
 	putAll(t, n, rectJSON("r1", 0, 100), rectJSON("r2", 20, 100))
 	path := export(t, ex, n)
+	st, _ := statFile(path)
 	ex.mu.Lock()
-	ex.written[testNote] = &written{Path: path, Els: fingerprints(n.Elements)}
+	ex.written[testNote] = &written{Path: path, Size: st.size, Mod: st.mod, Els: fingerprints(n.Elements)}
 	ex.mu.Unlock()
 	old := slices.Clone(n.Elements)
 
@@ -546,5 +547,103 @@ func TestRecordFromBeforeGenerations(t *testing.T) {
 	}
 	if _, del, _ := fileEdits(old[:1], nil, ex.known(testNote, path), n); !slices.Equal(del, []string{"r2"}) {
 		t.Errorf("old file without r2: deletes %v, want r2", del)
+	}
+}
+
+// TestErasedTextSavedBackStaysErased erases a text on the tablet. The
+// hub writes the file without it; the plugin, with the drawing open,
+// saves the text back under its block id. The hub must know the block id
+// as the erased text's, not take the text as a new one, nor the box it
+// sits in as changed.
+func TestErasedTextSavedBackStaysErased(t *testing.T) {
+	ex, _ := newExporter(t.TempDir(), true, nil)
+	n := texts(t)
+	path := export(t, ex, n)
+	before := readString(t, path)
+	n.Delete([]string{"t2"})
+	export(t, ex, n)
+
+	writeString(t, path, before)
+	st, _ := statFile(path)
+	file, err := ex.readBack(fileChange{id: testNote, path: path, st: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := ex.known(testNote, path)
+	els, marked, _ := file.elements(n, rec.els())
+	if updates, deletes, _ := fileEdits(els, marked, rec, n); len(updates)+len(deletes) > 0 {
+		t.Fatalf("updates %v deletes %v", elementIDs(updates), deletes)
+	}
+}
+
+// markedIDs returns the ids of the elements the Obsidian file at path
+// marks deleted, and how many elements it holds.
+func markedIDs(t *testing.T, path string) ([]string, int) {
+	t.Helper()
+	f, err := excalidraw.ParseObsidian([]byte(readString(t, path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := f.Scene()
+	scene, _ := excalidraw.ParseScene(b)
+	els, _ := scene.DecodeElements()
+	var out []string
+	for _, el := range els {
+		if el.IsDeleted {
+			out = append(out, el.ID)
+		}
+	}
+	slices.Sort(out)
+	return out, len(els)
+}
+
+// TestObsidianFileMarksWhatTheNoteErased erases elements on the tablet.
+// The plugin merges a changed file into a drawing it has open and keeps
+// the elements the file just lacks, then saves them back; the hub wrote
+// the file without them again, and so on. So the hub's next file marks
+// them deleted, which the plugin takes out of the drawing. The marks
+// change nothing when read back, come again when an app saves the
+// elements back, and go once the file marked them.
+func TestObsidianFileMarksWhatTheNoteErased(t *testing.T) {
+	ex, _ := newExporter(t.TempDir(), true, nil)
+	n := texts(t)
+	path := export(t, ex, n)
+	before := readString(t, path)
+	want := []string{excalidraw.BlockID(testNote, "t2"), "t3"}
+	slices.Sort(want)
+
+	unchanged := func(what string) {
+		t.Helper()
+		st, _ := statFile(path)
+		file, err := ex.readBack(fileChange{id: testNote, path: path, st: st})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := ex.known(testNote, path)
+		els, marked, _ := file.elements(n, rec.els())
+		if updates, deletes, _ := fileEdits(els, marked, rec, n); len(updates)+len(deletes) > 0 {
+			t.Fatalf("%s: updates %v deletes %v", what, elementIDs(updates), deletes)
+		}
+	}
+
+	n.Delete([]string{"t2", "t3"})
+	export(t, ex, n)
+	if got, _ := markedIDs(t, path); !slices.Equal(got, want) {
+		t.Fatalf("marked %v, want %v", got, want)
+	}
+	unchanged("the hub's file")
+
+	writeString(t, path, before)
+	unchanged("the elements saved back")
+	readFile(t, ex, n, path)
+	export(t, ex, n)
+	if got, _ := markedIDs(t, path); !slices.Equal(got, want) {
+		t.Fatalf("after the elements came back: marked %v, want %v", got, want)
+	}
+
+	putAll(t, n, rectJSON("r9", 0, time.Now().UnixMilli()))
+	export(t, ex, n)
+	if got, all := markedIDs(t, path); len(got) > 0 || all != len(n.Elements) {
+		t.Fatalf("the next write still marks %v, %d elements", got, all)
 	}
 }

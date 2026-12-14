@@ -200,3 +200,31 @@ func TestReportNeedsAnAuthenticatedConnection(t *testing.T) {
 		t.Fatalf("an unauthenticated report was written: %v", names)
 	}
 }
+
+// TestReportInAFolderItCannotSearch fails at once when the hub cannot
+// look in the reports folder, instead of looking for a free name forever.
+func TestReportInAFolderItCannotSearch(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root looks in any folder")
+	}
+	h := startHub(t)
+	dir := filepath.Join(h.cfg.DataDir, reportsDir)
+	if err := os.Mkdir(dir, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.writeReport("speed", "test", []byte("x"))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("a report was saved in a folder the hub cannot search")
+		}
+	case <-time.After(3 * time.Second):
+		os.Chmod(dir, 0o700) // lets the loop end
+		t.Fatal("writeReport did not return")
+	}
+}

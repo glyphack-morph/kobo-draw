@@ -161,13 +161,19 @@ func (e *exporter) writePicture(noteID, id string) (string, error) {
 }
 
 // cleanPictures deletes the picture files the hub wrote that no note shows
-// any more, when their bytes are still the ones the hub wrote. Files that
-// changed are left and forgotten. Only files in the list, inside the
-// pictures folder, are touched.
+// any more and no export file the hub knows links, when their bytes are
+// still the ones the hub wrote. Files that changed are left and
+// forgotten. Only files in the list, inside the pictures folder, are
+// touched.
 func (e *exporter) cleanPictures() {
 	shown := map[string]bool{}
 	for _, ids := range e.shown {
 		for _, id := range ids {
+			shown[id] = true
+		}
+	}
+	for _, w := range e.written {
+		for _, id := range w.Files {
 			shown[id] = true
 		}
 	}

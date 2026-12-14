@@ -1,7 +1,8 @@
 -- The hub process and the ready announcement. The hub runs as its own
 -- detached process, started through the shell with nohup, so it survives a
 -- Hammerspoon quit or config reload. A reload starts nothing when a hub
--- from the same binary is already running.
+-- from the same binary is already running, unless that hub is older than
+-- the binary (an update) or a Restart hub still waits for it to exit.
 
 local import = ...
 local HubApi = import("api")
@@ -46,12 +47,14 @@ local function defaultBinary()
     return os.getenv("HOME") .. "/.local/bin/kobodraw-hub"
 end
 
--- Matches only a process whose command line starts with the binary path, so
--- the shell running the check itself is never counted. pgrep and pkill read
--- the pattern as an extended regular expression, so the characters that
--- mean something there, like the ( ) of "Dropbox (Personal)", are escaped.
+-- Matches only a process whose command line is the binary path, alone or
+-- followed by options, so neither the shell running the check nor a
+-- subcommand like kobodraw-hub pair is counted, or stopped. pgrep and
+-- pkill read the pattern as an extended regular expression, so the
+-- characters that mean something there, like the ( ) of "Dropbox
+-- (Personal)", are escaped.
 local function processPattern(bin)
-    return "^" .. bin:gsub("[%]%[%(%)%.%*%+%?{}|%^%$\\]", "\\%0") .. "( |$)"
+    return "^" .. bin:gsub("[%]%[%(%)%.%*%+%?{}|%^%$\\]", "\\%0") .. "( -|$)"
 end
 
 function Hub.running(bin)
@@ -74,26 +77,108 @@ local function startCommand(cfg)
     return table.concat(parts, " ")
 end
 
+-- How often a restart looks whether the old hub has exited, in seconds:
+-- often at first, then once a second once it said in the console that the
+-- old hub still saves (a hub saves and exports pending notes before it
+-- exits, which can take a while in a cloud folder). It gives up after
+-- STOP_GIVE_UP seconds, when the old hub must be stuck.
+local STOP_POLL = 0.25
+local STOP_SLOW = 15
+local STOP_GIVE_UP = 600
+
+-- A restart that waits for the old hub is kept in hs.settings under this
+-- key, with the time it began, so the Spoon reloaded meanwhile still
+-- starts the hub once the old one has exited.
+local RESTART_KEY = "kobodraw.restart"
+
+-- Counts the waits for an old hub; a wait ends when a later one begins.
+local waits = 0
+
+local function launch(cfg)
+    hs.execute("mkdir -p " .. shellQuote(dirname(cfg.log)))
+    hs.execute(startCommand(cfg))
+    Util.log("hub started, log at " .. cfg.log)
+end
+
+-- Starts the hub with cfg once the old one has exited, then prints the
+-- ready block.
+local function startOnceStopped(cfg)
+    waits = waits + 1
+    local wait, waited, told = waits, 0, false
+    hs.settings.set(RESTART_KEY, os.time())
+    local function check()
+        if wait ~= waits then return end
+        if not Hub.running(cfg.bin) then
+            hs.settings.clear(RESTART_KEY)
+            launch(cfg)
+            Hub.announce()
+            return
+        end
+        if waited >= STOP_GIVE_UP then
+            hs.settings.clear(RESTART_KEY)
+            Util.log("the old hub has not exited after " .. STOP_GIVE_UP .. " seconds; quit kobodraw-hub in Activity Monitor, "
+                .. "then pick Restart hub again. See " .. cfg.log)
+            return
+        end
+        if waited >= STOP_SLOW and not told then
+            told = true
+            Util.log("the old hub still saves after " .. STOP_SLOW .. " seconds; the new one starts once it has exited. See " .. cfg.log)
+        end
+        local step = told and 1 or STOP_POLL
+        waited = waited + step
+        hs.timer.doAfter(step, check)
+    end
+    hs.timer.doAfter(STOP_POLL, check)
+end
+
+-- Seconds in an elapsed time as ps prints it: [[dd-]hh:]mm:ss.
+local function elapsedSeconds(text)
+    local days, clock = (text or ""):match("^%s*(%d+)%-([%d:]+)")
+    clock = clock or (text or ""):match("^%s*([%d:]+)")
+    if not clock then return nil end
+    local total = 0
+    for part in clock:gmatch("%d+") do total = total * 60 + tonumber(part) end
+    return (tonumber(days) or 0) * 86400 + total
+end
+
+-- Whether the running hub started before its binary was last written: an
+-- update installed while it ran.
+local function outdated(bin)
+    local modified = hs.fs.attributes(bin, "modification")
+    local age = elapsedSeconds(hs.execute("ps -o etime= -p \"$(pgrep -o -f " .. shellQuote(processPattern(bin)) .. ")\""))
+    return modified ~= nil and age ~= nil and os.time() - age < modified - 2
+end
+
 -- Starts the hub detached unless one is already running. opts: bin, data
 -- (the hub's data folder, which holds the local token; nil is the hub's
 -- default), export (folder, nil turns export off), clips (folder for the
 -- selections the tablet sends; nil is the hub's default), obsidian (bool), http
 -- and tcp (listen addresses), no_discovery (bool, the hub does not answer the
--- tablet's search of the network), log (file). Returns true when a new hub was
--- started.
+-- tablet's search of the network), log (file). A running hub older than
+-- the binary is restarted, and one that a Restart hub before a config
+-- reload still waits for is followed by a new one once it has exited.
+-- Returns true when a new hub was started now.
 function Hub.start(opts)
     local cfg = Util.merged(DEFAULTS, opts)
     cfg.bin = cfg.bin or defaultBinary()
     config = cfg
     Hub.token:setDir(cfg.data)
-    if Hub.running(cfg.bin) then
-        Util.log("hub already running")
-        return false
+    if not Hub.running(cfg.bin) then
+        hs.settings.clear(RESTART_KEY)
+        launch(cfg)
+        return true
     end
-    hs.execute("mkdir -p " .. shellQuote(dirname(cfg.log)))
-    hs.execute(startCommand(cfg))
-    Util.log("hub started, log at " .. cfg.log)
-    return true
+    local restarting = hs.settings.get(RESTART_KEY)
+    if restarting and os.time() - restarting < STOP_GIVE_UP then
+        Util.log("the hub is still stopping after Restart hub; it starts again once it has exited")
+        startOnceStopped(cfg)
+    elseif outdated(cfg.bin) then
+        Util.log("the running hub is older than " .. cfg.bin .. "; restarting it")
+        Hub.restart()
+    else
+        Util.log("hub already running")
+    end
+    return false
 end
 
 -- Stops a hub started from this binary. The hub saves and exports pending
@@ -103,15 +188,11 @@ function Hub.stop(bin)
     hs.execute("pkill -f " .. shellQuote(processPattern(bin)))
 end
 
--- How often Restart hub looks whether the old hub has exited, and how long
--- it waits for that, in seconds. A hub saves and exports pending notes
--- before it exits, which can take a while in a cloud folder.
-local STOP_POLL = 0.25
-local STOP_WAIT = 15
-
 -- Stops the hub, then starts it again with the options of the last start
--- call once the old one has exited, and prints the ready block. A hub the
--- Spoon did not start (run with hub = false) is left alone.
+-- call once the old one has exited, however long it takes to save, and
+-- prints the ready block. A later restart, or a config reload, takes over
+-- the wait. A hub the Spoon did not start (run with hub = false) is left
+-- alone.
 function Hub.restart()
     local cfg = config
     if not cfg then
@@ -120,20 +201,7 @@ function Hub.restart()
     end
     Hub.stop(cfg.bin)
     Util.log("hub stopping, it starts again once it has exited")
-    local waited = 0
-    local function startAgain()
-        if Hub.running(cfg.bin) and waited < STOP_WAIT then
-            waited = waited + STOP_POLL
-            hs.timer.doAfter(STOP_POLL, startAgain)
-            return
-        end
-        if waited >= STOP_WAIT then
-            Util.log("the hub did not exit within " .. STOP_WAIT .. " seconds; see " .. (cfg.log or "the hub log"))
-        end
-        Hub.start(cfg)
-        Hub.announce()
-    end
-    hs.timer.doAfter(STOP_POLL, startAgain)
+    startOnceStopped(cfg)
 end
 
 ------------------------------------------------------------------------------

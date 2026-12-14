@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"kobodraw/internal/note"
 )
@@ -166,7 +167,39 @@ func WriteFileAtomic(path string, data []byte) error {
 // WriteFileMode is WriteFileAtomic with the given permission bits. The file
 // never exists under its final name with other bits.
 func WriteFileMode(path string, data []byte, mode os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	return writeFile(path, data, mode, nil)
+}
+
+// WriteFileIf is WriteFileAtomic, except that check runs once the new bytes
+// are on disk, right before they replace the file at path. When check
+// fails the file stays as it is and its error is returned.
+func WriteFileIf(path string, data []byte, check func() error) error {
+	return writeFile(path, data, 0o644, check)
+}
+
+// MaxName is the longest file name, in bytes, that the file systems the
+// hub writes to take: APFS, ext4 and the cloud drives' folders.
+const MaxName = 255
+
+// CutBytes returns the longest start of s of at most n bytes that does not
+// cut a character in two.
+func CutBytes(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+func writeFile(path string, data []byte, mode os.FileMode, check func() error) error {
+	// A dot, the name cut so that the whole fits, ".tmp-" and up to 10
+	// random digits.
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+CutBytes(filepath.Base(path), MaxName-16)+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("create temp file: %w", err)
 	}
@@ -184,6 +217,11 @@ func WriteFileMode(path string, data []byte, mode os.FileMode) error {
 	}
 	if err := os.Chmod(tmp.Name(), mode); err != nil {
 		return fmt.Errorf("chmod temp file: %w", err)
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return fmt.Errorf("rename temp file: %w", err)

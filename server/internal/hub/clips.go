@@ -94,7 +94,7 @@ func (h *Hub) saveClip(m protocol.Clip) protocol.ClipSaved {
 		return answer
 	}
 	svg := excalidraw.SVG(clip.Elements, images)
-	base := SafeName(n.Name()) + " " + time.Now().Format(clipTimeLayout)
+	base := clipBase(n.Name(), time.Now())
 	svgPath, docPath, err := h.writeClip(base, ext, svg, doc)
 	if err != nil {
 		log.Printf("clip of %s: %v", m.Note, err)
@@ -228,4 +228,11 @@ func writeNewFile(path string, data []byte) error {
 		os.Remove(path)
 	}
 	return err
+}
+
+// clipBase is the file name base of a clip of the note named name taken
+// at t, with room for the number writeClip may add.
+func clipBase(name string, t time.Time) string {
+	stamp := " " + t.Format(clipTimeLayout)
+	return fitBase(SafeName(name), len(stamp)+len(fmt.Sprint(" ", maxClipCopies))) + stamp
 }
