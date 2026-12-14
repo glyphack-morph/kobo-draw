@@ -455,14 +455,14 @@ function KoboDraw:draw_note_for_selection(hl, index)
     end
 end
 
--- Adds a card to a note, to the right of the other cards, and saves the
--- note. args: ref, hl, pic, quote, picture, picture_max (cards.lua).
+-- Adds a card to a note, to the right of the other cards and of all ink,
+-- and saves the note. args: ref, hl, pic, quote, picture, picture_max (cards.lua).
 -- Returns the new card.
 function KoboDraw:add_card(note, cards, args)
     local screen = Device.screen
     local renderer = Renderer.new{}
     args.id = Cards.new_id(os.time())
-    args.x = Cards.next_x(cards)
+    args.x = Cards.next_x(cards, note:content_box())
     args.w = math.min(screen:getWidth(), screen:getHeight())
     args.next_id = function(t) return note:next_id(t) end
     args.next_seed = function() return note:next_seed() end

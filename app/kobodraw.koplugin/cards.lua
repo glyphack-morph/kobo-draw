@@ -3,7 +3,8 @@ Cards: drawings attached to a part of a book, kept in the book's note.
 
 Card k is a column of its own: it starts at y = 0 and grows downward, at
 its own x range, with a gap to the next column, so every card can grow
-without meeting another. Its header sits at the top of the column: a small
+without meeting another. A new column goes right of everything in the
+note, so it never lands on ink drawn before. Its header sits at the top of the column: a small
 label (chapter and page) and the quote wrapped to the column width, or a
 picture of the page in place of the quote. The header elements are locked,
 never selected nor removed by the eraser, a header picture included
@@ -319,9 +320,12 @@ function Cards.find_picture(cards, probe)
     return nil
 end
 
--- Left edge of the next card's column.
-function Cards.next_x(cards)
-    local x = nil
+-- Left edge of the next card's column: a column gap to the right of the
+-- other columns and of `content` (optional), the box around every element
+-- of the note (Note:content_box), so a new card never lands on ink drawn
+-- before, in the note itself or past a column's edge.
+function Cards.next_x(cards, content)
+    local x = content and content[3] + Cards.COLUMN_GAP or nil
     for _, card in ipairs(cards) do
         local right = card.x + card.w + Cards.COLUMN_GAP
         if not x or right > x then

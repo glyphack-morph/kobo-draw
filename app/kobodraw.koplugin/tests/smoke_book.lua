@@ -145,6 +145,18 @@ T.case("Draw note on a selection makes a card and opens the card screen", functi
     T.truthy(item, "the highlight was saved")
     T.truthy(BookUI.is_marked(item), "and marked as having a drawing")
     T.eq(#Cards.list(c.note), 1)
+    -- The note had ink already (the stroke and stamp above): the card's
+    -- column is clear of it.
+    local card = Cards.list(c.note)[1]
+    local others = 0
+    for _, el in ipairs(c.note.elements) do
+        if not Cards.data_of(el) then
+            others = others + 1
+            local b = c.note:bbox(el)
+            T.truthy(b[3] < card.x or b[1] > card.x + card.w, "the card column is clear of " .. el.id)
+        end
+    end
+    T.eq(others, 2, "the stroke and its stamp")
     clean(c, "card screen")
     Env.check_errors()
 end)

@@ -80,6 +80,20 @@ T.case("a card's header is a locked label and quote that carry the card", functi
     T.eq(Cards.title(card, 12), "Stat rosa...")
 end)
 
+T.case("a new column goes clear of every element, cards or not", function()
+    local note = new_note()
+    T.eq(Cards.next_x({}, note:content_box()), 0, "an empty note")
+    note:apply(Ink.change({}, { X.freedraw("s1", "#1e1e1e", 2, { 100, 500 }, { 20, 300 }, {}) }))
+    local right = note:content_box()[3]
+    T.truthy(right >= 500, "the stroke reaches x 500")
+    T.eq(Cards.next_x(Cards.list(note), note:content_box()), right + Cards.COLUMN_GAP, "right of the ink")
+    add_card(note, { quote = "first" })
+    local cards = Cards.list(note)
+    T.eq(cards[1].x, 0, "the helper puts it at 0")
+    T.eq(Cards.next_x(cards, note:content_box()), math.max(right, 600) + Cards.COLUMN_GAP,
+        "right of the column or the ink, whichever ends later")
+end)
+
 T.case("columns sit side by side and are found by point, box and highlight", function()
     local note = new_note()
     add_card(note, { quote = "first", hl = { datetime = "d1", pos0 = "a", pos1 = "b" } })
