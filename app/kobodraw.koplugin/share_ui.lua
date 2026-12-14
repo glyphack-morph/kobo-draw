@@ -551,9 +551,9 @@ function ShareUI.send_test(ctx)
     if not from then
         return
     end
-    local to = MailMime.parse_addresses(settings:get("email_to"))
+    local to, bad = MailMime.parse_addresses(settings:get("email_to"))
     if not to then
-        tell(_("Set Send to first: the test email goes there."))
+        tell(bad == "" and _("Set Send to first: the test email goes there.") or Messages.email_bad_to(bad))
         return
     end
     send(ctx, to, _("Waiting for Wi-Fi to send a test email to %1…"), _("Sending a test email to %1…"), function()

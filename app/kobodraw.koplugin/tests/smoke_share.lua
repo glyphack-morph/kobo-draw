@@ -639,6 +639,33 @@ T.case("Send test email in the Draw menu sends a short email to Send to", functi
     Env.check_errors()
 end)
 
+T.case("Send test email with Send to empty or not an address says which", function()
+    local server = new_server()
+    local function tap_test()
+        for _, item in ipairs(plugin:email_menu()) do
+            if (item.text or item.text_func()) == "Send test email" then
+                item.callback()
+                Env.tick()
+                return
+            end
+        end
+        error("no Send test email")
+    end
+    set_email({ email_to = "" })
+    tap_test()
+    T.eq(Env.top().text, "Set Send to first: the test email goes there.")
+    UIManager:close(Env.top())
+    Env.tick()
+    set_email({ email_to = "me.example.com" })
+    tap_test()
+    T.eq(Env.top().text, "me.example.com is not an email address.")
+    UIManager:close(Env.top())
+    Env.tick()
+    T.eq(server.connected_to, nil, "nothing sent")
+    set_email()
+    Env.check_errors()
+end)
+
 -- A note with a red rectangle under a blue one, overlapping, and a
 -- picture, for the picture checks.
 local function colour_note()
