@@ -133,7 +133,10 @@ func readFile(t *testing.T, ex *exporter, n *note.Note, path string) {
 		return
 	}
 	els, _, _ := f.elements(n, ex.known(c.id, path).els())
-	ex.read(c.id, path, st, fingerprints(els), metaHash(n), 0)
+	if els == nil {
+		els = []excalidraw.Element{}
+	}
+	ex.read(c.id, path, st, els, metaHash(n), 0)
 }
 
 // export writes the note and fails the test on an error.

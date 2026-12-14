@@ -748,13 +748,5 @@ func (n *Note) SVG(images map[string]string) []byte {
 // FileIDs returns the file ids the note's pictures show, each once, in
 // drawing order.
 func (n *Note) FileIDs() []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, el := range n.Elements {
-		if el.Type == excalidraw.Image && !seen[el.FileID] {
-			seen[el.FileID] = true
-			out = append(out, el.FileID)
-		}
-	}
-	return out
+	return excalidraw.FileIDs(n.Elements)
 }

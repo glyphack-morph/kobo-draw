@@ -185,6 +185,20 @@ func (e Element) Clone() Element {
 	return e
 }
 
+// FileIDs returns the file ids the pictures among els show, each once, in
+// order.
+func FileIDs(els []Element) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, el := range els {
+		if el.Type == Image && !seen[el.FileID] {
+			seen[el.FileID] = true
+			out = append(out, el.FileID)
+		}
+	}
+	return out
+}
+
 // ValidFileID reports whether s can name a file: an id of letters, digits,
 // dash and underscore of at most MaxFileID characters.
 func ValidFileID(s string) bool {

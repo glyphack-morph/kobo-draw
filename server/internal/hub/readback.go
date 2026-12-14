@@ -76,6 +76,10 @@ type written struct {
 	// newest maxCopies of each element are kept, of the elements of the
 	// note and the ones it deleted.
 	Copies map[string]map[uint64]int64 `json:"copies"`
+	// Files holds the file ids of the pictures the file shows, so the
+	// picture files it links are kept (see cleanPictures), also while the
+	// file is behind the note.
+	Files []string `json:"files,omitempty"`
 }
 
 // maxCopies is how many copies of an element a record keeps.
@@ -239,7 +243,8 @@ func (e *exporter) wrote(n *note.Note, path string) {
 		old.Copies = prev.withCopies(prev.Els, nil, prev.Gen, nil)
 		prev = &old
 	}
-	w := &written{Path: path, Size: st.size, Mod: st.mod, Meta: metaHash(n), Els: fingerprints(n.Elements), Gen: 1, First: 1}
+	w := &written{Path: path, Size: st.size, Mod: st.mod, Meta: metaHash(n), Els: fingerprints(n.Elements), Gen: 1, First: 1,
+		Files: n.FileIDs()}
 	if prev != nil {
 		w.Gen, w.First = prev.Gen+1, prev.First
 	}
@@ -252,11 +257,10 @@ func (e *exporter) wrote(n *note.Note, path string) {
 }
 
 // read records a file the hub read for the note: its stamp and, when it
-// held the note's drawing, the fingerprints of its elements (els nil
-// otherwise). Copies the record does not know came in at seen, the
-// newest generation the file showed (see fileEdits). A file the hub did
-// not write takes meta.
-func (e *exporter) read(id, path string, st stamp, els map[string]uint64, meta uint64, seen int64) {
+// held the note's drawing, its elements (nil otherwise). Copies the
+// record does not know came in at seen, the newest generation the file
+// showed (see fileEdits). A file the hub did not write takes meta.
+func (e *exporter) read(id, path string, st stamp, els []excalidraw.Element, meta uint64, seen int64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	w := written{Path: path, Meta: meta}
@@ -265,12 +269,15 @@ func (e *exporter) read(id, path string, st stamp, els map[string]uint64, meta u
 		if old.Meta != 0 {
 			w.Meta = old.Meta
 		}
-		w.Gen, w.First = old.Gen, old.First
+		w.Gen, w.First, w.Files = old.Gen, old.First, old.Files
 	} else {
 		old = nil
 	}
-	w.Size, w.Mod, w.Els = st.size, st.mod, els
-	w.Copies = old.withCopies(els, els, seen, nil)
+	w.Size, w.Mod = st.size, st.mod
+	if els != nil {
+		w.Els, w.Files = fingerprints(els), excalidraw.FileIDs(els)
+	}
+	w.Copies = old.withCopies(w.Els, w.Els, seen, nil)
 	e.keep(id, &w)
 }
 
@@ -604,7 +611,10 @@ func (h *Hub) readExport(c fileChange) {
 			log.Printf("export: %s: %v", c.path, err)
 		}
 	}
-	h.exporter.read(c.id, c.path, c.st, fingerprints(els), metaHash(n), seen)
+	if els == nil {
+		els = []excalidraw.Element{} // a drawing of nothing
+	}
+	h.exporter.read(c.id, c.path, c.st, els, metaHash(n), seen)
 	n, _ = h.store.Get(c.id)
 	h.mu.Unlock()
 	if len(updates)+len(deletes) > 0 {

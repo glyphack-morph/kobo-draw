@@ -143,3 +143,69 @@ func TestPictureSentAgainIsNotPruned(t *testing.T) {
 		t.Fatal("the picture was deleted between its bytes and its element")
 	}
 }
+
+// TestPictureAnExportLinksIsKept copies a picture of one note into
+// another note's file in Obsidian, then the first note drops it: the
+// picture file in kobodraw-files must stay while the second note's file
+// links it.
+func TestPictureAnExportLinksIsKept(t *testing.T) {
+	files, _ := openFiles(t.TempDir())
+	dir := t.TempDir()
+	ex, _ := newExporter(dir, true, files)
+	png := testImage(t, "png", 2, 1)
+	pic := fileIDOf(png)
+	for _, id := range []string{"a1", "b2"} {
+		if _, _, err := files.put(id, pic, "", png); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, b := pictureNote("a1", 1, pic), note.New("b2", "Other", 2)
+	ex.Reserve([]*note.Note{a, b})
+	export(t, ex, a)
+	pb := export(t, ex, b)
+	picPath := filepath.Join(dir, picturesDir, pic+".png")
+
+	// In Obsidian the picture is pasted into b's drawing, linking the
+	// same file; the hub reads b's file.
+	shown := b.Clone()
+	shown.Elements = append(shown.Elements, imageOf("i9", pic))
+	md, err := shown.Obsidian(nil, note.ObsidianOptions{Files: []excalidraw.EmbeddedFile{{ID: pic, Link: pic + ".png"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeString(t, pb, string(md))
+	readFile(t, ex, b, pb)
+
+	a.Elements = nil
+	export(t, ex, a)
+	if !exists(picPath) {
+		t.Fatal("a picture another note's file links was deleted")
+	}
+}
+
+// TestPictureABehindExportLinksIsKept: a note's file still links a
+// picture the note no longer shows, since its last export failed. The
+// next start must not delete the picture file under it.
+func TestPictureABehindExportLinksIsKept(t *testing.T) {
+	files, _ := openFiles(t.TempDir())
+	dir, state := t.TempDir(), t.TempDir()
+	png := testImage(t, "png", 2, 1)
+	pic := fileIDOf(png)
+	if _, _, err := files.put("a1", pic, "", png); err != nil {
+		t.Fatal(err)
+	}
+	a := pictureNote("a1", 1, pic)
+	ex, _ := newExporter(dir, true, files)
+	ex.loadState(state)
+	ex.Reserve([]*note.Note{a})
+	export(t, ex, a)
+
+	a.Elements = nil
+	ex2, _ := newExporter(dir, true, files)
+	ex2.loadState(state)
+	ex2.Reserve([]*note.Note{a})
+	ex2.RemoveUnshownPictures()
+	if !exists(filepath.Join(dir, picturesDir, pic+".png")) {
+		t.Fatal("the start deleted a picture the note's file still links")
+	}
+}
