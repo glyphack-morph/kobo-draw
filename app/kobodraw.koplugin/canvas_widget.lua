@@ -2988,11 +2988,14 @@ function Canvas:drop_shape_preview()
     end
 end
 
+-- Adds the shape dragged out when the pen lifts. A contact that never
+-- left the reach of a tap (pen.moved, as the text tool and the selection
+-- judge a tap) makes none, so a tap with a wobbling pen leaves no stray
+-- dot of a shape.
 function Canvas:commit_shape(sx, sy)
     local pen = self.pen
     local ox, oy, ow, oh = self:take_shape_preview()
-    local dx, dy = sx - pen.start_sx, sy - pen.start_sy
-    if not pen.moved and dx * dx + dy * dy < 9 then
+    if not pen.moved then
         if ow > 0 then
             self:redraw_rect(ox, oy, ow, oh)
             self:send_fast_refresh(ox, oy, ow, oh)

@@ -300,5 +300,25 @@ T.case("the eraser tool erases inside a selection as the eraser end does, and th
     Env.check_errors()
 end)
 
+T.case("a tap with a shape tool makes no shape, also when the pen wobbles", function()
+    local c = new_canvas()
+    for _, tool in ipairs({ "rectangle", "diamond", "ellipse", "line", "arrow" }) do
+        c:on_button(tool)
+        local n = #c.note.elements
+        Env.pen_down(300, 400, 1000)
+        Env.pen_move(304, 403, 1000)
+        Env.pen_move(306, 398, 1000)
+        Env.pen_up(306, 398)
+        Env.advance(1)
+        T.eq(#c.note.elements, n, tool .. ": a wobbling tap made nothing")
+        -- A drag past the tap's reach makes one, even a short one.
+        Env.stroke({ 300, 400, 310, 410, 316, 412 })
+        T.eq(#c.note.elements, n + 1, tool .. ": a short drag makes a shape")
+    end
+    c:on_button("pen")
+    Env.shows_full_render(c, "after the taps")
+    Env.check_errors()
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)
