@@ -77,17 +77,22 @@ function Selection.selectable(el)
     return el.locked ~= true and el.type ~= "image"
 end
 
--- True for a picture (an image element) that a selection may hold: any
--- picture but those in the header of a book card (cards.lua). The tablet
--- stores its pictures locked and leaves the flag as it is; the rule is the
--- tablet's own. The lasso picks a picture only when it goes round all of
--- it (lasso.lua), and a picture comes along when its group is selected.
-function Selection.picture(el)
-    if el.type ~= "image" then
-        return false
-    end
+-- True for an element of the header of a book card (cards.lua): its
+-- label, quote or picture. A header is never selected, and it is opaque
+-- to a tap or a resting pen: nothing under it is picked (canvas_tools.lua,
+-- Tools:element_at and Tools:picture_at).
+function Selection.header(el)
     local data = el.customData
-    return not (type(data) == "table" and data.kobodraw_card ~= nil)
+    return type(data) == "table" and data.kobodraw_card ~= nil
+end
+
+-- True for a picture (an image element) that a selection may hold: any
+-- picture but those in the header of a book card. The tablet stores its
+-- pictures locked and leaves the flag as it is; the rule is the tablet's
+-- own. The lasso picks a picture only when it goes round all of it
+-- (lasso.lua), and a picture comes along when its group is selected.
+function Selection.picture(el)
+    return el.type == "image" and not Selection.header(el)
 end
 
 -- True when a selection may hold an element: what the pen selects and the

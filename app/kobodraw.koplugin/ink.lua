@@ -168,6 +168,51 @@ function Ink.element_frame(el, measure_text)
     return { el.x, el.y, el.x + w, el.y + h }
 end
 
+-- The angle in radians an element is turned by, clockwise on screen
+-- around its pivot (Ink.pivot), or nil when it is not turned.
+function Ink.angle(el)
+    local a = el.angle
+    if type(a) ~= "number" or a ~= a or a == 0 or a == math.huge or a == -math.huge then
+        return nil
+    end
+    return a
+end
+
+-- The canvas point an element turns around, as Excalidraw turns it: the
+-- middle of its frame (`frame`, from Ink.element_frame), which is the
+-- middle of x, y, width and height of a box or a picture and the middle
+-- of the points of a stroke, line or arrow; for text the middle of its
+-- stored box, as Excalidraw measured it.
+function Ink.pivot(el, frame)
+    if el.type == "text" then
+        local w, h = tonumber(el.width), tonumber(el.height)
+        if w and h then
+            return el.x + w / 2, el.y + h / 2
+        end
+    end
+    return (frame[1] + frame[3]) / 2, (frame[2] + frame[4]) / 2
+end
+
+-- A canvas point turned back with an element, into the frame the element
+-- has before its turn (`frame`, from Ink.element_frame). The point itself
+-- when the element is not turned.
+function Ink.to_local(el, x, y, frame)
+    local a = Ink.angle(el)
+    if not a then
+        return x, y
+    end
+    local px, py = Ink.pivot(el, frame)
+    return Geometry.rotate(x, y, px, py, -a)
+end
+
+-- True when a canvas point lies inside an element's frame turned with the
+-- element.
+function Ink.frame_holds(el, x, y, measure_text)
+    local f = Ink.element_frame(el, measure_text)
+    local lx, ly = Ink.to_local(el, x, y, f)
+    return Geometry.box_contains_point(f, lx, ly)
+end
+
 -- Canvas bounding box {x1, y1, x2, y2} of an element, including half its
 -- stroke width (in scene units) and an arrow head.
 function Ink.element_bbox(el, measure_text)

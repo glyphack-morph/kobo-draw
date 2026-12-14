@@ -22,7 +22,6 @@ local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 
 local Excalidraw = require("kobodraw.excalidraw")
-local Geometry = require("kobodraw.geometry")
 local Ink = require("kobodraw.ink")
 local Lasso = require("kobodraw.lasso")
 local Paper = require("kobodraw.paper")
@@ -59,29 +58,54 @@ end
 
 local Tools = {}
 
+-- The drawing order key of the topmost card header element
+-- (Selection.header) whose frame holds a canvas point, or nil. A header is
+-- opaque to a tap and a resting pen: nothing under it is picked, while
+-- what was drawn on it still is.
+function Tools:header_key(cx, cy)
+    local note = self.note
+    local hits = note:elements_in_box({ cx, cy, cx, cy })
+    for i = #hits, 1, -1 do
+        local el = hits[i]
+        if Selection.header(el) and Ink.frame_holds(el, cx, cy, note.measure_text) then
+            return note.keys[el]
+        end
+    end
+    return nil
+end
+
 -- The topmost element within `reach` canvas units of a canvas point that
 -- the pen selects by resting on it (Selection.selectable: not a picture,
--- not locked), or nil.
+-- not locked), or nil. Nothing under a card header at the point counts
+-- (header_key).
 function Tools:element_at(cx, cy, reach)
-    local hits = self.note:hit_test(cx, cy, reach)
+    local note = self.note
+    local hits = note:hit_test(cx, cy, reach)
+    local floor = #hits > 0 and self:header_key(cx, cy)
     for i = #hits, 1, -1 do
-        if Selection.selectable(hits[i]) then
-            return hits[i]
+        local el = hits[i]
+        if floor and note.keys[el] < floor then
+            return nil
+        end
+        if Selection.selectable(el) then
+            return el
         end
     end
     return nil
 end
 
 -- The topmost picture at a canvas point that a selection may hold
--- (Selection.picture: not one in a card header), or nil. A tap with Select
--- picks it, and the eraser held on it removes it (canvas_pictures.lua).
+-- (Selection.picture), or nil; also nil when a card header lies on it
+-- there, which no tap goes through. A tap with Select picks it, and the
+-- eraser held on it removes it (canvas_pictures.lua).
 function Tools:picture_at(cx, cy)
-    local hits = self.note:elements_in_box({ cx, cy, cx, cy })
+    local note = self.note
+    local hits = note:elements_in_box({ cx, cy, cx, cy })
     for i = #hits, 1, -1 do
         local el = hits[i]
-        if Selection.picture(el) and Geometry.in_turned_box(cx, cy, el.x, el.y, tonumber(el.width) or 0,
-                tonumber(el.height) or 0, el.angle) then
-            return el
+        local picture = Selection.picture(el)
+        if (picture or Selection.header(el)) and Ink.frame_holds(el, cx, cy, note.measure_text) then
+            return picture and el or nil
         end
     end
     return nil
