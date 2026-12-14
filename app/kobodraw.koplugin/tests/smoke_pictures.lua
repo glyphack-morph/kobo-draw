@@ -613,8 +613,8 @@ T.case("a picture that fills the view, picked with a Select tap, is let go when 
     T.eq(now.y, pic.y)
     T.eq(c.note.elements[#c.note.elements].type, "freedraw", "the pen wrote")
     shows_full_render(c, "ink on the picture")
-    -- Ink picked with the picture keeps the selection, as ink held or
-    -- lassoed does.
+    -- A selection of the ink on the picture stays when the pen is
+    -- picked, as before.
     c:on_button("select")
     Env.stroke({ 200, 350, 400, 350, 400, 500, 200, 500, 200, 350 })
     T.truthy(c.selection, "the lasso took the ink")
