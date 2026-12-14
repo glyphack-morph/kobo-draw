@@ -1447,6 +1447,13 @@ function Canvas:drawable_left()
     return self.toolbar:left_inset(self.state)
 end
 
+-- True when a screen point lies in the area the pen draws into: below an
+-- open top bar or the pinned header of the card screen, and right of an
+-- open side bar.
+function Canvas:in_ink_area(sx, sy)
+    return sy >= self:ink_top() and sx >= self:drawable_left()
+end
+
 -- True when a screen point lies on an open bar or on a toolbar toggle.
 function Canvas:on_chrome(sx, sy)
     for __, r in ipairs(self.toolbar:rects(self.state)) do
@@ -2468,7 +2475,8 @@ end
 -- "erase", "toolbar", "none", "menu", "move", "resize", "deselect",
 -- "lasso", "draw", "text" or "shape". `wanted` is what the pen keys and the eraser end ask for. The
 -- key that pans scrolls the computer instead while mouse mode is on. The
--- eraser end erases anywhere; the eraser tool leaves the toolbar and its
+-- eraser end erases anywhere the pen draws (in_ink_area), never under an
+-- open bar; the eraser tool leaves the toolbar and its
 -- dot alone so they can still be tapped. In write in box mode the pen
 -- always draws, whatever tool is picked. While elements are selected the
 -- pen moves them from inside the frame, resizes them from a handle and
@@ -2478,9 +2486,9 @@ function Canvas:pen_mode_at(sx, sy, wanted)
     if wanted == "pan" and self.state.mouse then
         return "scroll"
     end
-    -- The pinned header of the card screen hides the drawing scrolled
-    -- under it, which the eraser end must not reach.
-    if wanted == "erase" and self.card and sy < self.card.layout.pane[2] then
+    -- The open bars and the pinned header of the card screen hide the
+    -- drawing under them, which the eraser end must not reach.
+    if wanted == "erase" and not self:in_ink_area(sx, sy) then
         return "none"
     end
     if wanted then
@@ -2887,8 +2895,9 @@ end
 
 -- Erases along the move from the last eraser point, in steps of half the
 -- radius so a fast eraser does not skip strokes, then redraws everything
--- the steps erased at once. On the card screen, steps over the pinned
--- header are left out: the drawing under it is hidden.
+-- the steps erased at once. Steps outside the area the pen draws into
+-- (in_ink_area) are left out: the drawing under the open bars and the
+-- pinned header of the card screen is hidden.
 function Canvas:erase_along(sx, sy)
     local pen = self.pen
     local cx, cy = self.view:to_canvas(sx, sy)
@@ -2896,14 +2905,11 @@ function Canvas:erase_along(sx, sy)
     local dist = sqrt(dx * dx + dy * dy)
     local step = max(1, self.eraser_radius / 2)
     local n = max(1, ceil(dist / step))
-    local min_cy = -math.huge
-    if self.card then
-        min_cy = select(2, self.view:to_canvas(0, self.card.layout.pane[2]))
-    end
+    local min_cx, min_cy = self.view:to_canvas(self:drawable_left(), self:ink_top())
     local box
     for i = 1, n do
-        local ey = pen.erase_cy + dy * i / n
-        local b = ey >= min_cy and self:erase_step(pen.erase_cx + dx * i / n, ey)
+        local ex, ey = pen.erase_cx + dx * i / n, pen.erase_cy + dy * i / n
+        local b = ex >= min_cx and ey >= min_cy and self:erase_step(ex, ey)
         if b then
             box = Geometry.box_union(box, b)
         end
