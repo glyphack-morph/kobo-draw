@@ -442,5 +442,5 @@ func (h *Hub) removeScreenPictures(id string) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	return h.applyViewerEvent(nil, protocol.Delete{Note: id, IDs: ids})
+	return h.applyMacEdit(nil, protocol.Delete{Note: id, IDs: ids})
 }

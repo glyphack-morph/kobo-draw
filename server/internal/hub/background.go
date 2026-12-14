@@ -232,14 +232,7 @@ func (h *Hub) postBackground(w http.ResponseWriter, r *http.Request) {
 	// The picture also goes into the note's picture store, where a tablet
 	// fetches it to place it in the note as an image element.
 	if _, err := h.storeFile(id, fileIDOf(data), "", data); err != nil {
-		switch {
-		case errors.Is(err, errNotImage):
-			writeError(w, http.StatusUnsupportedMediaType, err.Error())
-		case errors.Is(err, errTooMany), errors.Is(err, errPixels):
-			writeError(w, http.StatusRequestEntityTooLarge, err.Error())
-		default:
-			writeError(w, http.StatusInternalServerError, err.Error())
-		}
+		writeError(w, pictureStatus(err), err.Error())
 		return
 	}
 	err = h.bg.put(id, data, func(img bgImage, rev int) {
