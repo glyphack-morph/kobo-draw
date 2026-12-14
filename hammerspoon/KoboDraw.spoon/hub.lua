@@ -26,7 +26,7 @@ local DEFAULTS = {
     data = nil,
     export = nil,
     clips = nil,
-    obsidian = false,
+    obsidian = true,
     http = nil,
     tcp = nil,
     no_discovery = false,
@@ -64,7 +64,7 @@ local function startCommand(cfg)
     if cfg.data then parts[#parts + 1] = "-data " .. shellQuote(cfg.data) end
     if cfg.export then parts[#parts + 1] = "-export " .. shellQuote(cfg.export) end
     if cfg.clips then parts[#parts + 1] = "-clips " .. shellQuote(cfg.clips) end
-    if cfg.obsidian then parts[#parts + 1] = "-obsidian" end
+    if cfg.obsidian == false then parts[#parts + 1] = "-obsidian=false" end
     if cfg.http then parts[#parts + 1] = "-http " .. shellQuote(cfg.http) end
     if cfg.tcp then parts[#parts + 1] = "-tcp " .. shellQuote(cfg.tcp) end
     if cfg.no_discovery then parts[#parts + 1] = "-no-discovery" end
