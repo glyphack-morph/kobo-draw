@@ -169,6 +169,19 @@ T.case("backgrounds and scanned pages are never the picture", function()
     T.eq(BookPictures.region(big, 300, 200), nil)
 end)
 
+T.case("a press on text over an image is text: a scan with margins, a label on a figure", function()
+    -- A scan placed with margins: its image covers 83 percent of the page,
+    -- under the OCR text.
+    local scan = page{ images = { { 30, 30, 582, 762 } }, lines = body(60, 40, 60, 552) }
+    T.eq(BookPictures.region(scan, 300, 65), nil)
+    T.eq(BookPictures.region(scan, 300, 60 + 16 * 20 + 6), nil)
+    -- A label written over a figure: the label is text, the rest of the
+    -- figure is the picture, label included.
+    local fig = page{ images = { { 100, 100, 300, 250 } }, lines = { { 150, 150, 200, 162 } } }
+    T.eq(BookPictures.region(fig, 160, 155), nil)
+    T.same(BookPictures.region(fig, 120, 200), { 94, 94, 306, 256 })
+end)
+
 T.case("the margin stops at the page box", function()
     T.same(BookPictures.region(page{ images = { { 0, 0, 200, 100 } } }, 50, 50), { 0, 0, 206, 106 })
     T.same(BookPictures.region(page{ images = { { 500, 700, 612, 792 } } }, 550, 750), { 494, 694, 612, 792 })

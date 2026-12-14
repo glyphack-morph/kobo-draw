@@ -81,7 +81,7 @@ Hold your finger or the pen on a picture in a book: a figure, a worked example, 
 - Open drawing: only when you made a drawing of this picture before; it opens the newest one.
 Close goes back to the book. The drawing is kept in the book's note and listed under Drawings in this book.
 
-In a PDF the picture is found around the place you hold. A picture made of drawn lines, such as a diagram or an equation, is found by its lines and by the labels and text that touch them. The viewer shows what was found, so you can check it before you draw. Holding text still selects text. When the picture is not found the way you want, use Picture of this page, which lets you keep any part of the page.
+In a PDF the picture is found around the place you hold. A picture made of drawn lines, such as a diagram or an equation, is found by its lines and by the labels and text that touch them. The viewer shows what was found, so you can check it before you draw. Holding text still selects text, also text over a picture, such as the text of a scanned page or a label on a figure. When the picture is not found the way you want, use Picture of this page, which lets you keep any part of the page.
 
 This is on by default. Off, a long press does what KOReader does: the plain picture viewer in EPUB and other reflowable books, and nothing new in PDFs.]],
     },
