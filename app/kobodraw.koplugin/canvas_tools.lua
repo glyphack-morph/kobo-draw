@@ -75,9 +75,9 @@ function Tools:header_key(cx, cy)
 end
 
 -- The topmost element within `reach` canvas units of a canvas point that
--- the pen selects by resting on it (Selection.selectable: not a picture,
--- not locked), or nil. Nothing under a card header at the point counts
--- (header_key).
+-- the pen selects by resting on it (Selection.selectable: drawn, not a
+-- picture, not locked), or nil. Nothing under a card header at the point
+-- counts (header_key).
 function Tools:element_at(cx, cy, reach)
     local note = self.note
     local hits = note:hit_test(cx, cy, reach)

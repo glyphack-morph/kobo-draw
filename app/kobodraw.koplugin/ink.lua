@@ -104,6 +104,19 @@ function Ink.validate_element(el)
     return true
 end
 
+-- The kinds of element the tablet draws (render.lua paints these and
+-- nothing else). Others, such as Excalidraw's frames and embedded web
+-- pages, stay in the note as they are, but the pen never finds them.
+Ink.DRAWN = { freedraw = true, line = true, arrow = true, rectangle = true, ellipse = true, diamond = true,
+    text = true, image = true }
+
+-- True when the erasers and a resting pen find an element: one the tablet
+-- draws, but not a picture nor a locked element. What the screen does not
+-- show is never erased, selected or moved by mistake.
+function Ink.touchable(el)
+    return el.locked ~= true and el.type ~= "image" and Ink.DRAWN[el.type] == true
+end
+
 -- True for a file id that can name a picture and its file on disk:
 -- letters, digits, dash and underscore, at most 128 of them.
 function Ink.valid_file_id(id)
@@ -1208,18 +1221,42 @@ function Note:merge_document(t)
     return false
 end
 
--- Removes every element as one undo step. Returns the change, or nil when
--- the note is already empty.
+-- Removes every element the tablet draws (Ink.DRAWN) as one undo step;
+-- what it does not show stays. Returns the change, or nil when nothing
+-- shown is left.
 function Note:clear()
-    if #self.elements == 0 then
+    local removed = {}
+    for _, el in ipairs(self.elements) do
+        if Ink.DRAWN[el.type] then
+            removed[#removed + 1] = el
+        end
+    end
+    if #removed == 0 then
         return nil
     end
     self:end_group()
-    local removed = {}
-    for i, el in ipairs(self.elements) do
-        removed[i] = el
-    end
     return self:apply(Ink.change(removed, {}))
+end
+
+-- Takes `new`, a copy of `old` made on the tablet, out of its Excalidraw
+-- frame (frameId set to null) when the copy has another box than `old`
+-- and does not lie wholly inside the frame: Excalidraw shows the elements
+-- of a frame only inside it, so a stroke moved out would vanish on the
+-- computer. A frame the note does not hold counts as one it lies outside.
+function Note:fit_frame(old, new)
+    local id = new.frameId
+    if type(id) ~= "string" then
+        return
+    end
+    local b, was = self:bbox(new), self:bbox(old)
+    if b[1] == was[1] and b[2] == was[2] and b[3] == was[3] and b[4] == was[4] then
+        return
+    end
+    local frame = self.by_id[id]
+    local f = frame and Ink.element_frame(frame, self.measure_text)
+    if not (f and b[1] >= f[1] and b[2] >= f[2] and b[3] <= f[3] and b[4] <= f[4]) then
+        new.frameId = codec.null
+    end
 end
 
 -- Canvas box of everything an effect touched, or nil.
@@ -1272,22 +1309,10 @@ end
 
 local dist_sq_point_segment = Geometry.dist_sq_point_segment
 
--- Excalidraw's frames: hit on their outline only, never inside, so the
--- drawing inside a frame erases and selects on its own. (Excalidraw also
--- hits a frame's name above it, which the tablet does not draw.)
-local FRAMES = { frame = true, magicframe = true }
--- Embedded web pages: hit inside as well, as Excalidraw tests them
--- (shouldTestInside takes every iframe-like element).
-local EMBEDS = { embeddable = true, iframe = true }
-
 -- True when a point lies inside a rectangle, diamond or ellipse that has
--- a fill, or inside an embed.
+-- a fill.
 local function in_fill(el, cx, cy)
     local t = el.type
-    if EMBEDS[t] then
-        return Geometry.inside_shape("rectangle", el.x, el.y, tonumber(el.width) or 0, tonumber(el.height) or 0,
-            cx, cy)
-    end
     local fill = el.backgroundColor
     if not fill or fill == "transparent" then
         return false
@@ -1299,14 +1324,14 @@ local function in_fill(el, cx, cy)
 end
 
 -- True when the eraser circle (cx, cy, r) touches the element's geometry:
--- its outline, or its inside when it has a fill or is an embed; a frame
--- only by its outline.
--- A locked element and a picture, locked or not, are never hit: erasing and
--- a resting pen pass through pictures.
+-- its outline, or its inside when it has a fill.
+-- Only what Ink.touchable takes is ever hit: erasing and a resting pen
+-- pass through pictures, locked elements and the kinds the tablet does not
+-- draw (a frame, an embedded web page).
 -- A turned element is tested in its own frame: the circle turns back
 -- with it, the same circle there.
 function Ink.element_hit(el, cx, cy, r, measure_text)
-    if el.locked == true or el.type == "image" then
+    if not Ink.touchable(el) then
         return false
     end
     local t = el.type
@@ -1334,9 +1359,8 @@ function Ink.element_hit(el, cx, cy, r, measure_text)
         end
         return false
     end
-    if t == "rectangle" or FRAMES[t] or EMBEDS[t] then
-        return Geometry.dist_sq_point_rect_outline(cx, cy, el.x, el.y, tonumber(el.width) or 0,
-            tonumber(el.height) or 0) <= reach_sq
+    if t == "rectangle" then
+        return Geometry.dist_sq_point_rect_outline(cx, cy, el.x, el.y, el.width, el.height) <= reach_sq
     end
     if t == "ellipse" then
         local flat = Geometry.ellipse_points(el.x, el.y, el.width, el.height)
@@ -1346,11 +1370,9 @@ function Ink.element_hit(el, cx, cy, r, measure_text)
         local flat = Geometry.diamond_points(el.x, el.y, el.width, el.height)
         return Geometry.dist_sq_point_polyline(cx, cy, flat) <= reach_sq
     end
-    -- Text and the rest: anywhere in the frame, grown by the circle and,
-    -- but for text, half the stroke width.
+    -- Text: anywhere in its frame, grown by the circle.
     frame = frame or Ink.element_frame(el, measure_text)
-    local grow = t == "text" and r or reach
-    return Geometry.box_contains_point(Geometry.box_expand(frame, grow), cx, cy)
+    return Geometry.box_contains_point(Geometry.box_expand(frame, r), cx, cy)
 end
 
 -- Elements touched by the eraser circle, in drawing order.

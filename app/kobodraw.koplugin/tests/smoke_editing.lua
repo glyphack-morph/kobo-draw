@@ -493,5 +493,82 @@ T.case("a tap with a shape tool makes no shape, also when the pen wobbles", func
     Env.check_errors()
 end)
 
+T.case("a frame from the computer is never erased or selected; ink moved out of it leaves it", function()
+    local c = new_canvas()
+    local note = c.note
+    -- A frame made in Excalidraw on the computer, with a rectangle in it.
+    local x1, y1 = c.view:to_canvas(100, 200)
+    local x2, y2 = c.view:to_canvas(400, 500)
+    local frame = Excalidraw.complete({ id = "macFrame", type = "frame", x = x1, y = y1, width = x2 - x1,
+        height = y2 - y1, name = "Frame 1", strokeWidth = 2, updated = note:now_ms() })
+    local bx1, by1 = c.view:to_canvas(150, 250)
+    local bx2, by2 = c.view:to_canvas(250, 350)
+    local child = Excalidraw.box("macChild", "rectangle", "#1e1e1e", 2, bx1, by1, bx2, by2, 1, note:now_ms())
+    child.frameId = frame.id
+    note:apply(Ink.change({}, { frame, child }))
+    c:full_repaint("partial")
+    Env.advance(2)
+    -- A resting pen on the frame's outline selects nothing.
+    Env.pen_down(300, 200, 1000)
+    Env.advance(0.7)
+    Env.pen_up(300, 200)
+    Env.advance(1.5)
+    T.falsy(c.selection, "the frame's outline is not selected")
+    -- The erasers pass over its outline.
+    for _, e in ipairs(erasers()) do
+        e[2]()
+        Env.stroke({ 90, 450, 110, 450, 130, 450 })
+        e[3]()
+        T.truthy(note.by_id[frame.id], e[1] .. ": the frame stays")
+    end
+    c:on_button("eraser")
+    Env.stroke({ 250, 190, 250, 210, 260, 210 })
+    c:on_button("pen")
+    T.truthy(note.by_id[frame.id], "the eraser tool leaves it too")
+    -- A lasso round all of it picks only the rectangle.
+    c:on_button("select")
+    Env.stroke({ 80, 180, 420, 180, 420, 520, 80, 520, 80, 185 })
+    c:on_button("pen")
+    local picked = {}
+    for _, id in ipairs(c.selection and c.selection.ids or {}) do
+        picked[id] = true
+    end
+    T.truthy(picked[child.id], "the lasso picked the rectangle")
+    T.falsy(picked[frame.id], "but not the frame")
+    c:deselect()
+    Env.advance(1)
+    -- The rectangle moved within the frame stays in it.
+    Env.hold_select(c, 150, 300)
+    local sx, sy = 150, 300
+    Env.pen_down(sx, sy, 1000)
+    for i = 1, 5 do
+        Env.pen_move(sx + i * 10, sy + i * 6, 1000)
+    end
+    Env.pen_up(sx + 50, sy + 30)
+    Env.advance(1)
+    T.near(note.by_id[child.id].x, child.x + 50 / c.view.scale, 1, "moved")
+    T.eq(note.by_id[child.id].frameId, frame.id, "still in the frame")
+    -- Moved out of it, it leaves the frame, so the computer shows it.
+    sx, sy = 200, 330
+    Env.pen_down(sx, sy, 1000)
+    for i = 1, 10 do
+        Env.pen_move(sx + i * 30, sy, 1000)
+    end
+    Env.pen_up(sx + 300, sy)
+    Env.advance(3)
+    local moved = note.by_id[child.id]
+    T.truthy(moved.x > frame.x + frame.width, "out of the frame")
+    T.truthy(require("kobodraw.jsoncodec").is_null(moved.frameId), "out of the frame in the file too")
+    T.truthy(note.by_id[frame.id], "the frame stays where it was")
+    T.near(note.by_id[frame.id].x, frame.x, 1e-9)
+    c:on_button("clear")
+    Env.press_top("Clear")
+    T.falsy(note.by_id[child.id], "Clear takes the rectangle")
+    T.truthy(note.by_id[frame.id], "and leaves the frame it does not show")
+    c:deselect()
+    Env.shows_full_render(c, "after the frame")
+    Env.check_errors()
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)

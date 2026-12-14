@@ -137,6 +137,21 @@ T.case("card headers and other locked elements are never picked, by the lasso or
     T.truthy(Selection.keeps(s))
 end)
 
+T.case("frames, embeds and kinds the tablet does not draw are never picked, by the lasso or through their group", function()
+    local note = new_note()
+    local s = stroke(note, { 100, 150 }, { 200, 220 }, { "g" })
+    local hidden = {}
+    for i, t in ipairs({ "frame", "magicframe", "embeddable", "iframe", "sticker" }) do
+        hidden[i] = add(note, X.complete({ id = t, type = t, x = 50, y = 150, width = 200, height = 100 }), { "g" })
+        T.falsy(Selection.keeps(hidden[i]), t)
+        T.falsy(Selection.selectable(hidden[i]), t)
+    end
+    local xs, ys, n = loop(0, 0, 400, 400)
+    T.same(Lasso.pick(note, xs, ys, n), { s.id })
+    T.same(Selection.new(note, { s.id }).ids, { s.id })
+    T.same(Selection.new(note, { "frame", "iframe" }).ids, { s.id })
+end)
+
 T.case("a picture comes along with its group; a pen hold never selects one", function()
     local note = new_note()
     local img = picture(note, 100, 100, 50, 50, nil, { "g" })

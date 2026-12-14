@@ -110,25 +110,81 @@ T.case("both erasers leave the spared ids alone, a shape and its text together",
     T.eq(#note.elements, 0, "with its text")
 end)
 
-T.case("a frame is hit on its outline only, an embed also inside, as in Excalidraw", function()
+-- Elements of kinds the tablet does not draw, as the computer's
+-- Excalidraw makes them.
+local function undrawn(note)
+    local out = {}
+    for i, t in ipairs({ "frame", "magicframe", "embeddable", "iframe", "sticker" }) do
+        out[i] = X.complete({ id = t, type = t, x = (i - 1) * 300, y = 0, width = 200, height = 100, name = "F",
+            strokeWidth = 2 })
+    end
+    note:apply(Ink.change({}, out))
+    return out
+end
+
+T.case("elements the tablet does not draw (frames, embeds, unknown kinds) are never hit, erased or cleared", function()
     local note = new_note()
-    local frame = X.complete({ id = "f1", type = "frame", x = 0, y = 0, width = 200, height = 100, name = "F",
-        strokeWidth = 2 })
-    local magic = X.complete({ id = "m1", type = "magicframe", x = 300, y = 0, width = 200, height = 100,
-        strokeWidth = 2 })
-    local embed = X.complete({ id = "e1", type = "embeddable", x = 0, y = 300, width = 200, height = 100,
-        strokeWidth = 2 })
-    local iframe = X.complete({ id = "i1", type = "iframe", x = 300, y = 300, width = 200, height = 100,
-        strokeWidth = 2 })
-    note:apply(Ink.change({}, { frame, magic, embed, iframe }))
-    T.eq(#note:hit_test(100, 50, 10), 0, "inside a frame")
-    T.eq(#note:hit_test(400, 50, 10), 0, "inside a magic frame")
-    T.eq(ids(note:hit_test(100, 5, 10)), "f1", "near the frame's top side")
-    T.eq(ids(note:hit_test(495, 50, 10)), "m1", "near the magic frame's right side")
-    T.eq(ids(note:hit_test(100, 350, 10)), "e1", "inside an embed")
-    T.eq(ids(note:hit_test(400, 350, 10)), "i1", "inside an iframe")
-    T.eq(#note:hit_test(100, 420, 10), 0, "beyond an embed's reach")
-    T.eq(note:erase_whole(100, 50, 10), nil, "an eraser inside a frame takes nothing")
+    local hidden = undrawn(note)
+    for i, el in ipairs(hidden) do
+        local x = (i - 1) * 300
+        T.eq(#note:hit_test(x + 100, 50, 10), 0, el.type .. ": inside")
+        T.eq(#note:hit_test(x + 100, 2, 10), 0, el.type .. ": on its outline")
+        T.falsy(Ink.touchable(el), el.type)
+    end
+    T.eq(note:erase_whole(100, 2, 10), nil, "the eraser takes nothing")
+    T.eq(note:erase_pixels(100, 2, 10), nil, "the pixel eraser takes nothing")
+    -- Ink inside a frame is found on its own.
+    local s = stroke(note, { 50, 150 }, { 50, 50 })
+    note:apply(Ink.change({}, { s }))
+    T.eq(ids(note:hit_test(100, 50, 5)), s.id)
+    T.truthy(Ink.touchable(s))
+    -- Clear takes what the tablet shows and leaves the rest.
+    local change = note:clear()
+    T.eq(ids(change.removed), s.id)
+    T.eq(#note.elements, #hidden)
+    T.eq(note:clear(), nil, "nothing shown is left")
+end)
+
+T.case("an element moved out of its Excalidraw frame on the tablet leaves the frame", function()
+    local note = new_note()
+    local frame = X.complete({ id = "f1", type = "frame", x = 0, y = 0, width = 200, height = 100, name = "F" })
+    local function child(id, x1, y1, x2, y2)
+        local el = X.box(id, "rectangle", "#1e1e1e", 2, x1, y1, x2, y2, 1, 1)
+        el.frameId = "f1"
+        return el
+    end
+    local inside, edge = child("c1", 20, 20, 60, 60), child("c2", 150, 20, 260, 60)
+    note:apply(Ink.change({}, { frame, inside, edge }))
+    local function moved(el, dx, dy)
+        local copy = X.revised(el, 2)
+        copy.x, copy.y = el.x + dx, el.y + dy
+        return copy
+    end
+    -- Still wholly inside: it stays in the frame.
+    local copy = moved(inside, 50, 10)
+    note:fit_frame(inside, copy)
+    T.eq(copy.frameId, "f1")
+    -- Partly out: Excalidraw would show only the part inside the frame.
+    copy = moved(inside, 150, 0)
+    note:fit_frame(inside, copy)
+    T.truthy(codec.is_null(copy.frameId), "out of the frame")
+    -- A copy in the same place (a new colour) stays, also where it was
+    -- partly outside already.
+    copy = X.revised(edge, 2)
+    copy.strokeColor = "#e03131"
+    note:fit_frame(edge, copy)
+    T.eq(copy.frameId, "f1")
+    -- A frame the tablet does not hold: a moved copy leaves it.
+    local orphan = child("c3", 20, 20, 60, 60)
+    orphan.frameId = "gone"
+    copy = moved(orphan, 1, 0)
+    note:fit_frame(orphan, copy)
+    T.truthy(codec.is_null(copy.frameId))
+    -- No frame, nothing changes.
+    local plain = X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 10, 10, 1, 1)
+    copy = moved(plain, 500, 0)
+    note:fit_frame(plain, copy)
+    T.eq(copy.frameId, plain.frameId)
 end)
 
 T.case("pixel eraser splits a stroke into new pieces in place", function()

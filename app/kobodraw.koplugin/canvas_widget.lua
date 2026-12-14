@@ -3356,13 +3356,15 @@ end
 -- Replaces elements by newer copies of themselves as one undo step, tells
 -- the hub and redraws them, unless `quiet` is set because the caller
 -- repaints the whole screen. `changed` is a list of { old = element, new =
--- element }.
+-- element }. A copy that leaves its Excalidraw frame leaves the frame
+-- (Note:fit_frame).
 function Canvas:replace_elements(changed, quiet)
     local note = self.note
     local box
     local changes = {}
     note:begin_group()
     for i, pair in ipairs(changed) do
+        note:fit_frame(pair.old, pair.new)
         box = Geometry.box_union(box, note:bbox(pair.old))
         changes[i] = note:apply(Ink.change({ pair.old }, { pair.new }, true))
         box = Geometry.box_union(box, note:bbox(pair.new))
