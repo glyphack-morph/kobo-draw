@@ -159,7 +159,7 @@ A note can hold pictures (Excalidraw image elements): the Mac screen picture, pi
 - The header of a book card (its label, quote and picture) is never selected and never removed by the eraser. The Draw on it picture and the Mac screen picture are.
 - Sync: the bytes go over a second encrypted connection to the paired Mac with the same token and pinned certificate as the strokes, one picture at a time and only while the pen is away. After every reconnect the tablet sends the pictures the hub says it lacks and fetches the pictures its notes show that it lacks. See server/README.md, Pictures, for the wire format.
 - Deleting a note deletes its pictures and their stored copies. A picture no element shows any more is deleted with its stored copy the next time the note is opened, as is what an interrupted write left (a .tmp file).
-- Export from the notes list writes the pictures into the .excalidraw file as data URLs, so it opens with them on excalidraw.com.
+- Export from the notes list writes the pictures into the .excalidraw file as data URLs, so it opens with them on excalidraw.com. The file is named after the note: letters, digits, spaces, dots, dashes and underscores stay, anything else becomes _, and the name is cut at 100 characters (excalidraw.lua, Excalidraw.safe_name).
 
 For code inside the plugin, the open canvas (Canvas.current()) has:
 

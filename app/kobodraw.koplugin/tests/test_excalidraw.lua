@@ -116,3 +116,12 @@ T.case("safe file names", function()
     T.eq(X.safe_name("Meeting/notes: 1"), "Meeting_notes_ 1")
     T.eq(X.safe_name("..."), "note")
 end)
+
+T.case("safe file names stay short enough for the file system", function()
+    -- 300 characters plus .excalidraw and .tmp would pass the 255 bytes a
+    -- file name may have, and Export failed with "name too long".
+    T.eq(X.safe_name(string.rep("a", 300)), string.rep("a", X.MAX_NAME))
+    T.truthy(X.MAX_NAME + #".excalidraw.tmp" <= 255)
+    -- No space left at the end of the cut.
+    T.eq(X.safe_name(string.rep("a", X.MAX_NAME - 1) .. " b"), string.rep("a", X.MAX_NAME - 1))
+end)

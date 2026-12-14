@@ -293,9 +293,16 @@ function Excalidraw.resized(el, from, to, now_ms)
     return copy
 end
 
--- File name made of the note name with unsafe characters replaced.
+-- The longest file name made from a note name, before its extension, in
+-- bytes (UTF-8); with the extension it stays well under the 255 bytes
+-- file systems take.
+Excalidraw.MAX_NAME = 100
+
+-- File name made of the note name with unsafe characters replaced, at
+-- most MAX_NAME bytes.
 function Excalidraw.safe_name(name)
     local s = (name or ""):gsub("[^%w%-_ %.]", "_"):gsub("^[%s%.]+", ""):gsub("%s+$", "")
+    s = s:sub(1, Excalidraw.MAX_NAME):gsub("%s+$", "")
     if s == "" then
         s = "note"
     end
