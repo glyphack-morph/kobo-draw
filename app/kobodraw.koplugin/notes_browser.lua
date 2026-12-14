@@ -321,10 +321,12 @@ function NotesBrowser:show()
     UIManager:show(self.menu)
 end
 
--- Builds the list again from the store and shows its first page.
+-- Builds the list again from the store and stays on the page shown (the
+-- last one when the list got shorter), so an action on page 2 or later
+-- (Send to Mac, Rename, Delete, a sync ending) does not jump to page 1.
 function NotesBrowser:reload()
     if self.menu then
-        self:update_menu(self:items())
+        self:update_menu(self:items(), -1)
     end
 end
 

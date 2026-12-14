@@ -700,5 +700,41 @@ T.case("Rename: a failed save says so and keeps the old name; ink stored meanwhi
     Env.check_errors()
 end)
 
+T.case("Send to Mac, Rename and Delete on page 2 stay on page 2", function()
+    make_notes(12)
+    local menu = open_list()
+    menu:onNextPage()
+    T.eq(menu.page, 2)
+    -- Send to Mac: the list is built again when the sending ends.
+    Env.hold_item("Note 3")
+    Env.press_top("Send to Mac")
+    T.truthy(sync_request and sync_request.on_done, "a sending asked")
+    sync_request.on_done()
+    Env.tick()
+    T.eq(top_menu(), menu)
+    T.eq(menu.page, 2, "still on page 2 after Send to Mac")
+    -- Rename.
+    Env.hold_item("Note 3")
+    Env.press_top("Rename")
+    Env.top().typed = "Note 3 renamed"
+    Env.press_top("Rename")
+    T.eq(top_menu(), menu)
+    T.eq(menu.page, 2, "still on page 2 after Rename")
+    local renamed
+    for _, item in ipairs(menu.item_table) do
+        renamed = renamed or item.text == "Note 3 renamed"
+    end
+    T.truthy(renamed, "listed under the new name")
+    -- Delete.
+    Env.hold_item("Note 2")
+    Env.press_top("Delete")
+    Env.press_top("Delete")
+    T.eq(top_menu(), menu)
+    T.eq(menu.page, 2, "still on page 2 after Delete")
+    T.eq(line("Note 2"), nil)
+    close_list()
+    Env.check_errors()
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)
