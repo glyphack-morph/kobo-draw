@@ -47,9 +47,11 @@ local function defaultBinary()
 end
 
 -- Matches only a process whose command line starts with the binary path, so
--- the shell running the check itself is never counted.
+-- the shell running the check itself is never counted. pgrep and pkill read
+-- the pattern as an extended regular expression, so the characters that
+-- mean something there, like the ( ) of "Dropbox (Personal)", are escaped.
 local function processPattern(bin)
-    return "^" .. bin .. "( |$)"
+    return "^" .. bin:gsub("[%]%[%(%)%.%*%+%?{}|%^%$\\]", "\\%0") .. "( |$)"
 end
 
 function Hub.running(bin)

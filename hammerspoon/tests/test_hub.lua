@@ -63,14 +63,28 @@ utf8 = utf8 or { char = function() return "\239\191\189" end }
 hs = {
     execute = function(command)
         mac.commands[#mac.commands + 1] = command
-        if command:match("^pgrep ") then return "", mac.hubs > 0 end
+        if command:match("^pgrep ") then
+            if mac.hubs == 0 then return "", false end
+            -- pgrep reads its pattern as an extended regular expression;
+            -- grep -E reads it the same way.
+            local pattern = command:match("^pgrep %-f ('.*') >/dev/null$")
+            local check = io.popen("printf '%s\\n' " .. mac.cmdline .. " | grep -Eq " .. pattern .. " && echo yes")
+            local found = check:read("a") == "yes\n"
+            check:close()
+            return "", found
+        end
         if command:match("^pkill ") then
             -- A hub saves and exports pending notes before it exits.
             local count = mac.hubs
             later(mac.exitSeconds, function() mac.hubs = mac.hubs - count end)
             return "", count > 0
         end
-        if command:match("^nohup ") then mac.hubs = mac.hubs + 1 end
+        if command:match("^nohup ") then
+            -- The hub's command line, as pgrep -f sees it: nohup runs the
+            -- binary with the options after it.
+            mac.hubs = mac.hubs + 1
+            mac.cmdline = "'" .. command:match("^nohup '(.-)' >>"):gsub("' ", " "):gsub(" '", " ") .. "'"
+        end
         return "", true
     end,
     timer = {
@@ -143,6 +157,15 @@ case("Restart hub leaves alone a hub the Spoon did not start (hub = false)", fun
     for _, c in ipairs(mac.commands) do
         check(not c:match("^pkill ") and not c:match("^nohup "), "ran " .. c)
     end
+end)
+
+case("a hub from a binary whose path has ( ), + or . in it is found running", function()
+    newMac()
+    local Hub = loadHub()
+    local bin = "/Users/me/Dropbox (Personal)/c++/.local/kobodraw-hub"
+    check(Hub.start({ bin = bin }), "first start")
+    check(Hub.running(bin), "the running hub was not found")
+    check(not Hub.start({ bin = bin }), "a second hub was started")
 end)
 
 print(string.format("%d passed, %d failed", passed, failed))
