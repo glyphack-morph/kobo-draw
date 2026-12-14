@@ -282,3 +282,40 @@ func TestReplacingAPlainFileKeepsItWhenItChanges(t *testing.T) {
 		t.Fatal("the plain file was removed with an edit the hub had not read")
 	}
 }
+
+// TestLivePageEditOutlivesACrash makes an edit on the live page while no
+// tablet is connected, with a quiet time far longer than the test: the
+// edit is only on the Mac, so it must be on disk at once, or a hub killed
+// now loses it.
+func TestLivePageEditOutlivesACrash(t *testing.T) {
+	h, err := New(Config{HTTPAddr: "127.0.0.1:0", TCPAddr: "127.0.0.1:0", DataDir: t.TempDir(), Quiet: time.Hour, MaxWait: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.Close() })
+	if _, err := h.applySnapshot(protocol.Snapshot{Note: note.New(testNote, "Board", 1)}); err != nil {
+		t.Fatal(err)
+	}
+	v := dialViewer(t, &testHub{Hub: h})
+	v.expect("notes")
+	v.send(`{"t":"update","note":"` + testNote + `","el":` + rectJSON("m1", 3, 0) + `}`)
+
+	stored := filepath.Join(h.store.Dir(), testNote+".excalidraw")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		b, err := os.ReadFile(stored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := note.Decode(b); err == nil {
+			if _, ok := n.Element("m1"); ok {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the live page's edit is still only in memory")
+		}
+	}
+}

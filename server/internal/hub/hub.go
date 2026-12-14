@@ -65,8 +65,10 @@ type Hub struct {
 	store    *store.Store
 	exporter *exporter
 	saver    *debouncer
-	bg       *backgrounds
-	files    *fileStore
+	// flusher saves a note changed on the Mac at once (see applyMacEdit).
+	flusher *flusher
+	bg      *backgrounds
+	files   *fileStore
 
 	identity   auth.Identity
 	tlsConfig  *tls.Config
@@ -154,6 +156,9 @@ func New(cfg Config) (*Hub, error) {
 	}
 	h.pairing = newPairing(h)
 	h.saver = newDebouncer(cfg.Quiet, cfg.MaxWait, h.persist)
+	// A save that fails here is tried again, and logged, by persist: the
+	// note stays unsaved in the store.
+	h.flusher = newFlusher(func(id string) { h.store.Save(id) })
 	if cfg.ExportDir == "" {
 		return h, nil
 	}
@@ -394,6 +399,7 @@ func (h *Hub) Close() error {
 	err := h.httpSrv.Shutdown(ctx)
 	h.closeViewers()
 	h.wg.Wait()
+	h.flusher.Wait()
 	h.retryMu.Lock()
 	for id, r := range h.retries {
 		r.timer.Stop()

@@ -83,3 +83,52 @@ func (d *debouncer) Flush() {
 	}
 	d.mu.Unlock()
 }
+
+// flusher runs fn for a key at once, in a goroutine of its own. A key
+// touched again while its fn runs runs once more right after, so a burst
+// of touches costs two runs, not one each, and the last run starts after
+// the last touch.
+type flusher struct {
+	fn func(key string)
+	mu sync.Mutex
+	// again holds the keys whose fn runs now, true when touched since it
+	// started.
+	again map[string]bool
+	wg    sync.WaitGroup
+}
+
+func newFlusher(fn func(key string)) *flusher {
+	return &flusher{fn: fn, again: map[string]bool{}}
+}
+
+// Touch runs fn for key now, or right after the run going on.
+func (f *flusher) Touch(key string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, running := f.again[key]; running {
+		f.again[key] = true
+		return
+	}
+	f.again[key] = false
+	f.wg.Add(1)
+	go func() {
+		defer f.wg.Done()
+		for {
+			f.fn(key)
+			f.mu.Lock()
+			more := f.again[key]
+			if more {
+				f.again[key] = false
+			} else {
+				delete(f.again, key)
+			}
+			f.mu.Unlock()
+			if !more {
+				return
+			}
+		}
+	}()
+}
+
+// Wait returns once every run has ended.
+func (f *flusher) Wait() { f.wg.Wait() }

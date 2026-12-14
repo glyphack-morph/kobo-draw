@@ -193,6 +193,8 @@ Things to know about synced folders:
 
 A note changes on the Mac in two places, and both reach the tablet: the live page with Edit on, and the note's own export file, edited in Obsidian or in any Excalidraw that opens it (excalidraw.com, for one). Both go through the same code in the hub. A changed element gets an updated time later than the hub's copy, so it wins wherever the copies meet. Tablets and the live page get the change as update and delete lines, and a tablet with the note closed gets it when it opens the note.
 
+A change made on the Mac is saved into the data folder at once, since no tablet may hold it yet; a burst of changes, such as many elements moved together on the live page, costs a save or two, not one each. Its export file follows after the quiet time like any change (see Protocol decisions). Up to 0.12.5 a change on the live page waited for that quiet time, up to 10 seconds while you kept editing, and a hub that died or was killed meanwhile lost it when no tablet was connected.
+
 How the hub reads an export file:
 
 - It watches only each note's own file: the one it last wrote or read for the note, else the one the note's name gives. Clips and other files are never read.
@@ -410,7 +412,7 @@ These are the choices the hub makes where the protocol leaves room.
 - Excalidraw ignores appState.name when it opens a file. The note name lives in the hub, the live page and the export file name. It is lost if the file is saved again from Excalidraw.
 - Stored and exported .excalidraw files are compact JSON, not pretty printed.
 - Export names: when two notes share a name (ignoring upper and lower case), the later one is written as "Name (note id).excalidraw". Renaming a note deletes its old export file, when that file is still the note's. A file of the name that is not the note's is never written over; see Pick the export folder.
-- A changed note is saved and exported after 1 second without changes, or at the latest 10 seconds after the first unsaved change, even while you keep writing. On shutdown all pending changes are saved and exported.
+- A changed note is saved and exported after 1 second without changes, or at the latest 10 seconds after the first unsaved change, even while you keep writing. A change from the Mac is saved at once and exported by the same rule (see Edits made on the Mac). Saves run one at a time, so the newest copy of a note is the one left on disk. On shutdown all pending changes are saved and exported.
 - hover from the tablet is passed on only to the viewers that watch that note. It is never stored and does not change the note.
 - hover_on from a viewer is stored in memory and sent to every tablet and every viewer. A tablet gets it in welcome.hover when it connects, a viewer gets it right after the note on connect. It starts on when the hub starts. The Hammerspoon overlay sends its saved choice every time it connects.
 - screenshot from the tablet goes to every viewer. When no viewer is connected the hub answers the tablet with {"t":"background","note":"...","error":"no overlay connected"}.

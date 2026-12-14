@@ -19,9 +19,12 @@ import (
 
 // Store holds every note. It is safe for concurrent use.
 type Store struct {
-	dir   string
-	mu    sync.Mutex
-	notes map[string]*note.Note
+	dir string
+	mu  sync.Mutex
+	// saveMu makes saves one at a time, so a save that took an older copy
+	// of a note never writes it over the copy a later save took.
+	saveMu sync.Mutex
+	notes  map[string]*note.Note
 	// unsaved holds the ids of notes modified since they were last written.
 	unsaved map[string]bool
 }
@@ -125,7 +128,10 @@ func (s *Store) List() []note.Summary {
 
 // Save returns the note's current state as the bytes of its file. It writes
 // them to disk atomically when the note was modified since the last write.
+// Saves run one at a time, so the file ends up with the newest copy.
 func (s *Store) Save(id string) ([]byte, error) {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
 	n, ok := s.notes[id]
 	if !ok {
