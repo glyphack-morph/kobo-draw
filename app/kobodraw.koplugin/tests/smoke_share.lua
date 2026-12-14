@@ -420,27 +420,8 @@ T.case("without email set up the settings open above the note, the password mask
     Env.check_errors()
 end)
 
--- KOReader's turnOnWifiAndWaitForConnection as it goes on a Kobo: it
--- shows "Connecting to Wi-Fi…", an info message the canvas lets the pen
--- close, returns it, and calls back once connected. up() brings Wi-Fi up.
-local function koreader_wifi()
-    local InfoMessage = require("ui/widget/infomessage")
-    local wifi = { asked = 0 }
-    function Env.NetworkMgr.turnOnWifiAndWaitForConnection(_, fn)
-        wifi.asked = wifi.asked + 1
-        wifi.fn = fn
-        wifi.info = InfoMessage:new{ text = "Connecting to Wi-Fi…" }
-        UIManager:show(wifi.info)
-        return wifi.info
-    end
-    function wifi.up()
-        Env.NetworkMgr.wifi = true
-        UIManager:close(wifi.info)
-        wifi.fn()
-        Env.tick()
-    end
-    return wifi
-end
+-- KOReader turning Wi-Fi on (smoke_env.lua).
+local koreader_wifi = Env.koreader_wifi
 
 T.case("with Wi-Fi off a dialog waits above the note; the pen neither draws nor sends meanwhile", function()
     local c = Canvas.current()

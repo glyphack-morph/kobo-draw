@@ -924,7 +924,9 @@ local function setup_modules(opts)
         end,
     })
 
-    local NetworkMgr = { wifi = false }
+    -- pending_connection is true while KOReader tries to connect, as in
+    -- the real one; Env.koreader_wifi models an attempt.
+    local NetworkMgr = { wifi = false, pending_connection = false }
     function NetworkMgr:isConnected() return self.wifi end
     function NetworkMgr:isWifiOn() return self.wifi end
     function NetworkMgr:isOnline() return self.wifi end
@@ -1422,6 +1424,47 @@ function Env.press_top(text)
         end
     end
     error("no button " .. text .. " on top (" .. tostring(top.kind) .. ": " .. table.concat(texts, ", ") .. ")", 2)
+end
+
+-- KOReader's turnOnWifiAndWaitForConnection as it goes on a Kobo: it
+-- shows "Connecting to Wi-Fi…", an info message the canvas lets the pen
+-- close, returns it, and calls back once connected; NetworkMgr's
+-- pending_connection is true meanwhile. up() brings Wi-Fi up. give_up()
+-- is KOReader giving up after about 45 s: it closes its message, shows
+-- its error (wifi.error) and calls nothing back. end_quietly() ends the
+-- attempt without a word, as closing KOReader's list of networks does.
+function Env.koreader_wifi()
+    local InfoMessage = require("ui/widget/infomessage")
+    local NetworkMgr = Env.NetworkMgr
+    local wifi = { asked = 0 }
+    function NetworkMgr.turnOnWifiAndWaitForConnection(_, fn)
+        wifi.asked = wifi.asked + 1
+        wifi.fn = fn
+        NetworkMgr.pending_connection = true
+        wifi.info = InfoMessage:new{ text = "Connecting to Wi-Fi…" }
+        UIManager:show(wifi.info)
+        return wifi.info
+    end
+    function wifi.up()
+        NetworkMgr.wifi = true
+        UIManager:close(wifi.info)
+        wifi.fn()
+        NetworkMgr.pending_connection = false
+        Env.tick()
+    end
+    function wifi.give_up()
+        NetworkMgr.pending_connection = false
+        UIManager:close(wifi.info)
+        wifi.error = InfoMessage:new{ text = "Error connecting to the network" }
+        UIManager:show(wifi.error)
+        Env.tick()
+    end
+    function wifi.end_quietly()
+        NetworkMgr.pending_connection = false
+        UIManager:close(wifi.info)
+        Env.tick()
+    end
+    return wifi
 end
 
 -- A picture of 160 by 80 pixels stretched over the screen rect from (x1,

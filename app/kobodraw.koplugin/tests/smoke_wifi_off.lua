@@ -59,25 +59,8 @@ SyncClient.test_connection = function()
     return { ok = true, mac = { hub = "Studio" } }
 end
 
--- KOReader turning Wi-Fi on: its own message on top until wifi.up().
-local function koreader_wifi()
-    local InfoMessage = require("ui/widget/infomessage")
-    local wifi = { asked = 0 }
-    function Env.NetworkMgr.turnOnWifiAndWaitForConnection(_, fn)
-        wifi.asked = wifi.asked + 1
-        wifi.fn = fn
-        wifi.info = InfoMessage:new{ text = "Connecting to Wi-Fi…" }
-        UIManager:show(wifi.info)
-        return wifi.info
-    end
-    function wifi.up()
-        Env.NetworkMgr.wifi = true
-        UIManager:close(wifi.info)
-        wifi.fn()
-        Env.tick()
-    end
-    return wifi
-end
+-- KOReader turning Wi-Fi on (smoke_env.lua).
+local koreader_wifi = Env.koreader_wifi
 
 -- Fails unless the canvas lies under the top widget.
 local function above_canvas(c, label)
@@ -224,6 +207,66 @@ T.case("Wi-Fi still busy or not coming on: one message says no notes were sent",
     T.eq(#UIManager._window_stack, 1, "KOReader's message alone")
     clear_screen()
     T.eq(#pushes, 0)
+    Env.check_errors()
+end)
+
+T.case("KOReader giving up on Wi-Fi closes the waiting dialog: its error stays alone, over the note", function()
+    pushes = {}
+    clear_screen()
+    plugin:new_note()
+    Env.tick()
+    local c = Canvas.current()
+    pen_tap(300, 600)
+    T.eq(Env.top(), c)
+    Env.NetworkMgr.wifi = false
+    local wifi = koreader_wifi()
+    tap_sync_now()
+    pen_tap(300, 600)
+    local waiting = Env.top()
+    T.eq(waiting.title, WAITING)
+    Env.advance(44)
+    T.eq(Env.top(), waiting, "still waiting while KOReader tries")
+    wifi.give_up()
+    Env.advance(1.5)
+    T.falsy(Env.shown(waiting), "the waiting dialog closed")
+    T.eq(Env.top(), wifi.error, "KOReader's error on top")
+    T.eq(UIManager._window_stack[#UIManager._window_stack - 1].widget, c, "right over the note: no second message")
+    -- Wi-Fi coming up later after all sends nothing.
+    Env.NetworkMgr.wifi = true
+    Env.advance(5)
+    T.eq(#pushes, 0)
+    pen_tap(300, 600)
+    T.eq(Env.top(), c, "the pen closes KOReader's error")
+    Env.check_errors()
+end)
+
+T.case("an attempt that ends without a word closes the waiting dialog with ours; one that connected after all sends", function()
+    pushes = {}
+    clear_screen()
+    Env.NetworkMgr.wifi = false
+    local wifi = koreader_wifi()
+    tap_sync_now()
+    UIManager:close(wifi.info)
+    Env.tick()
+    local waiting = Env.top()
+    T.eq(waiting.title, WAITING)
+    wifi.end_quietly()
+    Env.advance(1.5)
+    T.falsy(Env.shown(waiting))
+    T.eq(Env.top().text, "Wi-Fi did not connect, so no notes were sent. Check Wi-Fi and try again.")
+    T.eq(#UIManager._window_stack, 1, "the message alone")
+    clear_screen()
+    -- Connected, but KOReader's call back got lost: the notes go.
+    wifi = koreader_wifi()
+    tap_sync_now()
+    UIManager:close(wifi.info)
+    Env.tick()
+    Env.NetworkMgr.wifi = true
+    Env.NetworkMgr.pending_connection = false
+    Env.advance(1.5)
+    T.eq(#pushes, 1, "sent once")
+    T.eq(Env.top().text, "Sent 1 note to Studio at " .. HOST .. ".")
+    clear_screen()
     Env.check_errors()
 end)
 

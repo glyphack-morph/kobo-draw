@@ -197,24 +197,8 @@ local function tap_update()
     Env.tick()
 end
 
-local function koreader_wifi()
-    local InfoMessage = require("ui/widget/infomessage")
-    local wifi = { asked = 0 }
-    function Env.NetworkMgr.turnOnWifiAndWaitForConnection(_, fn)
-        wifi.asked = wifi.asked + 1
-        wifi.fn = fn
-        wifi.info = InfoMessage:new{ text = "Connecting to Wi-Fi…" }
-        UIManager:show(wifi.info)
-        return wifi.info
-    end
-    function wifi.up()
-        Env.NetworkMgr.wifi = true
-        UIManager:close(wifi.info)
-        wifi.fn()
-        Env.tick()
-    end
-    return wifi
-end
+-- KOReader turning Wi-Fi on (smoke_env.lua).
+local koreader_wifi = Env.koreader_wifi
 
 local OFFER = "A new version of Draw is out.\n\nInstalled: v0.9.0\nLatest: v0.10.0 (1 KB)\n\n"
     .. "Update downloads it from GitHub, checks it and replaces the plugin. KOReader then needs a restart."
