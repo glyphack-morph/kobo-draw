@@ -500,7 +500,7 @@ func TestViewerEditReachesTabletAndOtherViewers(t *testing.T) {
 	d.send(snapshotLine("n", 100), `{"t":"active","note":"`+testNote+`"}`, beginLine("s1"))
 	d.read()
 	editor, other := dialViewer(t, h), dialViewer(t, h)
-	editor.expect("note")
+	shown := editor.expect("note").(protocol.Snapshot).Note
 	other.expect("note")
 
 	rect := `{"id":"m1","type":"rectangle","x":1,"y":2,"width":30,"height":40,"strokeColor":"#e03131","strokeWidth":2,"backgroundColor":"#ffc9c9","updated":5}`
@@ -518,7 +518,8 @@ func TestViewerEditReachesTabletAndOtherViewers(t *testing.T) {
 		t.Fatalf("second edit: x %v updated %d", again.El.X, again.El.Updated)
 	}
 
-	editor.send(`{"t":"delete","note":"` + testNote + `","ids":["s1"]}`)
+	s1, _ := shown.Element("s1")
+	editor.send(fmt.Sprintf(`{"t":"delete","note":%q,"ids":["s1"],"base":{"s1":%d}}`, testNote, s1.Version))
 	if del := d.read().(protocol.Delete); len(del.IDs) != 1 || del.IDs[0] != "s1" {
 		t.Fatalf("tablet got %+v", del)
 	}
@@ -564,5 +565,70 @@ func TestUnchangedSnapshotIsNotWrittenAgain(t *testing.T) {
 	waitFile(t, exported)
 	if _, err := os.Stat(stored); err != nil {
 		t.Errorf("a changed note was not stored: %v", err)
+	}
+}
+
+// TestPageChangesOnlyWhatItSaw is the live page's side of the reported
+// loss: a page may change or delete an element only when it held the
+// hub's copy. A delete or update made to an older copy, while the tablet
+// was still drawing the stroke or had changed the element since, leaves
+// the tablet's copy and shows it on the page again.
+func TestPageChangesOnlyWhatItSaw(t *testing.T) {
+	h := startHub(t)
+	d := dialDevice(t, h)
+	d.send(snapshotLine("n", 100), `{"t":"active","note":"`+testNote+`"}`)
+	d.read()
+	page := dialViewer(t, h)
+	page.expect("note")
+
+	// The page gets the stroke's start, then the tablet goes on drawing
+	// it; the page deletes the copy it held before the points came.
+	d.send(beginLine("s1"))
+	begun := page.expect("begin").(protocol.Begin).El.Version
+	d.send(`{"t":"pts","note":"` + testNote + `","id":"s1","points":[[5,5]],"pressures":[0.5]}`)
+	pts := page.expect("pts").(protocol.Pts)
+	if pts.Version <= begun {
+		t.Fatalf("points line version %d after begin %d", pts.Version, begun)
+	}
+	page.send(fmt.Sprintf(`{"t":"delete","note":%q,"ids":["s1"],"base":{"s1":%d}}`, testNote, begun))
+	if back := page.expect("update").(protocol.Update); back.El.ID != "s1" || len(back.El.Points) != 2 {
+		t.Fatalf("page got %+v, want the stroke back", back.El)
+	}
+	// Nor may a page that never got the element, or an older page
+	// without bases, delete it.
+	page.send(`{"t":"delete","note":"` + testNote + `","ids":["s1"]}`)
+	page.expect("update")
+
+	// An update to an older copy does not win either.
+	rect := `{"id":"m1","type":"rectangle","x":1,"y":2,"width":30,"height":40,"strokeWidth":2,"updated":5}`
+	page.send(`{"t":"update","note":"` + testNote + `","el":` + rect + `}`)
+	d.read()
+	d.send(`{"t":"update","note":"` + testNote + `","el":` + strings.Replace(rect, `"x":1`, `"x":50`, 1) + `}`)
+	theirs := page.expect("update").(protocol.Update).El.Version
+	page.send(`{"t":"update","note":"` + testNote + `","el":` + strings.Replace(rect, `"y":2`, `"y":70`, 1) + `,"base":` + fmt.Sprint(theirs-1) + `}`)
+	if back := page.expect("update").(protocol.Update); back.El.X != 50 || back.El.Y != 2 {
+		t.Fatalf("page got %+v, want the tablet's copy", back.El)
+	}
+	n, _ := h.store.Get(testNote)
+	if s1, ok := n.Element("s1"); !ok || len(s1.Points) != 2 {
+		t.Fatal("the stroke is gone")
+	}
+	if m1, _ := n.Element("m1"); m1.X != 50 || m1.Y != 2 {
+		t.Fatalf("m1 at %g,%g, want the tablet's 50,2", m1.X, m1.Y)
+	}
+
+	// With the copy it holds, the page deletes and changes as before,
+	// and an element it changed itself it may change again.
+	page.send(fmt.Sprintf(`{"t":"update","note":%q,"el":%s,"base":%d}`, testNote, strings.Replace(rect, `"y":2`, `"y":80`, 1), theirs))
+	if u := d.read().(protocol.Update); u.El.Y != 80 {
+		t.Fatalf("tablet got %+v", u.El)
+	}
+	page.send(fmt.Sprintf(`{"t":"update","note":%q,"el":%s,"base":%d}`, testNote, strings.Replace(rect, `"y":2`, `"y":90`, 1), theirs))
+	if u := d.read().(protocol.Update); u.El.Y != 90 {
+		t.Fatalf("tablet got %+v", u.El)
+	}
+	page.send(fmt.Sprintf(`{"t":"delete","note":%q,"ids":["s1"],"base":{"s1":%d}}`, testNote, pts.Version))
+	if del := d.read().(protocol.Delete); len(del.IDs) != 1 || del.IDs[0] != "s1" {
+		t.Fatalf("tablet got %+v", del)
 	}
 }

@@ -472,7 +472,8 @@ func (n *Note) forgetOldDeleted(now int64) {
 // Merge folds a document from the tablet into the note, element by element.
 // The files map becomes the union of both: a picture's bytes never change,
 // and a tablet that does not know pictures sends an empty map.
-// Of two copies of an element the one with the later updated time stays. An
+// Of two copies of an element the one with the later updated time stays,
+// with a version that never goes back (see keptVersion). An
 // element one side deleted at or after the other side's updated time stays
 // deleted. Elements keep the document's order, followed by the ones only the
 // note held. The name, view and kobodraw block come from the document unless
@@ -508,6 +509,8 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 		pick := el.Clone()
 		if own, ok := mine[el.ID]; ok && own.Updated > el.Updated {
 			pick, diverged = own, true
+		} else if ok {
+			pick.Version = keptVersion(own, pick)
 		}
 		if gone(pick) {
 			diverged = true
@@ -547,6 +550,17 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 	n.forgetOldDeleted(time.Now().UnixMilli())
 	changed := filesChanged || !sameStamps(before, merged) || !sameAppState(beforeApp, n.AppState) || !beforeMeta.Equal(n.Kobodraw)
 	return Merged{Diverged: diverged, Changed: changed}, nil
+}
+
+// keptVersion is the version the document's copy of an element takes over
+// the note's own: the note's when both draw the same, else one above both.
+// So a version never goes back, and a copy that draws otherwise has a new
+// one, which Excalidraw apps and the live page go by.
+func keptVersion(own, doc excalidraw.Element) int64 {
+	if own.SameDrawing(doc) {
+		return own.Version
+	}
+	return max(doc.Version, own.Version+1)
 }
 
 // sameStamps reports whether two element lists hold the same ids with the
