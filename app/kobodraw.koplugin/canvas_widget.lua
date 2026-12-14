@@ -3167,7 +3167,10 @@ function Canvas:deselect()
     self:selection_changed()
 end
 
--- Drops the selection when none of its elements is left in the note.
+-- After a change to the note that did not come from the selection (undo,
+-- redo, the hub): drops the selection when none of its elements is left,
+-- otherwise draws its frame again. The toolbar follows, since an open
+-- style panel shows the style of the selected item.
 function Canvas:check_selection()
     local sel = self.selection
     if not sel then
@@ -3181,6 +3184,7 @@ function Canvas:check_selection()
     end
     self:show_rect(x, y, w, h)
     self:show_rect(self:selection_area())
+    self:selection_changed()
 end
 
 -- Runs when the pen has rested on one spot for HOLD_TIME: selects the top

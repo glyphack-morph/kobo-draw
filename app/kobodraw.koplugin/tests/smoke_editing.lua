@@ -28,8 +28,12 @@ local Ink = require("kobodraw.ink")
 local plugin = KoboDraw:new{}
 local shared = plugin.shared
 
--- A new note, open and shown.
+-- A new note, open and shown, with the default colour, width, text size
+-- and style.
 local function new_canvas()
+    for _, key in ipairs({ "color", "width", "text_size", "style" }) do
+        shared.settings:set(key, nil)
+    end
     plugin:new_note()
     Env.tick()
     return Canvas.current()
@@ -188,6 +192,43 @@ T.case("colour, text size and opacity of a selected shape reach the text inside 
     T.eq(c.note.by_id[box.id].strokeColor, "#1e1e1e")
     Env.advance(2)
     Env.shows_full_render(c, "after the undos")
+    Env.check_errors()
+end)
+
+T.case("the open style panel shows the selected item's style after undo, redo and a change from the hub", function()
+    local c = new_canvas()
+    c:on_button("rectangle")
+    Env.stroke({ 200, 300, 300, 350, 400, 400 })
+    c:on_button("pen")
+    local box = last(c)
+    c:on_button("top")
+    Env.advance(1)
+    Env.hold_select(c, 200, 350)
+    tap_button(c, "style")
+    tap_value(c, 50, "opacity")
+    tap_value(c, 25, "opacity")
+    tap_value(c, "dashed", "strokeStyle")
+    T.eq(c.note.by_id[box.id].opacity, 25)
+    T.eq(c.note.by_id[box.id].strokeStyle, "dashed")
+    for i = 1, 3 do
+        c:on_button("undo")
+        Env.advance(2)
+        Env.shows_full_render(c, "undo " .. i)
+    end
+    T.eq(c.note.by_id[box.id].opacity, 100)
+    for i = 1, 3 do
+        c:on_button("redo")
+        Env.advance(2)
+        Env.shows_full_render(c, "redo " .. i)
+    end
+    -- The Mac gives the selected box another fill.
+    local copy = Excalidraw.revised(c.note.by_id[box.id], c.note:now_ms() + 1000)
+    copy.backgroundColor = "#a5d8ff"
+    c:on_remote({ t = "update", note = c.note.id, el = copy })
+    Env.advance(2)
+    Env.shows_full_render(c, "a change from the hub")
+    tap_button(c, "style")
+    c:deselect()
     Env.check_errors()
 end)
 
