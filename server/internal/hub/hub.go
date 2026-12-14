@@ -439,18 +439,47 @@ func (h *Hub) Close() error {
 	return err
 }
 
-// retry is a note whose save or export failed: how often in a row, and
-// the timer of the next try.
+// retry is a note whose save or export failed: how often in a row, the
+// timer of the next try, and the cause of the failure last logged and
+// when.
 type retry struct {
-	tries int
-	timer *time.Timer
+	tries  int
+	timer  *time.Timer
+	logged string
+	at     time.Time
+}
+
+// relogAfter is how long a failure that keeps its cause waits before it
+// is logged again.
+const relogAfter = time.Hour
+
+// report says whether the failure err at now goes to the log: the first,
+// one with another cause than the one last logged, and the same cause
+// again relogAfter after it was logged. The cause is how the error begins
+// (save or export, and the note) and the error at the bottom of its
+// chain, like permission denied, without the temporary file in between,
+// which differs on every try.
+func (r *retry) report(err error, now time.Time) bool {
+	root := err
+	for u := errors.Unwrap(root); u != nil; u = errors.Unwrap(root) {
+		root = u
+	}
+	op, _, _ := strings.Cut(err.Error(), ":")
+	cause := op + ": " + root.Error()
+	if cause == r.logged && now.Sub(r.at) < relogAfter {
+		return false
+	}
+	r.logged, r.at = cause, now
+	return true
 }
 
 // persist saves and exports a note (see save). When that fails it is
 // tried again after Quiet, and twice as long after each failure that
 // follows, up to a minute, until it works or the hub stops. Close tries
-// once more. The export never writes over a file changed meanwhile: the
-// hub reads that first.
+// once more. A failure is logged when its cause changes, once an hour
+// while it stays, and at the last try when the hub stops; the log says
+// when it works again. The export never writes over a file changed
+// meanwhile: the hub reads that first.
 func (h *Hub) persist(id string) {
 	err := h.save(id)
 	h.retryMu.Lock()
@@ -459,10 +488,10 @@ func (h *Hub) persist(id string) {
 	if r != nil {
 		r.timer.Stop()
 	}
-	if err != nil {
-		log.Print(err)
-	}
-	if err == nil || h.ctx.Err() != nil {
+	if err == nil {
+		if r != nil {
+			log.Printf("saving and exporting %s works again after %d failed tries", id, r.tries)
+		}
 		delete(h.retries, id)
 		return
 	}
@@ -471,6 +500,13 @@ func (h *Hub) persist(id string) {
 		h.retries[id] = r
 	}
 	r.tries++
+	if r.report(err, time.Now()) || h.ctx.Err() != nil {
+		log.Printf("%v (try %d)", err, r.tries)
+	}
+	if h.ctx.Err() != nil {
+		delete(h.retries, id)
+		return
+	}
 	r.timer = time.AfterFunc(min(h.cfg.Quiet<<min(r.tries-1, 16), time.Minute), func() {
 		h.retryMu.Lock()
 		defer h.retryMu.Unlock()

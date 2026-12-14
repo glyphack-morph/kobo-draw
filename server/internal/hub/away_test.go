@@ -1,12 +1,16 @@
 package hub
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -161,6 +165,112 @@ func TestFailedExportIsTriedAgain(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("the hub still tries after the export worked")
+		}
+	}
+}
+
+// logLines holds what the log package writes while a test runs.
+type logLines struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *logLines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+// count is how many lines hold text.
+func (l *logLines) count(text string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, line := range strings.Split(l.buf.String(), "\n") {
+		if strings.Contains(line, text) {
+			n++
+		}
+	}
+	return n
+}
+
+// captureLog sends the log to the lines it returns until the test ends.
+func captureLog(t *testing.T) *logLines {
+	l := &logLines{}
+	log.SetOutput(l)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return l
+}
+
+// TestLastingExportFailureIsLoggedOnce leaves the export folder
+// unwritable while the hub tries the export again and again: the failure
+// is logged once, not on every try, and the log says when it works again.
+func TestLastingExportFailureIsLoggedOnce(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into any folder")
+	}
+	logged := captureLog(t)
+	h := startHubWith(t, Config{DataDir: t.TempDir(), ExportDir: t.TempDir()})
+	d := dialDevice(t, h)
+	n := note.New(testNote, "Board", 1)
+	putAll(t, n, rectJSON("r1", 0, 100))
+	sendNote(t, d, n)
+	waitRecord(t, h, filepath.Join(h.exportDir, "Board.excalidraw"))
+
+	os.Chmod(h.exportDir, 0o555)
+	t.Cleanup(func() { os.Chmod(h.exportDir, 0o755) })
+	d.send(`{"t":"add","note":"` + testNote + `","el":` + rectJSON("t2", 5, time.Now().UnixMilli()) + `}`)
+	tries := func() int {
+		h.retryMu.Lock()
+		defer h.retryMu.Unlock()
+		if r := h.retries[testNote]; r != nil {
+			return r.tries
+		}
+		return 0
+	}
+	for deadline := time.Now().Add(20 * time.Second); tries() < 5; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d tries", tries())
+		}
+	}
+	if got := logged.count("export " + testNote + ":"); got != 1 {
+		t.Fatalf("the failure was logged %d times in %d tries:\n%s", got, tries(), logged.buf.String())
+	}
+
+	os.Chmod(h.exportDir, 0o755)
+	for deadline := time.Now().Add(15 * time.Second); logged.count("works again") == 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the log does not say that the export works again")
+		}
+	}
+}
+
+// TestFailureLogSaysTheSameOnceAnHour is the rule of which failures of a
+// note persist logs while it keeps trying: the first one, another cause,
+// and the same cause again an hour after it was logged. The temporary
+// file in an error differs on every try, so the cause leaves it out.
+func TestFailureLogSaysTheSameOnceAnHour(t *testing.T) {
+	denied := func(tmp string) error {
+		return fmt.Errorf("export n1: create temp file: %w", &os.PathError{Op: "open", Path: tmp, Err: os.ErrPermission})
+	}
+	start := time.Now()
+	r := &retry{}
+	for _, c := range []struct {
+		err   error
+		after time.Duration
+		want  bool
+	}{
+		{denied("/n/.a.tmp-1"), 0, true},
+		{denied("/n/.a.tmp-2"), time.Minute, false},
+		{denied("/n/.a.tmp-3"), 59 * time.Minute, false},
+		{errors.New("export n1: disk full"), 59 * time.Minute, true},
+		{denied("/n/.a.tmp-4"), 60 * time.Minute, true},
+		{denied("/n/.a.tmp-5"), 61 * time.Minute, false},
+		{denied("/n/.a.tmp-6"), 121 * time.Minute, true},
+		{fmt.Errorf("save n1: %w", os.ErrPermission), 122 * time.Minute, true},
+	} {
+		if got := r.report(c.err, start.Add(c.after)); got != c.want {
+			t.Errorf("%v after %v: logged %v, want %v", c.err, c.after, got, c.want)
 		}
 	}
 }
