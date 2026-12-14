@@ -163,23 +163,34 @@ func (h *Hub) applySnapshot(m protocol.Snapshot) (protocol.Message, error) {
 // or in an export file (readback.go), to a note the hub holds, then sends
 // the stored result to the viewers of that note other than from and to
 // every tablet. A changed element gets an updated time later than the
-// stored copy's, so it wins over that copy wherever the two meet. The
-// caller holds mu.
+// stored copy's, so it wins over that copy wherever the two meet. From a
+// live page only what the page saw is applied (see pageSaw). The caller
+// holds mu.
 func (h *Hub) applyMacEdit(from *viewer, ev protocol.NoteEvent) error {
 	id := ev.NoteID()
 	if ev = stamped(ev); ev == nil {
 		return nil
 	}
 	out := ev
+	var back []protocol.Message
 	err := h.store.Modify(id, nil, func(n *note.Note) error {
+		if from != nil {
+			if ev, back = from.saw(n, ev); ev == nil {
+				return nil
+			}
+		}
 		ev = after(ev, n)
 		if err := n.Apply(ev); err != nil {
 			return err
 		}
 		out = withStored(ev, n)
+		from.stored(n, out)
 		return nil
 	})
-	if err != nil {
+	for _, m := range back {
+		from.send(mustEncode(m))
+	}
+	if err != nil || ev == nil {
 		return err
 	}
 	frame := mustEncode(out)
@@ -191,6 +202,72 @@ func (h *Hub) applyMacEdit(from *viewer, ev protocol.NoteEvent) error {
 	h.sendDevices(out)
 	h.saver.Touch(id)
 	return nil
+}
+
+// saw returns the part of an edit from a live page that changes only
+// copies the page held: an element may be changed or deleted when the
+// page's base is the version the hub holds, or the version the page's own
+// last edit was stored with. An element the hub deleted since the page
+// held it stays deleted. It also returns the lines that show the page the
+// hub's copy of what it may not change. nil leaves nothing to apply.
+func (v *viewer) saw(n *note.Note, ev protocol.NoteEvent) (protocol.NoteEvent, []protocol.Message) {
+	held := func(id string, base int64, sent bool) bool {
+		cur, ok := n.Element(id)
+		own, mine := v.own[n.ID()+"/"+id]
+		if !ok {
+			return !sent && !mine
+		}
+		return (sent && cur.Version == base) || (mine && cur.Version == own)
+	}
+	var back []protocol.Message
+	switch m := ev.(type) {
+	case protocol.Update:
+		base, sent := int64(0), m.Base != nil
+		if sent {
+			base = *m.Base
+		}
+		if held(m.El.ID, base, sent) {
+			return m, nil
+		}
+		if cur, ok := n.Element(m.El.ID); ok {
+			return nil, []protocol.Message{protocol.Update{Note: m.Note, El: cur.Clone()}}
+		}
+		return nil, []protocol.Message{protocol.Delete{Note: m.Note, IDs: []string{m.El.ID}}}
+	case protocol.Delete:
+		var ids []string
+		for _, id := range m.IDs {
+			base, sent := m.Base[id]
+			if cur, ok := n.Element(id); ok && !held(id, base, sent) {
+				back = append(back, protocol.Update{Note: m.Note, El: cur.Clone()})
+				continue
+			}
+			ids = append(ids, id)
+		}
+		if len(ids) == 0 {
+			return nil, back
+		}
+		return protocol.Delete{Note: m.Note, IDs: ids}, back
+	}
+	return ev, nil
+}
+
+// stored notes the versions the viewer's own edit was stored with. A nil
+// viewer is the export file.
+func (v *viewer) stored(n *note.Note, ev protocol.NoteEvent) {
+	if v == nil {
+		return
+	}
+	if v.own == nil {
+		v.own = map[string]int64{}
+	}
+	switch m := ev.(type) {
+	case protocol.Update:
+		v.own[n.ID()+"/"+m.El.ID] = m.El.Version
+	case protocol.Delete:
+		for _, id := range m.IDs {
+			delete(v.own, n.ID()+"/"+id)
+		}
+	}
 }
 
 // stamped returns the events the Mac may send: add and update, turned into
@@ -272,8 +349,10 @@ func placeholder(id, name string, created int64) *note.Note {
 	return n
 }
 
-// withStored returns the event to send to viewers: element events carry the
-// element as stored, completed and with its bumped version.
+// withStored returns the event to send on: element events carry the
+// element as stored, completed and with its bumped version, and points
+// the stroke's version, so a live page knows which copy it holds. A live
+// page's bases are left out.
 func withStored(ev protocol.NoteEvent, n *note.Note) protocol.NoteEvent {
 	switch m := ev.(type) {
 	case protocol.Begin:
@@ -283,7 +362,16 @@ func withStored(ev protocol.NoteEvent, n *note.Note) protocol.NoteEvent {
 		m.El = stored(n, m.El)
 		return m
 	case protocol.Update:
-		m.El = stored(n, m.El)
+		m.El, m.Base = stored(n, m.El), nil
+		return m
+	case protocol.Delete:
+		m.Base = nil
+		return m
+	case protocol.Pts:
+		m.Version = stored(n, excalidraw.Element{ID: m.ID}).Version
+		return m
+	case protocol.End:
+		m.Version = stored(n, excalidraw.Element{ID: m.ID}).Version
 		return m
 	}
 	return ev

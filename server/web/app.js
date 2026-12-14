@@ -39,15 +39,23 @@ function showNoteLinks(on) {
 }
 
 // Unsent holds the ids changed and deleted on this page that still have to
-// go to the hub, and the timer that sends them.
+// go to the hub, the version of the hub's copy each change was made to
+// (its base), and the timer that sends them.
 class Unsent {
   constructor() {
     this.changed = new Set();
     this.deleted = new Set();
+    this.bases = new Map();
     this.timer = 0;
   }
 
-  add(changed, deleted) {
+  // add takes ids changed and deleted on this page; baseOf gives the
+  // version of the hub's copy the page held, kept from the first change
+  // since the last send.
+  add(changed, deleted, baseOf) {
+    for (const id of [...changed, ...deleted]) {
+      if (!this.bases.has(id)) this.bases.set(id, baseOf(id));
+    }
     for (const id of changed) this.changed.add(id);
     for (const id of deleted) {
       this.changed.delete(id);
@@ -55,11 +63,12 @@ class Unsent {
     }
   }
 
-  // take returns the ids and empties both sets.
+  // take returns the ids with their bases and empties the sets.
   take() {
-    const out = { changed: [...this.changed], deleted: [...this.deleted] };
+    const out = { changed: [...this.changed], deleted: [...this.deleted], bases: new Map(this.bases) };
     this.changed.clear();
     this.deleted.clear();
+    this.bases.clear();
     return out;
   }
 
@@ -82,7 +91,9 @@ class Unsent {
 // handed over as a new object with a higher version. versions holds the
 // version each element had when it was last handed to or taken from
 // Excalidraw, which tells a change made on this page from one that came
-// from the hub.
+// from the hub. hubVersions holds the version of the hub's copy of each
+// element as it last came from the hub: a change made here goes with it,
+// and the hub takes the change only when its copy is still that one.
 class LiveScene {
   constructor(api) {
     this.api = api;
@@ -93,6 +104,7 @@ class LiveScene {
     this.orderChanged = false;
     this.frame = 0;
     this.versions = new Map();
+    this.hubVersions = new Map();
   }
 
   get id() {
@@ -107,13 +119,16 @@ class LiveScene {
     this.note = note;
     this.els.clear();
     this.versions.clear();
+    this.hubVersions.clear();
     this.order = [];
     for (const el of note ? note.elements : []) this.put(el);
     this.orderChanged = true;
     this.schedule();
   }
 
+  // put takes an element from the hub.
   put(el) {
+    this.hubVersions.set(el.id, el.version);
     if (!this.els.has(el.id)) {
       this.order.push(el.id);
       this.orderChanged = true;
@@ -124,9 +139,11 @@ class LiveScene {
   }
 
   // appendPoints adds points to the stroke in place and grows its size.
-  appendPoints(id, points, pressures) {
+  // version is the stroke's version at the hub once it took them.
+  appendPoints(id, points, pressures, version) {
     const el = this.els.get(id);
     if (!el || el.type !== "freedraw") return;
+    this.hubVersions.set(id, version);
     for (const p of points) el.points.push(p);
     for (const p of pressures || []) el.pressures.push(p);
     fitPoints(el);
@@ -141,6 +158,7 @@ class LiveScene {
       this.els.delete(id);
       this.dirty.delete(id);
       this.versions.delete(id);
+      this.hubVersions.delete(id);
     }
     this.order = this.order.filter((id) => !drop.has(id));
     this.orderChanged = true;
@@ -382,24 +400,28 @@ class Viewer {
     if (!this.edit || !this.scene.id) return;
     const { changed, deleted } = this.scene.takeLocal(elements);
     if (changed.length === 0 && deleted.length === 0) return;
-    this.unsent.add(changed, deleted);
+    this.unsent.add(changed, deleted, (id) => this.scene.hubVersions.get(id));
     this.unsent.later(() => this.sendLocal());
   }
 
   sendLocal() {
     const note = this.scene.id;
-    const { changed, deleted } = this.unsent.take();
+    const { changed, deleted, bases } = this.unsent.take();
     if (!note) return;
-    if (deleted.length > 0) this.sendMsg({ t: "delete", note, ids: deleted });
+    if (deleted.length > 0) {
+      const base = {};
+      for (const id of deleted) if (bases.get(id) !== undefined) base[id] = bases.get(id);
+      this.sendMsg({ t: "delete", note, ids: deleted, base });
+    }
     for (const id of changed) {
       const el = this.scene.els.get(id);
       if (!el || !SYNCED_TYPES.has(el.type)) continue;
       if (el.type === "text" && el.text === "") continue;
       if (el.type === "image") {
-        this.sendImage(note, id, PICTURE_TRIES);
+        this.sendImage(note, id, PICTURE_TRIES, bases.get(id));
         continue;
       }
-      this.sendMsg({ t: "update", note, el });
+      this.sendMsg({ t: "update", note, el, base: bases.get(id) });
     }
   }
 
@@ -408,12 +430,12 @@ class Viewer {
   // for bytes the hub does not hold. Excalidraw holds the bytes of a pasted
   // picture a moment after its element, so it tries again while they are
   // missing.
-  async sendImage(note, id, tries) {
+  async sendImage(note, id, tries, base) {
     const el = this.scene.els.get(id);
     if (!el || !el.fileId) return;
     const file = this.api.getFiles()[el.fileId];
     if (!file) {
-      if (tries > 1) setTimeout(() => this.sendImage(note, id, tries - 1), SEND_DELAY);
+      if (tries > 1) setTimeout(() => this.sendImage(note, id, tries - 1, base), SEND_DELAY);
       return;
     }
     try {
@@ -423,7 +445,7 @@ class Viewer {
       return;
     }
     const now = this.scene.els.get(id);
-    if (now && note === this.scene.id) this.sendMsg({ t: "update", note, el: now });
+    if (now && note === this.scene.id) this.sendMsg({ t: "update", note, el: now, base });
   }
 
   // upload puts the bytes of a picture to the hub, once per note and
@@ -456,7 +478,10 @@ class Viewer {
         this.loadFiles(m.note, [m.el]);
         return;
       case "pts":
-        this.scene.appendPoints(m.id, m.points, m.pressures);
+        this.scene.appendPoints(m.id, m.points, m.pressures, m.version);
+        return;
+      case "end":
+        if (this.scene.els.has(m.id)) this.scene.hubVersions.set(m.id, m.version);
         return;
       case "delete":
         this.scene.remove(m.ids || []);

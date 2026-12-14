@@ -25,13 +25,16 @@ const (
 )
 
 // viewer is one WebSocket client. pinned is the note it opened, or empty
-// when it follows the tablet. pinned is guarded by Hub.mu.
+// when it follows the tablet. own holds, by note and element id, the
+// version the viewer's own last edit of the element was stored with.
+// pinned and own are guarded by Hub.mu.
 type viewer struct {
 	conn   *websocket.Conn
 	out    chan []byte
 	done   chan struct{}
 	once   sync.Once
 	pinned string
+	own    map[string]int64
 }
 
 // send queues a frame without blocking. A viewer that falls too far behind is
