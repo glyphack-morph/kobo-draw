@@ -23,8 +23,14 @@ local Cards = require("kobodraw.cards")
 local BookUI = {}
 
 -- The note KOReader shows on a highlight that has a drawing, so the reader
--- can see it has one. A tap on such a highlight offers the drawing.
-BookUI.MARK = _("Drawing in Draw")
+-- can see it has one, in the language KOReader shows. A tap on such a
+-- highlight offers the drawing. MARK_TEXT is the untranslated text.
+BookUI.MARK_TEXT = "Drawing in Draw"
+BookUI.MARK = _(BookUI.MARK_TEXT)
+-- The field of the annotation that says it has a drawing, whatever
+-- language its note was written in. KOReader keeps the annotation table
+-- as it is in the book's settings.
+BookUI.MARK_FIELD = "kobodraw_drawing"
 
 local function tell(text)
     UIManager:show(InfoMessage:new{ text = text })
@@ -194,11 +200,13 @@ function BookUI.item_ref(ui, book, item)
         chapter = type(item.chapter) == "string" and item.chapter or "" }
 end
 
--- Gives a highlight the note that says it has a drawing, the way
--- KOReader's own note editor does: the counts of highlights and notes
--- follow, and a PDF gets the note written into it when KOReader writes
--- highlights there. A highlight that has a note already keeps it.
+-- Marks a highlight as having a drawing: the field MARK_FIELD, and the
+-- note that says so, the way KOReader's own note editor does: the counts
+-- of highlights and notes follow, and a PDF gets the note written into it
+-- when KOReader writes highlights there. A highlight that has a note
+-- already keeps it and gets the field only.
 function BookUI.mark_drawing(ui, item)
+    item[BookUI.MARK_FIELD] = true
     if item.note then
         return
     end
@@ -209,9 +217,19 @@ function BookUI.mark_drawing(ui, item)
     end
 end
 
--- True when an annotation is marked as having a drawing.
+-- True when an annotation is marked as having a drawing: by the field,
+-- or by its note in English or in the language KOReader shows now (marks
+-- made before the field).
 function BookUI.is_marked(item)
-    return type(item) == "table" and type(item.note) == "string" and item.note:find(BookUI.MARK, 1, true) ~= nil
+    if type(item) ~= "table" then
+        return false
+    end
+    if item[BookUI.MARK_FIELD] == true then
+        return true
+    end
+    local note = item.note
+    return type(note) == "string"
+        and (note:find(BookUI.MARK_TEXT, 1, true) ~= nil or note:find(BookUI.MARK, 1, true) ~= nil)
 end
 
 -- Pictures of the page.

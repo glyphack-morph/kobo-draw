@@ -527,6 +527,38 @@ T.case("tapping the highlight offers its drawing", function()
     Env.check_errors()
 end)
 
+T.case("the drawing of a highlight is found after a language change, old marks too", function()
+    local hl = reader.highlight
+    local item = reader.annotation.annotations[1]
+    local english, note = BookUI.MARK, item.note
+    T.eq(note, "Drawing in Draw")
+    T.eq(item.kobodraw_drawing, true, "the mark carries a field no language changes")
+    local function offers(label)
+        hl.shown_note = nil
+        hl:showHighlightNoteOrDialog(1)
+        Env.tick()
+        T.falsy(hl.shown_note, label .. ": KOReader's own dialog is not shown first")
+        Env.press_top("Open drawing")
+        local c = canvas()
+        T.truthy(c and c.card, label .. ": the card screen opened")
+        c:on_button("close")
+        Env.tick()
+    end
+    -- KOReader in another language: the mark written in English.
+    BookUI.MARK = "Zeichnung in Draw"
+    offers("an English mark read in German")
+    -- A mark written in German, read in French.
+    item.note = "Zeichnung in Draw"
+    BookUI.MARK = "Dessin dans Draw"
+    offers("a German mark read in French")
+    -- A mark from before the field, in English.
+    item.kobodraw_drawing = nil
+    item.note = "Drawing in Draw"
+    offers("an old English mark")
+    BookUI.MARK, item.note, item.kobodraw_drawing = english, note, true
+    Env.check_errors()
+end)
+
 T.case("picture of the page: crop, Draw on it and Draw under it", function()
     -- Something on the screen to copy.
     Env.Screen.bb:paintRect(100, 100, 200, 150, Env.Blitbuffer.COLOR_BLACK)
