@@ -491,14 +491,21 @@ func (e *exporter) warnOnce(path, key, msg string) {
 }
 
 // noteIDs maps the block id a .excalidraw.md file gives a text element
-// back to the element's own id, for the texts of the note and the elements
-// of base (texts the tablet deleted since).
+// back to the element's own id, for the texts of the note, the elements
+// of base and the ones the note lists as deleted (texts the tablet
+// deleted since, which an app may save back).
 func noteIDs(n *note.Note, base map[string]uint64) map[string]string {
 	m := map[string]string{}
-	for id := range base {
+	add := func(id string) {
 		if len(id) != 8 {
 			m[excalidraw.BlockID(n.ID(), id)] = id
 		}
+	}
+	for id := range base {
+		add(id)
+	}
+	for id := range n.Kobodraw.Deleted {
+		add(id)
 	}
 	for id, block := range n.BlockIDs() {
 		m[block] = id

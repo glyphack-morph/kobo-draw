@@ -549,3 +549,29 @@ func TestRecordFromBeforeGenerations(t *testing.T) {
 		t.Errorf("old file without r2: deletes %v, want r2", del)
 	}
 }
+
+// TestErasedTextSavedBackStaysErased erases a text on the tablet. The
+// hub writes the file without it; the plugin, with the drawing open,
+// saves the text back under its block id. The hub must know the block id
+// as the erased text's, not take the text as a new one, nor the box it
+// sits in as changed.
+func TestErasedTextSavedBackStaysErased(t *testing.T) {
+	ex, _ := newExporter(t.TempDir(), true, nil)
+	n := texts(t)
+	path := export(t, ex, n)
+	before := readString(t, path)
+	n.Delete([]string{"t2"})
+	export(t, ex, n)
+
+	writeString(t, path, before)
+	st, _ := statFile(path)
+	file, err := ex.readBack(fileChange{id: testNote, path: path, st: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := ex.known(testNote, path)
+	els, marked, _ := file.elements(n, rec.els())
+	if updates, deletes, _ := fileEdits(els, marked, rec, n); len(updates)+len(deletes) > 0 {
+		t.Fatalf("updates %v deletes %v", elementIDs(updates), deletes)
+	}
+}
