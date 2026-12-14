@@ -841,6 +841,43 @@ T.case("an EPUB reader: xpointer stamps and going back", function()
     Env.check_errors()
 end)
 
+T.case("an EPUB with its own page labels: stamps and cards show them, Go to goes by the xpointer", function()
+    local epub_file = Env.data_dir .. "/Labelled.epub"
+    io.open(epub_file, "wb"):close()
+    local r = Env.new_reader{ file = epub_file, epub = true, title = "Labelled", md5 = "md5labels", page = 17 }
+    r.page_labels = { [17] = "xii" }
+    Env.ReaderUI.instance = r
+    local p = KoboDraw:new{ ui = r }
+    p:onReaderReady()
+    p:onKoboDrawBookNote()
+    Env.tick()
+    local c = canvas()
+    Env.stroke({ 150, 300, 200, 320, 260, 330 })
+    local stamp = ref_elements(c.note)[1]
+    T.eq(stamp.text, "Ch. Chapter One, p. xii", "the stamp shows the book's label")
+    T.eq(Book.ref_of(stamp).page, 17, "the page number is kept")
+    local sx, sy = c.view:to_screen(stamp.x + 3, stamp.y + 3)
+    Env.advance(1)
+    c:onTap(nil, { pos = { x = sx, y = sy } })
+    Env.tick()
+    Env.press("Go to p. xii")
+    Env.advance(0.1)
+    T.eq(r.events[#r.events].name, "GotoXPointer", "going there uses the xpointer")
+    -- A card from a selection on that page.
+    r.highlight.selected_text = { pos0 = "/body/p[5]/text().0", pos1 = "/body/p[5]/text().9", text = "labelled",
+        datetime = "2026-12-09 09:00:00" }
+    r.highlight._highlight_buttons["12_draw_note"](r.highlight, nil).callback()
+    Env.tick()
+    c = canvas()
+    T.truthy(c and c.card, "on the card screen")
+    T.eq(Book.label(c.card.card.ref), "Ch. Chapter One, p. xii", "the card's place shows the label")
+    local items = p:cards_menu()
+    T.truthy(items[1].text:find("p. xii", 1, true), items[1].text)
+    c:on_button("close")
+    Env.tick()
+    Env.check_errors()
+end)
+
 -- Taps the first page stamp of the open note and its Go to button.
 local function go_to_stamp(label)
     local c = canvas()

@@ -1004,7 +1004,11 @@ Env.warnings = {}
 Env.texts = {}
 
 -- A fake reader for book notes: a document with a file, pages, an optional
--- xpointer (EPUB), highlights and the highlight module's hooks.
+-- xpointer (EPUB), highlights and the highlight module's hooks. A reader
+-- whose page_labels maps page numbers to labels has the book's own page
+-- labels, as KOReader's ReaderAnnotation:getPageRef gives them for an
+-- EPUB with a page map; new highlights carry pageno and pageref as its
+-- addItem sets them.
 Env.ReaderUI = { instance = nil, opened = {} }
 function Env.ReaderUI:showReader(file, _, __, ___, after)
     self.opened[#self.opened + 1] = file
@@ -1035,6 +1039,9 @@ function Env.new_reader(o)
         getCurrentPage = function() return reader.page end,
         extendXPointersToSentenceSegment = function(_, p0, p1) return { pos0 = p0, pos1 = p1, text = "text" } end,
     }
+    function reader.annotation.getPageRef(_, __, pn)
+        return reader.page_labels and reader.page_labels[pn]
+    end
     function reader:getCurrentPage()
         return self.paging and self.paging.current_page or self.page
     end
@@ -1070,9 +1077,12 @@ function Env.new_reader(o)
         if reader.paging then
             item.page = sel.pos0.page
             item.pboxes = sel.pboxes
+            item.pageno = item.page
         else
             item.page = sel.pos0
+            item.pageno = reader.page
         end
+        item.pageref = reader.annotation:getPageRef(item.page, item.pageno)
         local list = reader.annotation.annotations
         list[#list + 1] = item
         return #list

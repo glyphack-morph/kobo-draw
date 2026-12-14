@@ -67,6 +67,19 @@ end
 
 -- The place in the book the reader shows: page number, chapter title and,
 -- for a reflowable book, the xpointer of the top of the page.
+-- The book's own label of page `page` (KOReader's reference page labels,
+-- or the page in its flow when the book hides some flows), or nil when
+-- the book has none, as KOReader's annotation list shows it. `where` is
+-- the xpointer in a reflowable book, else nil.
+local function page_label(ui, where, page)
+    local annotation = ui.annotation
+    if not (page and annotation and annotation.getPageRef) then
+        return nil
+    end
+    local ok, label = pcall(annotation.getPageRef, annotation, where or page, page)
+    return ok and label or nil
+end
+
 function BookUI.here(ui, book)
     local xp
     if ui.rolling then
@@ -74,13 +87,14 @@ function BookUI.here(ui, book)
     end
     local page = ui:getCurrentPage()
     return Book.ref{ file = book.file, id = book.id, title = book.title, page = page, xp = xp,
-        chapter = chapter_at(ui, xp or page) }
+        label = page_label(ui, xp, page), chapter = chapter_at(ui, xp or page) }
 end
 
 -- The place of page `page` of a page based book, which in scroll mode
 -- need not be the page the reader counts as shown.
 function BookUI.page_ref(ui, book, page)
-    return Book.ref{ file = book.file, id = book.id, title = book.title, page = page, chapter = chapter_at(ui, page) }
+    return Book.ref{ file = book.file, id = book.id, title = book.title, page = page,
+        label = page_label(ui, nil, page), chapter = chapter_at(ui, page) }
 end
 
 -- Highlights.
@@ -174,7 +188,9 @@ end
 function BookUI.item_ref(ui, book, item)
     local xp = not ui.paging and type(item.pos0) == "string" and item.pos0 or nil
     local page = tonumber(item.pageno) or (type(item.page) == "number" and item.page) or nil
+    -- KOReader keeps the label of a highlight's page as pageref.
     return Book.ref{ file = book.file, id = book.id, title = book.title, page = page, xp = xp,
+        label = item.pageref or page_label(ui, xp, page),
         chapter = type(item.chapter) == "string" and item.chapter or "" }
 end
 
