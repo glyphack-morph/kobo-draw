@@ -113,7 +113,7 @@ Every book can have one note of its own. All of this works only while a book is 
 - Open it: Draw, Picture of this page (while a book is open), or the Dispatcher action "Draw: picture of this page" (kobodraw_page_picture) on a tap or gesture.
 - After the menu or gesture is gone the plugin copies the screen into a BlitBuffer of the screen's type (blitFrom, which also undoes KOReader's software night mode inversion) and shows it full screen with a bar: a hint, Whole page and Cancel. Drag a rectangle with the pen or a finger (touch, pan and pan_release, or a fast swipe); a rectangle under 40 pixels on a side is ignored. On release the plugin asks Draw under it, Draw on it or Cancel (drag again).
 - The chosen part is written as a PNG (with the BGR flag on screens that have one) into the book note's pictures, as any picture (see Pictures).
-- Draw under it: the card's header is the label and the picture (part "picture" of kobodraw_card), scaled to the column width and to at most what fits in 45 percent of the screen on the card screen.
+- Draw under it: the card's header is the label and the picture (part "picture" of kobodraw_card), scaled to the column width and to at most what fits in 45 percent of the screen on the card screen. Such a header is never cut: where it does not fit at the column's width, as on a screen turned since the card was made, the card screen draws it smaller, centred over the column.
 - Draw on it: the header is the label only, and the picture is a locked Excalidraw image at the top of the card's drawing area, as wide as the column inside its padding. It is not part of the header, so the lasso selects it and the held eraser removes it like any picture (see Pictures).
 
 ### Long press on a picture
