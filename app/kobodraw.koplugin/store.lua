@@ -234,12 +234,13 @@ function Store:folder_files(id)
 end
 
 -- Deletes the stored pictures no element of the note shows, with their
--- stored copies and metadata, and what an interrupted write left. Run when
--- a note is opened, before any undo history exists that could bring an
--- element back; never while the note is open.
+-- stored copies and metadata, and what an interrupted write left. The
+-- file of a picture element the tablet cannot read stays (Note:file_ids
+-- with_unread). Run when a note is opened, before any undo history exists
+-- that could bring an element back; never while the note is open.
 function Store:prune_files(note)
     local keep = {}
-    for _, file_id in ipairs(note:file_ids()) do
+    for _, file_id in ipairs(note:file_ids(true)) do
         keep[file_id] = true
     end
     for _, f in ipairs(self:folder_files(note.id)) do
@@ -266,9 +267,10 @@ function Store:missing_files(id, file_ids)
 end
 
 -- The note as a stand-alone Excalidraw document: its pictures' bytes go
--- into the files map as data URLs, so excalidraw.com shows them. Pictures
--- whose bytes the tablet lacks are left out of the map. Returns the JSON
--- text, or nil and an error.
+-- into the files map as data URLs, so excalidraw.com shows them, also
+-- those of picture elements the tablet cannot read, which the document
+-- holds as the note's file does. Pictures whose bytes the tablet lacks
+-- are left out of the map. Returns the JSON text, or nil and an error.
 function Store:export_document(id)
     local note, err = self:load(id)
     if not note then
@@ -276,7 +278,7 @@ function Store:export_document(id)
     end
     local t = note:to_table()
     local files = {}
-    for _, file_id in ipairs(note:file_ids()) do
+    for _, file_id in ipairs(note:file_ids(true)) do
         local data, mime = self:read_file(id, file_id)
         if data then
             local meta = note.files[file_id] or ImageFiles.meta(file_id, mime, note.clock())

@@ -4576,25 +4576,32 @@ function Canvas:on_remote(msg)
     -- Where the selection frame is before the change moves or removes a
     -- selected element.
     local fx, fy, fw, fh = self:selection_area()
-    local box
+    -- changed: the note's file has to be written, also for a change to an
+    -- element the tablet cannot read (kept apart, never shown).
+    local box, changed
     if msg.t == "delete" then
-        for __, el in ipairs(note:delete_remote(msg.ids)) do
+        local removed
+        removed, changed = note:delete_remote(msg.ids)
+        for __, el in ipairs(removed) do
             box = Geometry.box_union(box, Ink.element_bbox(el, note.measure_text))
         end
     elseif type(msg.el) == "table" then
-        local stored, old = note:put_remote(msg.el)
-        if not stored then
-            return
+        local old
+        changed, old = note:put_remote(msg.el)
+        if note.by_id[msg.el.id] == msg.el then
+            box = note:bbox(msg.el)
         end
-        box = note:bbox(msg.el)
         if old then
             box = Geometry.box_union(box, Ink.element_bbox(old, note.measure_text))
         end
     end
-    if not box then
+    if not changed then
         return
     end
     self.autosaver:mark_dirty()
+    if not box then
+        return
+    end
     self:show_box(box)
     self:show_rect(fx, fy, fw, fh)
     self:check_selection()

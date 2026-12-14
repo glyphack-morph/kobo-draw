@@ -487,3 +487,60 @@ T.case("stored copies sit next to their pictures, are never read as pictures, an
     T.eq(#list_dir(store:files_dir(note.id)), 0)
     T.falsy(io.open(cp, "rb"))
 end)
+
+T.case("elements the tablet cannot read survive save, load, merge, export and pruning unchanged", function()
+    local Fakes = require("fakes")
+    local ImageFiles = require("kobodraw.image_files")
+    local note = store:create(1762700700, function() return 12 end)
+    local png = Fakes.png(4, 3)
+    local hidden = string.rep("9a", 20)
+    store:write_file(note.id, hidden, png)
+    local raw_doc = codec.decode(store:read_raw(note.id))
+    -- From the Mac: a picture still being placed (no size yet), a type of
+    -- a newer Excalidraw, and a stroke with no points.
+    raw_doc.elements = {
+        { id = "r1", type = "rectangle", x = 0, y = 0, width = 5, height = 5, updated = 5 },
+        { id = "pending", type = "image", x = 0, y = 0, width = 0, height = 0, fileId = hidden, status = "pending",
+            updated = 5 },
+        { id = "new_kind", type = "sticker", x = "left", y = 0, mood = "glad", updated = 5 },
+        { id = "dot", type = "freedraw", x = 1, y = 1, points = codec.array({}), updated = 5 },
+    }
+    raw_doc.files = { [hidden] = { mimeType = "image/png", id = hidden, created = 3 } }
+    local f = assert(io.open(store:path(note.id), "wb"))
+    f:write(codec.encode(raw_doc))
+    f:close()
+    local function element(t, id)
+        for _, el in ipairs(t.elements) do
+            if el.id == id then return el end
+        end
+    end
+    local loaded = assert(store:load(note.id))
+    T.eq(#loaded.elements, 1)
+    -- Opening prunes pictures no element shows, but not the file of a
+    -- picture the tablet cannot read yet.
+    store:prune_files(loaded)
+    T.truthy(store:has_file(note.id, hidden), "its file stays")
+    T.truthy(loaded.files[hidden], "and its metadata")
+    loaded:apply(Ink.change({}, { X.box("r2", "rectangle", "#1e1e1e", 2, 9, 9, 15, 15, 1, 10) }))
+    assert(store:save(loaded))
+    local saved = codec.decode(store:read_raw(note.id))
+    T.eq(#saved.elements, 5, "all of them written back")
+    T.eq(element(saved, "new_kind").mood, "glad")
+    T.eq(element(saved, "new_kind").x, "left")
+    T.eq(element(saved, "pending").status, "pending")
+    T.eq(element(saved, "dot").opacity, nil, "never completed with defaults")
+    T.eq(saved.files[hidden].mimeType, "image/png")
+    -- A merged copy of the stored note keeps them.
+    T.truthy(store:merge_document({ type = "excalidraw", elements = {
+        { id = "m1", type = "rectangle", x = 1, y = 2, width = 3, height = 4, updated = 20 } },
+        kobodraw = { id = note.id, updated = 1762700700 } }))
+    saved = codec.decode(store:read_raw(note.id))
+    T.eq(#saved.elements, 6)
+    T.eq(element(saved, "new_kind").mood, "glad")
+    -- Export writes them with the bytes of their pictures.
+    local exported = codec.decode(store:export_document(note.id))
+    T.eq(#exported.elements, 6)
+    T.eq(element(exported, "pending").status, "pending")
+    T.eq(exported.files[hidden].dataURL, ImageFiles.data_url("image/png", png))
+    store:delete(note.id)
+end)

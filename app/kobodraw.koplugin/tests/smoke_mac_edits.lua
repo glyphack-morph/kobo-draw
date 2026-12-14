@@ -472,5 +472,60 @@ T.case("a closed note drops the Mac's changes, then takes them from the hub's me
     Env.check_errors()
 end)
 
+T.case("elements of the Mac the tablet cannot read stay in the open note's file, unseen, until the Mac deletes them",
+    function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    Env.stroke({ 100, 100, 150, 130, 200, 100 })
+    Env.stroke({ 100, 300, 150, 330, 200, 300 })
+    local ink, kept = c.note.elements[1], c.note.elements[2]
+    connect(c)
+    local t = c.note.clock() + 1000
+    -- A kind of element the tablet does not know, and a newer copy of
+    -- the first stroke it cannot read.
+    local sticker = { id = "macSticker", type = "sticker", x = "left", y = 10, updated = t, version = 1 }
+    local spoilt = {}
+    for k, v in pairs(by_id(Hub.docs[c.note.id].elements)[ink.id]) do
+        spoilt[k] = v
+    end
+    spoilt.points = codec.array({})
+    spoilt.version = (spoilt.version or 1) + 1
+    spoilt.updated = t + 1
+    Hub.mac_update(c.note.id, sticker)
+    Hub.mac_update(c.note.id, spoilt)
+    pump_until(function() return c.note.unread_by_id.macSticker ~= nil and c.note.unread_by_id[ink.id] ~= nil end,
+        "both are kept apart")
+    T.falsy(c.note.by_id[ink.id], "the stroke the tablet cannot read any more is gone from the canvas")
+    T.truthy(c.note.by_id[kept.id])
+    Env.shows_full_render(c, "after the unreadable copy came")
+    Env.advance(3)
+    T.falsy(c.autosaver.dirty, "saved")
+    local doc = codec.decode(store:read_raw(c.note.id))
+    local ids = {}
+    for _, el in ipairs(doc.elements) do
+        T.falsy(ids[el.id], "one element per id in the file")
+        ids[el.id] = el
+    end
+    T.eq(ids.macSticker.x, "left", "the unknown element is in the file unchanged")
+    T.eq(#ids[ink.id].points, 0, "the newer copy of the stroke is")
+    T.truthy(ids[kept.id], "and the other stroke")
+    -- The Mac deletes both.
+    local conn = Hub.strokes()
+    write(conn, { t = "delete", note = c.note.id, ids = codec.array({ "macSticker", ink.id }) })
+    pump_until(function() return c.note.unread_by_id.macSticker == nil and c.note.unread_by_id[ink.id] == nil end,
+        "the deletes reach them")
+    Env.advance(3)
+    T.falsy(c.autosaver.dirty, "saved")
+    local saved = assert(store:load(c.note.id))
+    T.falsy(saved.unread_by_id.macSticker)
+    T.falsy(saved.unread_by_id[ink.id])
+    T.truthy(saved.deleted.macSticker, "the delete is remembered")
+    T.truthy(saved.by_id[kept.id])
+    Env.UIManager:close(c)
+    Env.tick()
+    Env.check_errors()
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)

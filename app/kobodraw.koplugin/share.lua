@@ -5,7 +5,9 @@ and scale of the picture, and the attachment names.
 
 The document has the shape of the hub's clips (server/internal/note/
 clip.go): the elements in drawing order, a white background and the
-pictures with their bytes in the files map. It has no kobodraw block, no
+pictures with their bytes in the files map; a whole note's document also
+holds the elements the tablet cannot read, which the picture leaves out.
+It has no kobodraw block, no
 view and no page pattern, so it opens on excalidraw.com as a drawing of
 its own and nothing takes it for a note of the tablet or the hub.
 References to elements left out (bound elements, arrow bindings, a text's
@@ -78,30 +80,39 @@ end
 
 -- The elements to share, as copies in drawing order: all of the note's
 -- when ids is nil, else those with the ids and the texts inside them.
+-- Returns the copies the picture shows, then those the document holds:
+-- for the whole note also the elements the tablet cannot read (kept
+-- apart in the note, see Note:document_elements), in their place, so the
+-- file holds all the note does.
 function Share.elements(note, ids)
-    local keep = {}
+    local keep, list = {}, note.elements
     if ids then
         local want = {}
         for _, id in ipairs(ids) do
             want[id] = true
         end
-        for _, el in ipairs(note.elements) do
+        for _, el in ipairs(list) do
             if want[el.id] or (type(el.containerId) == "string" and want[el.containerId]) then
                 keep[el.id] = true
             end
         end
     else
-        for _, el in ipairs(note.elements) do
+        list = note:document_elements()
+        for _, el in ipairs(list) do
             keep[el.id] = true
         end
     end
-    local out = {}
-    for _, el in ipairs(note.elements) do
+    local shown, all = {}, {}
+    for _, el in ipairs(list) do
         if keep[el.id] and not el.isDeleted then
-            out[#out + 1] = without_outside_refs(el, keep)
+            local copy = without_outside_refs(el, keep)
+            all[#all + 1] = copy
+            if note.by_id[el.id] == el then
+                shown[#shown + 1] = copy
+            end
         end
     end
-    return out
+    return shown, all
 end
 
 -- The canvas box around the elements, or nil when there are none.

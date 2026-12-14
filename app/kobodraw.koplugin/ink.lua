@@ -305,9 +305,9 @@ Note.__index = Note
 Ink.Note = Note
 
 -- fields: id, name, created, updated (unix seconds), view (Viewport),
--- elements, deleted (element id to the unix milliseconds it was deleted
--- at), app_state (extra appState keys to keep), clock (returns unix
--- milliseconds).
+-- elements, unread (see below), deleted (element id to the unix
+-- milliseconds it was deleted at), app_state (extra appState keys to
+-- keep), clock (returns unix milliseconds).
 function Ink.new_note(fields)
     local self = setmetatable({
         id = fields.id,
@@ -317,6 +317,14 @@ function Ink.new_note(fields)
         device = fields.device or Ink.DEVICE,
         view = fields.view or Geometry.Viewport.new(0, 0, 1),
         elements = fields.elements or {},
+        -- The elements of the file this tablet cannot read (Ink.read_elements),
+        -- carried unchanged and written back in their place, but never
+        -- shown, hit, selected or counted: a list of { el, after, before },
+        -- with the ids of the elements next to them in the file (nil at
+        -- either end). unread_by_id finds an entry by id. An id is in
+        -- by_id or in unread_by_id, never in both.
+        unread = fields.unread or {},
+        unread_by_id = {},
         deleted = fields.deleted or {},
         app_state = fields.app_state or {},
         -- Metadata of the note's pictures by file id, without their bytes,
@@ -355,8 +363,62 @@ function Ink.new_note(fields)
     return self
 end
 
--- Builds a note from a decoded document. Returns the note and the number of
--- dropped elements (invalid or marked deleted), or nil and an error.
+local function updated_of(el)
+    return tonumber(el.updated) or 0
+end
+
+-- True when the copy `a` of an element wins over the copy `b` with the same
+-- id: it was changed later, or at the same time and the tablet reads it
+-- (a_ok) while it cannot read `b` (b_ok false). On a full tie neither wins.
+local function beats(a, a_ok, b, b_ok)
+    local ua, ub = updated_of(a), updated_of(b)
+    return ua > ub or (ua == ub and a_ok and not b_ok)
+end
+
+-- True for an element that is not marked deleted and has an id the note
+-- can keep it by.
+local function keepable(el)
+    return type(el) == "table" and type(el.id) == "string" and el.id ~= "" and el.isDeleted ~= true
+end
+
+-- The elements of a document's list one copy per id, in their order, as
+-- { el, ok, after, before }: ok when the tablet reads the element
+-- (Ink.validate_element), after and before the ids of the elements next
+-- to it in this list (nil at either end). Of two with one id the one that
+-- beats the other stays, the first on a full tie. Left out: elements
+-- marked deleted and those without an id. Returns the list and how many
+-- were left out.
+function Ink.read_elements(list)
+    list = type(list) == "table" and list or {}
+    local ok_at, winner = {}, {}
+    for i, el in ipairs(list) do
+        if keepable(el) then
+            ok_at[i] = Ink.validate_element(el) == true
+            local w = winner[el.id]
+            if not w or beats(el, ok_at[i], list[w], ok_at[w]) then
+                winner[el.id] = i
+            end
+        end
+    end
+    local out, dropped = {}, 0
+    for i, el in ipairs(list) do
+        if keepable(el) and winner[el.id] == i then
+            local prev = out[#out]
+            out[#out + 1] = { el = el, ok = ok_at[i], after = prev and prev.el.id }
+            if prev then
+                prev.before = el.id
+            end
+        else
+            dropped = dropped + 1
+        end
+    end
+    return out, dropped
+end
+
+-- Builds a note from a decoded document. Elements the tablet cannot read
+-- are kept apart in note.unread (see Ink.new_note). Returns the note and the
+-- number of elements left out (marked deleted, without an id, or an older
+-- copy of another), or nil and an error.
 function Ink.note_from_table(t, clock)
     if type(t) ~= "table" then return nil, "not an object" end
     if t.type ~= "excalidraw" then return nil, "not an excalidraw document" end
@@ -367,13 +429,13 @@ function Ink.note_from_table(t, clock)
     if meta.format ~= nil and meta.format ~= Ink.FORMAT then
         return nil, "unsupported format"
     end
-    local elements, dropped, seen = {}, 0, {}
-    for _, el in ipairs(type(t.elements) == "table" and t.elements or {}) do
-        if Ink.validate_element(el) and el.isDeleted ~= true and not seen[el.id] then
-            seen[el.id] = true
-            elements[#elements + 1] = Excalidraw.complete(el)
+    local items, dropped = Ink.read_elements(t.elements)
+    local elements, unread = {}, {}
+    for _, item in ipairs(items) do
+        if item.ok then
+            elements[#elements + 1] = Excalidraw.complete(item.el)
         else
-            dropped = dropped + 1
+            unread[#unread + 1] = { el = item.el, after = item.after, before = item.before }
         end
     end
     local app = type(t.appState) == "table" and t.appState or {}
@@ -387,6 +449,7 @@ function Ink.note_from_table(t, clock)
         device = type(meta.device) == "string" and meta.device or Ink.DEVICE,
         view = Geometry.Viewport.from_scroll(app.scrollX, app.scrollY, zoom),
         elements = elements,
+        unread = unread,
         app_state = app,
         files = Ink.file_metas(t.files),
         book = Book.block(meta.book),
@@ -457,7 +520,7 @@ function Note:to_table()
         type = "excalidraw",
         version = 2,
         source = Excalidraw.SOURCE,
-        elements = codec.array(self.elements),
+        elements = codec.array(self:document_elements()),
         appState = codec.object(app),
         files = codec.object(self:files_table()),
         kobodraw = codec.object(meta),
@@ -473,13 +536,79 @@ function Note:files_table()
     return out
 end
 
+-- The elements to write to the note's file: the ones the tablet reads and,
+-- in their place, the ones it cannot read (note.unread), unchanged. Such
+-- an element follows the element it followed in the file; when that one
+-- is gone it comes before the element that followed it, and when both
+-- are gone after everything. `elements` itself when there are none it
+-- cannot read.
+function Note:document_elements()
+    local unread = self.unread
+    if #unread == 0 then
+        return self.elements
+    end
+    local by_id, unread_by_id = self.by_id, self.unread_by_id
+    local function present(id)
+        return id ~= nil and (by_id[id] ~= nil or unread_by_id[id] ~= nil)
+    end
+    local first, after, before, last = {}, {}, {}, {}
+    local function add(map, id, el)
+        map[id] = map[id] or {}
+        table.insert(map[id], el)
+    end
+    for _, entry in ipairs(unread) do
+        local el = entry.el
+        if not by_id[el.id] then
+            if entry.after == nil then
+                first[#first + 1] = el
+            elseif present(entry.after) then
+                add(after, entry.after, el)
+            elseif present(entry.before) then
+                add(before, entry.before, el)
+            else
+                last[#last + 1] = el
+            end
+        end
+    end
+    local out = {}
+    local put
+    local function put_all(list)
+        for _, el in ipairs(list or {}) do
+            put(el)
+        end
+    end
+    put = function(el)
+        local ahead = before[el.id]
+        before[el.id] = nil
+        put_all(ahead)
+        out[#out + 1] = el
+        local behind = after[el.id]
+        after[el.id] = nil
+        put_all(behind)
+    end
+    put_all(first)
+    put_all(self.elements)
+    put_all(last)
+    return out
+end
+
 -- The file ids the note's pictures show, each once, in drawing order.
-function Note:file_ids()
+-- With `with_unread`, also those of the picture elements the tablet
+-- cannot read (note.unread) that name a file, whose files must stay.
+function Note:file_ids(with_unread)
     local out, seen = {}, {}
-    for _, el in ipairs(self.elements) do
-        if el.type == "image" and not seen[el.fileId] then
+    local function take(el)
+        if el.type == "image" and Ink.valid_file_id(el.fileId) and not seen[el.fileId] then
             seen[el.fileId] = true
             out[#out + 1] = el.fileId
+        end
+    end
+    for _, el in ipairs(self.elements) do
+        take(el)
+    end
+    if with_unread then
+        for _, entry in ipairs(self.unread) do
+            take(entry.el)
         end
     end
     return out
@@ -522,8 +651,42 @@ function Note:reindex()
         if n and n > seq then seq = n end
         if is_num(el.seed) and el.seed > seed then seed = el.seed end
     end
+    self.unread_by_id = {}
+    for _, entry in ipairs(self.unread) do
+        self.unread_by_id[entry.el.id] = entry
+    end
     self.seq = seq
     self.seed_seq = seed
+end
+
+-- Forgets the element the tablet cannot read with this id, if any.
+local function drop_unread(self, id)
+    local entry = self.unread_by_id[id]
+    if not entry then
+        return nil
+    end
+    self.unread_by_id[id] = nil
+    for i, e in ipairs(self.unread) do
+        if e == entry then
+            table.remove(self.unread, i)
+            break
+        end
+    end
+    return entry
+end
+
+-- Keeps `el`, an element the tablet cannot read, between the elements
+-- with the ids `after` and `before` in the file (nil: at that end), in
+-- place of one with its id, which keeps its place.
+local function put_unread(self, el, after, before)
+    local entry = self.unread_by_id[el.id]
+    if entry then
+        entry.el = el
+        return
+    end
+    entry = { el = el, after = after, before = before }
+    self.unread[#self.unread + 1] = entry
+    self.unread_by_id[el.id] = entry
 end
 
 -- Marks the note as changed at `now` (unix seconds).
@@ -540,10 +703,12 @@ end
 -- A new element id, unique within the note.
 function Note:next_id(el_type)
     local prefix = Ink.ID_PREFIX[el_type] or "x"
+    local id
     repeat
         self.seq = self.seq + 1
-    until not self.by_id[prefix .. self.seq] and not self.deleted[prefix .. self.seq]
-    return prefix .. self.seq
+        id = prefix .. self.seq
+    until not self.by_id[id] and not self.deleted[id] and not self.unread_by_id[id]
+    return id
 end
 
 -- A new positive seed for an element.
@@ -702,10 +867,13 @@ local function place_key(self, pos)
     keys[list[pos]] = key
 end
 
+-- Puts `el` into the drawing order at `pos` (default: on top). A copy of
+-- it the tablet could not read goes: never two elements with one id.
 local function insert_element(self, el, pos)
     local n = #self.elements + 1
     if not pos or pos > n then pos = n end
     if pos < 1 then pos = 1 end
+    drop_unread(self, el.id)
     table.insert(self.elements, pos, el)
     self.by_id[el.id] = el
     place_key(self, pos)
@@ -871,29 +1039,52 @@ function Note:redo()
 end
 
 -- Changes that come from the hub. They are not part of undo and redo.
+-- Elements the tablet cannot read follow the same rules as the others
+-- (beats): they are kept apart in note.unread, never shown.
 
-local function updated_of(el)
-    return tonumber(el.updated) or 0
+-- The ids of the elements before and after `el` in the drawing order
+-- (nil at either end).
+local function neighbours(self, el)
+    local pos = self:index_of(el.id)
+    local prev, next_el = pos and self.elements[pos - 1], pos and self.elements[pos + 1]
+    return prev and prev.id or nil, next_el and next_el.id or nil
 end
 
--- Stores an element the hub sent, in the place of the one with the same id
--- or at the end. It is ignored when it is not valid, when the note deleted
--- that id at or after the element's updated time, or when the note holds a
--- newer copy. Returns true when it was stored, and the element it replaced.
+-- Stores an element the hub sent, in the place of the copy with the same
+-- id or on top. It is ignored when it is marked deleted or has no id, when
+-- the note deleted that id at or after the element's updated time, or
+-- when the note's copy beats it. An element the tablet cannot read is
+-- kept apart (note.unread), never shown; a readable copy it beats leaves
+-- the drawing. Returns true when it was stored, and the shown element it
+-- replaced.
 function Note:put_remote(el)
-    if not Ink.validate_element(el) or el.isDeleted == true then
+    if not keepable(el) then
         return false
     end
     local at = self.deleted[el.id]
     if at and at >= updated_of(el) then
         return false
     end
+    local ok = Ink.validate_element(el) == true
     local old = self.by_id[el.id]
-    if old and updated_of(old) > updated_of(el) then
+    local unread = self.unread_by_id[el.id]
+    local own = old or (unread and unread.el)
+    if own and beats(own, old ~= nil, el, ok) then
         return false
     end
-    Excalidraw.complete(el)
     self.deleted[el.id] = nil
+    if not ok then
+        if old then
+            local after, before = neighbours(self, old)
+            remove_element(self, old.id)
+            put_unread(self, el, after, before)
+            return true, old
+        end
+        local last = self.elements[#self.elements]
+        put_unread(self, el, last and last.id)
+        return true
+    end
+    Excalidraw.complete(el)
     if old then
         self.elements[self:index_of(el.id)] = el
         self.by_id[el.id] = el
@@ -904,31 +1095,47 @@ function Note:put_remote(el)
         end
         return true, old
     end
-    insert_element(self, el)
+    -- Where the copy it could not read was, else on top.
+    local pos = unread and unread.after and self:index_of(unread.after)
+    if pos then
+        pos = pos + 1
+    else
+        pos = unread and unread.before and self:index_of(unread.before)
+    end
+    insert_element(self, el, pos)
     return true
 end
 
 -- Removes the elements the hub says were deleted and remembers their ids.
--- Returns the removed elements.
+-- Returns the removed elements the tablet showed, and true when anything
+-- was removed (also an element it could not read).
 function Note:delete_remote(ids)
-    local removed = {}
+    local removed, changed = {}, false
     for _, id in ipairs(type(ids) == "table" and ids or {}) do
         local el = self.by_id[id]
+        local unread = self.unread_by_id[id]
         if el then
             remove_element(self, id)
             self:mark_deleted(el)
             removed[#removed + 1] = el
+            changed = true
+        elseif unread then
+            drop_unread(self, id)
+            self:mark_deleted(unread.el)
+            changed = true
         end
     end
-    return removed
+    return removed, changed
 end
 
 -- Folds a decoded document of this note into it, element by element. Of
--- two copies of an element the one with the later updated time stays, and
--- this note's copy stays when both are equal. An element one side deleted
--- at or after the other side's updated time stays deleted. Elements take
--- the document's order, followed by the ones only this note holds. Returns
--- true when the note changed.
+-- two copies of an element the one that beats the other stays (the later
+-- updated time, the readable one on a tie), and this note's copy when
+-- neither does. An element one side deleted at or after the other side's
+-- updated time stays deleted. Elements take the document's order,
+-- followed by the ones only this note holds; elements the tablet cannot
+-- read are kept apart (note.unread) by the same rules. Returns true when
+-- the elements changed.
 function Note:merge_document(t)
     local meta = type(t) == "table" and t.kobodraw
     if type(meta) ~= "table" or meta.id ~= self.id then
@@ -950,45 +1157,55 @@ function Note:merge_document(t)
         local at = self.deleted[el.id]
         return at ~= nil and at >= updated_of(el)
     end
-    local merged, seen, changed = {}, {}, false
-    for _, el in ipairs(type(t.elements) == "table" and t.elements or {}) do
-        if Ink.validate_element(el) and el.isDeleted ~= true and not seen[el.id] then
-            seen[el.id] = true
-            local own = self.by_id[el.id]
-            local pick = own
-            if not own or updated_of(el) > updated_of(own) then
-                pick = Excalidraw.complete(el)
-                changed = true
+    local before = self:document_elements()
+    local merged, unread, seen = {}, {}, {}
+    local function keep(el, ok, entry)
+        self.deleted[el.id] = nil
+        if ok then
+            merged[#merged + 1] = el
+        else
+            unread[#unread + 1] = entry
+        end
+    end
+    for _, item in ipairs(Ink.read_elements(t.elements)) do
+        local id = item.el.id
+        seen[id] = true
+        local old, entry = self.by_id[id], self.unread_by_id[id]
+        local own = old or (entry and entry.el)
+        if own and not beats(item.el, item.ok, own, old ~= nil) then
+            if not gone(own) then
+                keep(own, old ~= nil, entry)
             end
-            if gone(pick) then
-                changed = changed or own ~= nil
-            else
-                self.deleted[pick.id] = nil
-                merged[#merged + 1] = pick
-            end
+        elseif not gone(item.el) then
+            keep(item.ok and Excalidraw.complete(item.el) or item.el, item.ok,
+                { el = item.el, after = item.after, before = item.before })
         end
     end
     for _, own in ipairs(self.elements) do
-        if not seen[own.id] then
-            if gone(own) then
-                changed = true
-            else
-                self.deleted[own.id] = nil
-                merged[#merged + 1] = own
-            end
+        if not seen[own.id] and not gone(own) then
+            keep(own, true)
         end
     end
-    for i, el in ipairs(merged) do
-        if self.elements[i] ~= el then
-            changed = true
+    for _, entry in ipairs(self.unread) do
+        if not seen[entry.el.id] and not gone(entry.el) then
+            keep(entry.el, false, entry)
         end
     end
     local seq, seed = self.seq, self.seed_seq
-    self.elements = merged
+    self.elements, self.unread = merged, unread
     self:reindex()
     self.seq, self.seed_seq = math.max(seq, self.seq), math.max(seed, self.seed_seq)
     self.updated = math.max(self.updated, tonumber(meta.updated) or 0)
-    return changed
+    local after = self:document_elements()
+    if #after ~= #before then
+        return true
+    end
+    for i, el in ipairs(after) do
+        if before[i] ~= el then
+            return true
+        end
+    end
+    return false
 end
 
 -- Removes every element as one undo step. Returns the change, or nil when
