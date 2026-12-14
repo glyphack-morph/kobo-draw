@@ -1064,9 +1064,10 @@ function Note:erase_whole(cx, cy, r)
 end
 
 -- Pixel eraser: freedraws lose the points under the circle and split into
--- pieces with new ids that stay in the stroke's groups; other elements are
--- removed whole, a shape together with its text. Returns the list of
--- applied changes (one per touched element), or nil.
+-- pieces with new ids that keep the stroke's look and groups
+-- (Excalidraw.piece); other elements are removed whole, a shape together
+-- with its text. Returns the list of applied changes (one per touched
+-- element), or nil.
 function Note:erase_pixels(cx, cy, r)
     local hits = BoundText.with_partners(self, self:hit_test(cx, cy, r))
     if #hits == 0 then
@@ -1082,8 +1083,8 @@ function Note:erase_pixels(cx, cy, r)
             if pieces then
                 local added = {}
                 for _, piece in ipairs(pieces) do
-                    local copy = Excalidraw.freedraw(self:next_id("freedraw"), el.strokeColor,
-                        el.strokeWidth, piece.xs, piece.ys, piece.ps, self:next_seed(), now_ms)
+                    local copy = Excalidraw.piece(el, self:next_id("freedraw"), piece.xs, piece.ys, piece.ps,
+                        self:next_seed(), now_ms)
                     copy.groupIds = Groups.copy(Groups.ids(el))
                     added[#added + 1] = copy
                 end

@@ -310,7 +310,6 @@ T.case("a lassoed picture is shared unlocked; the note keeps it locked", functio
     Env.advance(2)
     c:on_button("select")
     Env.stroke({ 390, 490, 510, 490, 510, 585, 390, 585, 390, 490 })
-    c:on_button("pen")
     T.truthy(c.selection, "the lasso selected")
     T.eq(c.selection:elements()[1], c.note.by_id[pic.id])
     local b = { c:selection_button() }
@@ -325,6 +324,7 @@ T.case("a lassoed picture is shared unlocked; the note keeps it locked", functio
     UIManager:close(Env.top())
     Env.tick()
     c:deselect()
+    c:on_button("pen")
     Env.check_errors()
 end)
 

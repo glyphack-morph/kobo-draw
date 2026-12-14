@@ -1467,6 +1467,13 @@ function Canvas:drawable_left()
     return self.toolbar:left_inset(self.state)
 end
 
+-- True when a screen point lies in the area the pen draws into: below an
+-- open top bar or the pinned header of the card screen, and right of an
+-- open side bar.
+function Canvas:in_ink_area(sx, sy)
+    return sy >= self:ink_top() and sx >= self:drawable_left()
+end
+
 -- True when a screen point lies on an open bar or on a toolbar toggle.
 function Canvas:on_chrome(sx, sy)
     for __, r in ipairs(self.toolbar:rects(self.state)) do
@@ -2488,19 +2495,21 @@ end
 -- "erase", "toolbar", "none", "menu", "move", "resize", "deselect",
 -- "lasso", "draw", "text" or "shape". `wanted` is what the pen keys and the eraser end ask for. The
 -- key that pans scrolls the computer instead while mouse mode is on. The
--- eraser end erases anywhere; the eraser tool leaves the toolbar and its
+-- eraser end erases anywhere the pen draws (in_ink_area), never under an
+-- open bar; the eraser tool leaves the toolbar and its
 -- dot alone so they can still be tapped. In write in box mode the pen
 -- always draws, whatever tool is picked. While elements are selected the
 -- pen moves them from inside the frame, resizes them from a handle and
 -- only drops the selection anywhere else; with the Select tool it draws a
--- new lasso there. On the selection's menu button it acts as a button.
+-- new lasso there, and with the eraser tool it erases everywhere, as the
+-- eraser end does. On the selection's menu button it acts as a button.
 function Canvas:pen_mode_at(sx, sy, wanted)
     if wanted == "pan" and self.state.mouse then
         return "scroll"
     end
-    -- The pinned header of the card screen hides the drawing scrolled
-    -- under it, which the eraser end must not reach.
-    if wanted == "erase" and self.card and sy < self.card.layout.pane[2] then
+    -- The open bars and the pinned header of the card screen hide the
+    -- drawing under them, which the eraser end must not reach.
+    if wanted == "erase" and not self:in_ink_area(sx, sy) then
         return "none"
     end
     if wanted then
@@ -2516,17 +2525,21 @@ function Canvas:pen_mode_at(sx, sy, wanted)
     if self.writing then
         return "draw"
     end
+    local tool = self.state.tool
     if self.selection then
         local part = self.selection:part_at(self.view, sx, sy, self:button_bounds())
-        if not part then
-            return self.state.tool == "select" and "lasso" or "deselect"
-        end
         if part == "menu" then
             return "menu"
         end
+        -- The eraser tool erases here as the eraser end does.
+        if tool == "eraser" then
+            return "erase"
+        end
+        if not part then
+            return tool == "select" and "lasso" or "deselect"
+        end
         return part == "inside" and "move" or "resize"
     end
-    local tool = self.state.tool
     if tool == "pen" then
         return "draw"
     end
@@ -2767,7 +2780,11 @@ function Canvas:pen_up(now)
         self:lasso_end(HOLD_REACH)
         self:schedule_cleanup()
     elseif mode == "toolbar" then
-        UIManager:nextTick(self.handle_tap, self, pen.last_sx, pen.last_sy)
+        -- Like a button: it acts when the pen lifts on the bars; lifted on
+        -- the page it presses nothing.
+        if self:on_chrome(pen.last_sx, pen.last_sy) then
+            UIManager:nextTick(self.handle_tap, self, pen.last_sx, pen.last_sy)
+        end
     elseif mode == "menu" then
         -- Like a toolbar button: it acts when the pen lifts on it.
         self.taps:reset()
@@ -2907,8 +2924,9 @@ end
 
 -- Erases along the move from the last eraser point, in steps of half the
 -- radius so a fast eraser does not skip strokes, then redraws everything
--- the steps erased at once. On the card screen, steps over the pinned
--- header are left out: the drawing under it is hidden.
+-- the steps erased at once. Steps outside the area the pen draws into
+-- (in_ink_area) are left out: the drawing under the open bars and the
+-- pinned header of the card screen is hidden.
 function Canvas:erase_along(sx, sy)
     local pen = self.pen
     local cx, cy = self.view:to_canvas(sx, sy)
@@ -2916,14 +2934,11 @@ function Canvas:erase_along(sx, sy)
     local dist = sqrt(dx * dx + dy * dy)
     local step = max(1, self.eraser_radius / 2)
     local n = max(1, ceil(dist / step))
-    local min_cy = -math.huge
-    if self.card then
-        min_cy = select(2, self.view:to_canvas(0, self.card.layout.pane[2]))
-    end
+    local min_cx, min_cy = self.view:to_canvas(self:drawable_left(), self:ink_top())
     local box
     for i = 1, n do
-        local ey = pen.erase_cy + dy * i / n
-        local b = ey >= min_cy and self:erase_step(pen.erase_cx + dx * i / n, ey)
+        local ex, ey = pen.erase_cx + dx * i / n, pen.erase_cy + dy * i / n
+        local b = ex >= min_cx and ey >= min_cy and self:erase_step(ex, ey)
         if b then
             box = Geometry.box_union(box, b)
         end
@@ -2993,11 +3008,14 @@ function Canvas:drop_shape_preview()
     end
 end
 
+-- Adds the shape dragged out when the pen lifts. A contact that never
+-- left the reach of a tap (pen.moved, as the text tool and the selection
+-- judge a tap) makes none, so a tap with a wobbling pen leaves no stray
+-- dot of a shape.
 function Canvas:commit_shape(sx, sy)
     local pen = self.pen
     local ox, oy, ow, oh = self:take_shape_preview()
-    local dx, dy = sx - pen.start_sx, sy - pen.start_sy
-    if not pen.moved and dx * dx + dy * dy < 9 then
+    if not pen.moved then
         if ow > 0 then
             self:redraw_rect(ox, oy, ow, oh)
             self:send_fast_refresh(ox, oy, ow, oh)
@@ -3181,7 +3199,10 @@ function Canvas:deselect()
     self:selection_changed()
 end
 
--- Drops the selection when none of its elements is left in the note.
+-- After a change to the note that did not come from the selection (undo,
+-- redo, the hub): drops the selection when none of its elements is left,
+-- otherwise draws its frame again. The toolbar follows, since an open
+-- style panel shows the style of the selected item.
 function Canvas:check_selection()
     local sel = self.selection
     if not sel then
@@ -3195,6 +3216,7 @@ function Canvas:check_selection()
     end
     self:show_rect(x, y, w, h)
     self:show_rect(self:selection_area())
+    self:selection_changed()
 end
 
 -- Runs when the pen has rested on one spot for HOLD_TIME: selects the top
@@ -3342,19 +3364,26 @@ function Canvas:replace_elements(changed, quiet)
 end
 
 -- Gives every selected element that an attribute applies to a new value
--- for it.
+-- for it, and the text inside each selected shape too, as Excalidraw
+-- does: a text inside a shape is never selected on its own. A text with a
+-- new size is wrapped inside its shape again, and the shape grows when the
+-- text no longer fits.
 function Canvas:restyle_selection(key, value)
     local sel = self.selection
     if not sel then
         return
     end
-    local now_ms = self.note:now_ms()
+    local note = self.note
+    local now_ms = note:now_ms()
     local changed = {}
-    for __, el in ipairs(sel:elements()) do
+    for __, el in ipairs(sel:with_text()) do
         local copy = Style.restyled(el, key, value, now_ms)
         if copy then
             changed[#changed + 1] = { old = el, new = copy }
         end
+    end
+    if key == "fontSize" then
+        BoundText.refit(note, changed, note.measure_line, now_ms)
     end
     if #changed > 0 then
         -- A new stroke width or font size changes the frame, and the menu
@@ -4236,10 +4265,15 @@ local CHROME_BUTTONS = {
 }
 CHROME_BUTTONS.width = CHROME_BUTTONS.color
 CHROME_BUTTONS.style = CHROME_BUTTONS.color
+-- Picking a tool other than Select drops a selection of pictures only
+-- (Selection:pictures_only).
 for __, tool in ipairs({ "pen", "select", "eraser", "rectangle", "diamond", "ellipse", "line", "arrow", "text" }) do
     CHROME_BUTTONS[tool] = function(self, id)
         self.state.tool = id
         self.toolbar:close_popup()
+        if id ~= "select" and self.selection and self.selection:pictures_only() then
+            self:deselect()
+        end
     end
 end
 

@@ -46,11 +46,12 @@ local function canvas()
 end
 
 -- A loop drawn with the Select tool through the corners of a screen rect.
+-- Select stays picked: picking another tool lets go of a selection of
+-- pictures only.
 local function lasso(c, x1, y1, x2, y2)
     c:deselect()
     c:on_button("select")
     Env.stroke({ x1, y1, x2, y1, x2, y2, x1, y2, x1, y1 })
-    c:on_button("pen")
 end
 
 -- The pen rests on a screen point and lifts.
@@ -218,6 +219,7 @@ T.case("the lasso picks a picture only round all of it, a tap with Select picks 
     c:deselect()
     -- A pen resting on the picture away from the ink selects nothing; the
     -- pen draws on.
+    c:on_button("pen")
     local n = #c.note.elements
     hold(120, 290)
     T.falsy(c.selection, "the hold selected nothing")
@@ -431,6 +433,7 @@ T.case("a Mac screen picture deleted through the selection takes Hide screen off
     c:on_button("undo")
     Env.advance(2)
     T.truthy(hide_screen_shown(c))
+    c:on_button("pen")
     Env.check_errors()
 end)
 
@@ -532,6 +535,7 @@ T.case("a held eraser leaves the picture after erasing ink or moving away in the
     Env.pen_tool = 1
     T.falsy(c.note.by_id[pic.id], "removed")
     c:on_button("undo")
+    c:on_button("pen")
     Env.advance(2)
     Env.check_errors()
 end)
@@ -574,6 +578,49 @@ T.case("a card header picture is never picked by the lasso nor removed by a held
     T.truthy(c.note.by_id[header.id], "not removed")
     T.truthy(c.note.by_id[header.id].locked)
     shows_full_render(c, "card header")
+    Env.check_errors()
+end)
+
+T.case("a picture that fills the view, picked with a Select tap, is let go when another tool is picked", function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    local pic = add_picture(c, 0, 0, c.sw, c.sh, { role = ImageFiles.SCREEN, at = "bottom",
+        replace_role = ImageFiles.SCREEN })
+    c:on_button("select")
+    Env.pen_tap(300, 400)
+    Env.advance(1)
+    T.same(ids(c.selection:elements()), { pic.id }, "the tap selected the picture")
+    T.eq(c.selection:part_at(c.view, 20, 20), "nw", "no outside of the frame is left to tap")
+    for _, tool in ipairs({ "pen", "eraser", "rectangle", "text" }) do
+        c:on_button("select")
+        Env.pen_tap(300, 400)
+        Env.advance(1)
+        T.truthy(c.selection, tool .. ": selected again")
+        panel_check(c, tool .. " picked", function() c:on_button(tool) end)
+        T.falsy(c.selection, tool .. ": picking it dropped the selection")
+    end
+    -- Picking Select again keeps it.
+    c:on_button("select")
+    Env.pen_tap(300, 400)
+    Env.advance(1)
+    c:on_button("select")
+    T.truthy(c.selection, "Select picked again keeps the selection")
+    c:on_button("pen")
+    Env.stroke({ 250, 400, 300, 420, 350, 450 })
+    local now = c.note.by_id[pic.id]
+    T.eq(now.x, pic.x, "the picture did not move")
+    T.eq(now.y, pic.y)
+    T.eq(c.note.elements[#c.note.elements].type, "freedraw", "the pen wrote")
+    shows_full_render(c, "ink on the picture")
+    -- A selection of the ink on the picture stays when the pen is
+    -- picked, as before.
+    c:on_button("select")
+    Env.stroke({ 200, 350, 400, 350, 400, 500, 200, 500, 200, 350 })
+    T.truthy(c.selection, "the lasso took the ink")
+    c:on_button("pen")
+    T.truthy(c.selection, "a selection of ink stays when the pen is picked")
+    c:deselect()
     Env.check_errors()
 end)
 

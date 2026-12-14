@@ -296,16 +296,19 @@ function Tools:snap_element(s, id)
 end
 
 -- While the pen stays down after a line snapped, its far end follows the
--- pen. Closed shapes stay as they were recognised.
+-- pen; the preview redraws at most every SNAP_PREVIEW_INTERVAL. Closed
+-- shapes stay as they were recognised.
 function Tools:snap_move(sx, sy, now)
     local pen = self.pen
     local s = pen.snap
-    if not s or s.kind ~= "line" or (sx == pen.last_sx and sy == pen.last_sy)
-        or now - pen.last_redraw < SNAP_PREVIEW_INTERVAL then
+    if not s or s.kind ~= "line" or (sx == pen.last_sx and sy == pen.last_sy) then
+        return
+    end
+    s.x2, s.y2 = self.view:to_canvas(sx, sy)
+    if now - pen.last_redraw < SNAP_PREVIEW_INTERVAL then
         return
     end
     pen.last_redraw = now
-    s.x2, s.y2 = self.view:to_canvas(sx, sy)
     self:preview_element(self:snap_element(s, nil))
 end
 

@@ -11,8 +11,8 @@ the caller passes the drawable area and the rects to keep clear of as
 `bounds` (see Selection:button).
 
 A shape and the text inside it act as one: the selection holds the shape,
-and its text follows every move and resize. Text inside a shape is never
-selected on its own.
+and its text follows every move, resize and new colour, opacity or text
+size. Text inside a shape is never selected on its own.
 
 Elements in a group act as one as well, the way Excalidraw does it: the
 selection holds every element of the outermost group of each element it
@@ -158,6 +158,21 @@ end
 -- The selected elements followed each by the text inside it, if any.
 function Selection:with_text()
     return BoundText.with_partners(self.note, self:elements())
+end
+
+-- True when every selected element still in the note is a picture
+-- (Selection.picture). Such a selection was made with Select, the only
+-- tool that picks pictures, and is dropped when another tool is picked:
+-- a picture often fills the view, and its frame would leave no outside to
+-- tap while every pen stroke inside it moved the picture.
+function Selection:pictures_only()
+    local elements = self:elements()
+    for __, el in ipairs(elements) do
+        if not Selection.picture(el) then
+            return false
+        end
+    end
+    return #elements > 0
 end
 
 -- Forgets ids that left the note. Returns how many are still selected.

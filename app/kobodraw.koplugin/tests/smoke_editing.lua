@@ -1,0 +1,324 @@
+--[[
+Smoke test of editing on the open note: the erasers, the selection, undo
+and redo, and the tools of the top bar, driven through the stylus
+callback, finger gestures and toolbar taps over the stand-ins of
+tests/smoke_env.lua. Each case opens a note of its own. Run on its own:
+
+  luajit tests/smoke_editing.lua
+
+run.lua starts it in a process of its own.
+]]
+
+local script = debug.getinfo(1, "S").source:sub(2)
+if script:sub(1, 1) ~= "/" then
+    script = io.popen("pwd"):read("*l") .. "/" .. script
+end
+local tests_dir = script:match("^(.*)/[^/]+$")
+local Env = dofile(tests_dir .. "/smoke_env.lua").setup{ w = 600, h = 800 }
+
+local T = require("helper")
+T.file("smoke_editing.lua")
+
+local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
+local BoundText = require("kobodraw.boundtext")
+local Canvas = require("kobodraw.canvas_widget")
+local Excalidraw = require("kobodraw.excalidraw")
+local Ink = require("kobodraw.ink")
+
+local plugin = KoboDraw:new{}
+local shared = plugin.shared
+
+-- A new note, open and shown, with the default colour, width, text size
+-- and style.
+local function new_canvas()
+    for _, key in ipairs({ "color", "width", "text_size", "style" }) do
+        shared.settings:set(key, nil)
+    end
+    plugin:new_note()
+    Env.tick()
+    return Canvas.current()
+end
+
+-- The last element of the note.
+local function last(c)
+    return c.note.elements[#c.note.elements]
+end
+
+-- A finger tap at a screen point, away from the pen.
+local function tap(c, x, y)
+    Env.advance(0.5)
+    c:onTouch()
+    c:onTap(nil, { pos = { x = x, y = y } })
+    Env.tick()
+end
+
+-- A finger tap on a button of the open top bar.
+local function tap_button(c, id)
+    for _, b in ipairs(c.toolbar.buttons) do
+        if b.def.id == id then
+            tap(c, b.x + b.w / 2, c.toolbar.height / 2)
+            return
+        end
+    end
+    error("no button " .. id)
+end
+
+-- A finger tap on the cell of the open popup that holds `value`; in the
+-- style panel, the cell of `key` with that value.
+local function tap_value(c, value, key)
+    for _, cell in ipairs(c.toolbar.popup_cells) do
+        local v = cell.value
+        if (key and type(v) == "table" and v.key == key and v.value == value) or (not key and v == value) then
+            tap(c, cell.x + cell.w / 2, cell.y + cell.h / 2)
+            return
+        end
+    end
+    error("no popup cell " .. tostring(value))
+end
+
+-- Adds a rectangle with a text inside it, as one undo step, and shows it.
+-- Returns both.
+local function boxed_text(c, x1, y1, x2, y2, words)
+    local note = c.note
+    local box = Excalidraw.box(note:next_id("rectangle"), "rectangle", "#1e1e1e", 2, x1, y1, x2, y2,
+        note:next_seed(), note:now_ms())
+    local text = BoundText.new_text(note:next_id("text"), box, words, 20, "#1e1e1e", note:next_seed(),
+        note:now_ms())
+    box.boundElements = BoundText.links(box, text.id)
+    BoundText.fit(box, text, note.measure_line)
+    note:apply(Ink.change({}, { box, text }))
+    c:full_repaint("partial")
+    Env.advance(2)
+    return box, text
+end
+
+-- The ways to erase with the pen: the eraser end, and the tip with the
+-- eraser key held. Each is { name, start, stop }.
+local function erasers()
+    local key = shared.settings:get("pan_button") == "btn332" and "stylus_eraser_active" or "stylus_highlighter_active"
+    return {
+        { "eraser end", function() Env.pen_tool = 2 end, function() Env.pen_tool = 1 end },
+        { "eraser key", function() Env.input[key] = true end, function() Env.input[key] = false end },
+    }
+end
+
+T.case("the erasers leave ink hidden under the open bars alone", function()
+    local c = new_canvas()
+    -- Ink where the bars will lie: along the top and down the left edge.
+    Env.stroke({ 200, 30, 300, 35, 400, 40 })
+    local top_ink = last(c)
+    Env.stroke({ 20, 300, 25, 400, 30, 500 })
+    local side_ink = last(c)
+    c:on_button("top")
+    c:on_button("side")
+    Env.advance(1)
+    T.truthy(c:drawable_top() > 45 and c:drawable_left() > 35, "the bars cover the ink")
+    local function both_kept(label)
+        T.truthy(c.note.by_id[top_ink.id], label .. ": the ink under the top bar stays")
+        T.truthy(c.note.by_id[side_ink.id], label .. ": the ink under the side bar stays")
+    end
+    for _, e in ipairs(erasers()) do
+        local name, start, stop = e[1], e[2], e[3]
+        start()
+        -- Touching the bars.
+        Env.stroke({ 300, 35, 302, 36 })
+        Env.stroke({ 25, 400, 26, 402 })
+        -- From the page onto the bars.
+        Env.stroke({ 300, 300, 300, 150, 300, 35 })
+        Env.stroke({ 300, 400, 150, 400, 25, 400 })
+        stop()
+        both_kept(name)
+    end
+    -- The eraser tool, from the page onto the bars.
+    c:on_button("eraser")
+    Env.stroke({ 300, 300, 300, 150, 300, 35 })
+    Env.stroke({ 300, 400, 150, 400, 25, 400 })
+    both_kept("eraser tool")
+    -- On the page the erasers still erase.
+    c:on_button("pen")
+    Env.stroke({ 200, 600, 300, 610, 400, 620 })
+    local page_ink = last(c)
+    Env.pen_tool = 2
+    Env.stroke({ 300, 560, 300, 660 })
+    Env.pen_tool = 1
+    T.falsy(c.note.by_id[page_ink.id], "the eraser end erases on the page")
+    c:on_button("top")
+    c:on_button("side")
+    Env.advance(2)
+    Env.shows_full_render(c, "the bars closed")
+    Env.check_errors()
+end)
+
+T.case("colour, text size and opacity of a selected shape reach the text inside it", function()
+    local c = new_canvas()
+    local box, text = boxed_text(c, 150, 300, 350, 400, "words in a box")
+    c:on_button("top")
+    Env.advance(1)
+    Env.hold_select(c, 150, 350)
+    T.same(c.selection.ids, { box.id })
+    tap_button(c, "color")
+    tap_value(c, "#e03131")
+    T.eq(c.note.by_id[box.id].strokeColor, "#e03131", "the shape")
+    T.eq(c.note.by_id[text.id].strokeColor, "#e03131", "the text inside it")
+    tap_button(c, "style")
+    tap_value(c, 50, "opacity")
+    T.eq(c.note.by_id[box.id].opacity, 50)
+    T.eq(c.note.by_id[text.id].opacity, 50)
+    tap_button(c, "style")
+    -- The width button sets the text size while the text tool is picked.
+    tap_button(c, "text")
+    tap_button(c, "width")
+    local cells = c.toolbar.popup_cells
+    local size = cells[#cells].value
+    tap_value(c, size)
+    local grown = c.note.by_id[text.id]
+    T.eq(grown.fontSize, size, "the text inside takes the size")
+    T.eq(grown.containerId, box.id)
+    local shape = c.note.by_id[box.id]
+    -- Wrapped and centred in its shape again.
+    T.truthy(grown.width <= BoundText.max_width(shape) + 0.01, "wrapped to the shape")
+    T.near(grown.x + grown.width / 2, shape.x + shape.width / 2, 0.01)
+    T.near(grown.y + grown.height / 2, shape.y + shape.height / 2, 0.01)
+    Env.advance(2)
+    Env.shows_full_render(c, "after the new size")
+    -- One undo each: the size, the opacity, the colour.
+    c:on_button("undo")
+    T.eq(c.note.by_id[text.id].fontSize, 20)
+    T.eq(c.note.by_id[box.id].height, box.height, "the shape is back to its height")
+    c:on_button("undo")
+    T.eq(c.note.by_id[text.id].opacity, 100)
+    c:on_button("undo")
+    T.eq(c.note.by_id[text.id].strokeColor, "#1e1e1e")
+    T.eq(c.note.by_id[box.id].strokeColor, "#1e1e1e")
+    Env.advance(2)
+    Env.shows_full_render(c, "after the undos")
+    Env.check_errors()
+end)
+
+T.case("the open style panel shows the selected item's style after undo, redo and a change from the hub", function()
+    local c = new_canvas()
+    c:on_button("rectangle")
+    Env.stroke({ 200, 300, 300, 350, 400, 400 })
+    c:on_button("pen")
+    local box = last(c)
+    c:on_button("top")
+    Env.advance(1)
+    Env.hold_select(c, 200, 350)
+    tap_button(c, "style")
+    tap_value(c, 50, "opacity")
+    tap_value(c, 25, "opacity")
+    tap_value(c, "dashed", "strokeStyle")
+    T.eq(c.note.by_id[box.id].opacity, 25)
+    T.eq(c.note.by_id[box.id].strokeStyle, "dashed")
+    for i = 1, 3 do
+        c:on_button("undo")
+        Env.advance(2)
+        Env.shows_full_render(c, "undo " .. i)
+    end
+    T.eq(c.note.by_id[box.id].opacity, 100)
+    for i = 1, 3 do
+        c:on_button("redo")
+        Env.advance(2)
+        Env.shows_full_render(c, "redo " .. i)
+    end
+    -- The Mac gives the selected box another fill.
+    local copy = Excalidraw.revised(c.note.by_id[box.id], c.note:now_ms() + 1000)
+    copy.backgroundColor = "#a5d8ff"
+    c:on_remote({ t = "update", note = c.note.id, el = copy })
+    Env.advance(2)
+    Env.shows_full_render(c, "a change from the hub")
+    tap_button(c, "style")
+    c:deselect()
+    Env.check_errors()
+end)
+
+T.case("a pen pressed on a bar and lifted on the page presses nothing", function()
+    local c = new_canvas()
+    c:on_button("rectangle")
+    Env.stroke({ 200, 300, 300, 350, 400, 400 })
+    c:on_button("pen")
+    c:on_button("top")
+    Env.advance(1)
+    Env.hold_select(c, 200, 350)
+    local b
+    for _, button in ipairs(c.toolbar.buttons) do
+        if button.def.id == "select" then
+            b = button
+        end
+    end
+    local x = b.x + b.w / 2
+    -- From the Select button down onto the page, away from the frame.
+    Env.pen_down(x, 30, 1000)
+    Env.pen_move(x, 120, 1000)
+    Env.pen_move(x, 600, 1000)
+    Env.pen_up(x, 600)
+    Env.tick()
+    Env.advance(1)
+    T.eq(c.state.tool, "pen", "the tool stays")
+    T.truthy(c.selection, "the selection stays")
+    -- Lifted on the button it presses it, as always.
+    Env.pen_down(x, 30, 1000)
+    Env.pen_move(x + 5, 35, 1000)
+    Env.pen_up(x + 5, 35)
+    Env.tick()
+    T.eq(c.state.tool, "select", "a press on the button picks Select")
+    c:on_button("pen")
+    c:deselect()
+    Env.advance(2)
+    Env.shows_full_render(c, "after the presses")
+    Env.check_errors()
+end)
+
+T.case("the eraser tool erases inside a selection as the eraser end does, and the menu button still answers", function()
+    local c = new_canvas()
+    Env.stroke({ 200, 300, 300, 310, 400, 320 })
+    local ink = last(c)
+    Env.stroke({ 200, 500, 300, 510, 400, 520 })
+    local other = last(c)
+    Env.hold_select(c, 300, 310)
+    c:on_button("eraser")
+    T.truthy(c.selection, "a selection of ink stays when the eraser is picked")
+    -- Rubbing over the selected stroke, inside the frame.
+    Env.stroke({ 300, 290, 300, 330 })
+    T.falsy(c.note.by_id[ink.id], "the selected stroke is erased")
+    T.falsy(c.selection, "the selection went at the touch")
+    Env.advance(2)
+    Env.shows_full_render(c, "erased inside the frame")
+    -- The menu button of a selection still opens the menu.
+    c:on_button("pen")
+    Env.hold_select(c, 300, 510)
+    c:on_button("eraser")
+    local x, y, w, h = c:selection_button()
+    Env.pen_tap(x + w / 2, y + h / 2)
+    Env.tick()
+    T.eq(Env.top().kind, "buttons", "the menu opened")
+    Env.press_top("Delete")
+    T.falsy(c.note.by_id[other.id], "Delete in the menu removed it")
+    c:on_button("pen")
+    Env.advance(2)
+    Env.shows_full_render(c, "after the menu")
+    Env.check_errors()
+end)
+
+T.case("a tap with a shape tool makes no shape, also when the pen wobbles", function()
+    local c = new_canvas()
+    for _, tool in ipairs({ "rectangle", "diamond", "ellipse", "line", "arrow" }) do
+        c:on_button(tool)
+        local n = #c.note.elements
+        Env.pen_down(300, 400, 1000)
+        Env.pen_move(304, 403, 1000)
+        Env.pen_move(306, 398, 1000)
+        Env.pen_up(306, 398)
+        Env.advance(1)
+        T.eq(#c.note.elements, n, tool .. ": a wobbling tap made nothing")
+        -- A drag past the tap's reach makes one, even a short one.
+        Env.stroke({ 300, 400, 310, 410, 316, 412 })
+        T.eq(#c.note.elements, n + 1, tool .. ": a short drag makes a shape")
+    end
+    c:on_button("pen")
+    Env.shows_full_render(c, "after the taps")
+    Env.check_errors()
+end)
+
+Env.done = true
+os.exit(T.report() and 0 or 1)

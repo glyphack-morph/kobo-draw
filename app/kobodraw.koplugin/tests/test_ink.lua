@@ -114,6 +114,36 @@ T.case("pixel eraser splits a stroke into new pieces in place", function()
     T.eq(msgs[2].t, "add"); T.eq(msgs[3].t, "add")
 end)
 
+T.case("pixel eraser pieces keep the stroke's look, groups and other fields", function()
+    local note = new_note()
+    local xs, ys = {}, {}
+    for i = 0, 10 do xs[#xs + 1] = i * 10; ys[#ys + 1] = 0 end
+    local s = stroke(note, xs, ys)
+    s.opacity = 50
+    s.strokeColor = "#e03131"
+    s.strokeWidth = 4
+    s.groupIds = codec.array({ "g1", "g2" })
+    s.link = "https://example.com"
+    s.customData = codec.object({ kobodraw = true, kobodraw_role = "x" })
+    note:apply(Ink.change({}, { s }))
+    local added = note:erase_pixels(50, 0, 12)[1].added
+    T.eq(#added, 2)
+    for _, piece in ipairs(added) do
+        T.eq(piece.opacity, 50)
+        T.eq(piece.strokeColor, "#e03131")
+        T.eq(piece.strokeWidth, 4)
+        T.same(piece.groupIds, { "g1", "g2" })
+        T.truthy(piece.groupIds ~= s.groupIds, "a list of its own")
+        T.eq(piece.link, "https://example.com")
+        T.eq(piece.customData.kobodraw_role, "x")
+        T.truthy(piece.id ~= s.id)
+        T.truthy(piece.seed ~= s.seed)
+    end
+    T.eq(added[2].x, 70)
+    T.eq(added[2].width, 30)
+    T.eq(#added[2].pressures, 4)
+end)
+
 T.case("pixel eraser cuts a segment that crosses the circle", function()
     local note = new_note()
     local s = stroke(note, { 0, 100 }, { 0, 0 })

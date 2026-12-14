@@ -191,6 +191,25 @@ function Excalidraw.freedraw(id, color, stroke_width, xs, ys, ps, seed, now_ms)
     return Excalidraw.complete(el)
 end
 
+-- Fields a piece of a stroke gets of its own (Excalidraw.piece).
+local PIECE_OWN = { id = true, x = true, y = true, width = true, height = true, points = true,
+    pressures = true, seed = true, updated = true, version = true, versionNonce = true }
+
+-- A freedraw made of some of the samples of the stroke `el` (absolute xs,
+-- ys and pressures), as the pixel eraser leaves it: a new element with an
+-- id and seed of its own that keeps every other field of `el`, such as
+-- its colour, width, opacity, groups, link and customData. The caller
+-- gives it a groupIds list of its own.
+function Excalidraw.piece(el, id, xs, ys, ps, seed, now_ms)
+    local piece = Excalidraw.freedraw(id, el.strokeColor, el.strokeWidth, xs, ys, ps, seed, now_ms)
+    for k, v in pairs(el) do
+        if not PIECE_OWN[k] then
+            piece[k] = v
+        end
+    end
+    return piece
+end
+
 -- Rectangle, diamond or ellipse from two corners in any order.
 function Excalidraw.box(id, el_type, color, stroke_width, x1, y1, x2, y2, seed, now_ms)
     local el = owned(id, el_type, math.min(x1, x2), math.min(y1, y2), color, stroke_width, seed, now_ms)
