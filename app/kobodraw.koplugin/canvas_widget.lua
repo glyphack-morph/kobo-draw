@@ -2481,7 +2481,8 @@ end
 -- always draws, whatever tool is picked. While elements are selected the
 -- pen moves them from inside the frame, resizes them from a handle and
 -- only drops the selection anywhere else; with the Select tool it draws a
--- new lasso there. On the selection's menu button it acts as a button.
+-- new lasso there, and with the eraser tool it erases everywhere, as the
+-- eraser end does. On the selection's menu button it acts as a button.
 function Canvas:pen_mode_at(sx, sy, wanted)
     if wanted == "pan" and self.state.mouse then
         return "scroll"
@@ -2504,17 +2505,21 @@ function Canvas:pen_mode_at(sx, sy, wanted)
     if self.writing then
         return "draw"
     end
+    local tool = self.state.tool
     if self.selection then
         local part = self.selection:part_at(self.view, sx, sy, self:button_bounds())
-        if not part then
-            return self.state.tool == "select" and "lasso" or "deselect"
-        end
         if part == "menu" then
             return "menu"
         end
+        -- The eraser tool erases here as the eraser end does.
+        if tool == "eraser" then
+            return "erase"
+        end
+        if not part then
+            return tool == "select" and "lasso" or "deselect"
+        end
         return part == "inside" and "move" or "resize"
     end
-    local tool = self.state.tool
     if tool == "pen" then
         return "draw"
     end
