@@ -1060,10 +1060,14 @@ function Env.new_reader(o)
     function hl:saveHighlight()
         local sel = self.selected_text
         if not (sel and sel.pos0 and sel.pos1) then return nil end
-        local item = { pos0 = sel.pos0, pos1 = sel.pos1, text = sel.text, datetime = sel.datetime or "2026-12-08 10:00:00",
+        -- As ReaderAnnotation:addItem, a new highlight is stamped with the
+        -- time, in seconds, of the fake clock.
+        local item = { pos0 = sel.pos0, pos1 = sel.pos1, text = sel.text,
+            datetime = sel.datetime or os.date("!%Y-%m-%d %H:%M:%S", os.time()),
             chapter = "Chapter One", drawer = "lighten" }
         if reader.paging then
             item.page = sel.pos0.page
+            item.pboxes = sel.pboxes
         else
             item.page = sel.pos0
         end

@@ -580,6 +580,50 @@ T.case("the book note keeps its book, cards and pictures after a reload", functi
     Env.check_errors()
 end)
 
+T.case("in a PDF, Draw note on highlighted text selected again opens its card", function()
+    local hl = reader.highlight
+    local text = "Words over two lines of a PDF page."
+    -- KOReader's word boxes of the selection, in page units.
+    local boxes = { { x = 72 + 1 / 3, y = 300.1, w = 400 + 2 / 3, h = 12.7 }, { x = 72 + 1 / 3, y = 316.1, w = 120.25, h = 12.7 } }
+    local function draw_note(x0, y0, x1, y1, pboxes)
+        hl.selected_text = { pos0 = { x = x0, y = y0, page = 12 }, pos1 = { x = x1, y = y1, page = 12 }, text = text,
+            pboxes = pboxes }
+        hl._highlight_buttons["12_draw_note"](hl, nil).callback()
+        Env.tick()
+        Env.advance(2)
+        local c = canvas()
+        T.truthy(c and c.card, "a card screen opened")
+        local id, n = c.card.id, #Cards.list(c.note)
+        c:on_button("close")
+        Env.tick()
+        return id, n
+    end
+    local id, cards = draw_note(80, 305, 180, 320, boxes)
+    local highlights = #reader.annotation.annotations
+    local item = reader.annotation.annotations[highlights]
+    T.eq(item.text, text)
+    -- KOReader writes its settings with 14 digits and reads them back.
+    for _, b in ipairs(item.pboxes) do
+        for _, k in ipairs({ "x", "y", "w", "h" }) do
+            b[k] = tonumber(tostring(b[k]))
+        end
+    end
+    -- The same words, with the finger down and up a little elsewhere.
+    local again = {}
+    for i, b in ipairs(boxes) do
+        again[i] = { x = b.x, y = b.y, w = b.w, h = b.h }
+    end
+    local id2, cards2 = draw_note(76, 303, 185, 322, again)
+    T.eq(id2, id, "the same card opened")
+    T.eq(cards2, cards, "no second card")
+    T.eq(#reader.annotation.annotations, highlights, "no second highlight")
+    -- Other words on the page make a card of their own.
+    local id3, cards3 = draw_note(76, 303, 120, 308, { { x = 72 + 1 / 3, y = 300.1, w = 80, h = 12.7 } })
+    T.truthy(id3 ~= id, "another card")
+    T.eq(cards3, cards + 1)
+    Env.check_errors()
+end)
+
 -- The kind of the last update the panel model saw from index `from` on
 -- that went out by `via`.
 local function last_kind(m, from, via)

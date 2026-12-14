@@ -100,13 +100,56 @@ function BookUI.item_link(ui, item)
     return Cards.link{ datetime = item.datetime, page = item.page, pos0 = item.pos0, pos1 = item.pos1 }
 end
 
+-- How far apart, in page units, two word boxes may be and still be the
+-- same: KOReader writes its settings with 14 digits.
+local BOX_SLACK = 0.01
+
+-- True when two lists of boxes { x, y, w, h } are the same.
+local function same_boxes(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" or #a == 0 or #a ~= #b then
+        return false
+    end
+    for i = 1, #a do
+        for __, k in ipairs({ "x", "y", "w", "h" }) do
+            local u, v = tonumber(a[i][k]), tonumber(b[i][k])
+            if not (u and v) or math.abs(u - v) > BOX_SLACK then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+-- The highlight of a page based book on page `page` whose text has the
+-- boxes `boxes` (KOReader's pboxes), or nil.
+local function highlight_with_boxes(ui, page, boxes)
+    local annotations = ui.annotation and ui.annotation.annotations
+    if not (annotations and page and boxes) then
+        return nil
+    end
+    for __, item in ipairs(annotations) do
+        if item.page == page and same_boxes(item.pboxes, boxes) then
+            return item
+        end
+    end
+    return nil
+end
+
 -- The links a text selection can have to a card: its own positions and,
 -- in a reflowable book, the positions KOReader's Highlight would save
--- (extended to the sentence segment).
+-- (extended to the sentence segment). In a page based book the positions
+-- are where the finger went down and up, so the same words selected again
+-- have others: there the highlight of the same words on that page, when
+-- there is one, gives its link too.
 function BookUI.selection_links(ui, sel)
     if ui.paging then
         local page = type(sel.pos0) == "table" and sel.pos0.page or nil
-        return { Cards.link{ page = page, pos0 = xy(sel.pos0), pos1 = xy(sel.pos1) } }
+        local out = { Cards.link{ page = page, pos0 = xy(sel.pos0), pos1 = xy(sel.pos1) } }
+        local item = highlight_with_boxes(ui, page, sel.pboxes)
+        if item then
+            out[2] = BookUI.item_link(ui, item)
+        end
+        return out
     end
     local out = { Cards.link{ pos0 = sel.pos0, pos1 = sel.pos1 } }
     local ok, ext = pcall(ui.document.extendXPointersToSentenceSegment, ui.document, sel.pos0, sel.pos1)
