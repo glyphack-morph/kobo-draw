@@ -224,26 +224,47 @@ local function move(reader, ref)
     end
 end
 
+local function is_file(path)
+    return path ~= nil and lfs.attributes(path, "mode") == "file"
+end
+
+-- The file of the book a reference points into: the one it names or,
+-- when that is gone, the file of `book` (the book block of the note it
+-- is in, brought up to date when the book is opened from a new place)
+-- when that is the same book. nil when neither is there.
+local function file_of(ref, book)
+    if is_file(ref.file) then
+        return ref.file
+    end
+    if book and Book.same(ref, book) and is_file(book.file) then
+        return book.file
+    end
+    return nil
+end
+
 -- Goes to a place in a book: in the reader when it shows that book,
--- otherwise by opening the book there. Says so when the file is gone.
-function BookUI.go_to(ref)
+-- otherwise by opening the book there, from where `book` (the note's
+-- book block, or nil) says it is now when it was moved. Says so when the
+-- file is gone.
+function BookUI.go_to(ref, book)
     local ReaderUI = require("apps/reader/readerui")
     local reader = ReaderUI.instance
     if shows(reader, ref) then
         move(reader, ref)
         return
     end
-    if not (ref.file and lfs.attributes(ref.file, "mode") == "file") then
+    local file = file_of(ref, book)
+    if not file then
         tell(T(_("The book is not on the tablet at its old place any more:\n%1"), ref.file or ref.title or "?"))
         return
     end
-    logger.info("kobodraw: opening", ref.file, "to go to page", ref.page)
+    logger.info("kobodraw: opening", file, "to go to page", ref.page)
     local after = function(opened) move(opened, ref) end
     if reader then
-        reader:switchDocument(ref.file, false, after)
+        reader:switchDocument(file, false, after)
         return
     end
-    ReaderUI:showReader(ref.file, nil, nil, nil, after)
+    ReaderUI:showReader(file, nil, nil, nil, after)
 end
 
 return BookUI

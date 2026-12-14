@@ -766,7 +766,7 @@ function KoboDraw:open_note(id, opts)
         pick_mac = function(after) return self:sync_now_runner():pick_mac(_("Sync with which Mac?"), after) end,
         stamp_ref = opts.stamp_ref,
         card_id = opts.card,
-        on_goto = function(ref) BookUI.go_to(ref) end,
+        on_goto = function(ref) BookUI.go_to(ref, note.book) end,
     }, "full")
 end
 

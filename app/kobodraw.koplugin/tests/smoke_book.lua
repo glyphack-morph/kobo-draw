@@ -717,6 +717,74 @@ T.case("an EPUB reader: xpointer stamps and going back", function()
     Env.check_errors()
 end)
 
+-- Taps the first page stamp of the open note and its Go to button.
+local function go_to_stamp(label)
+    local c = canvas()
+    local stamp = ref_elements(c.note)[1]
+    local sx, sy = c.view:to_screen(stamp.x + 3, stamp.y + 3)
+    Env.advance(1)
+    c:onTap(nil, { pos = { x = sx, y = sy } })
+    Env.tick()
+    Env.press_top(label)
+    Env.advance(0.1)
+end
+
+T.case("a moved book: Go to opens it at its new place, a gone one says so", function()
+    if canvas() then
+        canvas():onClose()
+        Env.tick()
+    end
+    local old = Env.data_dir .. "/Old place.pdf"
+    io.open(old, "wb"):close()
+    local r = Env.new_reader{ file = old, title = "Moved", md5 = "md5moved", page = 5 }
+    Env.ReaderUI.instance = r
+    local p = KoboDraw:new{ ui = r }
+    p:onReaderReady()
+    p:onKoboDrawBookNote()
+    Env.tick()
+    local c = canvas()
+    Env.stroke({ 150, 300, 200, 320, 260, 330 })
+    local id = c.note.id
+    c:on_button("close")
+    Env.tick()
+    -- The file moves and is opened from its new place.
+    local new = Env.data_dir .. "/New place.pdf"
+    assert(os.rename(old, new))
+    r = Env.new_reader{ file = new, title = "Moved", md5 = "md5moved", page = 9 }
+    Env.ReaderUI.instance = r
+    p = KoboDraw:new{ ui = r }
+    p:onReaderReady()
+    p:onKoboDrawBookNote()
+    Env.tick()
+    c = canvas()
+    T.eq(c.note.id, id, "the same note")
+    T.eq(c.note.book.file, new, "which knows the new place")
+    c:on_button("close")
+    Env.tick()
+    -- With the book closed, the note opens from the notes list; its stamp
+    -- still names the old place.
+    Env.ReaderUI.instance = nil
+    KoboDraw:new{}:open_note(id)
+    Env.tick()
+    T.eq(Book.ref_of(ref_elements(canvas().note)[1]).file, old)
+    local opened = #Env.ReaderUI.opened
+    go_to_stamp("Go to p. 5")
+    T.falsy(canvas(), "the note closed")
+    T.eq(#Env.ReaderUI.opened, opened + 1, "a book was opened")
+    T.eq(Env.ReaderUI.opened[opened + 1], new, "at its new place")
+    T.falsy(Env.top() and Env.top().kind == "info", "no message")
+    -- Gone from the new place too.
+    os.remove(new)
+    KoboDraw:new{}:open_note(id)
+    Env.tick()
+    go_to_stamp("Go to p. 5")
+    T.eq(#Env.ReaderUI.opened, opened + 1, "nothing was opened")
+    local top = Env.top()
+    T.truthy(top and top.kind == "info" and top.text:find("not on the tablet", 1, true), "a message says so")
+    Env.UIManager:close(top)
+    Env.check_errors()
+end)
+
 T.case("the file manager's instance: no book, the Draw menu and actions", function()
     if canvas() then
         canvas():onClose()
