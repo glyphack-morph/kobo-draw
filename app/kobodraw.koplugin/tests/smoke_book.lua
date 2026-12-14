@@ -580,6 +580,21 @@ T.case("the book note keeps its book, cards and pictures after a reload", functi
     Env.check_errors()
 end)
 
+T.case("Drawings in this book names each card's place once", function()
+    local items = plugin:cards_menu()
+    T.eq(#items, #Cards.list(assert(shared.store:load(card_note_id))), "one entry per card")
+    local placed = 0
+    for _, item in ipairs(items) do
+        T.falsy(item.text:match("^(.+) %(%1%)$"), "the place twice: " .. item.text)
+        if item.text == "Ch. Chapter One, p. 12" then
+            placed = placed + 1
+        end
+    end
+    -- The Draw on it card of the page picture has no quote: its place is
+    -- its title.
+    T.truthy(placed > 0, "a card named by its place")
+end)
+
 T.case("in a PDF, Draw note on highlighted text selected again opens its card", function()
     local hl = reader.highlight
     local text = "Words over two lines of a PDF page."

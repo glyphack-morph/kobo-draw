@@ -712,9 +712,11 @@ function KoboDraw:cards_menu()
     local note, cards = self:book_cards(false)
     local items = {}
     for __, card in ipairs(cards or {}) do
+        -- A card without a quote or picture is named by its place already.
+        local title = Cards.title(card, 40)
         local place = card.ref and Book.label(card.ref) or ""
         items[#items + 1] = {
-            text = place ~= "" and T("%1 (%2)", Cards.title(card, 40), place) or Cards.title(card, 40),
+            text = (place ~= "" and place ~= title) and T("%1 (%2)", title, place) or title,
             callback = function() self:open_card(note.id, card.id) end,
         }
     end
