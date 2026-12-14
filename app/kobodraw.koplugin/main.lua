@@ -1131,17 +1131,21 @@ function KoboDraw:book_menu_items()
     }
 end
 
--- Menu item that edits a setting through an InputDialog. opts: numeric
--- (only numbers are accepted), help (text under the title), apply (called
--- with the new value instead of storing it under `key`).
+-- Menu item that edits a setting through an InputDialog. A number
+-- setting (Settings.NUMBERS) takes only the numbers its rule allows:
+-- anything else is said and the dialog stays. opts: help (text under the
+-- title), apply (called with the new value instead of storing it under
+-- `key`).
 function KoboDraw:input_item(label, key, opts)
     opts = opts or {}
     local settings = self.shared.settings
+    local rule = Settings.NUMBERS[key]
     local function save(dialog, touchmenu)
         local value = dialog:getInputText()
-        if opts.numeric then
-            value = tonumber(value)
+        if rule then
+            value = Settings.number(key, value)
             if not value then
+                tell(Messages.number_refused(label, rule))
                 return
             end
         end
@@ -1168,7 +1172,7 @@ function KoboDraw:input_item(label, key, opts)
             dialog = InputDialog:new{
                 title = label,
                 input = tostring(settings:get(key) or ""),
-                input_type = opts.numeric and "number" or nil,
+                input_type = rule and "number" or nil,
                 description = opts.help,
                 buttons = {
                     {
@@ -1396,7 +1400,6 @@ end
 function KoboDraw:hub_port_item()
     local settings = self.shared.settings
     return self:input_item(_("Hub port"), "hub_port", {
-        numeric = true,
         apply = function(port)
             settings:set("hub_port", port)
             self.shared.sync:set_address(settings:get("hub_host"), port)
@@ -1667,7 +1670,6 @@ end
 
 function KoboDraw:settings_menu()
     local colors, widths, sizes = ink_choices()
-    local number = { numeric = true }
     return {
         self:hub_address_item(),
         self:hub_port_item(),
@@ -1694,23 +1696,21 @@ function KoboDraw:settings_menu()
             { "du", _("DU") },
             { "ui", _("UI (slower, some colour)") },
         }),
-        self:input_item(_("Refresh every N samples"), "refresh_every", number),
-        self:input_item(_("Refresh interval (ms, 0 = off)"), "refresh_interval_ms", number),
-        self:input_item(_("Clean refresh delay (ms)"), "cleanup_delay_ms", number),
+        self:input_item(_("Refresh every N samples"), "refresh_every"),
+        self:input_item(_("Refresh interval (ms, 0 = off)"), "refresh_interval_ms"),
+        self:input_item(_("Clean refresh delay (ms)"), "cleanup_delay_ms"),
         self:choice_item(_("Clean refresh of black ink"), "cleanup_mode", {
             { "full", _("Full (sharpest, ink blinks)") },
             { "gentle", _("Gentle (no blink)") },
             { "off", _("Off") },
         }),
         self:input_item(_("Pen width multiplier"), "pen_multiplier", {
-            numeric = true,
             help = _("Device pixels per unit of stroke width at zoom 1 for pen strokes. 4.25 matches Excalidraw on the computer."),
         }),
         self:input_item(_("Shape width multiplier"), "width_multiplier", {
-            numeric = true,
             help = _("Device pixels per unit of stroke width at zoom 1 for shapes, lines and arrows."),
         }),
-        self:input_item(_("Eraser radius"), "eraser_radius", number),
+        self:input_item(_("Eraser radius"), "eraser_radius"),
         self:choice_item(_("Default color"), "color", colors),
         self:choice_item(_("Default width"), "width", widths),
         self:choice_item(_("Text size"), "text_size", sizes),
@@ -1745,7 +1745,6 @@ function KoboDraw:settings_menu()
         self:toggle_item(_("Show pen diagnostics"), "pen_diagnostics"),
         self:toggle_item(_("Debug logging"), "debug_log"),
         self:input_item(_("Display power down delay (ms, 0 = off)"), "display_pwrdown_delay", {
-            numeric = true,
             help = _("How long the display chip stays powered after an update while a note is open. Higher values make the first stroke after a pause appear sooner."),
         }),
         self:toggle_item(_("Boost CPU while drawing"), "cpu_boost"),

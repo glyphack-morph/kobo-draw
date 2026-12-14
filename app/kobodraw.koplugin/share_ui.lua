@@ -32,6 +32,7 @@ local _ = require("gettext")
 
 local MailMime = require("kobodraw.mail_mime")
 local Messages = require("kobodraw.messages")
+local Settings = require("kobodraw.settings")
 local Share = require("kobodraw.share")
 local SharePng = require("kobodraw.share_png")
 local Smtp = require("kobodraw.smtp")
@@ -100,13 +101,9 @@ function ShareUI.field_text(settings, field)
     return T("%1: %2", field.label, tostring(value))
 end
 
--- The port as a number from 1 to 65535, or nil.
+-- The port as a number from 1 to 65535, or nil (Settings.NUMBERS).
 local function valid_port(value)
-    local n = tonumber(value)
-    if n and n >= 1 and n <= 65535 and n % 1 == 0 then
-        return n
-    end
-    return nil
+    return Settings.number("email_port", value)
 end
 
 -- Edits one setting in a dialog. after() runs when the dialog closes,

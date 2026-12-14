@@ -42,7 +42,7 @@ You can also change a note on the computer: the page the hub shows is a drawing 
 
 A picture larger than the screen, such as a whole Mac screen, stays in the note as it came: sync, export and email send it in full. For drawing, the tablet makes a copy of it the size of the screen once, a moment after the picture arrives or is first shown and only while the pen is away, and draws from that copy from then on, so the note opens, scrolls and zooms faster. Zoomed in further than that copy, or than the picture itself, a picture is drawn by making its pixels bigger: text in it looks blockier than the original, and at normal zoom it looks as before.
 
-Settings changed while a note is open (Menu on the side bar opens the menu over the note) take effect in that note at once, so you can try one refresh mode or width after another without closing it. Only Page pattern of new notes and Open notes with the toolbar shown wait for the next note you open or create. Hub address and Hub port apply at once, Export folder at the next export.]],
+Settings changed while a note is open (Menu on the side bar opens the menu over the note) take effect in that note at once, so you can try one refresh mode or width after another without closing it. Only Page pattern of new notes and Open notes with the toolbar shown wait for the next note you open or create. Hub address and Hub port apply at once, Export folder at the next export. A number that a setting cannot use (an empty field, 0 as Hub port, a fraction where a whole number goes) is not saved; a message says what the setting takes, and the window stays open.]],
     },
     {
         "Note for this book",

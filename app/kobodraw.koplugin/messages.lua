@@ -3,7 +3,8 @@ Texts the user sees about the hub connection: why the tablet stopped
 connecting, how a pairing ended, what Test connection found, why a Mac
 screen picture did not load, and how Sync notes now went. Also the texts
 of Share by email: the subject and body of the email, and what came of
-sending it. And those for a stored note that cannot be read or made.
+sending it. And those for a stored note that cannot be read or made, and
+for a number a setting does not take.
 ]]
 
 local _ = require("gettext")
@@ -458,6 +459,20 @@ function Messages.email_result(result, where, test)
         return text(result, where)
     end
     return T(_("Sending failed: %1"), result.error or result.kind or "")
+end
+
+-- Why a number setting refused what was typed, from its rule in
+-- Settings.NUMBERS. label is the setting's name in the menu.
+function Messages.number_refused(label, rule)
+    local what
+    if rule.max then
+        what = T(_("a whole number from %1 to %2"), rule.min, rule.max)
+    elseif rule.whole then
+        what = T(_("a whole number of %1 or more"), rule.min)
+    else
+        what = T(_("a number above %1, like 2.5"), rule.above)
+    end
+    return T(_("%1 takes %2. Nothing was saved."), label, what)
 end
 
 return Messages

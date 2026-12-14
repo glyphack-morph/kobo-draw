@@ -151,6 +151,22 @@ Settings.PRIVATE = {
     email_to = true,
 }
 
+-- The number settings and the numbers each takes: whole (no fraction),
+-- min (at least), above (more than) and max (at most). Settings.number
+-- checks a typed value against them; the settings menu and the email
+-- settings refuse anything else and say why (Messages.number_refused).
+Settings.NUMBERS = {
+    hub_port = { whole = true, min = 1, max = 65535 },
+    email_port = { whole = true, min = 1, max = 65535 },
+    refresh_every = { whole = true, min = 1 },
+    refresh_interval_ms = { whole = true, min = 0 },
+    cleanup_delay_ms = { whole = true, min = 0 },
+    display_pwrdown_delay = { whole = true, min = 0 },
+    pen_multiplier = { above = 0 },
+    width_multiplier = { above = 0 },
+    eraser_radius = { above = 0 },
+}
+
 -- Stored values of older versions and what they read as now: the drag
 -- refresh "a2" was the A2 of early versions, "a2_pen" the A2 pen mode drag
 -- that "a2_fast" replaced.
@@ -171,6 +187,22 @@ function Settings.open()
     local DataStorage = require("datastorage")
     local LuaSettings = require("luasettings")
     return Settings.new(LuaSettings:open(DataStorage:getSettingsDir() .. "/kobodraw.lua"))
+end
+
+-- The number in `value` (typed text, spaces around it allowed, or a
+-- number) when the number setting `key` takes it (Settings.NUMBERS), else
+-- nil.
+function Settings.number(key, value)
+    local rule = Settings.NUMBERS[key]
+    local n = tonumber(value)
+    if not rule or not n or n ~= n or n == math.huge or n == -math.huge
+        or (rule.whole and n % 1 ~= 0)
+        or (rule.min and n < rule.min)
+        or (rule.above and n <= rule.above)
+        or (rule.max and n > rule.max) then
+        return nil
+    end
+    return n
 end
 
 function Settings:get(key)
