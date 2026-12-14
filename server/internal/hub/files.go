@@ -115,8 +115,8 @@ func (f *fileStore) load(noteID, id string) ([]byte, bgImage, error) {
 
 // put stores data as the picture id of a note. The type is read from the
 // bytes; when want is not empty it must match. A picture that is already
-// stored is kept as it is. It returns what the picture is and whether it
-// was new.
+// stored is kept as it is, and counts as new to prune from now. It returns
+// what the picture is and whether it was new.
 func (f *fileStore) put(noteID, id, want string, data []byte) (bgImage, bool, error) {
 	if !excalidraw.ValidID(noteID) || !excalidraw.ValidFileID(id) {
 		return bgImage{}, false, errFileID
@@ -136,7 +136,11 @@ func (f *fileStore) put(noteID, id, want string, data []byte) (bgImage, bool, er
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.find(noteID, id); ok {
+	if ext, ok := f.find(noteID, id); ok {
+		// Sent again, maybe just before an element that shows it once
+		// more: it counts as new to prune.
+		now := time.Now()
+		os.Chtimes(filepath.Join(f.noteDir(noteID), id+"."+ext), now, now)
 		return img, false, nil
 	}
 	count, size := f.usage(noteID)
@@ -400,16 +404,25 @@ func (h *Hub) servePutFile(c *tabletConn, m protocol.PutFile) bool {
 }
 
 // pruneFiles deletes the old pictures of a note that no element shows and
-// that are not its waiting screen picture.
-func (h *Hub) pruneFiles(n *note.Note) {
+// that are not its waiting screen picture. It looks at the note and
+// deletes under mu, so an element that shows a picture again cannot come
+// in between. The background is looked up first: its store calls back
+// into mu under its own lock.
+func (h *Hub) pruneFiles(id string) {
 	keep := map[string]bool{}
-	for _, id := range n.FileIDs() {
-		keep[id] = true
-	}
-	if img, _, ok := h.bg.get(n.ID()); ok {
+	if img, _, ok := h.bg.get(id); ok {
 		keep[img.file] = true
 	}
-	h.files.prune(n.ID(), keep)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n, ok := h.store.Get(id)
+	if !ok {
+		return
+	}
+	for _, f := range n.FileIDs() {
+		keep[f] = true
+	}
+	h.files.prune(id, keep)
 }
 
 // isScreenPicture reports whether an element is a Mac screen picture the

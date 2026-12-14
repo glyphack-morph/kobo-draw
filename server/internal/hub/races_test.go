@@ -6,6 +6,7 @@ package hub
 
 import (
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,5 +114,32 @@ func TestExportLeavesAnUnreadFile(t *testing.T) {
 		if readString(t, path) != edited {
 			t.Errorf("obsidian=%v: the hub wrote over a change it had not read", obsidian)
 		}
+	}
+}
+
+// TestPictureSentAgainIsNotPruned is the live page pasting a picture the
+// hub stored long ago and that no element shows any more: the page sends
+// the bytes, the hub has them already, and the note is saved before the
+// element arrives. The picture must still be there for the element.
+func TestPictureSentAgainIsNotPruned(t *testing.T) {
+	h := startHub(t)
+	d := dialDevice(t, h)
+	d.send(snapshotLine("n", 100))
+	d.read()
+	pic := testImage(t, "png", 3, 2)
+	id := fileIDOf(pic)
+	url := h.base + "/api/notes/" + testNote + "/files/" + id
+	if code := h.do(t, http.MethodPut, url, "image/png", pic); code != http.StatusNoContent {
+		t.Fatalf("PUT: %d", code)
+	}
+	old := time.Now().Add(-2 * pruneAfter)
+	os.Chtimes(filepath.Join(h.files.noteDir(testNote), id+".png"), old, old)
+
+	if code := h.do(t, http.MethodPut, url, "image/png", pic); code != http.StatusNoContent {
+		t.Fatalf("PUT again: %d", code)
+	}
+	h.persist(testNote)
+	if !h.files.has(testNote, id) {
+		t.Fatal("the picture was deleted between its bytes and its element")
 	}
 }

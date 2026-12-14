@@ -398,12 +398,11 @@ func (h *Hub) persist(id string) {
 		log.Printf("save %s: %v", id, err)
 		return
 	}
+	// After the export, which copies the pictures of the note as it
+	// takes it.
+	defer h.pruneFiles(id)
 	n, ok := h.store.Get(id)
-	if !ok {
-		return
-	}
-	h.pruneFiles(n)
-	if h.exporter == nil {
+	if !ok || h.exporter == nil {
 		return
 	}
 	path, err := h.exporter.Export(n)
