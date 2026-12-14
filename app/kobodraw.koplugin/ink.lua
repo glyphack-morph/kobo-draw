@@ -987,14 +987,26 @@ end
 
 local dist_sq_point_segment = Geometry.dist_sq_point_segment
 
+-- Excalidraw's frames: hit on their outline only, never inside, so the
+-- drawing inside a frame erases and selects on its own. (Excalidraw also
+-- hits a frame's name above it, which the tablet does not draw.)
+local FRAMES = { frame = true, magicframe = true }
+-- Embedded web pages: hit inside as well, as Excalidraw tests them
+-- (shouldTestInside takes every iframe-like element).
+local EMBEDS = { embeddable = true, iframe = true }
+
 -- True when a point lies inside a rectangle, diamond or ellipse that has
--- a fill.
+-- a fill, or inside an embed.
 local function in_fill(el, cx, cy)
+    local t = el.type
+    if EMBEDS[t] then
+        return Geometry.inside_shape("rectangle", el.x, el.y, tonumber(el.width) or 0, tonumber(el.height) or 0,
+            cx, cy)
+    end
     local fill = el.backgroundColor
     if not fill or fill == "transparent" then
         return false
     end
-    local t = el.type
     if t ~= "rectangle" and t ~= "ellipse" and t ~= "diamond" then
         return false
     end
@@ -1002,7 +1014,8 @@ local function in_fill(el, cx, cy)
 end
 
 -- True when the eraser circle (cx, cy, r) touches the element's geometry:
--- its outline, or its inside when it has a fill.
+-- its outline, or its inside when it has a fill or is an embed; a frame
+-- only by its outline.
 -- A locked element and a picture, locked or not, are never hit: erasing and
 -- a resting pen pass through pictures.
 function Ink.element_hit(el, cx, cy, r, measure_text)
@@ -1029,8 +1042,9 @@ function Ink.element_hit(el, cx, cy, r, measure_text)
         end
         return false
     end
-    if t == "rectangle" then
-        return Geometry.dist_sq_point_rect_outline(cx, cy, el.x, el.y, el.width, el.height) <= reach_sq
+    if t == "rectangle" or FRAMES[t] or EMBEDS[t] then
+        return Geometry.dist_sq_point_rect_outline(cx, cy, el.x, el.y, tonumber(el.width) or 0,
+            tonumber(el.height) or 0) <= reach_sq
     end
     if t == "ellipse" then
         local flat = Geometry.ellipse_points(el.x, el.y, el.width, el.height)
