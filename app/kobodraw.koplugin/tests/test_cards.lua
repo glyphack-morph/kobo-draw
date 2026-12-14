@@ -193,6 +193,36 @@ T.case("picture cards: the header picture fits its share and a drawn on picture 
     T.near(box.h, box.w / 2, 0.001)
 end)
 
+T.case("a header picture made upright shows whole on the turned screen, smaller", function()
+    local note = new_note()
+    local max = Cards.picture_max(1264, 1264, 1680)
+    local id = add_card(note, { w = 1264, picture = { file_id = "f1", w = 1000, h = 2000 }, picture_max = max })
+    local card = Cards.get(note, id)
+    T.falsy(Cards.layout(card, 1264, 1680, 0, 0).cut, "whole when upright")
+    for _, bars in ipairs({ { 0, 0 }, { 76, 76 } }) do
+        local sw, sh = 1680, 1264
+        local L = Cards.layout(card, sw, sh, bars[1], bars[2])
+        T.falsy(L.cut, "not cut when turned")
+        T.truthy(L.header[4] <= math.floor(sh * Cards.PICTURE_SHARE), "within its share")
+        -- The whole picture lies in the header pane, right of the toggles.
+        local hv = Geometry.Viewport.new(L.hview.x, L.hview.y, L.hview.scale)
+        local pic = card.picture
+        local x0, y0 = hv:to_screen(pic.x, pic.y)
+        local x1, y1 = hv:to_screen(pic.x + pic.width, pic.y + pic.height)
+        T.truthy(x0 >= math.max(Cards.HEADER_LEFT, bars[2]) and x1 <= sw, "inside the width")
+        T.truthy(y0 >= L.header[2] and y1 <= L.sep, "above the separator")
+        -- Centred over the column.
+        local cx0 = hv:to_screen(card.x, 0)
+        local cx1 = hv:to_screen(card.x + card.w, 0)
+        T.near((cx0 + cx1) / 2, (math.max(Cards.HEADER_LEFT, bars[2]) + sw) / 2, 1e-6)
+        -- The drawing pane still fills the width.
+        T.near(L.scale, (sw - bars[2]) / card.w, 1e-9)
+    end
+    -- A long quote is still cut, with the whole quote a tap away.
+    local quote = Cards.get(note, add_card(note, { w = 1264, quote = string.rep("word ", 400) }))
+    T.truthy(Cards.layout(quote, 1680, 1264, 0, 0).cut)
+end)
+
 T.case("cards made of a picture keep it and are found by it, the newest first", function()
     local note = new_note()
     local key = "img:4096:0badf00d"

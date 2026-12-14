@@ -192,8 +192,8 @@ function CanvasBook.install(Canvas)
 
     -- Shows the card screen of a card. opts: back_to_note (leaving it shows
     -- the whole note again rather than closing it), quiet (the canvas is not
-    -- shown yet: only render). Returns false when the note has no such
-    -- card.
+    -- shown nor drawn yet: only set up, the caller renders). Returns false
+    -- when the note has no such card.
     function Canvas:enter_card(id, opts)
         opts = opts or {}
         local card = Cards.get(self.note, id)
@@ -211,7 +211,6 @@ function CanvasBook.install(Canvas)
         self.view.y = self.card.layout.min_y
         self:constrain_view()
         if opts.quiet then
-            self:redraw_all()
             return true
         end
         self:selection_changed()

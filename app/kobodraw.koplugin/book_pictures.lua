@@ -55,9 +55,10 @@ end
 -- { x0, y0, x1, y1 } in page units, or nil when the point is on text or on
 -- nothing that looks like a picture.
 --
--- A press inside an image block starts from it. Otherwise a press on a
--- text line finds nothing, and the drawn paths within NEAR of the press
--- start a drawing. Two rects grow from the start: g, the images and paths
+-- A press on a text line finds nothing, also over an image: the OCR text
+-- of a scanned page, a label on a figure. A press inside an image block
+-- starts from it; otherwise the drawn paths within NEAR of the press start
+-- a drawing. Two rects grow from the start: g, the images and paths
 -- joined, and r, g with the text lines joined. An image or path joins when
 -- it comes within NEAR of r (a label may join two parts of a drawing), a
 -- text line when it comes within TEXT_NEAR of g, never because of another
@@ -90,17 +91,17 @@ function BookPictures.region(page, x, y)
         gx0, gy0, gx1, gy1 = min(gx0, a), min(gy0, b), max(gx1, c), max(gy1, d)
         x0, y0, x1, y1 = min(x0, a), min(y0, b), max(x1, c), max(y1, d)
     end
+    for i = 1, #lines, 4 do
+        if holds(lines, i, x, y, 0) then
+            return nil
+        end
+    end
     for i = 1, #images, 4 do
         if not taken_images[i] and holds(images, i, x, y, 0) then
             add(images, i, taken_images)
         end
     end
     if not gx0 then
-        for i = 1, #lines, 4 do
-            if holds(lines, i, x, y, 0) then
-                return nil
-            end
-        end
         for i = 1, #vectors, 4 do
             if not taken_vectors[i] and holds(vectors, i, x, y, near) then
                 add(vectors, i, taken_vectors)

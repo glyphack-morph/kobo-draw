@@ -411,6 +411,60 @@ T.case("a tap on the header offers the whole note, then the card again", functio
     Env.check_errors()
 end)
 
+T.case("Close on a card opened from the whole note goes back to the whole note", function()
+    plugin:open_note(card_note_id, { book = plugin.book, from_book = true })
+    Env.tick()
+    local c = canvas()
+    T.falsy(c.card, "the whole note shows")
+    local card = Cards.list(c.note)[1]
+    c.view.x, c.view.y = card.x, -50
+    c:gesture_end()
+    local sx, sy = c.view:to_screen(card.x + card.w / 2, card.bottom / 2)
+    c:onTap(nil, { pos = { x = sx, y = sy } })
+    Env.tick()
+    Env.press_top("Open drawing")
+    T.truthy(c.card, "on the card screen")
+    c:on_button("close")
+    Env.tick()
+    T.eq(canvas(), c, "still open")
+    T.falsy(c.card, "the whole note shows again")
+    clean(c, "back on the whole note")
+    c:on_button("close")
+    Env.tick()
+    T.falsy(canvas(), "closed")
+    Env.check_errors()
+end)
+
+T.case("opening a card draws only the card, never the whole note first", function()
+    -- The whole note's view shows the cards, whose pictures would be
+    -- decoded for nothing.
+    local note = assert(shared.store:load(card_note_id))
+    note.view.x, note.view.y = 0, -100
+    shared.store:save(note)
+    local renders = {}
+    local render = Canvas.render
+    Canvas.render = function(self, ...)
+        renders[#renders + 1] = self.card ~= nil
+        return render(self, ...)
+    end
+    local ok, err = pcall(function()
+        plugin:open_card(card_note_id, Cards.list(note)[1].id)
+        Env.tick()
+    end)
+    Canvas.render = render
+    assert(ok, err)
+    local c = canvas()
+    T.truthy(c and c.card, "the card screen shows")
+    T.truthy(#renders > 0, "something was drawn")
+    for i, on_card in ipairs(renders) do
+        T.truthy(on_card, "render " .. i .. " drew the card screen")
+    end
+    clean(c, "the card screen")
+    c:on_button("close")
+    Env.tick()
+    Env.check_errors()
+end)
+
 T.case("tapping the highlight offers its drawing", function()
     local hl = reader.highlight
     hl:showHighlightNoteOrDialog(1)
@@ -521,6 +575,91 @@ T.case("the book note keeps its book, cards and pictures after a reload", functi
     for id in pairs(note.files) do
         T.truthy(shared.store:file_path(note.id, id), "file kept after opening " .. id)
     end
+    c:on_button("close")
+    Env.tick()
+    Env.check_errors()
+end)
+
+T.case("Drawings in this book names each card's place once", function()
+    local items = plugin:cards_menu()
+    T.eq(#items, #Cards.list(assert(shared.store:load(card_note_id))), "one entry per card")
+    local placed = 0
+    for _, item in ipairs(items) do
+        T.falsy(item.text:match("^(.+) %(%1%)$"), "the place twice: " .. item.text)
+        if item.text == "Ch. Chapter One, p. 12" then
+            placed = placed + 1
+        end
+    end
+    -- The Draw on it card of the page picture has no quote: its place is
+    -- its title.
+    T.truthy(placed > 0, "a card named by its place")
+end)
+
+T.case("in a PDF, Draw note on highlighted text selected again opens its card", function()
+    local hl = reader.highlight
+    local text = "Words over two lines of a PDF page."
+    -- KOReader's word boxes of the selection, in page units.
+    local boxes = { { x = 72 + 1 / 3, y = 300.1, w = 400 + 2 / 3, h = 12.7 }, { x = 72 + 1 / 3, y = 316.1, w = 120.25, h = 12.7 } }
+    local function draw_note(x0, y0, x1, y1, pboxes)
+        hl.selected_text = { pos0 = { x = x0, y = y0, page = 12 }, pos1 = { x = x1, y = y1, page = 12 }, text = text,
+            pboxes = pboxes }
+        hl._highlight_buttons["12_draw_note"](hl, nil).callback()
+        Env.tick()
+        Env.advance(2)
+        local c = canvas()
+        T.truthy(c and c.card, "a card screen opened")
+        local id, n = c.card.id, #Cards.list(c.note)
+        c:on_button("close")
+        Env.tick()
+        return id, n
+    end
+    local id, cards = draw_note(80, 305, 180, 320, boxes)
+    local highlights = #reader.annotation.annotations
+    local item = reader.annotation.annotations[highlights]
+    T.eq(item.text, text)
+    -- KOReader writes its settings with 14 digits and reads them back.
+    for _, b in ipairs(item.pboxes) do
+        for _, k in ipairs({ "x", "y", "w", "h" }) do
+            b[k] = tonumber(tostring(b[k]))
+        end
+    end
+    -- The same words, with the finger down and up a little elsewhere.
+    local again = {}
+    for i, b in ipairs(boxes) do
+        again[i] = { x = b.x, y = b.y, w = b.w, h = b.h }
+    end
+    local id2, cards2 = draw_note(76, 303, 185, 322, again)
+    T.eq(id2, id, "the same card opened")
+    T.eq(cards2, cards, "no second card")
+    T.eq(#reader.annotation.annotations, highlights, "no second highlight")
+    -- Other words on the page make a card of their own.
+    local id3, cards3 = draw_note(76, 303, 120, 308, { { x = 72 + 1 / 3, y = 300.1, w = 80, h = 12.7 } })
+    T.truthy(id3 ~= id, "another card")
+    T.eq(cards3, cards + 1)
+    Env.check_errors()
+end)
+
+T.case("Draw note reads the book note from its file once before the card screen does", function()
+    local store = shared.store
+    local loads = 0
+    local load = store.load
+    store.load = function(...)
+        loads = loads + 1
+        return load(...)
+    end
+    local ok, err = pcall(function()
+        local hl = reader.highlight
+        hl.selected_text = { pos0 = { x = 30, y = 600, page = 12 }, pos1 = { x = 300, y = 615, page = 12 },
+            text = "A sentence of its own, read once.", pboxes = { { x = 30, y = 600, w = 270, h = 15 } } }
+        hl._highlight_buttons["12_draw_note"](hl, nil).callback()
+        Env.tick()
+    end)
+    store.load = load
+    assert(ok, err)
+    local c = canvas()
+    T.truthy(c and c.card, "the card opened")
+    T.eq(loads, 2, "once by Draw note, once by the canvas")
+    T.falsy(c.note:can_undo(), "making the card is no undo step on its screen")
     c:on_button("close")
     Env.tick()
     Env.check_errors()
@@ -660,6 +799,92 @@ T.case("an EPUB reader: xpointer stamps and going back", function()
     Env.press("Go to p. 12")
     Env.advance(0.1)
     T.eq(Env.ReaderUI.opened[#Env.ReaderUI.opened], epub_file, "the book was opened")
+    Env.check_errors()
+end)
+
+-- Taps the first page stamp of the open note and its Go to button.
+local function go_to_stamp(label)
+    local c = canvas()
+    local stamp = ref_elements(c.note)[1]
+    local sx, sy = c.view:to_screen(stamp.x + 3, stamp.y + 3)
+    Env.advance(1)
+    c:onTap(nil, { pos = { x = sx, y = sy } })
+    Env.tick()
+    Env.press_top(label)
+    Env.advance(0.1)
+end
+
+T.case("a moved book: Go to opens it at its new place, a gone one says so", function()
+    if canvas() then
+        canvas():onClose()
+        Env.tick()
+    end
+    local old = Env.data_dir .. "/Old place.pdf"
+    io.open(old, "wb"):close()
+    local r = Env.new_reader{ file = old, title = "Moved", md5 = "md5moved", page = 5 }
+    Env.ReaderUI.instance = r
+    local p = KoboDraw:new{ ui = r }
+    p:onReaderReady()
+    p:onKoboDrawBookNote()
+    Env.tick()
+    local c = canvas()
+    Env.stroke({ 150, 300, 200, 320, 260, 330 })
+    local id = c.note.id
+    c:on_button("close")
+    Env.tick()
+    -- The file moves and is opened from its new place.
+    local new = Env.data_dir .. "/New place.pdf"
+    assert(os.rename(old, new))
+    r = Env.new_reader{ file = new, title = "Moved", md5 = "md5moved", page = 9 }
+    Env.ReaderUI.instance = r
+    p = KoboDraw:new{ ui = r }
+    p:onReaderReady()
+    p:onKoboDrawBookNote()
+    Env.tick()
+    c = canvas()
+    T.eq(c.note.id, id, "the same note")
+    T.eq(c.note.book.file, new, "which knows the new place")
+    c:on_button("close")
+    Env.tick()
+    -- With the book closed, the note opens from the notes list; its stamp
+    -- still names the old place.
+    Env.ReaderUI.instance = nil
+    KoboDraw:new{}:open_note(id)
+    Env.tick()
+    T.eq(Book.ref_of(ref_elements(canvas().note)[1]).file, old)
+    local opened = #Env.ReaderUI.opened
+    go_to_stamp("Go to p. 5")
+    T.falsy(canvas(), "the note closed")
+    T.eq(#Env.ReaderUI.opened, opened + 1, "a book was opened")
+    T.eq(Env.ReaderUI.opened[opened + 1], new, "at its new place")
+    T.falsy(Env.top() and Env.top().kind == "info", "no message")
+    -- Gone from the new place too.
+    os.remove(new)
+    KoboDraw:new{}:open_note(id)
+    Env.tick()
+    go_to_stamp("Go to p. 5")
+    T.eq(#Env.ReaderUI.opened, opened + 1, "nothing was opened")
+    local top = Env.top()
+    T.truthy(top and top.kind == "info" and top.text:find("not on the tablet", 1, true), "a message says so")
+    Env.UIManager:close(top)
+    Env.check_errors()
+end)
+
+T.case("a title of only white space: the note is named after the file", function()
+    local f = Env.data_dir .. "/No title here.pdf"
+    io.open(f, "wb"):close()
+    local r = Env.new_reader{ file = f, title = " \n ", md5 = "md5blank" }
+    Env.ReaderUI.instance = r
+    local p = KoboDraw:new{ ui = r }
+    p:onReaderReady()
+    T.eq(p.book.title, "No title here")
+    p:onKoboDrawBookNote()
+    Env.tick()
+    local c = canvas()
+    T.eq(c.note.name, "No title here")
+    c:on_button("close")
+    Env.tick()
+    Env.ReaderUI.instance = nil
     Env.check_errors()
 end)
 

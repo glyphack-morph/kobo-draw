@@ -723,11 +723,14 @@ function Canvas:init()
     self:turn_to_saved()
     -- The picture painter first, so the first render shows the pictures.
     self:setup_pictures()
-    self:build_buffers()
+    self:make_buffers()
     -- The card screen (canvas_book.lua): nil while the whole note shows.
+    -- It is set up before the first render, so the whole note, with the
+    -- pictures its view shows, is not drawn for nothing first.
     if self.card_id then
         self:enter_card(self.card_id, { quiet = true })
     end
+    self:redraw_all()
 end
 
 -- Screen rotation. Even modes are upright, odd modes lie on their side.
@@ -843,8 +846,16 @@ function Canvas:send_screen_size()
     end
 end
 
--- (Re)creates the canvas buffer and toolbar for the current screen size.
+-- (Re)creates the canvas buffer and toolbar for the current screen size
+-- and draws everything into it.
 function Canvas:build_buffers()
+    self:make_buffers()
+    self:redraw_all()
+end
+
+-- (Re)creates the canvas buffer and toolbar for the current screen size,
+-- without drawing.
+function Canvas:make_buffers()
     if self.canvas_bb then
         self.canvas_bb:free()
     end
@@ -861,7 +872,6 @@ function Canvas:build_buffers()
         self:card_relayout()
         self:constrain_view()
     end
-    self:redraw_all()
 end
 
 function Canvas:setup_input()
@@ -1388,13 +1398,23 @@ function Canvas:onNetworkDisconnected()
     end
 end
 
--- The back key: leaves write in box mode, or the card screen of a card
--- opened from the whole note, while one is on; otherwise closes the note.
+-- The back key, and KOReader's Close: leaves write in box mode while it is
+-- on, otherwise does what the Close button does. KOReader also sends Close
+-- to every widget when it powers off or reboots, without FlushSettings and
+-- then quits, so whenever the note stays open here it saves now.
 function Canvas:onClose()
-    if self:leave_write_mode(true) or (self.card and self.card.back_to_note and self:leave_card(true)) then
-        -- KOReader also sends Close to every widget when it powers off or
-        -- reboots, without FlushSettings and then quits: the note stays
-        -- open here, so it saves now.
+    if self:leave_write_mode(true) then
+        self:onFlushSettings()
+        return true
+    end
+    return self:close_or_back()
+end
+
+-- The Close button and the back key: on the card screen of a card opened
+-- from the whole note, back to the whole note (saved); otherwise the note
+-- closes.
+function Canvas:close_or_back()
+    if self.card and self.card.back_to_note and self:leave_card(true) then
         self:onFlushSettings()
         return true
     end
@@ -4243,7 +4263,7 @@ local ACTION_BUTTONS = {
     background_off = function(self) self:hide_background() end,
     rotate = function(self) self:rotate() end,
     paper = function(self) self:set_paper(Paper.next(Paper.of(self.note))) end,
-    close = function(self) self:close_note() end,
+    close = function(self) self:close_or_back() end,
     done = function(self) self:leave_write_mode(true) end,
     delete = function(self) self:delete_selection() end,
     menu = function(self)

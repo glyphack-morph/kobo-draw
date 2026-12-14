@@ -47,11 +47,11 @@ Settings changed while a note is open (Menu on the side bar opens the menu over 
     {
         "Note for this book",
         [[
-Every book can have a note of its own. While a book is open, tap the top of the screen, go to the tools tab, then Draw, and pick Note for this book at the top. The first time this makes a note named after the book's title; after that it opens the same note, also when the book file was moved or renamed. The note also shows in the notes list like any other. Close (or the back key) brings you straight back to the page you were reading. The book's title and author go to the Mac with the note.
+Every book can have a note of its own. While a book is open, tap the top of the screen, go to the tools tab, then Draw, and pick Note for this book at the top. The first time this makes a note named after the book's title (or its file name, when it has no title); after that it opens the same note, also when the book file was moved or renamed. The note also shows in the notes list like any other. Close (or the back key) brings you straight back to the page you were reading. The book's title and author go to the Mac with the note.
 
 To open it with a tap in a corner or a gesture instead: in the book, open the top menu, Settings, Taps and gestures, Gesture manager, pick a corner tap or a gesture, then Reader and choose "Draw: note for this book".
 
-A new book note starts with an empty page above the place where drawings for highlights go (below). Draw as in any note. The first thing you draw after opening the note from the book gets a small grey label just above it, such as "Ch. The Abbey, p. 41": the chapter and page you were reading. Only one label is added each time you open the note, and none when you draw nothing. Tap a label with a finger later: a small window offers "Go to p. 41". That saves and closes the note and turns the book to that place; when another book is open, or none, the book is opened there. KOReader's own Back (the back key, or the Go back action in the gesture manager) then returns to where you were before. If the book file is gone, a message says so.]],
+A new book note starts with an empty page above the place where drawings for highlights go (below). Draw as in any note. The first thing you draw after opening the note from the book gets a small grey label just above it, such as "Ch. The Abbey, p. 41": the chapter and page you were reading. Only one label is added each time you open the note, and none when you draw nothing. Tap a label with a finger later: a small window offers "Go to p. 41". That saves and closes the note and turns the book to that place; when another book is open, or none, the book is opened there. KOReader's own Back (the back key, or the Go back action in the gesture manager) then returns to where you were before. A book that was moved opens from its new place, once you have opened its note from the book there. If the book file is gone, a message says so.]],
     },
     {
         "Draw note on a highlight",
@@ -60,7 +60,7 @@ Select text in the book (hold a word, then drag). The window over the selection 
 
 To get back to a drawing: tap the highlight in the book and pick Open drawing (Highlight menu and Show note give KOReader's own choices). Draw note on the same text opens the same drawing. Or open the top menu, tools, Draw, Drawings in this book, which lists them all.
 
-All drawings of a book live in the book's note, side by side from y = 0 down, one column each. Opened as a whole (Note for this book), tap the top of a column with a finger: Open drawing shows it on its own, Go to turns the book to its page. On the drawing screen, tap the quote for Go to, Show the whole quote and Whole note. A highlight in a scanned PDF has no text, so its drawing shows only the chapter and page.]],
+All drawings of a book live in the book's note, side by side from y = 0 down, one column each. Opened as a whole (Note for this book), tap the top of a column with a finger: Open drawing shows it on its own, and Close or the back key goes back to the whole note; Go to turns the book to its page. On the drawing screen, tap the quote for Go to, Show the whole quote and Whole note. A highlight in a scanned PDF has no text, so its drawing shows only the chapter and page.]],
     },
     {
         "Picture of this page",
@@ -81,7 +81,7 @@ Hold your finger or the pen on a picture in a book: a figure, a worked example, 
 - Open drawing: only when you made a drawing of this picture before; it opens the newest one.
 Close goes back to the book. The drawing is kept in the book's note and listed under Drawings in this book.
 
-In a PDF the picture is found around the place you hold. A picture made of drawn lines, such as a diagram or an equation, is found by its lines and by the labels and text that touch them. The viewer shows what was found, so you can check it before you draw. Holding text still selects text. When the picture is not found the way you want, use Picture of this page, which lets you keep any part of the page.
+In a PDF the picture is found around the place you hold. A picture made of drawn lines, such as a diagram or an equation, is found by its lines and by the labels and text that touch them. The viewer shows what was found, so you can check it before you draw. Holding text still selects text, also text over a picture, such as the text of a scanned page or a label on a figure. When the picture is not found the way you want, use Picture of this page, which lets you keep any part of the page.
 
 This is on by default. Off, a long press does what KOReader does: the plain picture viewer in EPUB and other reflowable books, and nothing new in PDFs.]],
     },

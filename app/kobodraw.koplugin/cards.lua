@@ -436,12 +436,18 @@ end
 --   min_y   the smallest view y: the start of the drawing area at the
 --           top of the pane
 --   cut     true when the header is too tall for its share and is cut
+-- A picture header is never cut: where it does not fit at the column's
+-- width, as on a screen turned since the card was made, it is drawn
+-- smaller, centred over the column.
 function Cards.layout(card, sw, sh, top, left)
     local hpad, hleft = Cards.HEADER_PAD, math.max(Cards.HEADER_LEFT, left)
     local hscale = (sw - hleft - 2 * hpad) / card.w
     local share = card.picture and Cards.PICTURE_SHARE or Cards.HEADER_SHARE
-    local want = math.ceil(card.bottom * hscale) + hpad
     local room = math.floor(sh * share)
+    if card.picture and card.bottom * hscale + hpad > room then
+        hscale = math.max(1e-3, (room - hpad - 1) / card.bottom)
+    end
+    local want = math.ceil(card.bottom * hscale) + hpad
     local hh = math.min(want, room)
     local sep = top + hh
     local pane_y = sep + Cards.SEPARATOR
@@ -451,7 +457,7 @@ function Cards.layout(card, sw, sh, top, left)
         header = { 0, top, sw, hh },
         sep = sep,
         pane = { left, pane_y, pane_w, sh - pane_y },
-        hview = { x = card.x - (hleft + hpad) / hscale, y = -top / hscale, scale = hscale },
+        hview = { x = card.x + card.w / 2 - (hleft + sw) / (2 * hscale), y = -top / hscale, scale = hscale },
         scale = scale,
         x = card.x - left / scale,
         min_y = card.top - pane_y / scale,
