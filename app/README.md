@@ -195,7 +195,7 @@ When the Mac's address changes:
 - Anyone on the network can send such an answer, so it is only a hint. The connection there must show that Mac's pinned certificate, the same check as always. Only when it does is the new address used, and it is saved (as the hub address, first in the history, and as where that Mac last answered) once the pen is away from the screen. If it fails in any way the saved address stays, and the tablet does not stop connecting or show a warning; it simply tries again later, with the usual pauses of 1, 2, 5 and then 10 seconds, asking the network once per try.
 - The search waits while the pen is near the screen, and only one search runs at a time. A hub from before this version does not answer, and everything works as before.
 
-The plugin never turns Wi-Fi on by itself. If Wi-Fi is off, notes save on the device only. Tap the sync cell on the side bar to turn Wi-Fi on and connect. A message shows while it connects. When the connection comes back, every note that changed since the hub last saw it is sent again.
+The plugin never turns Wi-Fi on by itself. If Wi-Fi is off, notes save on the device only. Tap the sync cell on the side bar to turn Wi-Fi on and connect. A message shows while it connects. When the connection comes back, every note that changed since the hub last saw it is sent again; a note file that does not load is never sent (Store:loads, which decodes a file again only when its size or modification time changed).
 
 ## Send notes to the Mac without opening them
 
@@ -206,7 +206,7 @@ The live connection only runs while a note is open. To send notes you finished e
 3. A message says "Connecting to" the Mac and its address, then "Sending N notes to" the Mac. The screen waits meanwhile: at most about 5 seconds for each step of opening the connection, and about 10 seconds for each note the hub must confirm.
 4. At the end a message says which Mac got how many notes, that it already had every note, or why it failed: not paired with the Mac at that address, the certificate changed, the Mac forgot this tablet, the Mac could not be reached (asleep, hub not running, other Wi-Fi), or the connection broke after some notes (tap again to send the rest).
 
-It uses its own short connection with the same protection as the live one: the certificate must belong to a paired Mac before anything is sent, then the token of that Mac goes first. Sync notes now sends every note the Mac does not have or has an older copy of (by the note's last change time). Send to Mac sends its note even when the Mac already has it. The hub confirms every note; when it holds changes made on the Mac that the tablet's copy lacks, it answers with the merged note, which replaces the tablet's copy, and the final message says so.
+It uses its own short connection with the same protection as the live one: the certificate must belong to a paired Mac before anything is sent, then the token of that Mac goes first. Sync notes now sends every note the Mac does not have or has an older copy of (by the note's last change time). Send to Mac sends its note even when the Mac already has it. Each note goes as the tablet loads it, never as raw file bytes: a note whose file cannot be read, also one that broke after the list was shown, is not sent, and the final message says so (the notes list then marks it). The hub confirms every note; when it holds changes made on the Mac that the tablet's copy lacks, it answers with the merged note, which replaces the tablet's copy, and the final message says so.
 
 ## Share by email
 

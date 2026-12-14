@@ -223,6 +223,19 @@ local function merged_text(result)
     return ""
 end
 
+-- How many notes did not go because their files broke after they were
+-- listed (push_notes' unreadable), or "".
+local function unreadable_text(result)
+    local n = result.unreadable or 0
+    if n == 1 then
+        return "\n" .. _("1 note cannot be read, so it was not sent; the notes list marks it.")
+    end
+    if n > 1 then
+        return "\n" .. T(_("%1 notes cannot be read, so they were not sent; the notes list marks them."), n)
+    end
+    return ""
+end
+
 -- The message for Sync notes now. `where` is { host, port, hub }; result
 -- is what SyncClient.push_notes returned. note_name names the one note
 -- that was sent from the notes list, or is nil when every note the hub
@@ -233,13 +246,20 @@ function Messages.sync_result(result, where, note_name)
         if note_name and result.sent == 1 then
             return T(_("Sent \"%1\" to %2 at %3."), note_name, name, where.host) .. merged_text(result)
         end
+        if note_name and (result.unreadable or 0) > 0 then
+            return T(_("\"%1\" cannot be read any more, so it was not sent. The notes list marks it."), note_name)
+        end
+        if result.sent == 0 and (result.unreadable or 0) > 0 then
+            return T(_("Nothing was sent to %1 at %2."), name, where.host) .. unreadable_text(result)
+        end
         if result.sent == 0 then
             return T(_("%1 at %2 already has every note from this tablet. Nothing was sent."), name, where.host)
         end
         if result.sent == 1 then
-            return T(_("Sent 1 note to %1 at %2."), name, where.host) .. merged_text(result)
+            return T(_("Sent 1 note to %1 at %2."), name, where.host) .. merged_text(result) .. unreadable_text(result)
         end
         return T(_("Sent %1 notes to %2 at %3."), result.sent, name, where.host) .. merged_text(result)
+            .. unreadable_text(result)
     end
     if BLOCK[result.kind] then
         return Messages.block(result.kind, where.host)

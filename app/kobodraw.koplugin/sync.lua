@@ -453,17 +453,24 @@ function SyncClient:_queue_snapshot(note)
     self.snapshot_due = false
 end
 
+-- A snapshot line of a note document's JSON text.
+local function note_line(json)
+    return '{"t":"note","note":' .. json:gsub("[\r\n]", " ") .. "}\n"
+end
+
 -- A snapshot line for the note `id`, built from its file in `store`
--- without decoding it. nil when there is no such file.
+-- without decoding it, when the store found the file a note that loads
+-- and it did not change since (Store:loads). nil when there is no such
+-- file or it does not load: a broken file never goes to the hub.
 local function raw_snapshot_line(store, id)
-    if not store then
+    if not store or not store:loads(id) then
         return nil
     end
     local raw = store:read_raw(id)
     if not raw or raw == "" then
         return nil
     end
-    return '{"t":"note","note":' .. raw:gsub("[\r\n]", " ") .. "}\n"
+    return note_line(raw)
 end
 
 -- A snapshot line built from the file on disk without decoding it.
@@ -1202,9 +1209,12 @@ end
 -- store; now() seconds; ids, the notes to send, or nil for every note the
 -- hub lacks or holds an older copy of; on_count(total, mac) optional,
 -- called once the welcome says how many notes go. Returns { ok = true,
--- mac, total, sent, merged } or { ok = false, kind, error, mac, total,
--- sent } with the kinds of test_connection. merged counts notes the hub
--- answered with its merged copy, which is folded into the tablet's note.
+-- mac, total, sent, merged, unreadable } or { ok = false, kind, error,
+-- mac, total, sent } with the kinds of test_connection. merged counts
+-- notes the hub answered with its merged copy, which is folded into the
+-- tablet's note. Each note goes as it loads (Store:load), so a file that
+-- broke after it was listed or checked is never sent; unreadable counts
+-- those, which are left out of total like a note whose file is gone.
 -- A denied token is removed from macs.
 function SyncClient.push_notes(opts)
     local link, mac, welcome = open_session(opts)
@@ -1213,15 +1223,19 @@ function SyncClient.push_notes(opts)
     end
     local store = opts.store
     local ids = opts.ids or Protocol.notes_to_resend(store:list(), welcome.known, nil)
-    local result = { ok = true, mac = mac, total = #ids, sent = 0, merged = 0 }
+    local result = { ok = true, mac = mac, total = #ids, sent = 0, merged = 0, unreadable = 0 }
     if opts.on_count then
         opts.on_count(#ids, mac)
     end
     link:settimeout(SyncClient.FETCH_TIMEOUT)
     for _, id in ipairs(ids) do
-        local line = raw_snapshot_line(store, id)
+        local note, __, kind = store:load(id)
+        local line = note and note_line(store:encode(note))
         if not line then
             result.total = result.total - 1
+            if kind ~= "missing" then
+                result.unreadable = result.unreadable + 1
+            end
         else
             local clock = { now = opts.now, deadline = opts.now() + SyncClient.FETCH_TOTAL }
             local ok, serr = link:send(line)

@@ -510,6 +510,14 @@ function Store:_summary(id)
     return s
 end
 
+-- True when the note file `id` loads, as the notes list last found it:
+-- the file is decoded again only when its size or modification time
+-- changed since.
+function Store:loads(id)
+    self:_load_index()
+    return self:_summary(id) ~= nil
+end
+
 -- Summaries {id, name, created, updated, files, book} of every note that
 -- loads, newest first; files lists the file ids its pictures show, book is
 -- { id, file } for the note of a book. A note file is only decoded when the

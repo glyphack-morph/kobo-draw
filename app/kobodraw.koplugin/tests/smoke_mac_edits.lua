@@ -527,5 +527,52 @@ T.case("elements of the Mac the tablet cannot read stay in the open note's file,
     Env.check_errors()
 end)
 
+T.case("Send to Mac never sends a note whose file broke after the notes list checked it", function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    local id = c.note.id
+    Env.stroke({ 100, 100, 150, 130, 200, 100 })
+    Env.UIManager:close(c)
+    Env.tick()
+    local name = assert(store:load(id)).name
+    local broken = '{"type":"excalidraw","kobodraw":{"id":"' .. id .. '"},"elements":[{"id":"x"'
+    -- The file is cut short once the list's check passed, right before
+    -- the notes go.
+    local SyncClient = require("kobodraw.sync")
+    local push = SyncClient.push_notes
+    SyncClient.push_notes = function(o)
+        local f = assert(io.open(store:path(id), "wb"))
+        f:write(broken)
+        f:close()
+        return push(o)
+    end
+    local heard_from = #Hub.heard + 1
+    plugin:show_browser()
+    Env.tick()
+    Env.hold_item(name)
+    Env.press_top("Send to Mac")
+    pump(5)
+    SyncClient.push_notes = push
+    local sent_hello = false
+    for i = heard_from, #Hub.heard do
+        local m = Hub.heard[i].msg
+        sent_hello = sent_hello or m.t == "hello"
+        T.falsy(m.t == "note" and type(m.note) == "table" and m.note.kobodraw.id == id, "the broken note did not go")
+    end
+    T.truthy(sent_hello, "the short connection was made")
+    local text = Env.top() and Env.top().text or ""
+    T.truthy(text:find("cannot be read any more", 1, true), text)
+    while Env.top() do
+        Env.UIManager:close(Env.top())
+    end
+    Env.tick()
+    local f = assert(io.open(store:path(id), "rb"))
+    T.eq(f:read("*a"), broken, "the file is left as it is")
+    f:close()
+    store:delete(id)
+    Env.check_errors()
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)
