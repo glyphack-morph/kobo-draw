@@ -83,6 +83,28 @@ func TestWriteFileAtomic(t *testing.T) {
 	}
 }
 
+// TestWriteFileAtomicLongName writes a file whose name is as long as file
+// systems allow, in characters of 3 bytes: the temporary name next to it
+// must fit too.
+func TestWriteFileAtomicLongName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), strings.Repeat("字", 80)+".excalidraw.md")
+	if err := WriteFileAtomic(path, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCutBytes(t *testing.T) {
+	for _, c := range []struct {
+		s    string
+		n    int
+		want string
+	}{{"abc", 5, "abc"}, {"abc", 2, "ab"}, {"aé", 2, "a"}, {"aé", 3, "aé"}, {"字字", 5, "字"}, {"✏️", 3, "✏"}, {"abc", 0, ""}, {"abc", -1, ""}} {
+		if got := CutBytes(c.s, c.n); got != c.want {
+			t.Errorf("CutBytes(%q, %d) = %q, want %q", c.s, c.n, got, c.want)
+		}
+	}
+}
+
 func TestWriteFileAtomicKeepsOldFileOnFailure(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "f.excalidraw")

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"kobodraw/internal/excalidraw"
 	"kobodraw/internal/note"
@@ -25,6 +26,51 @@ func TestSafeName(t *testing.T) {
 	for in, want := range cases {
 		if got := SafeName(in); got != want {
 			t.Errorf("SafeName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestLongNamesFit gives notes names whose files would be longer than
+// the 255 bytes file systems allow. Every name a note may be written
+// under fits with the longest extension, cut between characters; names
+// that fit already stay as they are.
+func TestLongNamesFit(t *testing.T) {
+	const id = "20261109-143012-k7x2"
+	for _, name := range []string{strings.Repeat("字", 100), strings.Repeat("😀", 100), strings.Repeat("a", 99) + "字",
+		strings.Repeat("é", 100), "Meeting notes", strings.Repeat("x", 150)} {
+		safe := SafeName(name)
+		if !strings.HasPrefix(name, safe) || !utf8.ValidString(safe) {
+			t.Errorf("SafeName(%q) = %q", name, safe)
+		}
+		if len(name) <= 200 && utf8.RuneCountInString(name) <= 100 && safe != name {
+			t.Errorf("SafeName(%q) = %q, a name that fits changed", name, safe)
+		}
+		for _, v := range variants(safe, id) {
+			if len(v+".excalidraw.md") > 255 || !utf8.ValidString(v) {
+				t.Errorf("variant %q of %q (%d bytes)", v, name, len(v))
+			}
+		}
+		if base := clipBase(name, time.Date(2026, 12, 14, 9, 5, 0, 0, time.Local)); len(base+fmt.Sprint(" ", maxClipCopies)+".excalidraw.md") > 255 {
+			t.Errorf("clip name %q (%d bytes)", base, len(base))
+		}
+	}
+	if got := withID("Notes", id); got != "Notes ("+id+")" {
+		t.Errorf("withID = %q", got)
+	}
+	if got := variants("Notes", id)[2]; got != "Notes ("+id+") 2" {
+		t.Errorf("numbered variant = %q", got)
+	}
+
+	// Written for real, plain and for Obsidian, also under the note's
+	// name with its id when another file holds the name.
+	for _, obsidian := range []bool{false, true} {
+		dir := t.TempDir()
+		ex, _ := newExporter(dir, obsidian, nil)
+		name := strings.Repeat("字", 100)
+		os.WriteFile(filepath.Join(dir, SafeName(name)+ex.ext()), []byte("someone else's"), 0o644)
+		n := note.New(id, name, 1)
+		if p, err := ex.Export(n); err != nil || !strings.Contains(p, id) {
+			t.Fatalf("obsidian %v: %q %v", obsidian, p, err)
 		}
 	}
 }

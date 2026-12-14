@@ -19,7 +19,19 @@ import (
 	"kobodraw/internal/store"
 )
 
-const maxNameRunes = 100
+// A file name base is at most maxNameRunes characters, and at most
+// maxBaseBytes bytes so that it fits in a file name with the longest
+// extension, .excalidraw.md.
+const (
+	maxNameRunes = 100
+	maxBaseBytes = store.MaxName - len(".excalidraw.md")
+)
+
+// fitBase cuts base, between characters, so that it leaves room for room
+// more bytes.
+func fitBase(base string, room int) string {
+	return strings.TrimRight(store.CutBytes(base, maxBaseBytes-room), " .")
+}
 
 // SafeName turns a note name into a file name base that works on macOS,
 // Windows and cloud drives. Empty results become "Untitled".
@@ -39,7 +51,7 @@ func SafeName(name string) string {
 	if utf8.RuneCountInString(s) > maxNameRunes {
 		s = strings.TrimRight(string([]rune(s)[:maxNameRunes]), " .")
 	}
-	if s == "" {
+	if s = fitBase(s, 0); s == "" {
 		return "Untitled"
 	}
 	return s
@@ -91,8 +103,15 @@ func (nm *namer) takenByOther(id, base string) bool {
 	return taken && owner != id
 }
 
+// withID is base followed by the note id in brackets, base cut so that
+// the whole fits.
 func withID(base, id string) string {
-	return fmt.Sprintf("%s (%s)", base, id)
+	return withSuffix(base, " ("+id+")")
+}
+
+// withSuffix is base, cut so that the whole fits, followed by suffix.
+func withSuffix(base, suffix string) string {
+	return fitBase(base, len(suffix)) + suffix
 }
 
 // variants returns the file name bases a note may be written under, in
@@ -100,7 +119,7 @@ func withID(base, id string) string {
 func variants(safe, id string) []string {
 	out := []string{safe, withID(safe, id)}
 	for i := 2; i <= 9; i++ {
-		out = append(out, fmt.Sprintf("%s %d", withID(safe, id), i))
+		out = append(out, withSuffix(safe, fmt.Sprintf(" (%s) %d", id, i)))
 	}
 	return out
 }

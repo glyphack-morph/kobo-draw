@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"kobodraw/internal/note"
 )
@@ -176,8 +177,29 @@ func WriteFileIf(path string, data []byte, check func() error) error {
 	return writeFile(path, data, 0o644, check)
 }
 
+// MaxName is the longest file name, in bytes, that the file systems the
+// hub writes to take: APFS, ext4 and the cloud drives' folders.
+const MaxName = 255
+
+// CutBytes returns the longest start of s of at most n bytes that does not
+// cut a character in two.
+func CutBytes(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
 func writeFile(path string, data []byte, mode os.FileMode, check func() error) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	// A dot, the name cut so that the whole fits, ".tmp-" and up to 10
+	// random digits.
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+CutBytes(filepath.Base(path), MaxName-16)+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("create temp file: %w", err)
 	}
