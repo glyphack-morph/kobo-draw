@@ -192,6 +192,12 @@ function Messages.sync_connecting(where)
     return T(_("Connecting to %1 at %2..."), mac_name(nil, where), where.host)
 end
 
+-- Shown while Sync notes now waits for Wi-Fi to come on. `where` as for
+-- sync_connecting.
+function Messages.sync_waiting(where)
+    return T(_("Waiting for Wi-Fi to send notes to %1…"), mac_name(nil, where))
+end
+
 -- Shown while Sync notes now sends `total` notes to the Mac named `hub`.
 function Messages.sync_sending(total, hub)
     if total == 1 then

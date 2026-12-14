@@ -110,7 +110,7 @@ Delete notes lets you delete many notes at once. Tap notes to select them: a sel
     {
         "Sync notes now",
         [[
-Sends your notes to the Mac without opening one. It is in the Draw menu under Notes and on the second line of the notes list. It sends every note the Mac does not have yet or has an older copy of, then says to which Mac and how many notes went, or why it could not: not paired, Mac not reachable, or Wi-Fi did not connect. When Wi-Fi is off, the tap turns it on first. To send just one note, long press it in the notes list and tap Send to Mac; that note goes even when the Mac already has it.
+Sends your notes to the Mac without opening one. It is in the Draw menu under Notes and on the second line of the notes list. It sends every note the Mac does not have yet or has an older copy of, then says to which Mac and how many notes went, or why it could not: not paired, Mac not reachable, or Wi-Fi did not connect. When Wi-Fi is off, the tap turns it on first, while a window says the notes wait for Wi-Fi; nothing can be drawn meanwhile, and Cancel there stops the sending. To send just one note, long press it in the notes list and tap Send to Mac; that note goes even when the Mac already has it.
 
 When the tablet is paired with more than one Mac, it first asks which one, listing each Mac by name with its last known address and the one in use first. The Mac you pick becomes the hub address in use, as if you had picked its address under Hub address. With one paired Mac it does not ask. On an open note the same list comes up when you hold the sync cell.
 

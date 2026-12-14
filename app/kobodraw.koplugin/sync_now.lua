@@ -6,13 +6,13 @@ certificate and token as the stroke connection.
 With more than one paired Mac it first asks which one to send to, and the
 Mac picked becomes the hub address in use, as picking it under Hub address
 does. Wi-Fi is only turned on by the tap that started it, as the sync cell
-on the canvas does. The screen waits while the notes go, with a message
-that says to which Mac and how many.
+on the canvas does, under the same waiting dialog with Cancel as Share by
+email. The screen waits while the notes go, with a message that says to
+which Mac and how many.
 ]]
 
 local ButtonDialog = require("ui/widget/buttondialog")
 local InfoMessage = require("ui/widget/infomessage")
-local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local time = require("ui/time")
@@ -21,6 +21,7 @@ local _ = require("gettext")
 
 local Messages = require("kobodraw.messages")
 local Protocol = require("kobodraw.protocol")
+local ShareUI = require("kobodraw.share_ui")
 local SyncClient = require("kobodraw.sync")
 
 local SyncNow = {}
@@ -120,15 +121,12 @@ function SyncNow:target()
 end
 
 -- Runs fn once Wi-Fi is connected. When it is off, the tap that got here
--- turns it on and KOReader shows a message while it connects.
-function SyncNow:when_connected(fn)
-    if NetworkMgr:isConnected() then
-        fn()
-        return
-    end
-    if NetworkMgr:turnOnWifiAndWaitForConnection(fn) == false then
-        tell(Messages.sync_no_wifi())
-    end
+-- turns it on under ShareUI.when_connected's waiting dialog with Cancel:
+-- it keeps the pen off an open note, so the screen never starts waiting
+-- for the notes in the middle of a stroke, and it says when Wi-Fi is busy
+-- or does not come on.
+function SyncNow:when_connected(where, fn)
+    ShareUI.when_connected(Messages.sync_waiting(where), fn, { no_wifi = Messages.sync_no_wifi() })
 end
 
 -- Sends notes and says how it went. opts: ids (the notes to send, nil for
@@ -151,7 +149,7 @@ function SyncNow:run(opts)
     local function go()
         local where = self:target()
         if where then
-            self:when_connected(function() self:send(where, opts) end)
+            self:when_connected(where, function() self:send(where, opts) end)
         end
     end
     local title = opts.note_name and _("Send this note to which Mac?") or _("Send notes to which Mac?")
