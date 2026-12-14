@@ -158,7 +158,12 @@ func secondsUntil(t, now time.Time) int {
 	return int((d + time.Second - 1) / time.Second)
 }
 
-// serve runs one pairing connection from its pair line to the end.
+// serve runs one pairing connection from its pair line to the end. A
+// request refused before it opens (pairing not open, closed, busy or
+// asked too recently) is logged but is no failed connection: it learns
+// nothing and asks the Mac user nothing, and a person tapping Pair again
+// on the tablet must not get its address refused, its stroke connection
+// included. A request that opened and did not pair counts.
 func (p *pairing) serve(c *tabletConn, m protocol.Pair) {
 	if !validNonce(m.Nonce) {
 		p.h.failed(c.ip, "pair with a nonce that is not 32 to 128 hex characters")
@@ -167,7 +172,7 @@ func (p *pairing) serve(c *tabletConn, m protocol.Pair) {
 	req, refusal := p.admit(tabletName(m.Name), c.ip, m.Nonce)
 	if req == nil {
 		c.writeLine(refusal)
-		p.h.failed(c.ip, "pairing refused: %s", refusal.Reason)
+		log.Printf("tablet port: %s: pairing refused: %s", c.ip, refusal.Reason)
 		return
 	}
 	log.Printf("pairing: %q at %s asks to pair", req.name, c.ip)

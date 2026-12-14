@@ -143,7 +143,7 @@ Rules that keep pairing from being abused:
 - Pairing must be opened on the Mac first, with kobodraw-hub pair or Pair a tablet in the Hammerspoon chooser. It then stays open for 3 minutes. A pairing, a decline or a request that times out closes it again. A request while it is not open is refused at once with the reason not_armed: no prompt on the Mac, no failed try, nothing else about the hub's state.
 - One request at a time, at most one prompt a minute.
 - After 3 requests in a row that are declined, time out, have the wrong code or whose tablet went away after the Mac was asked, pairing closes for 10 minutes. Opening pairing then fails and says how long it stays closed. Restarting the hub opens it again.
-- After 5 failed connections from one address within a minute, the hub ignores that address for a minute. Every failure is logged.
+- After 5 failed connections from one address within a minute, the hub ignores that address for a minute. Every failure is logged. A pair request refused before it opens (not_armed, busy, wait, closed) is logged too but does not count, so tapping Pair again on the tablet never gets it ignored; a request that opened and did not pair does count. Up to 0.12.4 those refusals counted, so 5 taps before pairing was opened on the Mac shut the tablet out for a minute, its stroke connection too.
 - Deleting hub-cert.pem and hub-key.pem from the data folder makes a new certificate on the next start. Every tablet then has to pair again.
 
 ## The live page

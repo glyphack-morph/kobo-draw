@@ -515,6 +515,39 @@ func TestPairingNeedsArmingOnTheMac(t *testing.T) {
 	}
 }
 
+// TestTapsBeforeArmingDoNotLockTheTabletOut taps Pair on the tablet more
+// often than the failed connection limit allows, first before pairing is
+// opened on the Mac and then while the Mac waits for the minute between
+// prompts. None of it counts: pairing still works from that address, and
+// so do the tablet's other connections.
+func TestTapsBeforeArmingDoNotLockTheTabletOut(t *testing.T) {
+	h := startHub(t)
+	for i := range h.limiter.Max + 1 {
+		if m, ok := sendPair(t, h).read().(protocol.PairFailed); !ok || m.Reason != "not_armed" {
+			t.Fatalf("tap %d before arming: %#v", i, m)
+		}
+	}
+	p := startPairing(t, h)
+	if _, ok := p.read().(protocol.PairWait); !ok {
+		t.Fatal("no pair_wait once armed")
+	}
+	for i := range h.limiter.Max + 1 {
+		if m, ok := sendPair(t, h).read().(protocol.PairFailed); !ok || m.Reason != "busy" {
+			t.Fatalf("tap %d while a request is open: %#v", i, m)
+		}
+	}
+	req := waitPairRequest(t, h)
+	result := postPair(t, h, req.ID, `{"code":"`+p.code+`"}`)
+	p.answerProof(h)
+	if _, ok := p.read().(protocol.Paired); !ok {
+		t.Fatal("not paired")
+	}
+	if got := <-result; got != "200 paired" {
+		t.Fatalf("POST result %q", got)
+	}
+	dialDevice(t, h)
+}
+
 func TestPairingArmingExpires(t *testing.T) {
 	h := startHub(t)
 	now := time.Now()
