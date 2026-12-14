@@ -713,6 +713,8 @@ function Canvas:init()
         schedule = function(sec, fn) UIManager:scheduleIn(sec, fn) end,
         unschedule = function(fn) UIManager:unschedule(fn) end,
         busy = function() return self:pen_near() end,
+        down = function() return self.pen.down end,
+        max_age = STALE_SAVE,
     }
     self:setup_input()
     self:turn_to_saved()
@@ -2762,7 +2764,7 @@ function Canvas:pen_up(now)
         self:repaint_toolbar()
     end
     -- Long writing sessions without a pause would otherwise never save.
-    self.autosaver:flush_if_older(STALE_SAVE)
+    self.autosaver:flush_if_overdue()
     if self.diag.enabled then
         UIManager:nextTick(self.diag_draw_fn)
     end

@@ -85,21 +85,56 @@ T.case("a busy pen cannot hold off a save for more than the limit", function()
     local note = store:create(1762700250, function() return 7 end)
     local a = Store.Autosaver.new{
         store = { save = function() saved = saved + 1; return true end },
-        note = note, delay = 2, now = function() return t end,
+        note = note, delay = 2, now = function() return t end, max_age = 30,
         schedule = function() end, unschedule = function() end,
-        busy = function() return true end,
+        busy = function() return true end, down = function() return false end,
     }
     a:mark_dirty()
     a:run()
     T.eq(saved, 0)
     t = t + 20
-    T.falsy(a:flush_if_older(30)); T.eq(saved, 0)
+    T.falsy(a:flush_if_overdue()); T.eq(saved, 0)
     t = t + 11
-    T.truthy(a:flush_if_older(30)); T.eq(saved, 1)
-    T.falsy(a:flush_if_older(30))
+    T.truthy(a:flush_if_overdue()); T.eq(saved, 1)
+    T.falsy(a:flush_if_overdue())
     a:mark_dirty()
     t = t + 5
-    T.falsy(a:flush_if_older(30)); T.eq(saved, 1)
+    T.falsy(a:flush_if_overdue()); T.eq(saved, 1)
+end)
+
+T.case("a hovering pen cannot hold off a save for ever, a touching one can", function()
+    local t = 1000
+    local saved, tasks = 0, {}
+    local near, down = true, true
+    local note = store:create(1762700260, function() return 8 end)
+    local a = Store.Autosaver.new{
+        store = { save = function() saved = saved + 1; return true end },
+        note = note, delay = 2, now = function() return t end, max_age = 30,
+        schedule = function(s, fn) tasks[#tasks + 1] = { s = s, fn = fn } end,
+        unschedule = function(fn)
+            for i = #tasks, 1, -1 do if tasks[i].fn == fn then table.remove(tasks, i) end end
+        end,
+        busy = function() return near end, down = function() return down end,
+    }
+    a:mark_dirty()
+    -- The pen touches, then hovers, for well over the limit: the scheduled
+    -- save keeps waiting while it touches and goes once it only hovers.
+    for _ = 1, 100 do
+        t = t + 0.5
+        table.remove(tasks, 1).fn()
+    end
+    T.eq(saved, 0, "never while the pen touches")
+    down = false
+    t = t + 0.5
+    table.remove(tasks, 1).fn()
+    T.eq(saved, 1, "saved while the pen hovers")
+    T.eq(#tasks, 0)
+    -- A new change waits again while the pen stays near.
+    a:mark_dirty()
+    t = t + 2
+    table.remove(tasks, 1).fn()
+    T.eq(saved, 1)
+    T.eq(#tasks, 1)
 end)
 
 -- Runs fn with io.open giving, for temporary files, a stream on a full
