@@ -149,6 +149,85 @@ T.case("the erasers leave ink hidden under the open bars alone", function()
     Env.check_errors()
 end)
 
+-- A short stroke through a screen point, put into the note as the Mac
+-- would, and shown.
+local function ink_at(c, sx, sy)
+    local note = c.note
+    local x, y = c.view:to_canvas(sx, sy)
+    local el = Excalidraw.freedraw(note:next_id("freedraw"), "#1e1e1e", 2, { x - 5, x + 5 }, { y, y },
+        { 0.5, 0.5 }, note:next_seed(), note:now_ms())
+    note:apply(Ink.change({}, { el }))
+    c:full_repaint("partial")
+    Env.advance(2)
+    return el
+end
+
+T.case("the erasers leave ink under the corner toggles and the Done button alone", function()
+    local c = new_canvas()
+    -- The lower of the two toggles in the top left corner.
+    local under = ink_at(c, 38, 110)
+    local function rub(label, x, y)
+        for _, e in ipairs(erasers()) do
+            local name, start, stop = e[1], e[2], e[3]
+            start()
+            Env.stroke({ x, y, x + 1, y + 1 })
+            Env.stroke({ 300, y, 150, y, x, y })
+            stop()
+            T.truthy(c.note.by_id[under.id], label .. ", " .. name .. ": the ink under it stays")
+        end
+        c:on_button("eraser")
+        Env.stroke({ 300, y, 150, y, x, y })
+        c:on_button("pen")
+        T.truthy(c.note.by_id[under.id], label .. ", eraser tool: the ink under it stays")
+    end
+    rub("the toggles", 38, 110)
+    Env.shows_full_render(c, "the toggles")
+    -- The Done button of write in box mode.
+    c:on_button("rectangle")
+    Env.stroke({ 200, 300, 300, 350, 400, 400 })
+    c:on_button("pen")
+    c:enter_write_mode(last(c).id)
+    Env.advance(1)
+    T.truthy(c.writing, "write in box mode is on")
+    local d = c.toolbar:done_rect(c.state)
+    local dx, dy = d[1] + d[3] / 2, d[2] + d[4] / 2
+    under = ink_at(c, dx, dy)
+    rub("the Done button", dx, dy)
+    T.truthy(c.writing, "still in write in box mode")
+    c:leave_write_mode(true)
+    Env.advance(2)
+    Env.shows_full_render(c, "after write in box mode")
+    Env.check_errors()
+end)
+
+T.case("a lasso across an open bar or the corner toggles leaves the ink hidden under them out", function()
+    local c = new_canvas()
+    Env.stroke({ 200, 30, 230, 35, 260, 40 })
+    local hidden = last(c)
+    Env.stroke({ 200, 300, 230, 305, 260, 310 })
+    local shown = last(c)
+    c:on_button("top")
+    Env.advance(1)
+    T.truthy(c:drawable_top() > 45, "the top bar covers the ink")
+    c:on_button("select")
+    -- A loop from the page over the bar, round both strokes.
+    Env.stroke({ 150, 400, 150, 10, 320, 10, 320, 400, 150, 400 })
+    T.truthy(c.selection, "the lasso picked something")
+    T.same(c.selection.ids, { shown.id }, "only the ink on the page")
+    c:deselect()
+    c:on_button("top")
+    Env.advance(1)
+    -- Ink under the lower toggle, and a loop round it over the toggles.
+    local under = ink_at(c, 38, 110)
+    Env.stroke({ 10, 300, 10, 60, 150, 60, 150, 300, 10, 300 })
+    T.falsy(c.selection and c.selection.ids[1] == under.id, "the ink under the toggle is not picked")
+    c:deselect()
+    c:on_button("pen")
+    Env.advance(2)
+    Env.shows_full_render(c, "after the loops")
+    Env.check_errors()
+end)
+
 T.case("colour, text size and opacity of a selected shape reach the text inside it", function()
     local c = new_canvas()
     local box, text = boxed_text(c, 150, 300, 350, 400, "words in a box")

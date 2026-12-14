@@ -156,7 +156,10 @@ function Tools:lasso_end(reach)
         local el = self:element_at(cx, cy, reach / self.view.scale) or self:picture_at(cx, cy)
         ids = el and { el.id } or {}
     else
-        ids = Lasso.pick(self.note, l.xs, l.ys, l.n)
+        local view = self.view
+        ids = Lasso.pick(self.note, l.xs, l.ys, l.n, function(x, y)
+            return self:in_ink_area(view:to_screen(x, y))
+        end)
     end
     if #ids > 0 then
         self:select(ids)

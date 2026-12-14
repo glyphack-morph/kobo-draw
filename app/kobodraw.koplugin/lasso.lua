@@ -14,6 +14,11 @@ element is inside when:
 - anything else (rectangle, diamond, ellipse, text): the middle of its box
   lies inside.
 
+A point counts only where the screen shows it: Lasso.pick takes a test
+`visible(x, y)` of canvas points, and what lies under the open bars, the
+corner toggles or the Done button is never inside, however the loop runs
+over them (Canvas:in_ink_area).
+
 The pictures in the header of a book card and the other locked elements
 are never picked (Selection.picture, Selection.selectable). Text inside a
 shape is never picked on its own; the shape is picked by its own middle
@@ -41,13 +46,17 @@ Lasso.SAMPLES = 24
 local LINEAR = { freedraw = true, line = true, arrow = true }
 
 -- True when an element is inside the loop through the first n points of xs
--- and ys.
-function Lasso.encloses(el, xs, ys, n, measure_text)
+-- and ys. With `visible`, a point the screen does not show is never
+-- inside.
+function Lasso.encloses(el, xs, ys, n, measure_text, visible)
+    local function inside(x, y)
+        return point_in_polygon(x, y, xs, ys, n) and (not visible or visible(x, y))
+    end
     if el.type == "image" then
         local cx, cy = Geometry.turned_corners(el.x, el.y, tonumber(el.width) or 0, tonumber(el.height) or 0,
             el.angle)
         for i = 1, 4 do
-            if not point_in_polygon(cx[i], cy[i], xs, ys, n) then
+            if not inside(cx[i], cy[i]) then
                 return false
             end
         end
@@ -60,11 +69,11 @@ function Lasso.encloses(el, xs, ys, n, measure_text)
             return false
         end
         local step = max(1, ceil(count / Lasso.SAMPLES))
-        local inside, judged = 0, 0
+        local count_in, judged = 0, 0
         local function judge(p)
             judged = judged + 1
-            if point_in_polygon(ox + p[1], oy + p[2], xs, ys, n) then
-                inside = inside + 1
+            if inside(ox + p[1], oy + p[2]) then
+                count_in = count_in + 1
             end
         end
         for i = 1, count, step do
@@ -73,16 +82,17 @@ function Lasso.encloses(el, xs, ys, n, measure_text)
         if (count - 1) % step ~= 0 then
             judge(pts[count])
         end
-        return inside >= judged * Lasso.SHARE
+        return count_in >= judged * Lasso.SHARE
     end
     local f = Ink.element_frame(el, measure_text)
-    return point_in_polygon((f[1] + f[3]) / 2, (f[2] + f[4]) / 2, xs, ys, n)
+    return inside((f[1] + f[3]) / 2, (f[2] + f[4]) / 2)
 end
 
 -- Ids of the elements inside the loop through the first n points of xs and
 -- ys (canvas units), in drawing order. A loop of fewer than three points
--- holds nothing.
-function Lasso.pick(note, xs, ys, n)
+-- holds nothing. `visible(x, y)`, when given, tells whether the screen
+-- shows a canvas point.
+function Lasso.pick(note, xs, ys, n, visible)
     if n < 3 then
         return {}
     end
@@ -94,7 +104,7 @@ function Lasso.pick(note, xs, ys, n)
     local ids = {}
     for __, el in ipairs(note:elements_in_box({ x1, y1, x2, y2 })) do
         if Selection.keeps(el) and not BoundText.container_of(note, el)
-            and Lasso.encloses(el, xs, ys, n, note.measure_text) then
+            and Lasso.encloses(el, xs, ys, n, note.measure_text, visible) then
             ids[#ids + 1] = el.id
         end
     end

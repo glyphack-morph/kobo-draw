@@ -186,6 +186,19 @@ T.case("a group is selected whole when the lasso picks any member", function()
     T.same(ids_of(sel.ids), ids_of({ a.id, b.id, c.id }))
 end)
 
+T.case("a point the screen does not show is never inside", function()
+    local note = new_note()
+    -- Above y = 100 lies an open bar.
+    local function visible(__, y) return y >= 100 end
+    local hidden = stroke(note, { 100, 120, 140 }, { 50, 55, 60 })
+    local half = stroke(note, { 100, 120, 140, 160 }, { 50, 60, 150, 160 })
+    local shown = stroke(note, { 100, 120, 140 }, { 150, 155, 160 })
+    local r = box(note, 200, 40, 260, 80)
+    local xs, ys, n = { 50, 300, 300, 50 }, { 0, 0, 200, 200 }, 4
+    T.same(Lasso.pick(note, xs, ys, n), { hidden.id, half.id, shown.id, r.id })
+    T.same(Lasso.pick(note, xs, ys, n, visible), { half.id, shown.id })
+end)
+
 T.case("a loop of fewer than three points or around nothing picks nothing", function()
     local note = new_note()
     box(note, 100, 100, 160, 140)
