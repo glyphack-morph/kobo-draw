@@ -716,6 +716,8 @@ function Canvas:init()
         schedule = function(sec, fn) UIManager:scheduleIn(sec, fn) end,
         unschedule = function(fn) UIManager:unschedule(fn) end,
         busy = function() return self:pen_near() end,
+        down = function() return self.pen.down end,
+        max_age = STALE_SAVE,
     }
     self:setup_input()
     self:turn_to_saved()
@@ -1386,14 +1388,15 @@ function Canvas:onNetworkDisconnected()
     end
 end
 
--- The back key: leaves write in box mode while it is on, otherwise closes
--- the note.
+-- The back key: leaves write in box mode, or the card screen of a card
+-- opened from the whole note, while one is on; otherwise closes the note.
 function Canvas:onClose()
-    if self:leave_write_mode(true) then
+    if self:leave_write_mode(true) or (self.card and self.card.back_to_note and self:leave_card(true)) then
+        -- KOReader also sends Close to every widget when it powers off or
+        -- reboots, without FlushSettings and then quits: the note stays
+        -- open here, so it saves now.
+        self:onFlushSettings()
         return true
-    end
-    if self.card and self.card.back_to_note then
-        return self:leave_card(true)
     end
     return self:close_note()
 end
@@ -2766,7 +2769,7 @@ function Canvas:pen_up(now)
         self:repaint_toolbar()
     end
     -- Long writing sessions without a pause would otherwise never save.
-    self.autosaver:flush_if_older(STALE_SAVE)
+    self.autosaver:flush_if_overdue()
     if self.diag.enabled then
         UIManager:nextTick(self.diag_draw_fn)
     end

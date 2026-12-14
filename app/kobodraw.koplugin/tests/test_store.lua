@@ -85,21 +85,108 @@ T.case("a busy pen cannot hold off a save for more than the limit", function()
     local note = store:create(1762700250, function() return 7 end)
     local a = Store.Autosaver.new{
         store = { save = function() saved = saved + 1; return true end },
-        note = note, delay = 2, now = function() return t end,
+        note = note, delay = 2, now = function() return t end, max_age = 30,
         schedule = function() end, unschedule = function() end,
-        busy = function() return true end,
+        busy = function() return true end, down = function() return false end,
     }
     a:mark_dirty()
     a:run()
     T.eq(saved, 0)
     t = t + 20
-    T.falsy(a:flush_if_older(30)); T.eq(saved, 0)
+    T.falsy(a:flush_if_overdue()); T.eq(saved, 0)
     t = t + 11
-    T.truthy(a:flush_if_older(30)); T.eq(saved, 1)
-    T.falsy(a:flush_if_older(30))
+    T.truthy(a:flush_if_overdue()); T.eq(saved, 1)
+    T.falsy(a:flush_if_overdue())
     a:mark_dirty()
     t = t + 5
-    T.falsy(a:flush_if_older(30)); T.eq(saved, 1)
+    T.falsy(a:flush_if_overdue()); T.eq(saved, 1)
+end)
+
+T.case("a hovering pen cannot hold off a save for ever, a touching one can", function()
+    local t = 1000
+    local saved, tasks = 0, {}
+    local near, down = true, true
+    local note = store:create(1762700260, function() return 8 end)
+    local a = Store.Autosaver.new{
+        store = { save = function() saved = saved + 1; return true end },
+        note = note, delay = 2, now = function() return t end, max_age = 30,
+        schedule = function(s, fn) tasks[#tasks + 1] = { s = s, fn = fn } end,
+        unschedule = function(fn)
+            for i = #tasks, 1, -1 do if tasks[i].fn == fn then table.remove(tasks, i) end end
+        end,
+        busy = function() return near end, down = function() return down end,
+    }
+    a:mark_dirty()
+    -- The pen touches, then hovers, for well over the limit: the scheduled
+    -- save keeps waiting while it touches and goes once it only hovers.
+    for _ = 1, 100 do
+        t = t + 0.5
+        table.remove(tasks, 1).fn()
+    end
+    T.eq(saved, 0, "never while the pen touches")
+    down = false
+    t = t + 0.5
+    table.remove(tasks, 1).fn()
+    T.eq(saved, 1, "saved while the pen hovers")
+    T.eq(#tasks, 0)
+    -- A new change waits again while the pen stays near.
+    a:mark_dirty()
+    t = t + 2
+    table.remove(tasks, 1).fn()
+    T.eq(saved, 1)
+    T.eq(#tasks, 1)
+end)
+
+-- Runs fn with io.open giving, for temporary files, a stream on a full
+-- disk: writes land in the buffer and seem to succeed, only part of the
+-- bytes reach the file, and the flush and the close fail.
+local function with_full_disk(fn)
+    local real_open = io.open
+    io.open = function(path, mode)
+        local f, err = real_open(path, mode)
+        if not f or not path:match("%.tmp$") then
+            return f, err
+        end
+        local stream = {}
+        function stream:write(data)
+            f:write(data:sub(1, math.floor(#data / 2)))
+            return self
+        end
+        function stream:flush() return nil, "No space left on device" end
+        function stream:close()
+            f:close()
+            return nil, "No space left on device"
+        end
+        return stream
+    end
+    local ok, err = pcall(fn)
+    io.open = real_open
+    if not ok then
+        error(err, 0)
+    end
+end
+
+T.case("a save the disk cannot take leaves the note on disk as it was", function()
+    local note = store:create(1762700270, function() return 9 end)
+    note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 1) }))
+    T.truthy(store:save(note))
+    local before = store:read_raw(note.id)
+    note:apply(Ink.change({}, { X.box("r2", "rectangle", "#1e1e1e", 2, 9, 9, 5, 5, 1, 2) }))
+    local ok, err
+    with_full_disk(function() ok, err = store:save(note) end)
+    T.falsy(ok, "the save failed")
+    T.eq(err, "No space left on device")
+    T.eq(store:read_raw(note.id), before, "the last good save is still there")
+    T.eq(#assert(store:load(note.id)).elements, 1)
+    T.falsy(io.open(store:path(note.id) .. ".tmp", "rb"), "no temporary file left")
+    -- The autosaver keeps the change and saves it once the disk takes it.
+    local a = Store.Autosaver.new{ store = store, note = note, schedule = function() end,
+        unschedule = function() end }
+    a:mark_dirty()
+    with_full_disk(function() T.falsy(a:flush()) end)
+    T.truthy(a.dirty)
+    T.truthy(a:flush())
+    T.eq(#assert(store:load(note.id)).elements, 2)
 end)
 
 T.case("writes leave no temporary file behind", function()

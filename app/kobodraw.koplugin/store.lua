@@ -82,17 +82,21 @@ function Store.write_atomic(path, data)
     if not f then
         return false, err
     end
+    -- A full disk may only show when the buffered bytes go out, so the
+    -- write, the flush and the close must all succeed before the rename;
+    -- otherwise a cut off file would take the place of the whole note.
     local ok, werr = f:write(data)
-    if not ok then
-        f:close()
-        os.remove(tmp)
-        return false, werr
+    if ok then
+        ok, werr = f:flush()
     end
-    f:flush()
-    if ffi_util.fsyncOpenedFile then
+    if ok and ffi_util.fsyncOpenedFile then
         pcall(ffi_util.fsyncOpenedFile, f)
     end
-    f:close()
+    local closed, cerr = f:close()
+    if not (ok and closed) then
+        os.remove(tmp)
+        return false, werr or cerr
+    end
     local renamed, rerr = os.rename(tmp, path)
     if not renamed then
         os.remove(tmp)
@@ -478,22 +482,30 @@ end
 
 --[[
 Autosaver writes a note a fixed delay after the last change, never while the
-pen is down, and on demand when the canvas closes.
+pen is down, and on demand when the canvas closes. It waits while the pen is
+near, except that changes waiting longer than max_age since the last save
+are saved once the pen only hovers, so a pen held over the screen cannot hold
+off a save for ever.
 ]]
 local Autosaver = {}
 Autosaver.__index = Autosaver
 Store.Autosaver = Autosaver
 
 -- opts: store, note, delay (seconds), schedule(seconds, fn), unschedule(fn),
--- busy() true while the pen is near, now() seconds (os.time by default).
+-- busy() true while the pen is near, down() true while it touches (busy by
+-- default), max_age (seconds, or nil for no limit), now() seconds (os.time
+-- by default).
 function Autosaver.new(opts)
+    local busy = opts.busy or function() return false end
     local self = setmetatable({
         store = opts.store,
         note = opts.note,
         delay = opts.delay or 2,
         schedule = opts.schedule,
         unschedule = opts.unschedule,
-        busy = opts.busy or function() return false end,
+        busy = busy,
+        down = opts.down or busy,
+        max_age = opts.max_age,
         now = opts.now or os.time,
         dirty = false,
     }, Autosaver)
@@ -512,11 +524,17 @@ function Autosaver:run()
     if not self.dirty then
         return
     end
-    if self.busy() then
+    if self.busy() and not self:overdue() then
         self.schedule(0.5, self.task)
         return
     end
     self:flush()
+end
+
+-- True when unsaved changes wait longer than max_age since the last save
+-- and the pen does not touch the screen.
+function Autosaver:overdue()
+    return self.dirty and self.max_age ~= nil and self.now() - self.last_save > self.max_age and not self.down()
 end
 
 -- Saves now if anything changed. Returns true when the note is on disk.
@@ -540,10 +558,10 @@ function Autosaver:discard()
     self.dirty = false
 end
 
--- Saves at once, busy or not, when unsaved changes are older than
--- `max_age` seconds since the last save.
-function Autosaver:flush_if_older(max_age)
-    if not self.dirty or self.now() - self.last_save <= max_age then
+-- Saves at once, the pen near or not, when the save is overdue (see
+-- overdue); the canvas asks when the pen lifts.
+function Autosaver:flush_if_overdue()
+    if not self:overdue() then
         return false
     end
     return self:flush()
