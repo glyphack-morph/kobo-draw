@@ -926,3 +926,32 @@ func TestClipNamesStayInTheClipsFolder(t *testing.T) {
 		}
 	}
 }
+
+// TestSecondHubOnTheSameDataRefuses runs a second hub with other ports on
+// the data folder of a running one: both would write the notes and the
+// export files. The second must refuse, name the first, and touch
+// nothing; once the first has stopped, a hub starts there again.
+func TestSecondHubOnTheSameDataRefuses(t *testing.T) {
+	h := startHub(t)
+	exportDir := t.TempDir()
+	_, err := New(Config{HTTPAddr: "127.0.0.1:0", TCPAddr: "127.0.0.1:0", DataDir: h.cfg.DataDir, ExportDir: exportDir})
+	if err == nil {
+		t.Fatal("a second hub opened the data folder of a running one")
+	}
+	if msg := err.Error(); !strings.Contains(msg, h.cfg.DataDir) || !strings.Contains(msg, "process "+itoa(os.Getpid())) {
+		t.Errorf("the refusal does not say which folder and which hub: %s", msg)
+	}
+	if names := listDir(t, exportDir); len(names) != 0 {
+		t.Errorf("the second hub wrote into its export folder: %v", names)
+	}
+
+	h.Close()
+	again, err := New(Config{HTTPAddr: "127.0.0.1:0", TCPAddr: "127.0.0.1:0", DataDir: h.cfg.DataDir})
+	if err != nil {
+		t.Fatalf("no hub could open the data folder after the first stopped: %v", err)
+	}
+	if err := again.Start(); err != nil {
+		t.Fatal(err)
+	}
+	again.Close()
+}

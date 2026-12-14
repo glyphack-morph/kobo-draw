@@ -31,8 +31,10 @@ local function newMac()
     -- sees it and when it started in os.time seconds; binaryModified is
     -- when the hub binary was last written; settings is what hs.settings
     -- keeps across config reloads.
+    -- refuse, when set, is what a hub writes to its log before it exits
+    -- at once instead of starting; alerts are the alerts shown.
     mac = { now = 0, timers = {}, procs = {}, exitSeconds = 0, commands = {},
-        binaryModified = os.time() - 1000, settings = {} }
+        binaryModified = os.time() - 1000, settings = {}, alerts = {} }
 end
 
 -- Starts a process with the command line cmdline.
@@ -125,7 +127,11 @@ hs = {
             end
             return "", #procs > 0
         end
-        if command:match("^nohup ") then
+        if command:match("^nohup ") and mac.refuse then
+            local log = io.open(command:match(">> '(.-)' 2>&1"), "a")
+            log:write("2026/12/14 09:00:01 " .. mac.refuse .. "\n")
+            log:close()
+        elseif command:match("^nohup ") then
             -- The hub's command line: nohup runs the binary with the
             -- options after it.
             spawn((command:match("^nohup '(.-)' >>"):gsub("' ", " "):gsub(" '", " ")))
@@ -146,7 +152,17 @@ hs = {
         set = function(key, value) mac.settings[key] = value end,
         clear = function(key) mac.settings[key] = nil end,
     },
-    fs = { attributes = function(_, name) return name == "modification" and mac.binaryModified or nil end },
+    fs = {
+        attributes = function(path, name)
+            if name == "modification" then return mac.binaryModified end
+            local file = name == "size" and io.open(path, "r")
+            if not file then return nil end
+            local size = file:seek("end")
+            file:close()
+            return size
+        end,
+    },
+    alert = { show = function(text) mac.alerts[#mac.alerts + 1] = text end },
 }
 
 -- A fresh copy of hub.lua with the parts it imports.
@@ -277,6 +293,38 @@ case("kobodraw-hub pair, or another subcommand, is no running hub", function()
     spawn("/bin/kobodraw-hub pair")
     check(not Hub.running("/bin/kobodraw-hub"), "a subcommand was taken for the hub")
     check(Hub.start({ bin = "/bin/kobodraw-hub" }), "the hub was not started")
+end)
+
+case("a hub that refuses to start says why in an alert and the console", function()
+    newMac()
+    local log = os.tmpname()
+    local file = io.open(log, "w")
+    file:write("2026/12/14 08:00:00 shutting down\n")
+    file:close()
+    mac.refuse = "another kobodraw-hub (process 42) is running with the data folder /d; stop it first"
+    local Hub = loadHub()
+    local printed = {}
+    local realPrint = print
+    print = function(...) printed[#printed + 1] = table.concat({ ... }, " ") end
+    Hub.start({ bin = "/bin/kobodraw-hub", log = log })
+    Hub.announce()
+    run(3)
+    print = realPrint
+    os.remove(log)
+    local want = "the hub did not start: " .. mac.refuse
+    check(#mac.alerts == 1 and mac.alerts[1]:find(want, 1, true), "alerts: " .. table.concat(mac.alerts, " | "))
+    check(table.concat(printed, "\n"):find(want, 1, true), "console: " .. table.concat(printed, " | "))
+end)
+
+case("a hub that starts shows no failure", function()
+    newMac()
+    local log = os.tmpname()
+    local Hub = loadHub()
+    Hub.start({ bin = "/bin/kobodraw-hub", log = log })
+    Hub.announce()
+    run(3)
+    os.remove(log)
+    check(#mac.alerts == 0, "alerts: " .. table.concat(mac.alerts, " | "))
 end)
 
 print(string.format("%d passed, %d failed", passed, failed))

@@ -236,7 +236,9 @@ func TestEditReadFromAFileOutlivesACrash(t *testing.T) {
 		t.Fatalf("the edit was not taken: %v", elementIDs(got.Elements))
 	}
 
-	// The hub dies here, without Close. The next one starts.
+	// The hub dies here, without Close; the system lets go of its lock
+	// on the data folder. The next one starts.
+	h.lock.Close()
 	again := startHubWith(t, Config{DataDir: cfg.DataDir, ExportDir: cfg.ExportDir})
 	if got, _ := again.store.Get(testNote); len(got.Elements) != 2 {
 		t.Fatalf("the edit read before the crash is gone: %v", elementIDs(got.Elements))

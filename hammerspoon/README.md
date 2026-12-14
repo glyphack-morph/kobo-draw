@@ -61,6 +61,8 @@ Every request to the hub's local port 8787 carries the local token. The hub make
 
 run starts ~/.local/bin/kobodraw-hub detached through the shell with nohup, so it keeps running when Hammerspoon quits or reloads its config. When a hub from that binary is already running nothing happens, so a config reload never starts a second copy, with two exceptions. A hub that started before its binary was last written (an update installed while it ran) is restarted, as with Restart hub. And when a Restart hub still waits for the old hub to exit, the reloaded Spoon takes over the wait and starts the new hub once the old one has exited. Only the hub itself counts as running: kobodraw-hub pair and the other subcommands are never taken for it, nor stopped.
 
+When the hub the Spoon started exits at once, an alert (for 10 seconds) and the console say why, with the last line it wrote to its log: for one, that another hub runs with its data folder, and which process that is, or that a port is taken. Up to 0.12.5 the console only said, 30 seconds later, that the hub did not answer.
+
 The hub options of run:
 
 - data: the hub's data folder, passed as -data. The overlay reads the local token from this folder. Leave it out for the hub's default, ~/Library/Application Support/kobo-draw.

@@ -667,21 +667,20 @@ func TestObsidianHubReplacesPlainFilesWhenItStarts(t *testing.T) {
 	}
 }
 
-// TestObsidianHubThatCannotStartLeavesTheFolder starts a second hub on a
-// port that is taken: it must not replace the running hub's files.
+// TestObsidianHubThatCannotStartLeavesTheFolder starts a second hub on
+// the data folder and a port of a running one: it must not replace the
+// running hub's files.
 func TestObsidianHubThatCannotStartLeavesTheFolder(t *testing.T) {
 	h := startHub(t)
 	d := dialDevice(t, h)
 	d.sendNote(clipNote(t, "Plan"))
 	plainPath := filepath.Join(h.exportDir, "Plan.excalidraw")
 	waitFile(t, plainPath)
-	h2, err := New(Config{HTTPAddr: h.HTTPAddr().String(), TCPAddr: "127.0.0.1:0", DataDir: h.cfg.DataDir, ExportDir: h.exportDir, Obsidian: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h2.Start(); err == nil {
-		h2.Close()
-		t.Fatal("a second hub started on a taken port")
+	if h2, err := New(Config{HTTPAddr: h.HTTPAddr().String(), TCPAddr: "127.0.0.1:0", DataDir: h.cfg.DataDir, ExportDir: h.exportDir, Obsidian: true}); err == nil {
+		if err := h2.Start(); err == nil {
+			h2.Close()
+		}
+		t.Fatal("a second hub opened the data folder of a running one")
 	}
 	if !exists(plainPath) || exists(filepath.Join(h.exportDir, "Plan.excalidraw.md")) {
 		t.Error("a hub that could not start replaced the plain file")

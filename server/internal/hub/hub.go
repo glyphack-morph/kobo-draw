@@ -110,6 +110,10 @@ type Hub struct {
 	clipsDir string
 	clipsMu  sync.Mutex
 
+	// lock is the lock on the data folder (lock.go), held from New to
+	// Close.
+	lock *os.File
+
 	tcpLn net.Listener
 	// udp is the discovery listener, nil when discovery is off.
 	udp     *net.UDPConn
@@ -120,7 +124,8 @@ type Hub struct {
 	cancel  context.CancelFunc
 }
 
-// New opens the store and prepares the hub. Call Start to listen.
+// New locks the data folder, opens the store and prepares the hub. Call
+// Start to listen. It fails while another hub holds the data folder.
 func New(cfg Config) (*Hub, error) {
 	if cfg.Quiet == 0 {
 		cfg.Quiet = time.Second
@@ -131,6 +136,19 @@ func New(cfg Config) (*Hub, error) {
 	if err := privateDir(cfg.DataDir); err != nil {
 		return nil, err
 	}
+	lock, err := lockData(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	h, err := open(cfg, lock)
+	if err != nil {
+		lock.Close()
+	}
+	return h, err
+}
+
+// open is New once the data folder is locked.
+func open(cfg Config, lock *os.File) (*Hub, error) {
 	st, err := store.Open(cfg.DataDir)
 	if err != nil {
 		return nil, err
@@ -144,7 +162,7 @@ func New(cfg Config) (*Hub, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &Hub{cfg: cfg, store: st, bg: bg, files: files, hover: true, devices: map[*deviceConn]bool{}, viewers: map[*viewer]bool{}, retries: map[string]*retry{},
+	h := &Hub{cfg: cfg, store: st, bg: bg, files: files, lock: lock, hover: true, devices: map[*deviceConn]bool{}, viewers: map[*viewer]bool{}, retries: map[string]*retry{},
 		limiter: auth.NewLimiter(), pending: make(chan struct{}, maxPending), macName: macName(), ctx: ctx, cancel: cancel}
 	if err := h.openSecrets(); err != nil {
 		cancel()
@@ -260,13 +278,17 @@ func (h *Hub) allNotes() []*note.Note {
 }
 
 // Start opens the tablet and HTTP listeners and serves in the background.
+// A hub that cannot start lets go of the data folder; do not use it
+// further.
 func (h *Hub) Start() error {
 	var err error
 	if h.httpLns, err = listenLocal(h.cfg.HTTPAddr); err != nil {
+		h.lock.Close()
 		return err
 	}
 	if h.tcpLn, err = net.Listen("tcp", h.cfg.TCPAddr); err != nil {
 		closeAll(h.httpLns)
+		h.lock.Close()
 		return fmt.Errorf("listen tcp: %w", err)
 	}
 	// Only a hub that could start takes over the export folder. Edits
@@ -392,7 +414,8 @@ func (h *Hub) TCPAddr() net.Addr { return h.tcpLn.Addr() }
 // it listens on more than one.
 func (h *Hub) HTTPAddr() net.Addr { return h.httpLns[0].Addr() }
 
-// Close stops the listeners, disconnects everyone and writes pending changes.
+// Close stops the listeners, disconnects everyone, writes pending changes
+// and lets go of the data folder.
 func (h *Hub) Close() error {
 	h.cancel()
 	h.tcpLn.Close()
@@ -412,6 +435,7 @@ func (h *Hub) Close() error {
 	}
 	h.retryMu.Unlock()
 	h.saver.Flush()
+	h.lock.Close()
 	return err
 }
 

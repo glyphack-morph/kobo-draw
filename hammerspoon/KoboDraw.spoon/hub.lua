@@ -94,10 +94,36 @@ local RESTART_KEY = "kobodraw.restart"
 -- Counts the waits for an old hub; a wait ends when a later one begins.
 local waits = 0
 
+-- How long the alert that says why the hub did not start stays, in seconds.
+local FAILURE_ALERT_SECONDS = 10
+
+-- The hub this Spoon started last, until it answers: its binary, its log
+-- and the size the log had before, so a hub that exits at once can say
+-- why (announce).
+local launched = nil
+
 local function launch(cfg)
     hs.execute("mkdir -p " .. shellQuote(dirname(cfg.log)))
+    launched = { bin = cfg.bin, log = cfg.log, from = hs.fs.attributes(cfg.log, "size") or 0 }
     hs.execute(startCommand(cfg))
     Util.log("hub started, log at " .. cfg.log)
+end
+
+-- Why the hub this Spoon started has exited: the last line it wrote to its
+-- log, without the time. nil while it runs, and while it has written
+-- nothing (it may not have started yet).
+local function startFailure()
+    if not launched or Hub.running(launched.bin) then return nil end
+    local file = io.open(launched.log, "r")
+    if not file then return nil end
+    file:seek("set", launched.from)
+    local text = file:read("a") or ""
+    file:close()
+    local last = nil
+    for line in text:gmatch("[^\n]+") do
+        if line:match("%S") then last = line end
+    end
+    return last and (last:gsub("^%d+/%d+/%d+ %d+:%d+:%d+ ", ""))
 end
 
 -- Starts the hub with cfg once the old one has exited, then prints the
@@ -256,8 +282,10 @@ end
 -- Asks the hub for its status once a second until it answers, then prints
 -- where everything is. Each try reads the local token again, since the hub
 -- writes it on its first start. Gives up after opts.maxTries tries (default
--- 30) with the last problem and a hint to the log, and at once when the hub
--- refuses the token.
+-- 30) with the last problem and a hint to the log, at once when the hub
+-- refuses the token, and at once when the hub this Spoon started has
+-- exited: then an alert and the console say why, from the hub's log (for
+-- one, another hub runs with its data folder).
 function Hub.announce(opts)
     local httpPort = portOf(config and config.http, "8787")
     local tcpPort = portOf(config and config.tcp, "8788")
@@ -268,10 +296,19 @@ function Hub.announce(opts)
     local timer
     local function check()
         tries = tries + 1
+        local reason = startFailure()
+        if reason then
+            timer:stop()
+            Util.log("the hub did not start: " .. reason .. "; see " .. launched.log)
+            hs.alert.show("kobodraw: the hub did not start: " .. reason, FAILURE_ALERT_SECONDS)
+            launched = nil
+            return
+        end
         api:get("/api/status", function(code, body)
             if not timer:running() then return end
             if code == 200 then
                 timer:stop()
+                launched = nil
                 printReady(httpPort, tcpPort, body)
                 return
             end
@@ -283,6 +320,7 @@ function Hub.announce(opts)
             end
             if tries < maxTries then return end
             timer:stop()
+            launched = nil
             Util.log("hub did not answer on port " .. httpPort .. " after " .. tries .. " seconds ("
                 .. HubApi.failure(code, body) .. "); see " .. (config and config.log or "the hub log"))
         end)
