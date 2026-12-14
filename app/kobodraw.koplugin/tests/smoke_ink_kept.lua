@@ -9,6 +9,11 @@ with a picture under the ink, as a Mac screen picture lies.
   waits half a second and the pen showing up in that time cancels it, so
   the stroke written last stays. A two finger tap with the pen away still
   undoes, once per tap; one while the pen hovers does nothing.
+- A palm that drags or pinches the page just before the pen comes: the
+  drag or zoom ends when the pen arrives, so nothing draws the page again
+  under the stroke being written (which wiped the start of the stroke
+  from the screen while it went into the note), and the screen equals a
+  full render after the stroke.
 
 Run on its own:
 
@@ -78,6 +83,22 @@ local function hover(x, y)
     end
 end
 
+-- Counts the times the whole page is drawn again while the pen touches.
+local function count_redraws_under_pen(c)
+    local n = 0
+    local real = c.redraw_all
+    c.redraw_all = function(self)
+        if self.pen.down then
+            n = n + 1
+        end
+        return real(self)
+    end
+    return function()
+        c.redraw_all = nil
+        return n
+    end
+end
+
 T.case("a palm tapping as the pen comes back undoes nothing", function()
     local c = note_with_picture()
     Env.stroke(word(100, 300), { after = 2 })
@@ -120,6 +141,63 @@ T.case("a two finger tap while the pen hovers does nothing", function()
     two_finger_tap(c)
     Env.advance(1)
     T.eq(strokes(c), 1, "the stroke stays")
+    close(c)
+end)
+
+-- A palm drags the page down by 100 pixels as the hand comes back, the
+-- pen arrives, and a long stroke is written while the palm rests (its
+-- moves are ignored) and then lifts.
+local function palm_drag_then_write(c)
+    c:onTouch()
+    for i = 1, 5 do
+        Env.advance(0.03)
+        c:onPan(nil, { relative = { x = 0, y = 20 * i } })
+    end
+    hover(100, 600)
+    local pts = {}
+    for i = 0, 40 do
+        pts[#pts + 1] = 100 + i * 5
+        pts[#pts + 1] = 600 + (i % 2) * 10
+    end
+    Env.pen_down(pts[1], pts[2])
+    for i = 3, #pts, 2 do
+        Env.advance(0.02)
+        Env.pen_move(pts[i], pts[i + 1])
+        c:onPan(nil, { relative = { x = 0, y = 140 } })
+    end
+    c:onPanRelease()
+    Env.pen_up(pts[#pts - 1], pts[#pts])
+end
+
+T.case("a palm drag just before the pen leaves the new stroke on the screen", function()
+    local c = note_with_picture()
+    Env.stroke(word(100, 300), { after = 2 })
+    local y0 = c.view.y
+    local redraws = count_redraws_under_pen(c)
+    palm_drag_then_write(c)
+    T.eq(redraws(), 0, "nothing drew the page again under the stroke")
+    Env.advance(3)
+    T.eq(strokes(c), 2, "both strokes are in the note")
+    T.near(y0 - c.view.y, 100, 1e-6, "the page moved with the palm until the pen came")
+    Env.shows_full_render(c, "after the stroke")
+    close(c)
+end)
+
+T.case("a palm pinch just before the pen ends when the pen comes", function()
+    local c = note_with_picture()
+    Env.stroke(word(100, 300), { after = 2 })
+    local redraws = count_redraws_under_pen(c)
+    c:onTouch()
+    for i = 1, 4 do
+        Env.advance(0.03)
+        c:onZoomMove(nil, { span = 100 + 5 * i, start_span = 100, pos = { x = 300, y = 400 } })
+    end
+    hover(100, 600)
+    T.falsy(c.gesture.zoom_start, "the zoom ended as the pen came")
+    T.falsy(c.gesture.rough, "the screen shows a clean render")
+    Env.stroke({ 100, 600, 150, 610, 200, 600, 250, 610, 300, 600 }, { after = 3 })
+    T.eq(redraws(), 0, "nothing drew the page again under the stroke")
+    T.eq(strokes(c), 2, "both strokes are in the note")
     close(c)
 end)
 

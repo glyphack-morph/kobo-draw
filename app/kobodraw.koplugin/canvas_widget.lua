@@ -2346,6 +2346,7 @@ function Canvas:handle_stylus(input, slot)
         return true
     end
     pen.last_seen = now
+    self:pen_arrives()
     if raw.tool[slot_index] == TOOL_PEN and not input.stylus_eraser_active and not input.stylus_highlighter_active then
         slot.tool = TOOL_PEN
     end
@@ -3548,9 +3549,31 @@ function Canvas:settle()
         UIManager:scheduleIn(SETTLE_DELAY, self.settle_fn)
         return
     end
+    self:end_finger_gesture()
+end
+
+-- Ends a finger drag or zoom at once, whether or not the fingers are
+-- still down: the page is drawn again at the view the fingers left.
+function Canvas:end_finger_gesture()
+    local g = self.gesture
     UIManager:unschedule(self.zoom_end_fn)
     g.pan_start, g.zoom_start = nil, nil
     self:gesture_end()
+end
+
+-- A finger drag or zoom still under way when the pen comes (hovering or
+-- touching, before the pen goes down) ends there, since fingers no longer
+-- move the page while the pen is near. Ended later, when the fingers lift
+-- or the settle timer runs, it would draw the page again under a stroke
+-- being written and wipe that stroke's live ink from the screen, while
+-- the stroke itself went into the note. Runs for every pen sample, so it
+-- only looks at the gesture until there is one.
+function Canvas:pen_arrives()
+    local g = self.gesture
+    if self.pen.down or not (g.pan_start or g.zoom_start or g.rough) then
+        return
+    end
+    self:end_finger_gesture()
 end
 
 -- The pacer of drag and zoom frames (pacing.lua). On MTK Kobos the frames
