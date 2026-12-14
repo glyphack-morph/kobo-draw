@@ -253,16 +253,20 @@ func (e *exporter) ReplacePlainFiles(notes []*note.Note) {
 			continue
 		}
 		if !e.linksPictures(n, path) {
-			log.Printf("export: kept %s: %s does not link all of the note's pictures", strings.Join(plain, ", "), path)
+			log.Printf("export: kept the .excalidraw files of %s: %s does not link all of the note's pictures", n.ID(), path)
 			continue
 		}
 		var removed []string
 		for _, p := range plain {
-			if err := os.Remove(p); err != nil {
-				log.Printf("export: remove %s: %v", p, err)
+			if p.unchanged() != nil {
+				log.Printf("export: kept %s: it changed while %s was written", p.path, path)
 				continue
 			}
-			removed = append(removed, p)
+			if err := os.Remove(p.path); err != nil {
+				log.Printf("export: remove %s: %v", p.path, err)
+				continue
+			}
+			removed = append(removed, p.path)
 		}
 		if len(removed) > 0 {
 			log.Printf("export: %s replaces %s", path, strings.Join(removed, ", "))
@@ -292,14 +296,13 @@ func (e *exporter) linksPictures(n *note.Note, path string) bool {
 }
 
 // plainFiles returns the .excalidraw files of the note under its names.
-func (e *exporter) plainFiles(n *note.Note) []string {
+func (e *exporter) plainFiles(n *note.Note) []look {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	var out []string
+	var out []look
 	for _, base := range variants(SafeName(n.Name()), n.ID()) {
-		path := filepath.Join(e.dir, base+".excalidraw")
-		if e.inspectAs(path, n.ID(), false).state == fileOurs {
-			out = append(out, path)
+		if l := e.inspectAs(filepath.Join(e.dir, base+".excalidraw"), n.ID(), false); l.state == fileOurs {
+			out = append(out, l)
 		}
 	}
 	return out

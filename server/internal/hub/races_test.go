@@ -242,3 +242,43 @@ func TestEditReadFromAFileOutlivesACrash(t *testing.T) {
 		t.Fatalf("the edit read before the crash is gone: %v", elementIDs(got.Elements))
 	}
 }
+
+// TestReplacingAPlainFileKeepsItWhenItChanges edits a note's plain
+// .excalidraw file while the hub, starting with -obsidian, writes the
+// note's .excalidraw.md file to replace it (here while it copies a
+// picture into kobodraw-files): the plain file, with the edit the hub
+// has not read, must stay.
+func TestReplacingAPlainFileKeepsItWhenItChanges(t *testing.T) {
+	dir := t.TempDir()
+	files, _ := openFiles(t.TempDir())
+	n := note.New("a1", "Board", 1)
+	plain, _ := newExporter(dir, false, files)
+	plain.Reserve([]*note.Note{n})
+	path := export(t, plain, n)
+	pic, wait := pipePicture(t, files, "a1")
+	if err := n.Put(imageOf("i1", pic)); err != nil {
+		t.Fatal(err)
+	}
+	ob, _ := newExporter(dir, true, files)
+	ob.Reserve([]*note.Note{n})
+	gone := make(chan error, 1)
+	go func() {
+		ob.ReplacePlainFiles([]*note.Note{n})
+		gone <- errors.New("ReplacePlainFiles returned")
+	}()
+	feed := wait(gone)
+	edited := strings.Replace(readString(t, path), `"elements":[]`, `"elements":[`+rectJSON("u1", 7, 500)+`]`, 1)
+	if edited == readString(t, path) {
+		t.Fatal("the edit changed nothing")
+	}
+	writeString(t, path, edited)
+	feed()
+	select {
+	case <-gone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ReplacePlainFiles did not return")
+	}
+	if !exists(path) || readString(t, path) != edited {
+		t.Fatal("the plain file was removed with an edit the hub had not read")
+	}
+}
