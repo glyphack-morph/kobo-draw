@@ -48,10 +48,20 @@ type TextBlock struct {
 }
 
 // EmbeddedFile is one line of the Embedded Files section: the file id of a
-// picture and the vault link of its image file.
+// picture and the vault link of its image file, or Raw, the line's value
+// as it stood in the file the hub read, which is written back as it is.
 type EmbeddedFile struct {
 	ID   string
 	Link string
+	Raw  string
+}
+
+// value is what the line holds after the file id.
+func (f EmbeddedFile) value() string {
+	if f.Raw != "" {
+		return f.Raw
+	}
+	return "[[" + f.Link + "]]"
 }
 
 // Property is a front matter property the hub owns. A list is written as a
@@ -192,7 +202,7 @@ func ObsidianMarkdown(p ObsidianPage, prev *ObsidianFile) []byte {
 	if len(p.Files) > 0 {
 		b.WriteString("## Embedded Files\n")
 		for _, f := range p.Files {
-			b.WriteString(f.ID + ": [[" + f.Link + "]]\n\n")
+			b.WriteString(f.ID + ": " + f.value() + "\n\n")
 		}
 	}
 	if !commented {
@@ -317,8 +327,12 @@ type ObsidianFile struct {
 	commented bool
 	// tail is what follows the Drawing section.
 	tail string
-	// scene is the JSON of an uncompressed Drawing section.
-	scene string
+	// scene is the JSON of an uncompressed Drawing section, packed the
+	// LZ-String data of a compressed-json one.
+	scene, packed string
+	// embedded holds the value of each line of the Embedded Files
+	// section by file id.
+	embedded map[string]string
 }
 
 // Errors of ParseObsidian.
@@ -342,7 +356,12 @@ var (
 	reData           = regexp.MustCompile(`(?m)^(%%\n+)?# Excalidraw Data(?:\n|$)`)
 	reDataInline     = regexp.MustCompile(`(?m)(.*)# Excalidraw Data(?:\n|$)`)
 	reDrawing        = regexp.MustCompile("\n##? Drawing\n[^`]*```json\n([\\s\\S]*?)```(?:\n|$)")
-	reDrawingPacked  = regexp.MustCompile("\n##? Drawing\n[^`]*```compressed-json\n[\\s\\S]*?```(?:\n|$)")
+	reDrawingPacked  = regexp.MustCompile("\n##? Drawing\n[^`]*```compressed-json\n([\\s\\S]*?)```(?:\n|$)")
+	// reEmbedded is a line of the Embedded Files section; the plugin
+	// reads the section up to the Drawing (EMBEDDED_VAULT_FILE_REG).
+	reEmbeddedHead = regexp.MustCompile(`(?m)^(?:## Embedded Files|# Embedded files)\n`)
+	reEmbedded     = regexp.MustCompile(`(?m)^([A-Za-z0-9_-]+):[ \t]*(\S.*)$`)
+	reWikiLink     = regexp.MustCompile(`^!?\[\[([^\]]*)\]\]`)
 )
 
 // ParseObsidian splits a .excalidraw.md file. It finds the end of the back
@@ -383,22 +402,76 @@ func ParseObsidian(b []byte) (*ObsidianFile, error) {
 	}
 	data := rest[start:]
 	f.commented = strings.HasPrefix(data, "%%")
-	end := -1
+	begin, end := -1, -1
 	if m := reDrawing.FindStringSubmatchIndex(data); m != nil {
-		end, f.scene = m[1], data[m[2]:m[3]]
+		begin, end, f.scene = m[0], m[1], data[m[2]:m[3]]
 	}
-	if m := reDrawingPacked.FindStringIndex(data); m != nil && (end < 0 || m[1] < end) {
-		end, f.scene = m[1], ""
+	if m := reDrawingPacked.FindStringSubmatchIndex(data); m != nil && (end < 0 || m[1] < end) {
+		begin, end, f.scene, f.packed = m[0], m[1], "", data[m[2]:m[3]]
 	}
 	if end < 0 {
 		return nil, ErrNoDrawing
 	}
+	f.embedded = embeddedLines(data[:begin])
 	tail := data[end:]
 	if t := strings.TrimPrefix(tail, "\n"); strings.HasPrefix(t, "%%") && (len(t) == 2 || t[2] == '\n') {
 		tail = t[2:]
 	}
 	f.tail = tail
 	return f, nil
+}
+
+// embeddedLines reads the Embedded Files section in the Excalidraw Data
+// before the Drawing section: one value per file id.
+func embeddedLines(data string) map[string]string {
+	head := reEmbeddedHead.FindStringIndex(data)
+	if head == nil {
+		return nil
+	}
+	section := data[head[1]:]
+	if next := strings.Index(section, "\n#"); next >= 0 {
+		section = section[:next]
+	}
+	out := map[string]string{}
+	for _, m := range reEmbedded.FindAllStringSubmatch(section, -1) {
+		out[m[1]] = strings.TrimSpace(m[2])
+	}
+	return out
+}
+
+// Scene returns the JSON of the Drawing section, decompressed when the
+// plugin wrote it as compressed-json.
+func (f *ObsidianFile) Scene() ([]byte, error) {
+	if f.packed == "" {
+		return []byte(f.scene), nil
+	}
+	s, err := DecompressFromBase64(f.packed)
+	return []byte(s), err
+}
+
+// Embedded returns the value of the Embedded Files line of a picture. A
+// nil file has none.
+func (f *ObsidianFile) Embedded(fileID string) (string, bool) {
+	if f == nil {
+		return "", false
+	}
+	v, ok := f.embedded[fileID]
+	return v, ok
+}
+
+// EmbeddedPath returns the path of the vault file an Embedded Files value
+// links, [[path]] or [[path|alias]], without a #heading or ^block part,
+// the way the plugin reads it (getLinkParts). Other values, such as a URL
+// or a $$LaTeX$$ formula, give false.
+func EmbeddedPath(value string) (string, bool) {
+	m := reWikiLink.FindStringSubmatch(value)
+	if m == nil {
+		return "", false
+	}
+	path, _, _ := strings.Cut(m[1], "|")
+	path, _, _ = strings.Cut(path, "#")
+	path = strings.TrimSpace(path)
+	return path, path != ""
 }
 
 // splitFront returns the lines between a leading --- line and the next ---
