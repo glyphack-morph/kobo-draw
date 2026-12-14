@@ -628,15 +628,22 @@ func (h *Hub) readExport(c fileChange) {
 			log.Printf("export: %s: %v", c.path, err)
 		}
 	}
-	if els == nil {
-		els = []excalidraw.Element{} // a drawing of nothing
-	}
-	h.exporter.read(c.id, c.path, c.st, els, metaHash(n), seen)
-	n, _ = h.store.Get(c.id)
+	meta := metaHash(n)
 	h.mu.Unlock()
 	if len(updates)+len(deletes) > 0 {
 		log.Printf("export: took %d changed and %d deleted elements from %s", len(updates), len(deletes), c.path)
+		// On disk before the file counts as read: a hub that dies now
+		// reads the file again at its next start.
+		if _, err := h.store.Save(c.id); err != nil {
+			log.Printf("export: %s is read again: save %s: %v", c.path, c.id, err)
+			return
+		}
 	}
+	if els == nil {
+		els = []excalidraw.Element{} // a drawing of nothing
+	}
+	h.exporter.read(c.id, c.path, c.st, els, meta, seen)
+	n, _ = h.store.Get(c.id)
 	if h.exporter.stale(n) {
 		h.saver.Touch(c.id)
 	}

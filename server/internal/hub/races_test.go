@@ -16,6 +16,7 @@ import (
 
 	"kobodraw/internal/excalidraw"
 	"kobodraw/internal/note"
+	"kobodraw/internal/protocol"
 )
 
 // pipePicture makes the stored bytes of a picture of the note a named
@@ -207,5 +208,37 @@ func TestPictureABehindExportLinksIsKept(t *testing.T) {
 	ex2.RemoveUnshownPictures()
 	if !exists(filepath.Join(dir, picturesDir, pic+".png")) {
 		t.Fatal("the start deleted a picture the note's file still links")
+	}
+}
+
+// TestEditReadFromAFileOutlivesACrash reads an edit from a note's file
+// and has the hub die before its debounced save. The record says the
+// file was read, so the next start does not read it again: the note must
+// be on disk with the edit already, or the next write of the file drops
+// the edit there too.
+func TestEditReadFromAFileOutlivesACrash(t *testing.T) {
+	cfg := Config{DataDir: t.TempDir(), ExportDir: t.TempDir(), Quiet: time.Hour, MaxWait: time.Hour}
+	h, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := note.New(testNote, "Board", 1)
+	putAll(t, n, rectJSON("r1", 0, 100))
+	if _, err := h.applySnapshot(protocol.Snapshot{Note: n}); err != nil {
+		t.Fatal(err)
+	}
+	h.persist(testNote)
+	path := filepath.Join(cfg.ExportDir, "Board.excalidraw")
+	writeString(t, path, `{"type":"excalidraw","elements":[`+rectJSON("r1", 0, 100)+`,`+rectJSON("u1", 7, time.Now().UnixMilli())+`]}`)
+	st, _ := statFile(path)
+	h.readExport(fileChange{id: testNote, path: path, st: st})
+	if got, _ := h.store.Get(testNote); len(got.Elements) != 2 {
+		t.Fatalf("the edit was not taken: %v", elementIDs(got.Elements))
+	}
+
+	// The hub dies here, without Close. The next one starts.
+	again := startHubWith(t, Config{DataDir: cfg.DataDir, ExportDir: cfg.ExportDir})
+	if got, _ := again.store.Get(testNote); len(got.Elements) != 2 {
+		t.Fatalf("the edit read before the crash is gone: %v", elementIDs(got.Elements))
 	}
 }
