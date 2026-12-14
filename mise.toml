@@ -69,7 +69,7 @@ echo "Copied the Spoon to ~/.hammerspoon/Spoons/KoboDraw.spoon. Reload the Hamme
 
 [tasks."hammerspoon:unit"]
 description = "Run the Spoon's tests that need no Hammerspoon, with luajit"
-run = "luajit {{config_root}}/hammerspoon/tests/test_frame.lua"
+run = "luajit {{config_root}}/hammerspoon/tests/test_frame.lua && luajit {{config_root}}/hammerspoon/tests/test_hub.lua"
 
 [tasks."hammerspoon:test"]
 description = "Load the overlay from this folder into the running Hammerspoon and print its status five times"
