@@ -22,6 +22,7 @@ local UIManager = require("ui/uimanager")
 local time = require("ui/time")
 
 local Excalidraw = require("kobodraw.excalidraw")
+local Geometry = require("kobodraw.geometry")
 local Ink = require("kobodraw.ink")
 local Lasso = require("kobodraw.lasso")
 local Paper = require("kobodraw.paper")
@@ -66,6 +67,21 @@ function Tools:element_at(cx, cy, reach)
     for i = #hits, 1, -1 do
         if Selection.selectable(hits[i]) then
             return hits[i]
+        end
+    end
+    return nil
+end
+
+-- The topmost picture at a canvas point that a selection may hold
+-- (Selection.picture: not one in a card header), or nil. A tap with Select
+-- picks it, and the eraser held on it removes it (canvas_pictures.lua).
+function Tools:picture_at(cx, cy)
+    local hits = self.note:elements_in_box({ cx, cy, cx, cy })
+    for i = #hits, 1, -1 do
+        local el = hits[i]
+        if Selection.picture(el) and Geometry.in_turned_box(cx, cy, el.x, el.y, tonumber(el.width) or 0,
+                tonumber(el.height) or 0, el.angle) then
+            return el
         end
     end
     return nil
@@ -127,7 +143,7 @@ end
 
 -- Ends the lasso when the pen lifts: wipes it and selects what it went
 -- around. A tap or a tiny loop selects the element under the pen, within
--- `reach` screen pixels, or nothing.
+-- `reach` screen pixels, else the picture under it, or nothing.
 function Tools:lasso_end(reach)
     self:flush_refresh(now_s())
     local l = self:lasso_cancel()
@@ -136,7 +152,8 @@ function Tools:lasso_end(reach)
     end
     local ids
     if l.x2 - l.x1 < LASSO_TINY and l.y2 - l.y1 < LASSO_TINY then
-        local el = self:element_at(l.xs[1], l.ys[1], reach / self.view.scale)
+        local cx, cy = l.xs[1], l.ys[1]
+        local el = self:element_at(cx, cy, reach / self.view.scale) or self:picture_at(cx, cy)
         ids = el and { el.id } or {}
     else
         ids = Lasso.pick(self.note, l.xs, l.ys, l.n)

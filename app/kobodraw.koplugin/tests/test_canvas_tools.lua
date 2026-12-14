@@ -225,6 +225,35 @@ T.case("a lasso selects what it goes around and a tap selects what is under it",
     T.eq(called(c, "select"), nil, "a tap on empty space")
 end)
 
+T.case("a tap with Select picks the picture under the pen when no item is there", function()
+    local c = fake_canvas()
+    local note = c.note
+    local function picture(x, y, w, h, custom)
+        local el = X.image(note:next_id("image"), "0123456789abcdef0123456789abcdef01234567", x, y, w, h, 1,
+            1762700500123, custom)
+        note:apply(Ink.change({}, { el }))
+        return el
+    end
+    local function tap(x, y)
+        c.log = {}
+        c:lasso_begin(x, y)
+        c:lasso_end(24)
+        local call = called(c, "select")
+        return call and call[2]
+    end
+    local low = picture(100, 100, 400, 300)
+    local high = picture(300, 200, 300, 300)
+    local ink = X.box(note:next_id("rectangle"), "rectangle", "#1e1e1e", 2, 150, 150, 200, 200, 1, 1)
+    note:apply(Ink.change({}, { ink }))
+    T.same(tap(120, 120), { low.id }, "the picture under the pen")
+    T.same(tap(400, 250), { high.id }, "the topmost of two pictures")
+    T.same(tap(150, 175), { ink.id }, "a shape on the picture wins")
+    T.eq(tap(700, 700), nil, "empty space")
+    local header = picture(700, 100, 100, 100, { kobodraw_card = { id = "c1", part = "picture" } })
+    T.eq(tap(750, 150), nil, "a card header picture is never picked")
+    T.truthy(header)
+end)
+
 T.case("Delete removes the selection and its texts as one undo step", function()
     local Selection = require("kobodraw.selection")
     local c = fake_canvas{ pen = { down = false } }

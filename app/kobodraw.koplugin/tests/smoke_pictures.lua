@@ -199,7 +199,7 @@ end
 plugin:new_note()
 Env.tick()
 
-T.case("the lasso picks a picture only round all of it; a resting pen and the lasso tap pass through", function()
+T.case("the lasso picks a picture only round all of it, a tap with Select picks it, a resting pen passes through", function()
     local c = canvas()
     local pic = add_picture(c, 100, 200, 300, 300)
     T.truthy(pic.locked)
@@ -224,15 +224,24 @@ T.case("the lasso picks a picture only round all of it; a resting pen and the la
     T.eq(#c.note.elements, n + 1, "a dot was drawn")
     c:on_button("undo")
     Env.advance(1)
-    -- A tap with Select on the picture selects nothing either.
+    -- A tap with Select on the picture selects it; a tap on the ink over
+    -- it selects the ink.
+    local function tap(x, y)
+        Env.pen_down(x, y, 1000)
+        Env.advance(0.05)
+        Env.pen_up(x, y)
+        Env.advance(1)
+    end
     c:on_button("select")
-    Env.pen_down(120, 290, 1000)
-    Env.advance(0.05)
-    Env.pen_up(120, 290)
-    Env.advance(1)
+    tap(120, 290)
+    T.same(ids(c.selection:elements()), { pic.id }, "the tap selected the picture")
+    shows_full_render(c, "picture selected by a tap")
+    c:deselect()
+    tap(200, 260)
+    T.same(ids(c.selection:elements()), { ink.id }, "the tap on the ink selected the ink")
+    c:deselect()
     c:on_button("pen")
-    T.falsy(c.selection, "the tap selected nothing")
-    shows_full_render(c, "after the hold and the tap")
+    shows_full_render(c, "after the hold and the taps")
     -- The eraser stroke passes through the picture and takes the ink.
     Env.pen_tool = 2
     Env.stroke({ 110, 210, 200, 255, 290, 290 })
