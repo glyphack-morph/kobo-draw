@@ -55,4 +55,4 @@ case ":$PATH:" in
   *":$bin_dir:"*) ;;
   *) echo "Note: $bin_dir is not on your PATH. Hammerspoon finds the hub there anyway." ;;
 esac
-echo "Done. If the hub was already running, pick Restart hub in the KoboDraw chooser and reload the Hammerspoon config."
+echo "Done. Reload the Hammerspoon config: it loads the new Spoon and restarts a hub that runs the old version."

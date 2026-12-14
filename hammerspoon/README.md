@@ -59,7 +59,7 @@ Every request to the hub's local port 8787 carries the local token. The hub make
 
 ## Starting the hub
 
-run starts ~/.local/bin/kobodraw-hub detached through the shell with nohup, so it keeps running when Hammerspoon quits or reloads its config. When a hub from that binary is already running nothing happens, so a config reload never starts a second copy.
+run starts ~/.local/bin/kobodraw-hub detached through the shell with nohup, so it keeps running when Hammerspoon quits or reloads its config. When a hub from that binary is already running nothing happens, so a config reload never starts a second copy, with two exceptions. A hub that started before its binary was last written (an update installed while it ran) is restarted, as with Restart hub. And when a Restart hub still waits for the old hub to exit, the reloaded Spoon takes over the wait and starts the new hub once the old one has exited. Only the hub itself counts as running: kobodraw-hub pair and the other subcommands are never taken for it, nor stopped.
 
 The hub options of run:
 
@@ -72,7 +72,7 @@ The hub options of run:
 - bin: another hub binary.
 - log: file for the hub's output, default ~/Library/Logs/kobo-draw/hub.log.
 
-After mise run server:install, pick Restart hub in the chooser to pick up the new binary.
+After mise run server:install, pick Restart hub in the chooser to pick up the new binary, or reload the Hammerspoon config, which restarts a hub older than its binary.
 
 ## The chooser
 
@@ -92,7 +92,7 @@ Press the chooser hotkey (hyper P with the snippet above) to open a searchable l
 - Clear overlay: empties the Mac overlay. The note itself does not change.
 - Follow tablet: show whatever note the tablet shows.
 - Overlay to next screen: moves the overlay and the frame to the next screen. The frame keeps its relative position and size.
-- Restart hub: stops the hub and starts it again with the hub options of run once the old one has exited (it saves and exports pending notes first; after 15 seconds the console says it did not exit), then prints the ready block. With hub = false in run it does nothing and says so in the console.
+- Restart hub: stops the hub and starts it again with the hub options of run once the old one has exited, then prints the ready block. The old hub saves and exports pending notes first, which can take a while in a cloud folder: after 15 seconds the console says it still saves, and the wait goes on, also through a config reload, until it exits. After 10 minutes the old hub must be stuck: the console says to quit kobodraw-hub in Activity Monitor and pick Restart hub again. Up to 0.12.4 the wait ended after 15 seconds without a new hub, so a hub that saved longer left no hub running at all, and a config reload during the wait did the same. With hub = false in run it does nothing and says so in the console.
 - Status: shows a one line summary (connection, note, element count, frame size) and prints the full status table in the console.
 
 ## The frame

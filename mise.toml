@@ -48,7 +48,7 @@ set -euo pipefail
 bin_dir="${KOBODRAW_BIN_DIR:-$HOME/.local/bin}"
 GOBIN="$bin_dir" go install ./cmd/kobodraw-hub
 echo "Installed $bin_dir/kobodraw-hub"
-echo "A hub that is already running keeps the old version until you pick Restart hub in the kobodraw chooser."
+echo "A hub that is already running keeps the old version until you pick Restart hub in the kobodraw chooser or reload the Hammerspoon config."
 '''
 
 # hammerspoon: the screen overlay Spoon
