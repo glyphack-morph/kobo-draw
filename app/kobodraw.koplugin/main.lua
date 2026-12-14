@@ -228,20 +228,17 @@ function KoboDraw:onKoboDrawOpen()
     return true
 end
 
--- The reader and the file manager each have their own instance of the
--- plugin; only the reader's has a document. doc_props is filled after
--- plugins start, so the book is read here.
-function KoboDraw:onReaderReady()
-    self.book = BookUI.book_of(self.ui)
-end
-
--- The book open in this instance's reader, or nil.
+-- The book open in this instance's reader, or nil: the reader and the
+-- file manager each have their own instance of the plugin, and only the
+-- reader's has a document. Read each time from the reader, which is
+-- cheap, so a title edited in KOReader while the book is open (Book
+-- information) is the one used; doc_props is filled once the reader is
+-- ready, before any Draw action can run.
 function KoboDraw:open_book()
     if not (self.ui and self.ui.document) then
         return nil
     end
-    self.book = self.book or BookUI.book_of(self.ui)
-    return self.book
+    return BookUI.book_of(self.ui)
 end
 
 function KoboDraw:onKoboDrawBookNote()

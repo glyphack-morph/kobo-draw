@@ -31,7 +31,6 @@ local reader = Env.new_reader{ file = book_file, page = 12 }
 Env.ReaderUI.instance = reader
 local plugin = KoboDraw:new{ ui = reader }
 local shared = plugin.shared
-plugin:onReaderReady()
 
 local function canvas()
     return Canvas.current()
