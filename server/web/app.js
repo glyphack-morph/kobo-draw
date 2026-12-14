@@ -12,7 +12,15 @@ const $ = (id) => document.getElementById(id);
 const TABLET = { w: 1264, h: 1680 };
 
 // Element types the hub and the tablet understand. Others stay on this page.
-const SYNCED_TYPES = new Set(["freedraw", "rectangle", "diamond", "ellipse", "line", "arrow", "text"]);
+const SYNCED_TYPES = new Set(["freedraw", "rectangle", "diamond", "ellipse", "line", "arrow", "text", "image"]);
+
+// The longest side, in pixels, of a PNG drawn from a picture the hub does
+// not read, SVG for one. Excalidraw scales other pictures to this size.
+const DRAWN_SIDE = 1440;
+
+// How often a picture whose bytes Excalidraw does not hold yet is tried
+// again, SEND_DELAY apart.
+const PICTURE_TRIES = 20;
 
 // How long local changes wait for more before they go to the hub, in ms.
 const SEND_DELAY = 300;
@@ -184,6 +192,27 @@ class LiveScene {
   }
 }
 
+// pngOf draws a picture into a PNG with the image element's proportions,
+// DRAWN_SIDE pixels on its longest side.
+async function pngOf(blob, el) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = DRAWN_SIDE / Math.max(el.width, el.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(el.width * scale));
+    canvas.height = Math.max(1, Math.round(el.height * scale));
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    return await new Promise((resolve, reject) =>
+      canvas.toBlob((png) => (png ? resolve(png) : reject(new Error("it cannot be drawn"))), "image/png"),
+    );
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 // fitPoints sets width and height to the bounding box of the points.
 function fitPoints(el) {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -228,6 +257,8 @@ class Viewer {
     this.lastView = null;
     // Pictures handed to Excalidraw or being loaded, by file id.
     this.files = new Set();
+    // Uploads of pictures placed on this page, by note and file id.
+    this.uploads = new Map();
     this.ws = null;
     this.retry = RETRY_START;
     this.token = readToken();
@@ -364,8 +395,55 @@ class Viewer {
       const el = this.scene.els.get(id);
       if (!el || !SYNCED_TYPES.has(el.type)) continue;
       if (el.type === "text" && el.text === "") continue;
+      if (el.type === "image") {
+        this.sendImage(note, id, PICTURE_TRIES);
+        continue;
+      }
       this.sendMsg({ t: "update", note, el });
     }
+  }
+
+  // sendImage sends a picture placed or changed on this page: its bytes
+  // first, then the element as it is by then, so the tablet never waits
+  // for bytes the hub does not hold. Excalidraw holds the bytes of a pasted
+  // picture a moment after its element, so it tries again while they are
+  // missing.
+  async sendImage(note, id, tries) {
+    const el = this.scene.els.get(id);
+    if (!el || !el.fileId) return;
+    const file = this.api.getFiles()[el.fileId];
+    if (!file) {
+      if (tries > 1) setTimeout(() => this.sendImage(note, id, tries - 1), SEND_DELAY);
+      return;
+    }
+    try {
+      await this.upload(note, el, file);
+    } catch (err) {
+      $("ws-text").textContent = `picture not sent: ${err.message}`;
+      return;
+    }
+    const now = this.scene.els.get(id);
+    if (now && note === this.scene.id) this.sendMsg({ t: "update", note, el: now });
+  }
+
+  // upload puts the bytes of a picture to the hub, once per note and
+  // picture. A picture the hub does not read (415), SVG for one, goes as a
+  // PNG drawn from it.
+  upload(note, el, file) {
+    const key = `${note}/${el.fileId}`;
+    if (!this.uploads.has(key)) {
+      const path = `/api/notes/${encodeURIComponent(note)}/files/${encodeURIComponent(el.fileId)}`;
+      const put = (body) => api(path, { method: "PUT", body, headers: { "Content-Type": body.type } });
+      const done = (async () => {
+        const blob = await (await fetch(file.dataURL)).blob();
+        let resp = await put(blob);
+        if (resp.status === 415) resp = await put(await pngOf(blob, el));
+        if (!resp.ok) throw new Error(`the hub answered ${resp.status}`);
+      })();
+      done.catch(() => this.uploads.delete(key));
+      this.uploads.set(key, done);
+    }
+    return this.uploads.get(key);
   }
 
   onEvent(m) {
@@ -414,9 +492,10 @@ class Viewer {
     }
   }
 
-  // onFile loads a picture the hub just received when the shown note has it.
+  // onFile loads a picture the hub just received when the shown note has
+  // it. Excalidraw already holds the ones this page uploaded.
   onFile(m) {
-    if (m.note !== this.scene.id) return;
+    if (m.note !== this.scene.id || this.uploads.has(`${m.note}/${m.file}`)) return;
     this.files.delete(m.file);
     if ([...this.scene.els.values()].some((el) => el.type === "image" && el.fileId === m.file)) {
       this.loadFile(m.note, m.file);

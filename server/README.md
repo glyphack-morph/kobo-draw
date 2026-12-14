@@ -154,6 +154,7 @@ Open it from the Hammerspoon chooser with Open live page, or start the hub with 
 - Notes opens a list of all notes. Click one to show it instead of the tablet's note.
 - Follow tablet goes back to showing whatever the tablet shows.
 - Follow view makes the page scroll and zoom along with the tablet.
+- Edit (on at first) sends what you change on the page to the tablet: strokes, shapes, text and pictures. A picture you paste or drop goes to the hub first and its element after it, so the tablet never waits for bytes the hub does not have. A picture type the hub does not read, such as SVG, goes as a PNG drawn from it, 1440 pixels on its longest side. Other element types, such as frames, stay on the page. See Edits made on the Mac.
 - Edit copy opens the note in a normal, editable Excalidraw. Changes there never go back to the tablet. Use the Excalidraw menu to save them as a file.
 - .excalidraw and .svg download the current note.
 
@@ -182,10 +183,40 @@ kobodraw-hub -export "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Kobo no
 
 Things to know about synced folders:
 
-- The hub reads a file in the export folder only right before it writes it: to check that the file is the note's, and for Obsidian to keep your parts of it. With -obsidian it also reads, at every start, the .excalidraw files under the names of its notes, to find its own plain exports to replace (see Obsidian). Reading a file the sync tool keeps only in the cloud makes it download first.
+- Once a second the hub checks the size and time of each note's own export file, and reads the file when they changed (see Edits made on the Mac). It also reads a file right before it writes it: to check that the file is the note's, and for Obsidian to keep your parts of it. With -obsidian it also reads, at every start, the .excalidraw files under the names of its notes, to find its own plain exports to replace (see Obsidian). Reading a file the sync tool keeps only in the cloud makes it download first.
 - Files are written to a temporary name first and then renamed, so the sync tool never sees half a file.
-- A .excalidraw file is the hub's: if you edit it, the hub overwrites it the next time the note changes on the tablet. Keep your edits in a copy. An Obsidian file keeps your text and properties; see Obsidian.
+- Edits you make to the drawing in a note's export file, in Obsidian or in any Excalidraw that opens a .excalidraw file, go to the note and the tablet; see Edits made on the Mac. An Obsidian file also keeps your text and properties; see Obsidian.
 - macOS may block a background program from writing into Documents, Desktop or iCloud Drive. Run the hub once by hand with the same folder and accept the prompt.
+
+## Edits made on the Mac
+
+A note changes on the Mac in two places, and both reach the tablet: the live page with Edit on, and the note's own export file, edited in Obsidian or in any Excalidraw that opens it (excalidraw.com, for one). Both go through the same code in the hub. A changed element gets an updated time later than the hub's copy, so it wins wherever the copies meet. Tablets and the live page get the change as update and delete lines, and a tablet with the note closed gets it when it opens the note.
+
+How the hub reads an export file:
+
+- It watches only each note's own file: the one it last wrote or read for the note, else the one the note's name gives. Clips and other files are never read.
+- Once a second it checks the file's size and time. A file that changed is read once both have stayed the same for one more second, so a file still being saved is not read.
+- It compares the file with what it last wrote there or read from it. An element that is new or differs is a change. An element it wrote that the file lacks, or marks deleted, is a deletion. An element the tablet added after that write is not in the file, and stays.
+- An element changed on the tablet since that write wins over the file's copy when its updated time is not older, and is not deleted when the file lacks it. An element the tablet deleted at or after the file's copy was changed stays deleted.
+- The hub does not write the file back for changes that came from it. It writes the file only when the note holds something the file does not, such as a change from the tablet.
+- What the hub knows of each file is kept in <data-dir>/exported, one small file per note. So edits made while the hub was off, deletions included, are read at the next start, before the hub writes any export file. A file the hub has no record of (from a hub before this one) gives its new elements and the ones with a later updated time than the note's, and deletes nothing.
+- In a .excalidraw.md file texts carry 8 character block ids (see Protocol decisions). They are mapped back to the note's ids, also where other elements refer to them.
+- A .excalidraw file that an app saved without the kobodraw block still counts as the note's when the hub wrote it or read it as the note's.
+- Element types a note cannot hold (frames and embedded web pages, for example) and elements that cannot be read stay in the file and are logged once. The next write from the tablet leaves them out.
+
+Every picture that comes from the Mac, on the live page or in an export file, is made to fit the hub's picture store the same way:
+
+- PNG and JPEG stay as they are.
+- GIF (its first frame), WebP and BMP become PNG.
+- A picture over 4096 by 4096 pixels in total is scaled down to fit, keeping its proportions. A JPEG stays a JPEG. A PNG still over 16 MB becomes a JPEG when it has no transparency.
+- A picture over 64 MB or 8192 by 8192 pixels, and anything else, such as an SVG file, is left out and logged. Its element still comes, as a picture whose bytes are missing.
+- The file id stays the one the element uses, also when the bytes were converted.
+
+Where the hub finds a picture of an export file:
+
+- In a .excalidraw file: the data URL in its files map.
+- In a .excalidraw.md file: the line of its file id in the Embedded Files section, FILE-ID: [[link]] or [[link|alias]]. The link is found the way Obsidian finds it: a path starting with ./ or ../ from the file's folder; any other path from the vault root, then from the file's folder; a bare name in the export folder's kobodraw-files, then next to the file; then any file of the vault whose path ends with the link, ignoring case, the shortest path first (hidden folders left out). The vault root is the nearest folder at or above the export folder that holds a .obsidian folder, or the export folder when there is none. Only regular files inside the vault are read: never a symbolic link, nor a file reached through a linked folder outside it.
+- A URL or a LaTeX formula in Embedded Files is no file: the hub logs it and leaves the picture out.
 
 ## Obsidian
 
@@ -259,6 +290,7 @@ Before it writes a file that exists, the hub reads it and checks its kobodraw-id
 - every other property and every line of the front matter around them: tags you added, aliases, comments, the way Obsidian formats lists. A hub property you deleted comes back; one you moved stays where you put it. excalidraw-plugin is only added when it is missing, so raw stays raw.
 - everything between the front matter and # Excalidraw Data: the notice and your text, including back-of-the-note cards and the plugin's Markdown image blocks.
 - whether the Excalidraw Data starts with %% (the plugin writes it so to hide all of it from the reading view) and anything after the Drawing section.
+- the Embedded Files line of a picture that does not link the hub's own copy in kobodraw-files, such as one you pasted in Obsidian (see Pictures).
 
 The hub finds the end of your text the same way the plugin does (getExcalidrawMarkdownHeader in the plugin's source): at the first line # Excalidraw Data, with the %% and the card line # right above it. So a file the plugin rewrote parses the same, also with its compressed-json Drawing and its Element Links section. Do not write a line # Excalidraw Data in your own text: the plugin cuts the file there too.
 
@@ -273,7 +305,10 @@ When you rename a note on the tablet, the file under the new name takes over you
 
 ### Known limits
 
-- Sync is one way. Changes to the drawing made in Obsidian (moved strokes, new shapes, element links, text edited in the Text Elements section) are replaced by the next export from the tablet. Write in the back of the note instead, or keep a copy.
+- Changes to the drawing in Obsidian reach the tablet (see Edits made on the Mac), but only what a note can hold. Frames, embedded notes and web pages, and pictures that are not PNG, JPEG, GIF, WebP or BMP files (SVG, a URL, a LaTeX formula) do not reach the tablet. The elements of other types are left out the next time the hub writes the file; the Embedded Files lines of pictures you pasted stay.
+- Text edited only in the Text Elements section counts once the plugin saves the drawing, since the hub reads the Drawing section.
+- An app that saves an older copy of the file over one the hub just wrote makes the hub read what that copy lacks as deleted. The plugin reloads a file that changed on disk, so this needs a save at the very moment the hub writes.
+- Renaming or moving the file in Obsidian stops the hub from reading it, and the next change from the tablet writes a new file under the tablet's name (see What the hub keeps).
 - The daily link is always [[YYYY-MM-DD]]. With another daily note format, turn it off with -no-daily-link and link the day yourself.
 - The book and author properties of a book note are rewritten from the tablet on every export.
 
@@ -282,6 +317,8 @@ When you rename a note on the tablet, the file under the new name takes over you
 Pictures in a note (the Mac screen picture, for one) are written as image files into the kobodraw-files folder inside the export folder, named FILE-ID.png or FILE-ID.jpg, and the .excalidraw.md file lists them in its "## Embedded Files" section as FILE-ID: [[FILE-ID.png]], which is how the plugin finds them. Only pictures go there: the drawing itself stays in the .excalidraw.md file.
 
 The hub lists the picture files it wrote in kobodraw-files/.kobodraw-files.json, with the size and SHA-256 of each. When no note shows a picture any more, its file is deleted, but only when it is in that list and still holds the bytes the hub wrote. A file you changed or put there yourself is never deleted, and a file of the right name that the hub did not write is never written over. A picture file from before the list existed is taken into it once a note shows it again and the bytes match. If you embed one of these pictures in another note of your vault, copy it out of kobodraw-files first: the hub does not see links from other notes.
+
+A picture you paste into the drawing in Obsidian stays where Obsidian saves it (its attachments folder). The hub reads it from there (see Edits made on the Mac) and, when it writes the file again, keeps that picture's Embedded Files line as it is instead of copying the picture into kobodraw-files.
 
 ### From the API
 
@@ -341,6 +378,7 @@ Only on this Mac. Every /api route needs the header Authorization: Bearer KEY, w
 - GET /api/notes/NOTE-ID/background.png: the stored background with its real content type (a JPEG is served as image/jpeg under the same path). 404 when there is none.
 - DELETE /api/notes/NOTE-ID/background: remove the background and send a background message with cleared true. The Mac screen picture elements of the note (image elements with customData.kobodraw_role "screen") are deleted too, on the tablet and the live page alike. Answers 204, also when there was none.
 - GET /api/notes/NOTE-ID/files/FILE-ID: the bytes of one picture of the note, with its content type. 404 when the hub does not hold them.
+- PUT /api/notes/NOTE-ID/files/FILE-ID: store the body as a picture of the note, as the live page does with a picture you paste before it sends its element. The picture is converted and scaled as in Edits made on the Mac; the type is read from the bytes. Answers 204, 404 when there is no such note, 400 for a file id that is not valid, 415 for anything but a PNG, JPEG, GIF, WebP or BMP picture, and 413 for one over 64 MB or 8192 by 8192 pixels, or one the store has no room for. Tablets and viewers get the file line when the picture is new.
 - GET /api/tablets: the paired tablets with id, name, date added and whether each is connected
 - DELETE /api/tablets/ID: forget a tablet and close its connections
 - POST /api/pair/arm: open pairing for 3 minutes. Answers {"seconds": 180}, or 409 with {"error": "...", "seconds": N} while pairing is closed after failed tries
@@ -359,9 +397,9 @@ These are the choices the hub makes where the protocol leaves room.
 - Element fields the device sends beyond the ones it owns are kept, not replaced by defaults. Fields Excalidraw does not define for that element type are dropped. Element types other than freedraw, rectangle, ellipse, line, arrow, text and image are rejected. An image needs a fileId (letters, digits, dash and underscore, at most 128) and a positive width and height.
 - Version bump: add and update store version as the larger of the sent and stored version, plus one. pts and end add one. versionNonce gets a new random value each time. Snapshots are stored as sent.
 - A freedraw element with one point is stored with that point twice, because Excalidraw drops freedraw elements with fewer than two points. When more points arrive the copy is dropped, so the stored stroke matches the tablet's own. Only that copy is dropped: two equal points the tablet sent itself are both kept. Pressures are padded or cut to one per point.
-- A note snapshot is always stored, but it is sent on to viewers only when it draws differently from the copy the hub already held. While writing, the tablet's safety snapshot usually matches what viewers already built from the live events, so they are spared decoding and redrawing the whole note. Element version, versionNonce, updated and seed are left out of that comparison, since the hub sets its own and the tablet does not send seed. Spaces inside raw JSON fields such as customData do not count as a difference.
+- A note snapshot is always stored, but it is sent on to viewers only when it draws differently from the copy the hub already held. While writing, the tablet's safety snapshot usually matches what viewers already built from the live events, so they are spared decoding and redrawing the whole note. Element version, versionNonce, updated and seed are left out of that comparison, since the hub sets its own and the tablet does not send seed. Spaces and the order of keys inside raw JSON fields such as customData do not count as a difference.
 - The kobodraw block may hold a book; see Books below.
-- In the Obsidian file, text elements whose id is not 8 characters get a stable 8 character id, because the plugin needs that length to link the Text Elements section. Only the .excalidraw.md copy changes; the stored note keeps the tablet's ids.
+- In the Obsidian file, text elements whose id is not 8 characters get a stable 8 character id, because the plugin needs that length to link the Text Elements section. References follow: a text's containerId, the ids in boundElements and the elementId of arrow bindings. Only the .excalidraw.md copy changes; the stored note keeps the tablet's ids, and the hub maps the block ids back when it reads the file.
 - Excalidraw ignores appState.name when it opens a file. The note name lives in the hub, the live page and the export file name. It is lost if the file is saved again from Excalidraw.
 - Stored and exported .excalidraw files are compact JSON, not pretty printed.
 - Export names: when two notes share a name (ignoring upper and lower case), the later one is written as "Name (note id).excalidraw". Renaming a note deletes its old export file, when that file is still the note's. A file of the name that is not the note's is never written over; see Pick the export folder.
@@ -384,6 +422,7 @@ A note's pictures are Excalidraw image elements. The note document holds only th
   - {"t":"get_file","note":N,"file":F,"token":T} is answered with {"t":"image","note":N,"file":F,"type":"image/png","size":S,"w":W,"h":H} followed by exactly S raw bytes, or with {"t":"image","note":N,"file":F,"error":"no such file"}.
   - {"t":"put_file","note":N,"file":F,"type":"image/png","size":S,"token":T} followed by exactly S raw bytes is answered with {"t":"file_stored","note":N,"file":F}, or the same with "error" when the picture breaks a limit or its type. A size of 0 or over 16 MB is answered with an error and the connection is closed, since the bytes cannot be skipped.
 - On the stroke connection: welcome carries "files":true, which tells the tablet the hub keeps pictures; a tablet never opens a files connection to a hub without it. Welcome also carries "need":[{"note":N,"file":F}, ...] listing pictures the hub's notes show but whose bytes it lacks (left out when none). After a snapshot, add or update that shows a picture the hub lacks, the hub sends {"t":"need_file","note":N,"file":F}. When the hub gets new bytes it sends {"t":"file","note":N,"file":F,"type":T} to tablets, and the same with "url":"/api/notes/N/files/F" to viewers, which fetch it with the local key.
+- An image element edited on the Mac is stored with status "saved": the hub stores its bytes first (see Edits made on the Mac).
 - The hub appends added elements at the end. A tablet that puts a picture below the others sends a snapshot right after, which sets the order.
 - Merging two copies of a note joins their files maps.
 - Exports: .excalidraw files carry each picture as a data URL, so excalidraw.com shows them. Obsidian files link to copies in the kobodraw-files folder (see Obsidian).

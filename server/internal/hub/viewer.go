@@ -151,7 +151,7 @@ func (h *Hub) handleViewer(v *viewer, msg protocol.Message) {
 	case protocol.HoverOn:
 		h.setHoverLocked(m.On)
 	case protocol.NoteEvent:
-		if err := h.applyViewerEvent(v, m); err != nil {
+		if err := h.applyMacEdit(v, m); err != nil {
 			log.Printf("viewer %s: %v", m.Kind(), err)
 		}
 	case protocol.PairAnswer:

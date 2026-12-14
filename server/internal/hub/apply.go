@@ -159,11 +159,13 @@ func (h *Hub) applySnapshot(m protocol.Snapshot) (protocol.Message, error) {
 	return protocol.Ack{Note: id, Updated: snap.Kobodraw.Updated}, nil
 }
 
-// applyViewerEvent applies an element change made on the Mac to a note the
-// hub holds, then sends the stored result to the other viewers of that note
-// and to every tablet. A changed element gets an updated time later than
-// the stored copy's, so it wins over that copy wherever the two meet.
-func (h *Hub) applyViewerEvent(from *viewer, ev protocol.NoteEvent) error {
+// applyMacEdit applies an element change made on the Mac, on the live page
+// or in an export file (readback.go), to a note the hub holds, then sends
+// the stored result to the viewers of that note other than from and to
+// every tablet. A changed element gets an updated time later than the
+// stored copy's, so it wins over that copy wherever the two meet. The
+// caller holds mu.
+func (h *Hub) applyMacEdit(from *viewer, ev protocol.NoteEvent) error {
 	id := ev.NoteID()
 	if ev = stamped(ev); ev == nil {
 		return nil
@@ -191,8 +193,10 @@ func (h *Hub) applyViewerEvent(from *viewer, ev protocol.NoteEvent) error {
 	return nil
 }
 
-// stamped returns the events a viewer may send: add and update, turned into
+// stamped returns the events the Mac may send: add and update, turned into
 // an update whose element has an updated time, and delete. Others give nil.
+// A picture's bytes are stored before its element comes, so an image is
+// saved.
 func stamped(ev protocol.NoteEvent) protocol.NoteEvent {
 	switch m := ev.(type) {
 	case protocol.Add:
@@ -200,6 +204,9 @@ func stamped(ev protocol.NoteEvent) protocol.NoteEvent {
 	case protocol.Update:
 		if m.El.Updated == 0 {
 			m.El.Updated = time.Now().UnixMilli()
+		}
+		if m.El.Type == excalidraw.Image {
+			m.El.Status = "saved"
 		}
 		return m
 	case protocol.Delete:

@@ -618,20 +618,31 @@ func (n *Note) Apply(e Event) error {
 }
 
 // obsidianCopy returns a copy whose text element ids have the 8 characters
-// the Obsidian plugin needs, and the matching text blocks.
+// the Obsidian plugin needs, also where other elements refer to them, and
+// the matching text blocks.
 func (n *Note) obsidianCopy() (*Note, []excalidraw.TextBlock) {
 	c := n.Clone()
 	c.Files = nil
+	excalidraw.RenameIDs(c.Elements, n.BlockIDs())
 	var blocks []excalidraw.TextBlock
-	for i := range c.Elements {
-		el := &c.Elements[i]
-		if el.Type != excalidraw.Text {
-			continue
+	for _, el := range c.Elements {
+		if el.Type == excalidraw.Text {
+			blocks = append(blocks, excalidraw.TextBlock{ID: el.ID, Text: el.Text})
 		}
-		el.ID = excalidraw.BlockID(n.ID(), el.ID)
-		blocks = append(blocks, excalidraw.TextBlock{ID: el.ID, Text: el.Text})
 	}
 	return c, blocks
+}
+
+// BlockIDs maps the id of each text element that is not 8 characters long
+// to the block id its Obsidian copy has (see excalidraw.BlockID).
+func (n *Note) BlockIDs() map[string]string {
+	m := map[string]string{}
+	for _, el := range n.Elements {
+		if el.Type == excalidraw.Text && len(el.ID) != 8 {
+			m[el.ID] = excalidraw.BlockID(n.ID(), el.ID)
+		}
+	}
+	return m
 }
 
 // ObsidianOptions says how a note's .excalidraw.md file is written.

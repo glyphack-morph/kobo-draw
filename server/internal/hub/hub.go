@@ -152,6 +152,9 @@ func New(cfg Config) (*Hub, error) {
 		return nil, err
 	}
 	h.exporter.dailyLink = !cfg.NoDailyLink
+	if err := h.exporter.loadState(filepath.Join(cfg.DataDir, "exported")); err != nil {
+		log.Printf("export: %v", err)
+	}
 	h.exporter.Reserve(h.allNotes())
 	return h, nil
 }
@@ -251,8 +254,13 @@ func (h *Hub) Start() error {
 		closeAll(h.httpLns)
 		return fmt.Errorf("listen tcp: %w", err)
 	}
-	// Only a hub that could start takes over the export folder.
+	// Only a hub that could start takes over the export folder. Edits
+	// made in export files while the hub was off come in before it
+	// writes any.
 	if h.exporter != nil {
+		for _, c := range h.exporter.changed(true) {
+			h.readExport(c)
+		}
 		h.exporter.ReplacePlainFiles(h.allNotes())
 	}
 	h.startDiscovery()
@@ -260,6 +268,10 @@ func (h *Hub) Start() error {
 	h.wg.Add(2 + len(h.httpLns))
 	go h.acceptTablets()
 	go h.watchFiles()
+	if h.exporter != nil {
+		h.wg.Add(1)
+		go h.watchExports()
+	}
 	for _, ln := range h.httpLns {
 		go func() {
 			defer h.wg.Done()
@@ -369,7 +381,9 @@ func (h *Hub) Close() error {
 }
 
 // persist saves a note to disk when it is not there yet, deletes old
-// pictures no element shows any more and writes its export file.
+// pictures no element shows any more and writes its export file. An
+// export file the user changed is read first (watchExports), which then
+// exports the note again when it still holds more than the file.
 func (h *Hub) persist(id string) {
 	data, err := h.store.Save(id)
 	if err != nil {
@@ -381,10 +395,13 @@ func (h *Hub) persist(id string) {
 		return
 	}
 	h.pruneFiles(n)
-	if h.exporter == nil {
+	if h.exporter == nil || h.exporter.unread(id) {
 		return
 	}
 	path, err := h.exporter.Export(n, data)
+	if errors.Is(err, errUpToDate) {
+		return
+	}
 	if err != nil {
 		log.Printf("export %s: %v", id, err)
 		return

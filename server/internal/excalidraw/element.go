@@ -290,16 +290,12 @@ func (e Element) SameDrawing(o Element) bool {
 	return reflect.DeepEqual(e, o)
 }
 
-// sameRaw compares raw JSON values without their whitespace, with a missing
-// value equal to null.
+// sameRaw compares raw JSON values by what they hold, not by their
+// whitespace or key order, with a missing value equal to null.
 func sameRaw(a, b json.RawMessage) bool {
 	a, b = orNull(a), orNull(b)
 	if bytes.Equal(a, b) {
 		return true
 	}
-	var ca, cb bytes.Buffer
-	if json.Compact(&ca, a) != nil || json.Compact(&cb, b) != nil {
-		return false
-	}
-	return bytes.Equal(ca.Bytes(), cb.Bytes())
+	return bytes.Equal(canonical(a, false), canonical(b, false))
 }

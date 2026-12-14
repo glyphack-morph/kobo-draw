@@ -29,6 +29,7 @@ func (h *Hub) routes() http.Handler {
 	mux.HandleFunc("GET /api/notes/{id}/background.png", h.getBackground)
 	mux.HandleFunc("DELETE /api/notes/{id}/background", h.deleteBackground)
 	mux.HandleFunc("GET /api/notes/{id}/files/{file}", h.getFile)
+	mux.HandleFunc("PUT /api/notes/{id}/files/{file}", h.putFile)
 	mux.HandleFunc("GET /api/tablets", h.getTablets)
 	mux.HandleFunc("DELETE /api/tablets/{id}", h.deleteTablet)
 	mux.HandleFunc("GET /api/pair", h.getPair)

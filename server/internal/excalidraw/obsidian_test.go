@@ -1,7 +1,9 @@
 package excalidraw
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -266,5 +268,52 @@ func TestYAMLScalarAndWikiLink(t *testing.T) {
 		if got := WikiLink(in); got != want {
 			t.Errorf("WikiLink(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// TestObsidianSceneAndEmbeddedFiles reads a file the plugin saved with a
+// compressed Drawing section and pictures pasted in Obsidian.
+func TestObsidianSceneAndEmbeddedFiles(t *testing.T) {
+	b, err := os.ReadFile("testdata/lzstring.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors []struct {
+		Plain, Compressed string
+		Plugin            bool
+	}
+	json.Unmarshal(b, &vectors)
+	v := vectors[len(vectors)-1]
+	if !v.Plugin {
+		t.Fatal("the last vector is not a scene as the plugin writes it")
+	}
+	file := "---\nkobodraw-id: 20261208-091400-k7x2\n---\nback\n\n%%\n# Excalidraw Data\n\n## Text Elements\nhello ^abcdefgh\n\n" +
+		"## Element Links\nabcdefgh: [[Somewhere]]\n\n## Embedded Files\n" +
+		"f1: [[attachments/Pasted Image 20261214101500_123.png]]\n\n" +
+		"f2: [[photo.jpg|a photo]]\n\n" +
+		"f3: https://example.com/x.png\n\n" +
+		"f4: $$e=mc^2$$\n\n" +
+		"f5: ![[Folder/pic.png#top]] {\"#000\":\"#fff\"}\n\n" +
+		"## Drawing\n```compressed-json\n" + v.Compressed + "\n```\n%%"
+	f, err := ParseObsidian([]byte(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scene, err := f.Scene(); err != nil || string(scene) != v.Plain {
+		t.Errorf("scene: %v, %d bytes, want %d", err, len(scene), len(v.Plain))
+	}
+	for id, want := range map[string]string{"f1": "attachments/Pasted Image 20261214101500_123.png", "f2": "photo.jpg",
+		"f3": "", "f4": "", "f5": "Folder/pic.png", "abcdefgh": ""} {
+		value, _ := f.Embedded(id)
+		if got, ok := EmbeddedPath(value); got != want || ok != (want != "") {
+			t.Errorf("%s: %q gives %q %v, want %q", id, value, got, ok, want)
+		}
+	}
+	if v, _ := f.Embedded("f3"); v != "https://example.com/x.png" {
+		t.Errorf("URL line %q", v)
+	}
+	var none *ObsidianFile
+	if _, ok := none.Embedded("f1"); ok {
+		t.Error("a missing file has an Embedded Files line")
 	}
 }
