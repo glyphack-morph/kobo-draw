@@ -232,6 +232,13 @@ func (e *exporter) wrote(n *note.Note, path string) {
 	if prev != nil && prev.Path != path {
 		prev = nil
 	}
+	if prev != nil && prev.Copies == nil {
+		// A record from a hub before generations: the file held its
+		// elements before the first one.
+		old := *prev
+		old.Copies = prev.withCopies(prev.Els, nil, prev.Gen, nil)
+		prev = &old
+	}
 	w := &written{Path: path, Size: st.size, Mod: st.mod, Meta: metaHash(n), Els: fingerprints(n.Elements), Gen: 1, First: 1}
 	if prev != nil {
 		w.Gen, w.First = prev.Gen+1, prev.First

@@ -525,3 +525,26 @@ func TestStaleAppDoesNotVouchForItself(t *testing.T) {
 		t.Fatalf("note %v", elementIDs(got.Elements))
 	}
 }
+
+// TestRecordFromBeforeGenerations starts from a record a hub before
+// generations kept: an app's copy of the file that hub wrote does not
+// delete what the first write after it added.
+func TestRecordFromBeforeGenerations(t *testing.T) {
+	ex, _ := newExporter(t.TempDir(), false, nil)
+	n := note.New(testNote, "Board", 1)
+	putAll(t, n, rectJSON("r1", 0, 100), rectJSON("r2", 20, 100))
+	path := export(t, ex, n)
+	ex.mu.Lock()
+	ex.written[testNote] = &written{Path: path, Els: fingerprints(n.Elements)}
+	ex.mu.Unlock()
+	old := slices.Clone(n.Elements)
+
+	putAll(t, n, rectJSON("s3", 60, 200))
+	export(t, ex, n)
+	if up, del, _ := fileEdits(old, nil, ex.known(testNote, path), n); up != nil || del != nil {
+		t.Errorf("copy of the old file: updates %v deletes %v", elementIDs(up), del)
+	}
+	if _, del, _ := fileEdits(old[:1], nil, ex.known(testNote, path), n); !slices.Equal(del, []string{"r2"}) {
+		t.Errorf("old file without r2: deletes %v, want r2", del)
+	}
+}
