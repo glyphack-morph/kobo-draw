@@ -63,7 +63,7 @@ Flags:
 - -data: where the hub keeps its own copy of every note, its certificate, the local token and the paired tablets. Default ~/Library/Application Support/kobo-draw
 - -export: folder for exported files. Leave it out to turn export off
 - -clips: folder for selections sent from the tablet with Send to computer (see Clips below). Default: Clips inside the export folder when -export is given, otherwise ~/Downloads/Kobo clips. The folder is made the first time a clip arrives. With -obsidian, keep it inside the vault, or the pictures of a clip do not show in Obsidian
-- -obsidian: write notes and clips as name.excalidraw.md for the Obsidian Excalidraw plugin instead of name.excalidraw. Only this flag sets the format; the hub never guesses it from the folder. The log says at start which format is in use, on the export line ("export: PATH (Obsidian format, .excalidraw.md)" or "(plain .excalidraw files)") and on the clips line ("clips: PATH (SVG and .excalidraw.md)" or "(SVG and .excalidraw)")
+- -obsidian: write notes and clips as name.excalidraw.md for the Obsidian Excalidraw plugin. On by default; -obsidian=false writes plain name.excalidraw files instead. Only this flag sets the format; the hub never guesses it from the folder. The log says at start which format is in use, on the export line ("export: PATH (Obsidian format, .excalidraw.md)" or "(plain .excalidraw files)") and on the clips line ("clips: PATH (SVG and .excalidraw.md)" or "(SVG and .excalidraw)")
 - -no-daily-link: with -obsidian, do not put a link to the daily note into new files (see Obsidian)
 - -no-discovery: do not answer the tablet's search of the network (see Finding the hub). The tablet then needs the address typed
 - -open: open the live page in your default browser
@@ -172,7 +172,7 @@ Pick a folder that your sync tool already syncs:
 - iCloud Drive: ~/Library/Mobile Documents/com~apple~CloudDocs/Kobo notes. iCloud Drive must be turned on in System Settings.
 - Google Drive for Desktop: ~/Library/CloudStorage/GoogleDrive-you@example.com/My Drive/Kobo notes. The exact folder name has your account in it. Look in ~/Library/CloudStorage to find it.
 - OneDrive: ~/Library/CloudStorage/OneDrive-YourOrg/Kobo notes
-- An Obsidian vault: any folder inside the vault, for example ~/Notes/Vault/Kobo. Use -obsidian there, see below.
+- An Obsidian vault: any folder inside the vault, for example ~/Notes/Vault/Kobo. The default .excalidraw.md format is made for it, see below.
 
 Put quotes around paths with spaces:
 
@@ -189,13 +189,13 @@ Things to know about synced folders:
 
 ## Obsidian
 
-Install the Excalidraw plugin in Obsidian. Then start the hub with -obsidian and an export folder inside your vault:
+Install the Excalidraw plugin in Obsidian. Then start the hub with an export folder inside your vault (-obsidian is on by default):
 
 ```sh
-kobodraw-hub -export "$HOME/Notes/Vault/Kobo" -obsidian
+kobodraw-hub -export "$HOME/Notes/Vault/Kobo"
 ```
 
-The hub writes name.excalidraw.md files in the plugin's own layout. Obsidian shows them as drawings. Without -obsidian, the plugin can still open plain .excalidraw files. It shows a note that the file is in compatibility mode.
+The hub writes name.excalidraw.md files in the plugin's own layout. Obsidian shows them as drawings. With -obsidian=false the hub writes plain .excalidraw files, which the plugin can still open. It shows a note that the file is in compatibility mode.
 
 The format is set by -obsidian only. The hub log says at start which one is in use, for example "export: /Users/me/Notes/Vault/Kobo (Obsidian format, .excalidraw.md)".
 
