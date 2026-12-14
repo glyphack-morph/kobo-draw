@@ -435,6 +435,36 @@ T.case("Close on a card opened from the whole note goes back to the whole note",
     Env.check_errors()
 end)
 
+T.case("opening a card draws only the card, never the whole note first", function()
+    -- The whole note's view shows the cards, whose pictures would be
+    -- decoded for nothing.
+    local note = assert(shared.store:load(card_note_id))
+    note.view.x, note.view.y = 0, -100
+    shared.store:save(note)
+    local renders = {}
+    local render = Canvas.render
+    Canvas.render = function(self, ...)
+        renders[#renders + 1] = self.card ~= nil
+        return render(self, ...)
+    end
+    local ok, err = pcall(function()
+        plugin:open_card(card_note_id, Cards.list(note)[1].id)
+        Env.tick()
+    end)
+    Canvas.render = render
+    assert(ok, err)
+    local c = canvas()
+    T.truthy(c and c.card, "the card screen shows")
+    T.truthy(#renders > 0, "something was drawn")
+    for i, on_card in ipairs(renders) do
+        T.truthy(on_card, "render " .. i .. " drew the card screen")
+    end
+    clean(c, "the card screen")
+    c:on_button("close")
+    Env.tick()
+    Env.check_errors()
+end)
+
 T.case("tapping the highlight offers its drawing", function()
     local hl = reader.highlight
     hl:showHighlightNoteOrDialog(1)
