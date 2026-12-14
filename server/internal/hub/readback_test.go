@@ -48,12 +48,19 @@ func elementIDs(els []excalidraw.Element) []string {
 	return out
 }
 
+// firstWrite returns the record of the hub's first write of n.
+func firstWrite(n *note.Note) *written {
+	w := &written{Els: fingerprints(n.Elements), Gen: 1, First: 1}
+	w.Copies = (*written)(nil).withCopies(w.Els, nil, 1, nil)
+	return w
+}
+
 func TestFileEdits(t *testing.T) {
 	last := note.New(testNote, "Edits", 1)
 	for _, id := range []string{"a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8"} {
 		putAll(t, last, rectJSON(id, 0, 100))
 	}
-	base := fingerprints(last.Elements)
+	base := firstWrite(last)
 	// Since the hub wrote the file, the tablet changed a4, a5, a6 and
 	// a8, added t9 and deleted a7.
 	n := last.Clone()
@@ -68,7 +75,7 @@ func TestFileEdits(t *testing.T) {
 		file = append(file, elementOf(t, s))
 	}
 
-	updates, deletes := fileEdits(file, base, n)
+	updates, deletes, _ := fileEdits(file, nil, base, n)
 	// a5 changed on both sides and the tablet's is newer; a7 was deleted
 	// after the user changed it; t9 is not in the file but the tablet
 	// added it after the write; a4 changed on the tablet after the write.
@@ -81,7 +88,7 @@ func TestFileEdits(t *testing.T) {
 
 	// A file the hub has no record of gives its newer elements and no
 	// deletions.
-	updates, deletes = fileEdits(file, nil, n)
+	updates, deletes, _ = fileEdits(file, nil, nil, n)
 	if got := elementIDs(updates); !slices.Equal(got, []string{"a2", "a6", "f1"}) || deletes != nil {
 		t.Errorf("without a record: updates %v deletes %v", got, deletes)
 	}
@@ -130,9 +137,9 @@ func TestObsidianExportMapsTextIDsBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := ex.known(testNote, path)
-	back, left := file.elements(n, base)
-	if updates, deletes := fileEdits(back, base, n); len(updates)+len(deletes) > 0 || left != "" {
+	rec := ex.known(testNote, path)
+	back, marked, left := file.elements(n, rec.els())
+	if updates, deletes, _ := fileEdits(back, marked, rec, n); len(updates)+len(deletes) > 0 || left != "" {
 		t.Errorf("unchanged file: updates %v deletes %v left %q", elementIDs(updates), deletes, left)
 	}
 	if !slices.Equal(elementIDs(back), []string{"t1", "t2", "t3", "abcdefgh"}) {
@@ -142,7 +149,7 @@ func TestObsidianExportMapsTextIDsBack(t *testing.T) {
 	// its deletion meet the right element.
 	gone := n.Clone()
 	gone.Delete([]string{"t2"})
-	if noteIDs(gone, base)[block] != "t2" {
+	if noteIDs(gone, rec.els())[block] != "t2" {
 		t.Error("the block id of a deleted text does not map back")
 	}
 }
@@ -151,7 +158,7 @@ func TestObsidianExportMapsTextIDsBack(t *testing.T) {
 // file at path.
 func waitRecord(t *testing.T, h *testHub, path string) {
 	t.Helper()
-	for deadline := time.Now().Add(3 * time.Second); h.exporter.known(testNote, path) == nil; {
+	for deadline := time.Now().Add(3 * time.Second); h.exporter.known(testNote, path).els() == nil; {
 		if time.Now().After(deadline) {
 			t.Fatalf("no record of %s", path)
 		}
@@ -348,5 +355,173 @@ func TestTabletChangeWaitsForAnUnreadEdit(t *testing.T) {
 		if !strings.Contains(s, `"u1"`) || time.Now().After(deadline) {
 			t.Fatalf("file:\n%s", s)
 		}
+	}
+}
+
+// strokeLines are the lines a tablet streams for a stroke: begin, points
+// and end.
+func strokeLines(id string, x float64) []string {
+	now := time.Now().UnixMilli()
+	return []string{
+		fmt.Sprintf(`{"t":"begin","note":%q,"el":{"id":%q,"type":"freedraw","x":%g,"y":40,"strokeColor":"#1e1e1e","strokeWidth":2,"points":[[0,0]],"pressures":[0.5],"updated":%d}}`, testNote, id, x, now),
+		fmt.Sprintf(`{"t":"pts","note":%q,"id":%q,"points":[[3,4],[6,9]],"pressures":[0.5,0.6]}`, testNote, id),
+		fmt.Sprintf(`{"t":"end","note":%q,"id":%q}`, testNote, id),
+	}
+}
+
+// waitExported waits until the export file at path holds the element id.
+func waitExported(t *testing.T, h *testHub, path, id string) {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if b, err := os.ReadFile(path); err == nil && strings.Contains(string(b), `"`+id+`"`) && h.exporter.known(testNote, path).els()[id] != 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s was not exported to %s", id, path)
+		}
+	}
+}
+
+// noDelete reads the tablet's lines for a while and fails on a delete.
+func (d *fakeDevice) noDelete(wait time.Duration) {
+	d.t.Helper()
+	d.conn.SetReadDeadline(time.Now().Add(wait))
+	for {
+		line, err := d.r.ReadBytes('\n')
+		if err != nil {
+			return
+		}
+		if m, err := protocol.Parse(line); err == nil && m.Kind() == "delete" {
+			d.t.Fatalf("the tablet was told to delete %v", m.(protocol.Delete).IDs)
+		}
+	}
+}
+
+// TestStaleSaveKeepsNewInk is the reported loss: a stroke drawn on the
+// tablet vanished a few seconds later while the note was open on the
+// Mac. The hub exported the stroke, then an app that still held the scene
+// from before it (the Obsidian plugin saving a moment after the hub's
+// write, before it read that write) saved its copy over the file. The
+// hub must not take the stroke the copy lacks as deleted, nor the older
+// copy of an element the tablet changed as a change; it writes the file
+// again with both.
+func TestStaleSaveKeepsNewInk(t *testing.T) {
+	for _, obsidian := range []bool{true, false} {
+		t.Run(fmt.Sprint("obsidian=", obsidian), func(t *testing.T) {
+			h := startHubWith(t, Config{DataDir: t.TempDir(), ExportDir: t.TempDir(), Obsidian: obsidian})
+			d := dialDevice(t, h)
+			n := note.New(testNote, "Board", 1)
+			putAll(t, n, rectJSON("r1", 0, 100), rectJSON("r2", 20, 100))
+			sendNote(t, d, n)
+			path := filepath.Join(h.exportDir, "Board"+h.exporter.ext())
+			waitRecord(t, h, path)
+			stale := readString(t, path)
+
+			d.send(strokeLines("s3", 50)...)
+			d.send(`{"t":"update","note":"` + testNote + `","el":` + rectJSON("r2", 99, time.Now().UnixMilli()) + `}`)
+			waitExported(t, h, path, "s3")
+
+			writeString(t, path, stale)
+			d.noDelete(5 * h.cfg.Quiet)
+			got, _ := h.store.Get(testNote)
+			if s3, ok := got.Element("s3"); !ok || len(s3.Points) != 3 {
+				t.Fatalf("note after the stale save: %v", elementIDs(got.Elements))
+			}
+			if r2, _ := got.Element("r2"); r2.X != 99 {
+				t.Fatalf("the stale copy of r2 replaced the tablet's: x %g", r2.X)
+			}
+			waitExported(t, h, path, "s3")
+		})
+	}
+}
+
+// TestFileEditsTakeOnlyWhatTheFileSaw runs the hub's writes and the
+// reads of copies an app saved through the record, the way the exporter
+// keeps it, and checks what each read takes.
+func TestFileEditsTakeOnlyWhatTheFileSaw(t *testing.T) {
+	ex, _ := newExporter(t.TempDir(), false, nil)
+	n := note.New(testNote, "Board", 1)
+	putAll(t, n, rectJSON("r1", 0, 100), rectJSON("r2", 20, 100), rectJSON("r3", 40, 100))
+	path := export(t, ex, n)
+	gen1 := slices.Clone(n.Elements)
+
+	// The tablet draws s4 and moves r2: the hub's second write.
+	putAll(t, n, rectJSON("s4", 60, 200), rectJSON("r2", 25, 200))
+	export(t, ex, n)
+	read := func(file, marked []excalidraw.Element) ([]string, []string) {
+		t.Helper()
+		updates, deletes, _ := fileEdits(file, marked, ex.known(testNote, path), n)
+		return elementIDs(updates), deletes
+	}
+	without := func(els []excalidraw.Element, id string) []excalidraw.Element {
+		return slices.DeleteFunc(slices.Clone(els), func(el excalidraw.Element) bool { return el.ID == id })
+	}
+
+	// An app saves its copy of the first write, without r3, which the
+	// user deleted there: s4 is not in it and r2 is the older copy. Only
+	// r3, which the first write held as it is now, goes.
+	if up, del := read(without(gen1, "r3"), nil); up != nil || !slices.Equal(del, []string{"r3"}) {
+		t.Errorf("copy of the first write: updates %v deletes %v, want r3 deleted only", up, del)
+	}
+
+	// A copy of the second write without s4 deletes s4: the file shows
+	// the second write, through r2.
+	now := slices.Clone(n.Elements)
+	if up, del := read(without(now, "s4"), nil); up != nil || !slices.Equal(del, []string{"s4"}) {
+		t.Errorf("copy of the second write: updates %v deletes %v", up, del)
+	}
+
+	// The Obsidian plugin keeps an element deleted in the drawing in the
+	// file, marked deleted: that shows it saw s4, also when nothing else
+	// of the second write is in the file.
+	s4, _ := n.Element("s4")
+	gone := s4.Clone()
+	gone.IsDeleted = true
+	if up, del := read(without(gen1, "s4"), []excalidraw.Element{gone}); up != nil || !slices.Equal(del, []string{"s4"}) {
+		t.Errorf("marked deleted: updates %v deletes %v", up, del)
+	}
+
+	// The user moves r1 in a copy of the first write: the move is taken.
+	moved := slices.Clone(gen1)
+	moved[0] = elementOf(t, rectJSON("r1", 5, 300))
+	if up, del := read(moved, nil); !slices.Equal(up, []string{"r1"}) || del != nil {
+		t.Errorf("moved in the first write: updates %v deletes %v", up, del)
+	}
+
+	// The tablet deleted r3 with a clock behind the Mac's, so the
+	// deletion's time is older than the element's updated time in an
+	// app's copy. The older copy still does not bring it back.
+	n.Delete([]string{"r3"})
+	n.Kobodraw.Deleted["r3"] = 50
+	export(t, ex, n)
+	if up, del := read(gen1, nil); up != nil || del != nil {
+		t.Errorf("older copy after the tablet deleted r3: updates %v deletes %v", up, del)
+	}
+}
+
+// TestStaleAppDoesNotVouchForItself saves the same stale copy twice, with
+// an element the user added in it: the hub reads the first save, and the
+// user's own element must not count as having seen the hub's newer write.
+func TestStaleAppDoesNotVouchForItself(t *testing.T) {
+	h := startHubWith(t, Config{DataDir: t.TempDir(), ExportDir: t.TempDir()})
+	d := dialDevice(t, h)
+	n := note.New(testNote, "Board", 1)
+	putAll(t, n, rectJSON("r1", 0, 100))
+	sendNote(t, d, n)
+	path := filepath.Join(h.exportDir, "Board.excalidraw")
+	waitRecord(t, h, path)
+	d.send(strokeLines("s2", 50)...)
+	waitExported(t, h, path, "s2")
+
+	stale := `{"type":"excalidraw","elements":[` + rectJSON("r1", 0, 100) + `,` + rectJSON("u1", 7, time.Now().UnixMilli()) + `]}`
+	writeString(t, path, stale)
+	if m := d.read(); m.Kind() != "update" || m.(protocol.Update).El.ID != "u1" {
+		t.Fatalf("tablet got %#v, want u1", m)
+	}
+	waitExported(t, h, path, "u1")
+	writeString(t, path, stale+" ")
+	d.noDelete(5 * h.cfg.Quiet)
+	if got, _ := h.store.Get(testNote); !slices.Equal(elementIDs(got.Elements), []string{"r1", "s2", "u1"}) {
+		t.Fatalf("note %v", elementIDs(got.Elements))
 	}
 }

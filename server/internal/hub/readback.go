@@ -14,6 +14,16 @@ package hub
 // not written back for changes that came from it: only when the note
 // holds something the file does not (see written.behind).
 //
+// An app may save a copy of the file it read before the hub's last write:
+// the Obsidian plugin saving at the moment the hub writes, or excalidraw.com,
+// which never reads the file again. So the Mac only changes what it saw.
+// The record keeps every copy of each element the file held (its
+// fingerprint) with the generation, the number of the hub's write, it came
+// into the file in. A copy the file held before is not a change. An element
+// the file lacks is deleted only when the file shows the copy of it that
+// the note holds: some element of the file is a copy that came in at that
+// copy's generation or later. A deletion missed is safe, ink lost is not.
+//
 // The records live in <data-dir>/exported, so edits made while the hub
 // was off are read at the next start, deletions included, before the hub
 // writes any export file. A note without
@@ -53,6 +63,78 @@ type written struct {
 	// when the hub last wrote or read it, of the types a note can hold.
 	// Nil when the file is not known to hold the note's drawing.
 	Els map[string]uint64 `json:"els"`
+	// Gen counts the hub's writes of the file. First is the generation
+	// of its first write the record knows, 0 when the file was written
+	// before (by a hub without generations): every app's copy comes from
+	// that write or a later one.
+	Gen   int64 `json:"gen"`
+	First int64 `json:"first"`
+	// Copies holds, by element id, the copies of the element the file
+	// held (fingerprints) with the generation each came into the file
+	// in: the hub's write, or for a copy made on the Mac, the newest
+	// write the file showed when the hub read it (see fileEdits). The
+	// newest maxCopies of each element are kept, of the elements of the
+	// note and the ones it deleted.
+	Copies map[string]map[uint64]int64 `json:"copies"`
+}
+
+// maxCopies is how many copies of an element a record keeps.
+const maxCopies = 4
+
+// gen returns the generation the copy fp of element id came into the file
+// in; false when the file never held it as far as the hub knows.
+func (w *written) gen(id string, fp uint64) (int64, bool) {
+	if w == nil {
+		return 0, false
+	}
+	g, ok := w.Copies[id][fp]
+	return g, ok
+}
+
+// els returns the fingerprints of the elements the file held, nil without
+// a record.
+func (w *written) els() map[string]uint64 {
+	if w == nil {
+		return nil
+	}
+	return w.Els
+}
+
+// withCopies returns the record's copies with those of els added at gen,
+// leaving the record as it is. A copy comes in when the file did not hold
+// it just before (before) or the record does not know it; a copy known
+// keeps its generation otherwise. keep, when set, says which elements'
+// copies to keep at all.
+func (w *written) withCopies(els, before map[string]uint64, gen int64, keep func(id string) bool) map[string]map[uint64]int64 {
+	out := map[string]map[uint64]int64{}
+	if w != nil {
+		for id, copies := range w.Copies {
+			if keep == nil || keep(id) {
+				out[id] = copies
+			}
+		}
+	}
+	for id, fp := range els {
+		if _, known := out[id][fp]; known && before[id] == fp {
+			continue
+		}
+		copies := maps.Clone(out[id])
+		if copies == nil {
+			copies = map[uint64]int64{}
+		}
+		copies[fp] = gen
+		for len(copies) > maxCopies {
+			oldest := fp
+			for c, g := range copies {
+				if g < copies[oldest] {
+					oldest = c
+				}
+			}
+			delete(copies, oldest)
+		}
+		out[id] = copies
+	}
+	return out
 }
 
 func (w *written) stamp() stamp { return stamp{size: w.Size, mod: w.Mod} }
@@ -142,34 +224,57 @@ func (e *exporter) keep(id string, w *written) {
 	}
 }
 
-// wrote records the file the hub just wrote for the note. The caller
-// holds mu.
+// wrote records the file the hub just wrote for the note, as the next
+// generation. The caller holds mu.
 func (e *exporter) wrote(n *note.Note, path string) {
 	st, _ := statFile(path)
-	e.keep(n.ID(), &written{Path: path, Size: st.size, Mod: st.mod, Meta: metaHash(n), Els: fingerprints(n.Elements)})
+	prev := e.written[n.ID()]
+	if prev != nil && prev.Path != path {
+		prev = nil
+	}
+	w := &written{Path: path, Size: st.size, Mod: st.mod, Meta: metaHash(n), Els: fingerprints(n.Elements), Gen: 1, First: 1}
+	if prev != nil {
+		w.Gen, w.First = prev.Gen+1, prev.First
+	}
+	w.Copies = prev.withCopies(w.Els, prev.els(), w.Gen, func(id string) bool {
+		_, held := w.Els[id]
+		_, deleted := n.Kobodraw.Deleted[id]
+		return held || deleted
+	})
+	e.keep(n.ID(), w)
 }
 
 // read records a file the hub read for the note: its stamp and, when it
 // held the note's drawing, the fingerprints of its elements (els nil
-// otherwise). A file the hub did not write takes meta.
-func (e *exporter) read(id, path string, st stamp, els map[string]uint64, meta uint64) {
+// otherwise). Copies the record does not know came in at seen, the
+// newest generation the file showed (see fileEdits). A file the hub did
+// not write takes meta.
+func (e *exporter) read(id, path string, st stamp, els map[string]uint64, meta uint64, seen int64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	w := written{Path: path, Meta: meta}
-	if old := e.written[id]; old != nil && old.Path == path && old.Meta != 0 {
-		w.Meta = old.Meta
+	old := e.written[id]
+	if old != nil && old.Path == path {
+		if old.Meta != 0 {
+			w.Meta = old.Meta
+		}
+		w.Gen, w.First = old.Gen, old.First
+	} else {
+		old = nil
 	}
 	w.Size, w.Mod, w.Els = st.size, st.mod, els
+	w.Copies = old.withCopies(els, els, seen, nil)
 	e.keep(id, &w)
 }
 
-// known returns the fingerprints of the elements the note's file at path
-// held when the hub last wrote or read it, nil when it does not know.
-func (e *exporter) known(id, path string) map[string]uint64 {
+// known returns the record of the note's file at path, nil when the hub
+// has none. A record is never changed once kept, so it may be read
+// without mu.
+func (e *exporter) known(id, path string) *written {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if w := e.written[id]; w != nil && w.Path == path {
-		return maps.Clone(w.Els)
+		return w
 	}
 	return nil
 }
@@ -315,10 +420,12 @@ func (e *exporter) readBack(c fileChange) (*exportFile, error) {
 }
 
 // elements returns the file's elements in the note's ids, of the types a
-// note can hold, without the ones the file marks deleted. In a
-// .excalidraw.md file texts have their block ids, which are mapped back
-// (see noteIDs). left says what else the file holds, "" when nothing.
-func (f *exportFile) elements(n *note.Note, base map[string]uint64) (els []excalidraw.Element, left string) {
+// note can hold: els without the ones the file marks deleted, which come
+// in marked (the Obsidian plugin keeps an element deleted in the drawing
+// in the file until the drawing is opened again). In a .excalidraw.md
+// file texts have their block ids, which are mapped back (see noteIDs).
+// left says what else the file holds, "" when nothing.
+func (f *exportFile) elements(n *note.Note, base map[string]uint64) (els, marked []excalidraw.Element, left string) {
 	all, failed := f.scene.DecodeElements()
 	if f.md != nil {
 		excalidraw.RenameIDs(all, noteIDs(n, base))
@@ -326,9 +433,12 @@ func (f *exportFile) elements(n *note.Note, base map[string]uint64) (els []excal
 	var other []string
 	for _, el := range all {
 		switch {
-		case el.IsDeleted:
 		case !el.Type.Known():
-			other = append(other, string(el.Type))
+			if !el.IsDeleted {
+				other = append(other, string(el.Type))
+			}
+		case el.IsDeleted:
+			marked = append(marked, el)
 		default:
 			els = append(els, el)
 		}
@@ -340,7 +450,7 @@ func (f *exportFile) elements(n *note.Note, base map[string]uint64) (els []excal
 		slices.Sort(other)
 		left = "left out elements the tablet does not have: " + strings.Join(slices.Compact(other), ", ")
 	}
-	return els, left
+	return els, marked, left
 }
 
 // warnOnce logs msg about the file at path unless it is what was last
@@ -374,25 +484,38 @@ func noteIDs(n *note.Note, base map[string]uint64) map[string]string {
 }
 
 // fileEdits works out what the user changed in a note's export file.
-// file holds the file's elements in the note's ids, without deleted ones.
-// base holds the fingerprints of the elements the file held when the hub
-// last wrote or read it, nil when the hub does not know. n is the note as
-// the hub holds it now.
+// file holds the file's elements in the note's ids, without deleted ones,
+// and marked the ones it marks deleted. rec is what the hub knows of the
+// file, nil when nothing. n is the note as the hub holds it now. seen is
+// the newest generation the file shows: the newest of the copies of the
+// file, marked ones included, that the file held before (see written),
+// and at least the record's first.
 //
-// An element of the file that is new or differs from base is a change,
-// unless the note holds it the same already, or the note's copy changed
-// since base too (with no base: differs) and is not older, or the note
-// deleted it at or after the element's updated time. An element of base
-// the file lacks is a deletion, unless the note's copy changed since base.
-// Without a base nothing is deleted. Elements the note gained since base
-// are left alone.
-func fileEdits(file []excalidraw.Element, base map[string]uint64, n *note.Note) (updates []excalidraw.Element, deletes []string) {
+// An element of the file that is new or differs from the copy the file
+// held last is a change, unless the file held that copy before (an app
+// saved an older copy), the note holds it the same already, or the
+// note's copy changed since too (with no record: differs) and is not
+// older, or the note deleted it at or after the element's updated time.
+// An element the file held last and lacks now is a deletion when the
+// note's copy is still that one and came into the file at seen or
+// before. Without a record nothing is deleted. Elements the note gained
+// since are left alone.
+func fileEdits(file, marked []excalidraw.Element, rec *written, n *note.Note) (updates []excalidraw.Element, deletes []string, seen int64) {
+	if rec != nil {
+		seen = rec.First
+	}
+	for _, el := range slices.Concat(file, marked) {
+		if g, ok := rec.gen(el.ID, el.Fingerprint()); ok && g > seen {
+			seen = g
+		}
+	}
+	base := rec.els()
 	live := make(map[string]bool, len(file))
 	for _, el := range file {
 		live[el.ID] = true
 		fp := el.Fingerprint()
 		was, inBase := base[el.ID]
-		if inBase && was == fp {
+		if _, before := rec.gen(el.ID, fp); before || (inBase && was == fp) {
 			continue
 		}
 		if cur, ok := n.Element(el.ID); ok {
@@ -409,11 +532,15 @@ func fileEdits(file []excalidraw.Element, base map[string]uint64, n *note.Note) 
 		if live[id] {
 			continue
 		}
-		if cur, ok := n.Element(id); ok && cur.Fingerprint() == base[id] {
+		cur, ok := n.Element(id)
+		if !ok || cur.Fingerprint() != base[id] {
+			continue
+		}
+		if g, ok := rec.gen(id, base[id]); ok && g <= seen {
 			deletes = append(deletes, id)
 		}
 	}
-	return updates, deletes
+	return updates, deletes, seen
 }
 
 // watchExports reads the export files the user changed, once per quiet
@@ -446,19 +573,19 @@ func (h *Hub) readExport(c fileChange) {
 	f, err := h.exporter.readBack(c)
 	if err != nil {
 		log.Printf("export: not reading %s: %v", c.path, err)
-		h.exporter.read(c.id, c.path, c.st, nil, 0)
+		h.exporter.read(c.id, c.path, c.st, nil, 0, 0)
 		return
 	}
 	if f == nil {
 		return
 	}
-	base := h.exporter.known(c.id, c.path)
-	els, left := f.elements(n, base)
+	rec := h.exporter.known(c.id, c.path)
+	els, marked, left := f.elements(n, rec.els())
 	h.exporter.warnOnce(c.path, " left", left)
-	h.filePictures(f, els, base)
+	h.filePictures(f, els, rec.els())
 	h.mu.Lock()
 	n, _ = h.store.Get(c.id)
-	updates, deletes := fileEdits(els, base, n)
+	updates, deletes, seen := fileEdits(els, marked, rec, n)
 	for _, el := range updates {
 		if err := h.applyMacEdit(nil, protocol.Update{Note: c.id, El: el}); err != nil {
 			log.Printf("export: %s: %v", c.path, err)
@@ -469,7 +596,7 @@ func (h *Hub) readExport(c fileChange) {
 			log.Printf("export: %s: %v", c.path, err)
 		}
 	}
-	h.exporter.read(c.id, c.path, c.st, fingerprints(els), metaHash(n))
+	h.exporter.read(c.id, c.path, c.st, fingerprints(els), metaHash(n), seen)
 	n, _ = h.store.Get(c.id)
 	h.mu.Unlock()
 	if len(updates)+len(deletes) > 0 {
