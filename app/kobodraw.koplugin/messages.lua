@@ -3,7 +3,7 @@ Texts the user sees about the hub connection: why the tablet stopped
 connecting, how a pairing ended, what Test connection found, why a Mac
 screen picture did not load, and how Sync notes now went. Also the texts
 of Share by email: the subject and body of the email, and what came of
-sending it.
+sending it. And the one for a stored note that cannot be read.
 ]]
 
 local _ = require("gettext")
@@ -256,6 +256,12 @@ function Messages.sync_result(result, where, note_name)
             name, where.host, tostring(result.error))
     end
     return Messages.test_result(result, where)
+end
+
+-- A stored note that could not be loaded, when it is opened, renamed,
+-- exported or shared.
+function Messages.note_unreadable()
+    return _("This note could not be read.")
 end
 
 -- Share by email.

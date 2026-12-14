@@ -31,6 +31,7 @@ local T = require("ffi/util").template
 local _ = require("gettext")
 
 local Excalidraw = require("kobodraw.excalidraw")
+local Messages = require("kobodraw.messages")
 local Store = require("kobodraw.store")
 
 local NotesBrowser = {}
@@ -360,9 +361,15 @@ function NotesBrowser:sync(id, name)
     })
 end
 
+-- Says that a stored note could not be loaded.
+local function tell_unreadable()
+    UIManager:show(InfoMessage:new{ text = Messages.note_unreadable() })
+end
+
 function NotesBrowser:rename(id)
     local note = self.store:load(id)
     if not note then
+        tell_unreadable()
         return
     end
     local dialog
@@ -448,6 +455,7 @@ function NotesBrowser:export(id)
     local note = self.store:load(id)
     local raw = self.store:export_document(id)
     if not note or not raw then
+        tell_unreadable()
         return
     end
     local dir = self:export_dir()

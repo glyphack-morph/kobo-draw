@@ -744,6 +744,7 @@ function KoboDraw:open_note(id, opts)
     if not note then
         logger.warn("kobodraw: cannot open note", id, err)
         self:show_browser(opts.rotation)
+        tell(Messages.note_unreadable())
         return
     end
     if opts.book and note.book and not util.tableEquals(opts.book, note.book) then
@@ -849,7 +850,7 @@ function KoboDraw:share_stored(id)
     local note, err = self.shared.store:load(id)
     if not note then
         logger.warn("kobodraw: cannot share note", id, err)
-        tell(_("This note could not be read."))
+        tell(Messages.note_unreadable())
         return
     end
     self:share(note, nil)
