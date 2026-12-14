@@ -108,9 +108,14 @@ local STOP_POLL = 0.25
 local STOP_WAIT = 15
 
 -- Stops the hub, then starts it again with the options of the last start
--- call once the old one has exited, and prints the ready block.
+-- call once the old one has exited, and prints the ready block. A hub the
+-- Spoon did not start (run with hub = false) is left alone.
 function Hub.restart()
-    local cfg = config or {}
+    local cfg = config
+    if not cfg then
+        Util.log("Restart hub does nothing: run was given hub = false, so the hub runs some other way")
+        return
+    end
     Hub.stop(cfg.bin)
     Util.log("hub stopping, it starts again once it has exited")
     local waited = 0

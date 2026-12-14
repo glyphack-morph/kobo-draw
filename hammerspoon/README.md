@@ -92,7 +92,7 @@ Press the chooser hotkey (hyper P with the snippet above) to open a searchable l
 - Clear overlay: empties the Mac overlay. The note itself does not change.
 - Follow tablet: show whatever note the tablet shows.
 - Overlay to next screen: moves the overlay and the frame to the next screen. The frame keeps its relative position and size.
-- Restart hub: stops the hub and starts it again with the hub options of run once the old one has exited (it saves and exports pending notes first; after 15 seconds the console says it did not exit), then prints the ready block.
+- Restart hub: stops the hub and starts it again with the hub options of run once the old one has exited (it saves and exports pending notes first; after 15 seconds the console says it did not exit), then prints the ready block. With hub = false in run it does nothing and says so in the console.
 - Status: shows a one line summary (connection, note, element count, frame size) and prints the full status table in the console.
 
 ## The frame

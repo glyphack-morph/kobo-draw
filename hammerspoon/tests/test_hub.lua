@@ -133,5 +133,17 @@ case("a second start while the hub runs starts nothing", function()
     check(mac.hubs == 1, "hubs running: " .. mac.hubs)
 end)
 
+case("Restart hub leaves alone a hub the Spoon did not start (hub = false)", function()
+    newMac()
+    local Hub = loadHub()
+    mac.hubs = 1
+    Hub.restart()
+    run(15)
+    check(mac.hubs == 1, "hubs running: " .. mac.hubs)
+    for _, c in ipairs(mac.commands) do
+        check(not c:match("^pkill ") and not c:match("^nohup "), "ran " .. c)
+    end
+end)
+
 print(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)
