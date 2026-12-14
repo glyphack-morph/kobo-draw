@@ -168,8 +168,7 @@ func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error)
 }
 
 // Reserve assigns file names to existing notes, oldest first, so names stay
-// stable across restarts. For Obsidian it also learns which pictures the
-// notes show and deletes the hub's picture files none of them shows.
+// stable across restarts, and learns which pictures the notes show.
 func (e *exporter) Reserve(notes []*note.Note) {
 	oldestFirst(notes)
 	e.mu.Lock()
@@ -178,9 +177,20 @@ func (e *exporter) Reserve(notes []*note.Note) {
 		e.names.Assign(n.ID(), n.Name())
 		e.shown[n.ID()] = n.FileIDs()
 	}
-	if e.obsidian {
-		e.cleanPictures()
+}
+
+// RemoveUnshownPictures deletes the hub's picture files that no note shows
+// (see cleanPictures). Obsidian only. The hub calls it at start once its
+// ports are open and the export files changed while it was off were read,
+// so a hub that cannot start deletes nothing, and a picture a changed file
+// shows is stored first.
+func (e *exporter) RemoveUnshownPictures() {
+	if !e.obsidian {
+		return
 	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.cleanPictures()
 }
 
 // oldestFirst sorts notes by creation time, then id: the order in which
