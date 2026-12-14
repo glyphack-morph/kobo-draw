@@ -2,7 +2,9 @@ package hub
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -71,8 +73,12 @@ func (h *Hub) writeReport(kind, source string, data []byte) (string, error) {
 	base := kind + "-" + time.Now().UTC().Format("20060102-150405") + "-" + source
 	path := filepath.Join(dir, base+".txt")
 	for n := 2; ; n++ {
-		if _, err := os.Lstat(path); os.IsNotExist(err) {
+		_, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
 			break
+		}
+		if err != nil {
+			return "", err
 		}
 		path = filepath.Join(dir, fmt.Sprintf("%s-%d.txt", base, n))
 	}
