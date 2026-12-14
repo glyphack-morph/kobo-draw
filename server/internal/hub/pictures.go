@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -67,6 +68,14 @@ func loadManifest(dir string) *pictureManifest {
 func pictureName(name string) bool {
 	id, ext, ok := strings.Cut(name, ".")
 	return ok && excalidraw.ValidFileID(id) && (ext == "png" || ext == "jpg")
+}
+
+// hubLink reports whether an Embedded Files value links the hub's own
+// copy of the picture id in the pictures folder.
+func hubLink(value, id string) bool {
+	p, ok := excalidraw.EmbeddedPath(value)
+	name := path.Base(p)
+	return ok && pictureName(name) && strings.HasPrefix(name, id+".")
 }
 
 func (m *pictureManifest) add(name string, data []byte) {

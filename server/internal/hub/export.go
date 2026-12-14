@@ -2,7 +2,6 @@ package hub
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -131,10 +129,15 @@ type exporter struct {
 	files     *fileStore
 	mu        sync.Mutex
 	names     *namer
-	// stamps holds the size and time of each .excalidraw file as the hub
-	// wrote it, by path, so a file unchanged since is known to be the
-	// note's without reading it.
-	stamps map[string]stamp
+	// written holds, by note id, what the hub knows of the note's own
+	// export file; see readback.go.
+	written map[string]*written
+	// seen holds the stamp a changed export file had at the last look,
+	// by note id, until it stays the same for one more look.
+	seen map[string]stamp
+	// stateDir keeps written on disk, one file per note, so it outlasts
+	// a restart. Empty keeps it in memory only.
+	stateDir string
 	// shown holds the file ids of the pictures each note shows.
 	shown map[string][]string
 	// pictures lists the picture files the hub wrote; Obsidian only.
@@ -152,12 +155,16 @@ type exporter struct {
 // files of Obsidian exports.
 const picturesDir = "kobodraw-files"
 
+// errUpToDate says Export did not write the note's file, since it already
+// holds everything the note holds.
+var errUpToDate = errors.New("the export file is up to date")
+
 func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("create export dir: %w", err)
 	}
-	e := &exporter{dir: dir, obsidian: obsidian, dailyLink: true, files: files, names: newNamer(),
-		stamps: map[string]stamp{}, shown: map[string][]string{}, warned: map[string]string{}, unlinked: map[string]bool{}}
+	e := &exporter{dir: dir, obsidian: obsidian, dailyLink: true, files: files, names: newNamer(), written: map[string]*written{},
+		seen: map[string]stamp{}, shown: map[string][]string{}, warned: map[string]string{}, unlinked: map[string]bool{}}
 	if obsidian {
 		e.pictures = loadManifest(filepath.Join(dir, picturesDir))
 	}
@@ -213,7 +220,7 @@ func (e *exporter) ReplacePlainFiles(notes []*note.Note) {
 		// Export makes the Obsidian file from the note alone; it reads
 		// the stored bytes only for .excalidraw files.
 		path, err := e.Export(n, nil)
-		if err != nil {
+		if err != nil && !errors.Is(err, errUpToDate) {
 			log.Printf("export: kept the .excalidraw file of %s: %v", n.ID(), err)
 			continue
 		}
@@ -274,7 +281,7 @@ func (e *exporter) path(base string) string {
 // as image files next to the Obsidian file.
 func (e *exporter) render(n *note.Note, encoded []byte, prev *excalidraw.ObsidianFile) ([]byte, error) {
 	if e.obsidian {
-		return n.Obsidian(prev, note.ObsidianOptions{Files: e.embedded(n), DailyLink: e.dailyLink})
+		return n.Obsidian(prev, note.ObsidianOptions{Files: e.embedded(n, prev), DailyLink: e.dailyLink})
 	}
 	if len(n.FileIDs()) == 0 {
 		return encoded, nil
@@ -286,7 +293,9 @@ func (e *exporter) render(n *note.Note, encoded []byte, prev *excalidraw.Obsidia
 // written under the note's previous name if it is still the note's. An
 // Obsidian file moving to a new name takes its back of the note and other
 // properties along. encoded holds the note as the bytes of its stored file.
-// It returns the written path.
+// It returns the written path. A file that already holds everything the
+// note holds is not written again (see upToDate); Export then returns its
+// path with errUpToDate.
 func (e *exporter) Export(n *note.Note, encoded []byte) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -310,6 +319,11 @@ func (e *exporter) write(n *note.Note, encoded []byte, want, previous string) (s
 		return "", err
 	}
 	e.names.Claim(id, base)
+	path := e.path(base)
+	if previous == "" && e.upToDate(n, path) {
+		e.shown[id] = n.FileIDs()
+		return path, errUpToDate
+	}
 	old := ""
 	if previous != "" && previous != base {
 		st, f, _ := e.inspect(e.path(previous), id)
@@ -327,11 +341,10 @@ func (e *exporter) write(n *note.Note, encoded []byte, want, previous string) (s
 	if err != nil {
 		return "", err
 	}
-	path := e.path(base)
 	if err := store.WriteFileAtomic(path, data); err != nil {
 		return "", err
 	}
-	e.remember(path, id)
+	e.wrote(n, path)
 	if e.obsidian {
 		e.shown[id] = n.FileIDs()
 		e.cleanPictures()
@@ -339,7 +352,6 @@ func (e *exporter) write(n *note.Note, encoded []byte, want, previous string) (s
 	if old == "" {
 		return path, nil
 	}
-	delete(e.stamps, old)
 	if err := os.Remove(old); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return path, fmt.Errorf("remove old export: %w", err)
 	}
@@ -395,12 +407,23 @@ const (
 	fileOther
 )
 
-// stamp is the size and modification time of a file the hub wrote for a
-// note.
+// stamp is the size and modification time of a file.
 type stamp struct {
-	id   string
 	size int64
-	mod  time.Time
+	mod  int64
+}
+
+func stampOf(info fs.FileInfo) stamp {
+	return stamp{size: info.Size(), mod: info.ModTime().UnixNano()}
+}
+
+// statFile returns the stamp of a regular file; false when there is none.
+func statFile(path string) (stamp, bool) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return stamp{}, false
+	}
+	return stampOf(info), true
 }
 
 // inspect tells whether the file at path, in the exporter's format, is
@@ -425,7 +448,8 @@ func (e *exporter) inspectAs(path, id string, obsidian bool) (fileState, *excali
 	if !info.Mode().IsRegular() {
 		return fileOther, nil, errors.New("not a regular file")
 	}
-	if st, ok := e.stamps[path]; !obsidian && ok && st.id == id && st.size == info.Size() && st.mod.Equal(info.ModTime()) {
+	ours := e.ours(id, path)
+	if !obsidian && ours && e.written[id].stamp() == stampOf(info) {
 		return fileOurs, nil, nil
 	}
 	b, err := os.ReadFile(path)
@@ -441,14 +465,13 @@ func (e *exporter) inspectAs(path, id string, obsidian bool) (fileState, *excali
 			return fileOther, nil, fmt.Errorf("it cannot be merged safely: %w", err)
 		}
 		other = f.NoteID()
-	} else {
-		var doc struct {
-			Kobodraw struct {
-				ID string `json:"id"`
-			} `json:"kobodraw"`
+	} else if scene, err := excalidraw.ParseScene(b); err == nil {
+		other = scene.NoteID()
+		// An app other than the hub drops the kobodraw block when it
+		// saves the file the hub wrote for the note.
+		if other == "" && ours {
+			other = id
 		}
-		json.Unmarshal(b, &doc)
-		other = doc.Kobodraw.ID
 	}
 	switch other {
 	case id:
@@ -459,24 +482,20 @@ func (e *exporter) inspectAs(path, id string, obsidian bool) (fileState, *excali
 	return fileOther, nil, fmt.Errorf("it is the file of note %s", other)
 }
 
-// remember stamps a .excalidraw file the hub just wrote. Obsidian files are
-// read before every write anyway, to keep the user's parts.
-func (e *exporter) remember(path, id string) {
-	if e.obsidian {
-		return
-	}
-	if info, err := os.Stat(path); err == nil {
-		e.stamps[path] = stamp{id: id, size: info.Size(), mod: info.ModTime()}
-	}
-}
-
-// embedded writes the image file of every stored picture the note shows
-// into the pictures folder and returns the Embedded Files lines. It notes
-// in unlinked whether a stored picture was left out.
-func (e *exporter) embedded(n *note.Note) []excalidraw.EmbeddedFile {
+// embedded returns the Embedded Files lines of the note's pictures. A
+// picture prev, the note's file already there, links to a file of the
+// user's (pasted in Obsidian, say) keeps that line as it is. For the
+// others it writes the image file of the stored picture into the
+// pictures folder. It notes in unlinked whether a stored picture was left
+// out.
+func (e *exporter) embedded(n *note.Note, prev *excalidraw.ObsidianFile) []excalidraw.EmbeddedFile {
 	var out []excalidraw.EmbeddedFile
 	delete(e.unlinked, n.ID())
 	for _, id := range n.FileIDs() {
+		if v, ok := prev.Embedded(id); ok && !hubLink(v, id) {
+			out = append(out, excalidraw.EmbeddedFile{ID: id, Raw: v})
+			continue
+		}
 		name, err := e.writePicture(n.ID(), id)
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
