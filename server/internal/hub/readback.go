@@ -78,8 +78,20 @@ type written struct {
 	Copies map[string]map[uint64]int64 `json:"copies"`
 	// Files holds the file ids of the pictures the file shows, so the
 	// picture files it links are kept (see cleanPictures), also while the
-	// file is behind the note.
-	Files []string `json:"files,omitempty"`
+	// file is behind the note. Nil when the hub does not know what the
+	// file links: a record kept by 0.12.4, which had no list, or one of a
+	// file the hub could not read or has not read yet. Such a file may
+	// link any picture.
+	Files []string `json:"files"`
+}
+
+// fileList is ids as a record lists them: never nil, since nil says the
+// record does not know.
+func fileList(ids []string) []string {
+	if ids == nil {
+		return []string{}
+	}
+	return ids
 }
 
 // maxCopies is how many copies of an element a record keeps.
@@ -244,7 +256,7 @@ func (e *exporter) wrote(n *note.Note, path string) {
 		prev = &old
 	}
 	w := &written{Path: path, Size: st.size, Mod: st.mod, Meta: metaHash(n), Els: fingerprints(n.Elements), Gen: 1, First: 1,
-		Files: n.FileIDs()}
+		Files: fileList(n.FileIDs())}
 	if prev != nil {
 		w.Gen, w.First = prev.Gen+1, prev.First
 	}
@@ -257,9 +269,10 @@ func (e *exporter) wrote(n *note.Note, path string) {
 }
 
 // read records a file the hub read for the note: its stamp and, when it
-// held the note's drawing, its elements (nil otherwise). Copies the
-// record does not know came in at seen, the newest generation the file
-// showed (see fileEdits). A file the hub did not write takes meta.
+// held the note's drawing, its elements and pictures (nil otherwise: what
+// it links is not known). Copies the record does not know came in at
+// seen, the newest generation the file showed (see fileEdits). A file the
+// hub did not write takes meta.
 func (e *exporter) read(id, path string, st stamp, els []excalidraw.Element, meta uint64, seen int64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -269,13 +282,13 @@ func (e *exporter) read(id, path string, st stamp, els []excalidraw.Element, met
 		if old.Meta != 0 {
 			w.Meta = old.Meta
 		}
-		w.Gen, w.First, w.Files = old.Gen, old.First, old.Files
+		w.Gen, w.First = old.Gen, old.First
 	} else {
 		old = nil
 	}
 	w.Size, w.Mod = st.size, st.mod
 	if els != nil {
-		w.Els, w.Files = fingerprints(els), excalidraw.FileIDs(els)
+		w.Els, w.Files = fingerprints(els), fileList(excalidraw.FileIDs(els))
 	}
 	w.Copies = old.withCopies(w.Els, w.Els, seen, nil)
 	e.keep(id, &w)
@@ -310,23 +323,35 @@ func (e *exporter) watched(id string) (string, bool) {
 	return e.path(base), ok
 }
 
-// knows reports whether st is the stamp the hub knows the file by. The
-// caller holds mu.
+// knows reports whether the file at path, with the stamp st, is the
+// note's file as the hub last wrote or read it: the same path, or another
+// name of the same file, as two names that differ only in case are on
+// macOS. The caller holds mu.
 func (e *exporter) knows(id, path string, st stamp) bool {
 	w := e.written[id]
-	return w != nil && w.Path == path && w.stamp() == st
+	return w != nil && w.stamp() == st && (w.Path == path || sameFile(w.Path, path))
 }
 
-// unread reports whether the note's export file changed since the hub
-// last wrote or read it. The hub reads it before it writes the note there.
+// unread returns the note's export file when it is not as the hub last
+// wrote or read it. The hub reads it before it writes the note there.
 // The caller holds mu.
-func (e *exporter) unread(id string) bool {
+func (e *exporter) unread(id string) (fileChange, bool) {
 	path, ok := e.watched(id)
 	if !ok {
-		return false
+		return fileChange{}, false
 	}
 	st, ok := statFile(path)
-	return ok && !e.knows(id, path, st)
+	if !ok || e.knows(id, path, st) {
+		return fileChange{}, false
+	}
+	return fileChange{id: id, path: path, st: st}, true
+}
+
+// unreadFile is unread for a caller that does not hold mu.
+func (e *exporter) unreadFile(id string) (fileChange, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.unread(id)
 }
 
 // upToDate reports whether the file at path holds everything the note
@@ -375,18 +400,17 @@ func (e *exporter) changed(all bool) []fileChange {
 	defer e.mu.Unlock()
 	var out []fileChange
 	for id := range e.names.byID {
-		path, _ := e.watched(id)
-		st, ok := statFile(path)
-		if !ok || e.knows(id, path, st) {
+		c, ok := e.unread(id)
+		if !ok {
 			delete(e.seen, id)
 			continue
 		}
-		if last, ok := e.seen[id]; all || (ok && last == st) {
+		if last, ok := e.seen[id]; all || (ok && last == c.st) {
 			delete(e.seen, id)
-			out = append(out, fileChange{id: id, path: path, st: st})
+			out = append(out, c)
 			continue
 		}
-		e.seen[id] = st
+		e.seen[id] = c.st
 	}
 	return out
 }
@@ -592,24 +616,36 @@ func (h *Hub) watchExports() {
 }
 
 // readExport takes what the user changed in a note's export file into the
-// note as Mac edits, after storing the pictures of new or changed image
-// elements. When the note still holds something the file does not (a
-// change on the tablet in the meantime), the note is exported again.
+// note and records the file as read (see takeEdits).
 func (h *Hub) readExport(c fileChange) {
 	h.exportMu.Lock()
 	defer h.exportMu.Unlock()
+	h.takeEdits(c, true)
+}
+
+// takeEdits takes what the user changed in a note's export file into the
+// note as Mac edits, after storing the pictures of new or changed image
+// elements, and saves the note. With keep the file is then recorded as
+// read, as the note's own file, and when the note still holds something
+// the file does not (a change on the tablet in the meantime), the note is
+// exported again. It reports whether it took the file as it is: false
+// when the file cannot be read, changed while it was read, or the note
+// could not be saved. The caller holds exportMu.
+func (h *Hub) takeEdits(c fileChange, keep bool) bool {
 	n, ok := h.store.Get(c.id)
 	if !ok {
-		return
+		return false
 	}
 	f, err := h.exporter.readBack(c)
 	if err != nil {
 		log.Printf("export: not reading %s: %v", c.path, err)
-		h.exporter.read(c.id, c.path, c.st, nil, 0, 0)
-		return
+		if keep {
+			h.exporter.read(c.id, c.path, c.st, nil, 0, 0)
+		}
+		return false
 	}
 	if f == nil {
-		return
+		return false
 	}
 	rec := h.exporter.known(c.id, c.path)
 	els, marked, left := f.elements(n, rec.els())
@@ -636,8 +672,11 @@ func (h *Hub) readExport(c fileChange) {
 		// reads the file again at its next start.
 		if _, err := h.store.Save(c.id); err != nil {
 			log.Printf("export: %s is read again: save %s: %v", c.path, c.id, err)
-			return
+			return false
 		}
+	}
+	if !keep {
+		return true
 	}
 	if els == nil {
 		els = []excalidraw.Element{} // a drawing of nothing
@@ -647,6 +686,7 @@ func (h *Hub) readExport(c fileChange) {
 	if h.exporter.stale(n) {
 		h.saver.Touch(c.id)
 	}
+	return true
 }
 
 // filePictures stores the pictures of the file's new or changed image

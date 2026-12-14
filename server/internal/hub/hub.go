@@ -65,8 +65,10 @@ type Hub struct {
 	store    *store.Store
 	exporter *exporter
 	saver    *debouncer
-	bg       *backgrounds
-	files    *fileStore
+	// flusher saves a note changed on the Mac at once (see applyMacEdit).
+	flusher *flusher
+	bg      *backgrounds
+	files   *fileStore
 
 	identity   auth.Identity
 	tlsConfig  *tls.Config
@@ -108,6 +110,10 @@ type Hub struct {
 	clipsDir string
 	clipsMu  sync.Mutex
 
+	// lock is the lock on the data folder (lock.go), held from New to
+	// Close.
+	lock *os.File
+
 	tcpLn net.Listener
 	// udp is the discovery listener, nil when discovery is off.
 	udp     *net.UDPConn
@@ -118,7 +124,8 @@ type Hub struct {
 	cancel  context.CancelFunc
 }
 
-// New opens the store and prepares the hub. Call Start to listen.
+// New locks the data folder, opens the store and prepares the hub. Call
+// Start to listen. It fails while another hub holds the data folder.
 func New(cfg Config) (*Hub, error) {
 	if cfg.Quiet == 0 {
 		cfg.Quiet = time.Second
@@ -129,6 +136,19 @@ func New(cfg Config) (*Hub, error) {
 	if err := privateDir(cfg.DataDir); err != nil {
 		return nil, err
 	}
+	lock, err := lockData(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	h, err := open(cfg, lock)
+	if err != nil {
+		lock.Close()
+	}
+	return h, err
+}
+
+// open is New once the data folder is locked.
+func open(cfg Config, lock *os.File) (*Hub, error) {
 	st, err := store.Open(cfg.DataDir)
 	if err != nil {
 		return nil, err
@@ -142,7 +162,7 @@ func New(cfg Config) (*Hub, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &Hub{cfg: cfg, store: st, bg: bg, files: files, hover: true, devices: map[*deviceConn]bool{}, viewers: map[*viewer]bool{}, retries: map[string]*retry{},
+	h := &Hub{cfg: cfg, store: st, bg: bg, files: files, lock: lock, hover: true, devices: map[*deviceConn]bool{}, viewers: map[*viewer]bool{}, retries: map[string]*retry{},
 		limiter: auth.NewLimiter(), pending: make(chan struct{}, maxPending), macName: macName(), ctx: ctx, cancel: cancel}
 	if err := h.openSecrets(); err != nil {
 		cancel()
@@ -154,6 +174,9 @@ func New(cfg Config) (*Hub, error) {
 	}
 	h.pairing = newPairing(h)
 	h.saver = newDebouncer(cfg.Quiet, cfg.MaxWait, h.persist)
+	// A save that fails here is tried again, and logged, by persist: the
+	// note stays unsaved in the store.
+	h.flusher = newFlusher(func(id string) { h.store.Save(id) })
 	if cfg.ExportDir == "" {
 		return h, nil
 	}
@@ -255,13 +278,17 @@ func (h *Hub) allNotes() []*note.Note {
 }
 
 // Start opens the tablet and HTTP listeners and serves in the background.
+// A hub that cannot start lets go of the data folder; do not use it
+// further.
 func (h *Hub) Start() error {
 	var err error
 	if h.httpLns, err = listenLocal(h.cfg.HTTPAddr); err != nil {
+		h.lock.Close()
 		return err
 	}
 	if h.tcpLn, err = net.Listen("tcp", h.cfg.TCPAddr); err != nil {
 		closeAll(h.httpLns)
+		h.lock.Close()
 		return fmt.Errorf("listen tcp: %w", err)
 	}
 	// Only a hub that could start takes over the export folder. Edits
@@ -272,10 +299,15 @@ func (h *Hub) Start() error {
 		for _, c := range h.exporter.changed(true) {
 			h.readExport(c)
 		}
-		notes := h.allNotes()
-		h.exporter.ReplacePlainFiles(notes)
+		h.exportMu.Lock()
+		h.exporter.ReplacePlainFiles(h.allNotes(), func(c fileChange, keep bool) (*note.Note, bool) {
+			ok := h.takeEdits(c, keep)
+			n, _ := h.store.Get(c.id)
+			return n, ok
+		})
+		h.exportMu.Unlock()
 		h.exporter.RemoveUnshownPictures()
-		for _, n := range notes {
+		for _, n := range h.allNotes() {
 			if h.exporter.fellBehind(n) {
 				h.saver.Touch(n.ID())
 			}
@@ -382,7 +414,8 @@ func (h *Hub) TCPAddr() net.Addr { return h.tcpLn.Addr() }
 // it listens on more than one.
 func (h *Hub) HTTPAddr() net.Addr { return h.httpLns[0].Addr() }
 
-// Close stops the listeners, disconnects everyone and writes pending changes.
+// Close stops the listeners, disconnects everyone, writes pending changes
+// and lets go of the data folder.
 func (h *Hub) Close() error {
 	h.cancel()
 	h.tcpLn.Close()
@@ -394,6 +427,7 @@ func (h *Hub) Close() error {
 	err := h.httpSrv.Shutdown(ctx)
 	h.closeViewers()
 	h.wg.Wait()
+	h.flusher.Wait()
 	h.retryMu.Lock()
 	for id, r := range h.retries {
 		r.timer.Stop()
@@ -401,21 +435,51 @@ func (h *Hub) Close() error {
 	}
 	h.retryMu.Unlock()
 	h.saver.Flush()
+	h.lock.Close()
 	return err
 }
 
-// retry is a note whose save or export failed: how often in a row, and
-// the timer of the next try.
+// retry is a note whose save or export failed: how often in a row, the
+// timer of the next try, and the cause of the failure last logged and
+// when.
 type retry struct {
-	tries int
-	timer *time.Timer
+	tries  int
+	timer  *time.Timer
+	logged string
+	at     time.Time
+}
+
+// relogAfter is how long a failure that keeps its cause waits before it
+// is logged again.
+const relogAfter = time.Hour
+
+// report says whether the failure err at now goes to the log: the first,
+// one with another cause than the one last logged, and the same cause
+// again relogAfter after it was logged. The cause is how the error begins
+// (save or export, and the note) and the error at the bottom of its
+// chain, like permission denied, without the temporary file in between,
+// which differs on every try.
+func (r *retry) report(err error, now time.Time) bool {
+	root := err
+	for u := errors.Unwrap(root); u != nil; u = errors.Unwrap(root) {
+		root = u
+	}
+	op, _, _ := strings.Cut(err.Error(), ":")
+	cause := op + ": " + root.Error()
+	if cause == r.logged && now.Sub(r.at) < relogAfter {
+		return false
+	}
+	r.logged, r.at = cause, now
+	return true
 }
 
 // persist saves and exports a note (see save). When that fails it is
 // tried again after Quiet, and twice as long after each failure that
 // follows, up to a minute, until it works or the hub stops. Close tries
-// once more. The export never writes over a file changed meanwhile: the
-// hub reads that first.
+// once more. A failure is logged when its cause changes, once an hour
+// while it stays, and at the last try when the hub stops; the log says
+// when it works again. The export never writes over a file changed
+// meanwhile: the hub reads that first.
 func (h *Hub) persist(id string) {
 	err := h.save(id)
 	h.retryMu.Lock()
@@ -424,10 +488,10 @@ func (h *Hub) persist(id string) {
 	if r != nil {
 		r.timer.Stop()
 	}
-	if err != nil {
-		log.Print(err)
-	}
-	if err == nil || h.ctx.Err() != nil {
+	if err == nil {
+		if r != nil {
+			log.Printf("saving and exporting %s works again after %d failed tries", id, r.tries)
+		}
 		delete(h.retries, id)
 		return
 	}
@@ -436,6 +500,13 @@ func (h *Hub) persist(id string) {
 		h.retries[id] = r
 	}
 	r.tries++
+	if r.report(err, time.Now()) || h.ctx.Err() != nil {
+		log.Printf("%v (try %d)", err, r.tries)
+	}
+	if h.ctx.Err() != nil {
+		delete(h.retries, id)
+		return
+	}
 	r.timer = time.AfterFunc(min(h.cfg.Quiet<<min(r.tries-1, 16), time.Minute), func() {
 		h.retryMu.Lock()
 		defer h.retryMu.Unlock()

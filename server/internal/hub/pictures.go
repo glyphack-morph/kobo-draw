@@ -164,7 +164,8 @@ func (e *exporter) writePicture(noteID, id string) (string, error) {
 // any more and no export file the hub knows links, when their bytes are
 // still the ones the hub wrote. Files that changed are left and
 // forgotten. Only files in the list, inside the pictures folder, are
-// touched.
+// touched. While a note's file whose record does not list what it links
+// is there, it may link any picture, so none is deleted.
 func (e *exporter) cleanPictures() {
 	shown := map[string]bool{}
 	for _, ids := range e.shown {
@@ -173,6 +174,11 @@ func (e *exporter) cleanPictures() {
 		}
 	}
 	for _, w := range e.written {
+		if w.Files == nil {
+			if _, there := statFile(w.Path); there {
+				return
+			}
+		}
 		for _, id := range w.Files {
 			shown[id] = true
 		}

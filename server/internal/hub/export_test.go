@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -185,6 +186,39 @@ func readFile(t *testing.T, ex *exporter, n *note.Note, path string) {
 	ex.read(c.id, path, st, els, metaHash(n), 0)
 }
 
+// take stands in for the hub when an exporter replaces the plain files of
+// notes held in memory: it takes no edits, and records the file as read,
+// as the hub does, when keep is set.
+func take(t *testing.T, ex *exporter, notes ...*note.Note) func(fileChange, bool) (*note.Note, bool) {
+	return func(c fileChange, keep bool) (*note.Note, bool) {
+		for _, n := range notes {
+			if n.ID() == c.id {
+				if keep {
+					readFile(t, ex, n, c.path)
+				}
+				return n, true
+			}
+		}
+		return nil, false
+	}
+}
+
+// exportAfterRead writes the note the way the hub does after a start:
+// when Export finds a file of the note that this exporter never wrote or
+// read, the file is read first.
+func exportAfterRead(t *testing.T, ex *exporter, n *note.Note) string {
+	t.Helper()
+	if _, err := ex.Export(n); errors.Is(err, errUnread) {
+		c, _ := ex.unreadFile(n.ID())
+		readFile(t, ex, n, c.path)
+	}
+	p, err := ex.Export(n)
+	if err != nil && !errors.Is(err, errUpToDate) {
+		t.Fatal(err)
+	}
+	return p
+}
+
 // export writes the note and fails the test on an error.
 func export(t *testing.T, ex *exporter, n *note.Note) string {
 	t.Helper()
@@ -276,7 +310,7 @@ func TestExportNeverWritesOverOtherFiles(t *testing.T) {
 	os.Remove(filepath.Join(dir, "Board.excalidraw.md"))
 	ex2, _ := newExporter(dir, true, nil)
 	ex2.Reserve([]*note.Note{n})
-	if p2 := export(t, ex2, n); p2 != p || !strings.Contains(readString(t, p2), "kept text") {
+	if p2 := exportAfterRead(t, ex2, n); p2 != p || !strings.Contains(readString(t, p2), "kept text") {
 		t.Errorf("after a restart written to %s", p2)
 	}
 
@@ -307,7 +341,7 @@ func TestPlainExportNeverWritesOverOtherFiles(t *testing.T) {
 	os.Remove(filepath.Join(dir, "Board.excalidraw"))
 	ex2, _ := newExporter(dir, false, nil)
 	ex2.Reserve([]*note.Note{n})
-	if p2 := export(t, ex2, n); p2 != p {
+	if p2 := exportAfterRead(t, ex2, n); p2 != p {
 		t.Errorf("after a restart written to %s, not the note's file %s", p2, p)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "Board.excalidraw")); !os.IsNotExist(err) {
@@ -323,6 +357,10 @@ func TestObsidianExportTakesOverItsOldFiles(t *testing.T) {
 	writeString(t, filepath.Join(dir, "Board.excalidraw.md"), legacy)
 	ex, _ := newExporter(dir, true, nil)
 	ex.dailyLink = false
+	// The hub reads the file at start and writes it at the note's next
+	// change.
+	exportAfterRead(t, ex, board)
+	board.Kobodraw.Updated = 5
 	p := export(t, ex, board)
 	got := readString(t, p)
 	if filepath.Base(p) != "Board.excalidraw.md" || !strings.HasPrefix(got, "---\n\nexcalidraw-plugin: parsed\ntags: [excalidraw]\n") ||
@@ -436,7 +474,7 @@ func startObsidian(t *testing.T, dir string, files *fileStore, notes []*note.Not
 			}
 		}
 	}
-	ex.ReplacePlainFiles(notes)
+	ex.ReplacePlainFiles(notes, take(t, ex, notes...))
 	ex.RemoveUnshownPictures()
 	return ex
 }
@@ -562,7 +600,7 @@ func TestObsidianStartKeepsPlainFileWithoutPictures(t *testing.T) {
 		ex, _ := newExporter(dir, true, files)
 		ex.loadState(state)
 		ex.Reserve([]*note.Note{n})
-		ex.ReplacePlainFiles([]*note.Note{n})
+		ex.ReplacePlainFiles([]*note.Note{n}, take(t, ex, n))
 		if !exists(p) || !strings.Contains(readString(t, p), "data:image/png;base64,") {
 			t.Fatalf("start %d removed the plain file holding the picture, though the picture file was not written", start)
 		}
@@ -580,7 +618,7 @@ func TestObsidianStartKeepsPlainFileWhenWriteFails(t *testing.T) {
 	}
 	ob, _ := newExporter(dir, true, nil)
 	ob.Reserve([]*note.Note{n})
-	ob.ReplacePlainFiles([]*note.Note{n})
+	ob.ReplacePlainFiles([]*note.Note{n}, take(t, ob, n))
 	if !exists(p) {
 		t.Error("the plain file was removed though no Obsidian file was written")
 	}
@@ -594,7 +632,7 @@ func TestPlainStartNeverRemovesObsidianFiles(t *testing.T) {
 	before := readString(t, md)
 	plain, _ := newExporter(dir, false, nil)
 	plain.Reserve([]*note.Note{n})
-	plain.ReplacePlainFiles([]*note.Note{n})
+	plain.ReplacePlainFiles([]*note.Note{n}, take(t, plain, n))
 	export(t, plain, n)
 	if readString(t, md) != before {
 		t.Error("the plain mode changed or removed the Obsidian file")
@@ -629,21 +667,20 @@ func TestObsidianHubReplacesPlainFilesWhenItStarts(t *testing.T) {
 	}
 }
 
-// TestObsidianHubThatCannotStartLeavesTheFolder starts a second hub on a
-// port that is taken: it must not replace the running hub's files.
+// TestObsidianHubThatCannotStartLeavesTheFolder starts a second hub on
+// the data folder and a port of a running one: it must not replace the
+// running hub's files.
 func TestObsidianHubThatCannotStartLeavesTheFolder(t *testing.T) {
 	h := startHub(t)
 	d := dialDevice(t, h)
 	d.sendNote(clipNote(t, "Plan"))
 	plainPath := filepath.Join(h.exportDir, "Plan.excalidraw")
 	waitFile(t, plainPath)
-	h2, err := New(Config{HTTPAddr: h.HTTPAddr().String(), TCPAddr: "127.0.0.1:0", DataDir: h.cfg.DataDir, ExportDir: h.exportDir, Obsidian: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h2.Start(); err == nil {
-		h2.Close()
-		t.Fatal("a second hub started on a taken port")
+	if h2, err := New(Config{HTTPAddr: h.HTTPAddr().String(), TCPAddr: "127.0.0.1:0", DataDir: h.cfg.DataDir, ExportDir: h.exportDir, Obsidian: true}); err == nil {
+		if err := h2.Start(); err == nil {
+			h2.Close()
+		}
+		t.Fatal("a second hub opened the data folder of a running one")
 	}
 	if !exists(plainPath) || exists(filepath.Join(h.exportDir, "Plan.excalidraw.md")) {
 		t.Error("a hub that could not start replaced the plain file")
@@ -689,5 +726,159 @@ func TestObsidianHubThatCannotStartKeepsPictures(t *testing.T) {
 	h3.Close()
 	if exists(pic) {
 		t.Error("a hub that started kept a picture file no note shows")
+	}
+}
+
+// hasElement reports whether the hub's copy of the test note holds the
+// element id.
+func hasElement(h *testHub, id string) bool {
+	n, ok := h.store.Get(testNote)
+	if !ok {
+		return false
+	}
+	_, ok = n.Element(id)
+	return ok
+}
+
+// TestObsidianStartReadsPlainFilesUnderOtherNames: a plain file of the
+// note under another of its names, which the hub never wrote or read,
+// holds an edit. The start with -obsidian replaces the plain files: it
+// must take the edit before it removes that file.
+func TestObsidianStartReadsPlainFilesUnderOtherNames(t *testing.T) {
+	data, exportDir := t.TempDir(), t.TempDir()
+	h := startHubWith(t, Config{DataDir: data, ExportDir: exportDir})
+	n := note.New(testNote, "Board", 1)
+	putAll(t, n, rectJSON("r1", 0, 100))
+	sendNote(t, dialDevice(t, h), n)
+	waitRecord(t, h, filepath.Join(exportDir, "Board.excalidraw"))
+	h.Close()
+
+	edited := n.Clone()
+	putAll(t, edited, rectJSON("u1", 7, time.Now().UnixMilli()))
+	b, err := edited.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(exportDir, "Board ("+testNote+").excalidraw")
+	writeString(t, other, string(b))
+
+	h = startHubWith(t, Config{DataDir: data, ExportDir: exportDir, Obsidian: true})
+	if !hasElement(h, "u1") {
+		t.Fatal("the edit in the plain file under the note's other name was lost")
+	}
+	if !strings.Contains(readString(t, filepath.Join(exportDir, "Board.excalidraw.md")), `"u1"`) {
+		t.Error("the Obsidian file lacks the edit")
+	}
+	if exists(other) || exists(filepath.Join(exportDir, "Board.excalidraw")) {
+		t.Errorf("plain files were kept: %v", listDir(t, exportDir))
+	}
+}
+
+// TestObsidianStartReadsAnObsidianFileItNeverRead: the folder was on
+// -obsidian, then plain for a while, so the hub wrote and watched the
+// note's .excalidraw file, and meanwhile the .excalidraw.md file was
+// edited in Obsidian. Back on -obsidian the hub must take that edit
+// instead of writing the note over the drawing.
+func TestObsidianStartReadsAnObsidianFileItNeverRead(t *testing.T) {
+	data, exportDir := t.TempDir(), t.TempDir()
+	h := startHubWith(t, Config{DataDir: data, ExportDir: exportDir, Obsidian: true})
+	n := note.New(testNote, "Board", 1)
+	putAll(t, n, rectJSON("r1", 0, 100))
+	sendNote(t, dialDevice(t, h), n)
+	mdPath := filepath.Join(exportDir, "Board.excalidraw.md")
+	waitRecord(t, h, mdPath)
+	h.Close()
+
+	h = startHubWith(t, Config{DataDir: data, ExportDir: exportDir})
+	d := dialDevice(t, h)
+	d.send(`{"t":"add","note":"` + testNote + `","el":` + rectJSON("t5", 5, time.Now().UnixMilli()) + `}`)
+	plainPath := filepath.Join(exportDir, "Board.excalidraw")
+	waitRecord(t, h, plainPath)
+	h.Close()
+
+	prev, err := excalidraw.ParseObsidian([]byte(readString(t, mdPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inObsidian := n.Clone()
+	putAll(t, inObsidian, rectJSON("u1", 7, time.Now().UnixMilli()))
+	b, err := inObsidian.Obsidian(prev, note.ObsidianOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeString(t, mdPath, strings.Replace(string(b), "⚠==\n", "⚠==\nmy text\n", 1))
+
+	h = startHubWith(t, Config{DataDir: data, ExportDir: exportDir, Obsidian: true})
+	if !hasElement(h, "u1") || !hasElement(h, "t5") {
+		got, _ := h.store.Get(testNote)
+		t.Fatalf("note after the start: %v", elementIDs(got.Elements))
+	}
+	md := readString(t, mdPath)
+	for _, want := range []string{`"u1"`, `"t5"`, "⚠==\nmy text\n"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("the Obsidian file lacks %s:\n%s", want, md)
+		}
+	}
+	if exists(plainPath) {
+		t.Error("the plain file was kept")
+	}
+}
+
+// TestExportReadsAnOwnFileItNeverRead: the note's file under its first
+// name holds the note's id but is not what the hub wrote or read there
+// (here a copy put back from a backup, while the hub wrote the note under
+// its second name). Export must leave the file to be read, and the hub
+// must then watch it.
+func TestExportReadsAnOwnFileItNeverRead(t *testing.T) {
+	for _, obsidian := range []bool{true, false} {
+		dir, state := t.TempDir(), t.TempDir()
+		n := note.New(testNote, "Board", 1)
+		putAll(t, n, rectJSON("r1", 0, 100))
+		first, _ := newExporter(dir, obsidian, nil)
+		first.loadState(state)
+		first.Reserve([]*note.Note{n})
+		mine := export(t, first, n)
+		backup := readString(t, mine)
+		ext := filepath.Base(mine)[len("Board"):]
+		second := filepath.Join(dir, "Board ("+testNote+")"+ext)
+		os.Rename(mine, second)
+		readFile(t, first, n, second)
+		writeString(t, mine, backup+"\n")
+
+		ex, _ := newExporter(dir, obsidian, nil)
+		ex.loadState(state)
+		ex.Reserve([]*note.Note{n})
+		putAll(t, n, rectJSON("t2", 5, 200))
+		if _, err := ex.Export(n); !errors.Is(err, errUnread) {
+			t.Errorf("obsidian=%v: Export returned %v, want errUnread", obsidian, err)
+		}
+		if readString(t, mine) != backup+"\n" {
+			t.Errorf("obsidian=%v: the hub wrote over a file of the note it never read", obsidian)
+		}
+		if c := ex.changed(true); len(c) != 1 || c[0].path != mine {
+			t.Errorf("obsidian=%v: the hub looks at %v, want %s", obsidian, c, mine)
+		}
+	}
+}
+
+// TestRenameKeepsAnOldFileItNeverRead: the note's file under its old name
+// is not what the hub wrote or read there. A rename on the tablet must
+// neither take it over nor remove it.
+func TestRenameKeepsAnOldFileItNeverRead(t *testing.T) {
+	for _, obsidian := range []bool{true, false} {
+		dir := t.TempDir()
+		ex, _ := newExporter(dir, obsidian, nil)
+		n := note.New(testNote, "Board", 1)
+		old := export(t, ex, n)
+		edited := readString(t, old) + "\n"
+		writeString(t, old, edited)
+		// The hub's record moves elsewhere, as when the note's file
+		// was another for a while.
+		ex.keep(testNote, &written{Path: filepath.Join(dir, "elsewhere")})
+		n.Rename("Plan")
+		export(t, ex, n)
+		if !exists(old) || readString(t, old) != edited {
+			t.Errorf("obsidian=%v: the file of the old name was removed or changed", obsidian)
+		}
 	}
 }

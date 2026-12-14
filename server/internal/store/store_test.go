@@ -1,9 +1,11 @@
 package store
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"kobodraw/internal/note"
@@ -144,5 +146,36 @@ func TestSaveWritesOnlyAfterAModify(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("a modified note was not written: %v", err)
+	}
+}
+
+// TestConcurrentSavesLeaveTheNewestOnDisk saves a note from several
+// goroutines while it changes, as the hub's tablet, live page and timers
+// do: once they are done the file must hold the note as it is, never a
+// copy that a save started earlier wrote last.
+func TestConcurrentSavesLeaveTheNewestOnDisk(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	put(t, s, "a", 1)
+	for round := range 40 {
+		var wg sync.WaitGroup
+		for g := range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range 20 {
+					s.Modify("a", nil, func(n *note.Note) error { n.Rename(fmt.Sprint(round, "-", g, "-", i)); return nil })
+					s.Save("a")
+				}
+			}()
+		}
+		wg.Wait()
+		b, _ := os.ReadFile(filepath.Join(s.Dir(), "a.excalidraw"))
+		disk, err := note.Decode(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mem, _ := s.Get("a"); disk.Name() != mem.Name() {
+			t.Fatalf("round %d: the file holds %q, the note is %q", round, disk.Name(), mem.Name())
+		}
 	}
 }

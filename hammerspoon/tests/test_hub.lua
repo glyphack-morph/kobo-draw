@@ -31,13 +31,25 @@ local function newMac()
     -- sees it and when it started in os.time seconds; binaryModified is
     -- when the hub binary was last written; settings is what hs.settings
     -- keeps across config reloads.
+    -- refuse, when set, is what a hub writes to its log before it exits
+    -- at once instead of starting; alerts are the alerts shown; clashes
+    -- counts the hubs that exited at once because a port was taken.
     mac = { now = 0, timers = {}, procs = {}, exitSeconds = 0, commands = {},
-        binaryModified = os.time() - 1000, settings = {} }
+        binaryModified = os.time() - 1000, settings = {}, alerts = {}, clashes = 0 }
 end
 
--- Starts a process with the command line cmdline.
-local function spawn(cmdline)
-    mac.procs[#mac.procs + 1] = { cmdline = cmdline, started = os.time() }
+-- Starts a process with the command line cmdline that listens on the
+-- TCP ports in the list ports, if any. Process ids start at 101.
+local function spawn(cmdline, ports)
+    mac.procs[#mac.procs + 1] = { cmdline = cmdline, started = os.time(), pid = tostring(100 + #mac.procs + 1),
+        ports = ports or {} }
+end
+
+-- A hub stops listening at once when it is told to stop, then saves and
+-- exports pending notes before it exits.
+local function stop(p)
+    p.ports = {}
+    p.exitAt = math.min(p.exitAt or math.huge, mac.now + mac.exitSeconds)
 end
 
 -- Whether a process has exited by now on the fake clock.
@@ -66,6 +78,26 @@ local function matching(pattern)
         end
     end
     return out
+end
+
+-- The running process that listens on port, if any.
+local function listener(port)
+    for _, p in ipairs(mac.procs) do
+        if not exited(p) then
+            for _, q in ipairs(p.ports) do
+                if q == port then return p end
+            end
+        end
+    end
+    return nil
+end
+
+-- The process with the id pid, if it runs.
+local function process(pid)
+    for _, p in ipairs(mac.procs) do
+        if p.pid == pid and not exited(p) then return p end
+    end
+    return nil
 end
 
 -- A config reload: Hammerspoon stops every timer of the old config.
@@ -107,28 +139,52 @@ hs = {
     execute = function(command)
         mac.commands[#mac.commands + 1] = command
         local pattern = command:match("pgrep %-o %-f ('.-')%)") or command:match("^pgrep %-f ('.-') >/dev/null$")
-            or command:match("^pkill %-f ('.-')$")
+            or command:match("^pkill %-f ('.-')$") or command:match("^pgrep %-lf ('.-')$")
         if command:match("^ps %-o etime= ") then
             local p = matching(pattern)[1]
             if not p then return "", false end
             local age = os.time() - p.started
             return string.format("%02d:%02d:%02d\n", math.floor(age / 3600), math.floor(age / 60) % 60, age % 60), true
         end
+        if command:match("^pgrep %-lf ") then
+            local lines = {}
+            for _, p in ipairs(matching(pattern)) do lines[#lines + 1] = p.pid .. " " .. p.cmdline .. "\n" end
+            return table.concat(lines), #lines > 0
+        end
         if command:match("^pgrep ") then
             return "", #matching(pattern) > 0
         end
         if command:match("^pkill ") then
-            -- A hub saves and exports pending notes before it exits.
             local procs = matching(pattern)
-            for _, p in ipairs(procs) do
-                p.exitAt = math.min(p.exitAt or math.huge, mac.now + mac.exitSeconds)
-            end
+            for _, p in ipairs(procs) do stop(p) end
             return "", #procs > 0
         end
-        if command:match("^nohup ") then
+        local port = command:match("^lsof %-nP %-t %-iTCP:(%d+) %-sTCP:LISTEN$")
+        if port then
+            local p = listener(port)
+            return p and p.pid .. "\n" or "", p ~= nil
+        end
+        local pid = command:match("^kill %-TERM (%d+)$")
+        if pid then
+            local p = process(pid)
+            if p then stop(p) end
+            return "", p ~= nil
+        end
+        if command:match("^kill") then error("ran " .. command) end
+        if command:match("^nohup ") and mac.refuse then
+            local log = io.open(command:match(">> '(.-)' 2>&1"), "a")
+            log:write("2026/12/14 09:00:01 " .. mac.refuse .. "\n")
+            log:close()
+        elseif command:match("^nohup ") then
             -- The hub's command line: nohup runs the binary with the
-            -- options after it.
-            spawn((command:match("^nohup '(.-)' >>"):gsub("' ", " "):gsub(" '", " ")))
+            -- options after it. A hub whose port is taken exits at once.
+            local cmdline = command:match("^nohup '(.-)' >>"):gsub("' ", " "):gsub(" '", " ")
+            local ports = { cmdline:match("%-http %S-(%d+)%f[%s%z]") or "8787", cmdline:match("%-tcp %S-(%d+)%f[%s%z]") or "8788" }
+            if listener(ports[1]) or listener(ports[2]) then
+                mac.clashes = mac.clashes + 1
+            else
+                spawn(cmdline, ports)
+            end
         end
         return "", true
     end,
@@ -146,7 +202,17 @@ hs = {
         set = function(key, value) mac.settings[key] = value end,
         clear = function(key) mac.settings[key] = nil end,
     },
-    fs = { attributes = function(_, name) return name == "modification" and mac.binaryModified or nil end },
+    fs = {
+        attributes = function(path, name)
+            if name == "modification" then return mac.binaryModified end
+            local file = name == "size" and io.open(path, "r")
+            if not file then return nil end
+            local size = file:seek("end")
+            file:close()
+            return size
+        end,
+    },
+    alert = { show = function(text) mac.alerts[#mac.alerts + 1] = text end },
 }
 
 -- A fresh copy of hub.lua with the parts it imports.
@@ -277,6 +343,99 @@ case("kobodraw-hub pair, or another subcommand, is no running hub", function()
     spawn("/bin/kobodraw-hub pair")
     check(not Hub.running("/bin/kobodraw-hub"), "a subcommand was taken for the hub")
     check(Hub.start({ bin = "/bin/kobodraw-hub" }), "the hub was not started")
+end)
+
+case("a hub that refuses to start says why in an alert and the console", function()
+    newMac()
+    local log = os.tmpname()
+    local file = io.open(log, "w")
+    file:write("2026/12/14 08:00:00 shutting down\n")
+    file:close()
+    mac.refuse = "another kobodraw-hub (process 42) is running with the data folder /d; stop it first"
+    local Hub = loadHub()
+    local printed = {}
+    local realPrint = print
+    print = function(...) printed[#printed + 1] = table.concat({ ... }, " ") end
+    Hub.start({ bin = "/bin/kobodraw-hub", log = log })
+    Hub.announce()
+    run(3)
+    print = realPrint
+    os.remove(log)
+    local want = "the hub did not start: " .. mac.refuse
+    check(#mac.alerts == 1 and mac.alerts[1]:find(want, 1, true), "alerts: " .. table.concat(mac.alerts, " | "))
+    check(table.concat(printed, "\n"):find(want, 1, true), "console: " .. table.concat(printed, " | "))
+end)
+
+case("a hub that starts shows no failure", function()
+    newMac()
+    local log = os.tmpname()
+    local Hub = loadHub()
+    Hub.start({ bin = "/bin/kobodraw-hub", log = log })
+    Hub.announce()
+    run(3)
+    os.remove(log)
+    check(#mac.alerts == 0, "alerts: " .. table.concat(mac.alerts, " | "))
+end)
+
+-- The command lines of the running processes.
+local function running()
+    local out = {}
+    for _, p in ipairs(mac.procs) do
+        if not exited(p) then out[#out + 1] = p.cmdline end
+    end
+    return table.concat(out, " | ")
+end
+
+case("a start stops a hub from another path that has the ports, waits for it, then starts its own", function()
+    newMac()
+    spawn("/old/place/kobodraw-hub -export /notes", { "8787", "8788" })
+    mac.exitSeconds = 30
+    local Hub = loadHub()
+    check(not Hub.start({ bin = "/bin/kobodraw-hub" }), "started a hub while the old one still runs")
+    run(20)
+    check(#started() == 0, "started a hub while the old one still saves: " .. running())
+    run(30)
+    check(running() == "/bin/kobodraw-hub" and #started() == 1 and mac.clashes == 0,
+        "running: " .. running() .. ", starts " .. #started() .. ", port clashes " .. mac.clashes)
+end)
+
+case("Restart hub stops a hub from another path that has the ports", function()
+    newMac()
+    local Hub = loadHub()
+    Hub.start({ bin = "/bin/kobodraw-hub", http = "localhost:9797", tcp = ":9798" })
+    mac.procs[1].exitAt = mac.now
+    spawn("/Users/me/old bin/kobodraw-hub -tcp :9798", { "9798" })
+    mac.exitSeconds = 5
+    Hub.restart()
+    run(30)
+    check(running() == "/bin/kobodraw-hub -http localhost:9797 -tcp :9798" and mac.clashes == 0,
+        "running: " .. running() .. ", port clashes " .. mac.clashes)
+end)
+
+case("a config reload while a hub from another path still saves starts the hub once it exits", function()
+    newMac()
+    spawn("/old/place/kobodraw-hub", { "8787", "8788" })
+    mac.exitSeconds = 30
+    loadHub().start({ bin = "/bin/kobodraw-hub" })
+    run(1)
+    reload()
+    check(not loadHub().start({ bin = "/bin/kobodraw-hub" }), "a hub was started while the old one saved")
+    run(10)
+    check(#started() == 0, "a hub was started while the old one saved: " .. running())
+    run(30)
+    check(running() == "/bin/kobodraw-hub" and #started() == 1, "running: " .. running() .. ", starts " .. #started())
+end)
+
+case("another program on the hub's port, or a hub on other ports, is never stopped", function()
+    newMac()
+    spawn("/usr/bin/python3 -m http.server 8787", { "8787" })
+    spawn("/old/place/kobodraw-hub -http localhost:7000 -tcp :7001", { "7000", "7001" })
+    local Hub = loadHub()
+    Hub.start({ bin = "/bin/kobodraw-hub" })
+    Hub.restart()
+    run(30)
+    check(running() == "/usr/bin/python3 -m http.server 8787 | /old/place/kobodraw-hub -http localhost:7000 -tcp :7001",
+        "running: " .. running())
 end)
 
 print(string.format("%d passed, %d failed", passed, failed))

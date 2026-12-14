@@ -99,3 +99,29 @@ func TestDebouncerFlushWaitsForARun(t *testing.T) {
 		t.Fatal("Flush did not return after the run ended")
 	}
 }
+
+func TestFlusherRunsAtOnceAndFoldsABurst(t *testing.T) {
+	r := &recorder{runs: map[string]int{}}
+	release := make(chan struct{})
+	f := newFlusher(func(key string) {
+		r.run(key)
+		if r.count(key) == 1 {
+			<-release
+		}
+	})
+	f.Touch("a")
+	for deadline := time.Now().Add(5 * time.Second); r.count("a") == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the first touch did not run")
+		}
+	}
+	// Touches while a run goes on make one run after it.
+	for range 100 {
+		f.Touch("a")
+	}
+	close(release)
+	f.Wait()
+	if n := r.count("a"); n != 2 {
+		t.Fatalf("a burst of touches ran %d times, want 2", n)
+	}
+}

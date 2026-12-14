@@ -5,6 +5,7 @@ package hub
 // other side's change in it.
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -236,7 +237,9 @@ func TestEditReadFromAFileOutlivesACrash(t *testing.T) {
 		t.Fatalf("the edit was not taken: %v", elementIDs(got.Elements))
 	}
 
-	// The hub dies here, without Close. The next one starts.
+	// The hub dies here, without Close; the system lets go of its lock
+	// on the data folder. The next one starts.
+	h.lock.Close()
 	again := startHubWith(t, Config{DataDir: cfg.DataDir, ExportDir: cfg.ExportDir})
 	if got, _ := again.store.Get(testNote); len(got.Elements) != 2 {
 		t.Fatalf("the edit read before the crash is gone: %v", elementIDs(got.Elements))
@@ -263,7 +266,7 @@ func TestReplacingAPlainFileKeepsItWhenItChanges(t *testing.T) {
 	ob.Reserve([]*note.Note{n})
 	gone := make(chan error, 1)
 	go func() {
-		ob.ReplacePlainFiles([]*note.Note{n})
+		ob.ReplacePlainFiles([]*note.Note{n}, take(t, ob, n))
 		gone <- errors.New("ReplacePlainFiles returned")
 	}()
 	feed := wait(gone)
@@ -280,5 +283,97 @@ func TestReplacingAPlainFileKeepsItWhenItChanges(t *testing.T) {
 	}
 	if !exists(path) || readString(t, path) != edited {
 		t.Fatal("the plain file was removed with an edit the hub had not read")
+	}
+}
+
+// TestLivePageEditOutlivesACrash makes an edit on the live page while no
+// tablet is connected, with a quiet time far longer than the test: the
+// edit is only on the Mac, so it must be on disk at once, or a hub killed
+// now loses it.
+func TestLivePageEditOutlivesACrash(t *testing.T) {
+	h, err := New(Config{HTTPAddr: "127.0.0.1:0", TCPAddr: "127.0.0.1:0", DataDir: t.TempDir(), Quiet: time.Hour, MaxWait: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.Close() })
+	if _, err := h.applySnapshot(protocol.Snapshot{Note: note.New(testNote, "Board", 1)}); err != nil {
+		t.Fatal(err)
+	}
+	v := dialViewer(t, &testHub{Hub: h})
+	v.expect("notes")
+	v.send(`{"t":"update","note":"` + testNote + `","el":` + rectJSON("m1", 3, 0) + `}`)
+
+	stored := filepath.Join(h.store.Dir(), testNote+".excalidraw")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		b, err := os.ReadFile(stored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := note.Decode(b); err == nil {
+			if _, ok := n.Element("m1"); ok {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the live page's edit is still only in memory")
+		}
+	}
+}
+
+// TestPictureLinkedFromAnOldRecordIsKept: a record kept by 0.12.4 does
+// not list the pictures its file links. The first start after the update
+// must not delete a picture only that file links (the note dropped it,
+// and the file is behind). Once the file is written again its record
+// lists what it links, and the picture goes, also across a restart.
+func TestPictureLinkedFromAnOldRecordIsKept(t *testing.T) {
+	files, _ := openFiles(t.TempDir())
+	dir, state := t.TempDir(), t.TempDir()
+	png := testImage(t, "png", 2, 1)
+	pic := fileIDOf(png)
+	if _, _, err := files.put("a1", pic, "", png); err != nil {
+		t.Fatal(err)
+	}
+	a := pictureNote("a1", 1, pic)
+	start := func() *exporter {
+		ex, _ := newExporter(dir, true, files)
+		ex.loadState(state)
+		ex.Reserve([]*note.Note{a})
+		ex.RemoveUnshownPictures()
+		return ex
+	}
+	export(t, start(), a)
+	record := filepath.Join(state, "a1.json")
+	var old map[string]any
+	dec := json.NewDecoder(strings.NewReader(readString(t, record)))
+	dec.UseNumber()
+	if err := dec.Decode(&old); err != nil {
+		t.Fatal(err)
+	}
+	delete(old, "files")
+	b, _ := json.Marshal(old)
+	writeString(t, record, string(b))
+
+	a.Elements = nil
+	picPath := filepath.Join(dir, picturesDir, pic+".png")
+	ex := start()
+	if !exists(picPath) {
+		t.Fatal("the start deleted a picture a file whose record lists no pictures may link")
+	}
+	export(t, ex, a)
+	if exists(picPath) {
+		t.Fatal("the picture stayed after the file that linked it was written without it")
+	}
+
+	// A record that lists no pictures is no record without the list.
+	writeString(t, picPath, string(png))
+	m := loadManifest(filepath.Dir(picPath))
+	m.add(pic+".png", png)
+	m.save()
+	start()
+	if exists(picPath) {
+		t.Error("a picture no note and no file shows was kept after a restart")
 	}
 }

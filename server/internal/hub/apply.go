@@ -164,8 +164,9 @@ func (h *Hub) applySnapshot(m protocol.Snapshot) (protocol.Message, error) {
 // the stored result to the viewers of that note other than from and to
 // every tablet. A changed element gets an updated time later than the
 // stored copy's, so it wins over that copy wherever the two meet. From a
-// live page only what the page saw is applied (see pageSaw). The caller
-// holds mu.
+// live page only what the page saw is applied (see pageSaw). The note is
+// saved at once, since no tablet may hold the change yet; its export
+// waits for the quiet time like any change. The caller holds mu.
 func (h *Hub) applyMacEdit(from *viewer, ev protocol.NoteEvent) error {
 	id := ev.NoteID()
 	if ev = stamped(ev); ev == nil {
@@ -200,6 +201,7 @@ func (h *Hub) applyMacEdit(from *viewer, ev protocol.NoteEvent) error {
 		}
 	}
 	h.sendDevices(out)
+	h.flusher.Touch(id)
 	h.saver.Touch(id)
 	return nil
 }
