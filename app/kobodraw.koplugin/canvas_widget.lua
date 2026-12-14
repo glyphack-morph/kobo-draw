@@ -88,6 +88,9 @@ local HOVER_WAKE_GAP = 0.4
 local HOVER_INTERVAL = 0.033
 local HOVER_END = 0.15
 local GESTURE_GAP = 1
+-- Seconds a two finger tap waits for the pen before it undoes; the pen
+-- seen in that time cancels the undo (onTwoFingerTap).
+local TAP_UNDO_DELAY = 0.5
 local LOOKUP_BACKOFF = { 5, 15, 60 }
 local STALE_SAVE = 30
 local DIAG_INTERVAL = 0.5
@@ -2343,6 +2346,7 @@ function Canvas:handle_stylus(input, slot)
         return true
     end
     pen.last_seen = now
+    self:pen_arrives()
     if raw.tool[slot_index] == TOOL_PEN and not input.stylus_eraser_active and not input.stylus_highlighter_active then
         slot.tool = TOOL_PEN
     end
@@ -3545,9 +3549,31 @@ function Canvas:settle()
         UIManager:scheduleIn(SETTLE_DELAY, self.settle_fn)
         return
     end
+    self:end_finger_gesture()
+end
+
+-- Ends a finger drag or zoom at once, whether or not the fingers are
+-- still down: the page is drawn again at the view the fingers left.
+function Canvas:end_finger_gesture()
+    local g = self.gesture
     UIManager:unschedule(self.zoom_end_fn)
     g.pan_start, g.zoom_start = nil, nil
     self:gesture_end()
+end
+
+-- A finger drag or zoom still under way when the pen comes (hovering or
+-- touching, before the pen goes down) ends there, since fingers no longer
+-- move the page while the pen is near. Ended later, when the fingers lift
+-- or the settle timer runs, it would draw the page again under a stroke
+-- being written and wipe that stroke's live ink from the screen, while
+-- the stroke itself went into the note. Runs for every pen sample, so it
+-- only looks at the gesture until there is one.
+function Canvas:pen_arrives()
+    local g = self.gesture
+    if self.pen.down or not (g.pan_start or g.zoom_start or g.rough) then
+        return
+    end
+    self:end_finger_gesture()
 end
 
 -- The pacer of drag and zoom frames (pacing.lua). On MTK Kobos the frames
@@ -4061,12 +4087,27 @@ end
 
 Canvas.onSpread = Canvas.onPinch
 
+-- A two finger tap undoes once TAP_UNDO_DELAY has passed without the pen:
+-- a palm that lands as the hand comes back to write, before the pen is
+-- near enough to block it, taps like two fingers, and the pen showing up
+-- (hovering or touching) in that time means it was the palm, so nothing
+-- is undone. Each tap waits on its own.
 function Canvas:onTwoFingerTap()
     if self:finger_blocked(false, true) or self.state.pan_lock then
         return true
     end
-    self:undo()
+    local at = now_s()
+    UIManager:scheduleIn(TAP_UNDO_DELAY, function() self:tap_undo(at) end)
     return true
+end
+
+-- The undo of a two finger tap at time `at`, unless the pen came since.
+function Canvas:tap_undo(at)
+    local pen = self.pen
+    if not self.active or pen.down or pen.last_seen >= at then
+        return
+    end
+    self:undo()
 end
 
 function Canvas:onTap(__, ges)
