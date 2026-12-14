@@ -8,11 +8,12 @@ element is inside when:
 
 - a pen stroke, line or arrow: at least half of its points lie inside
   (judged by at most SAMPLES of them, spread along it, ends included);
+  the points of a turned one where they show, turned with it;
 - a picture (an image element): all four corners of its box lie inside,
   turned with the picture when it has an angle, so a loop drawn on a
   screen picture never takes the picture along;
 - anything else (rectangle, diamond, ellipse, text): the middle of its box
-  lies inside.
+  lies inside, turned with it.
 
 A point counts only where the screen shows it: Lasso.pick takes a test
 `visible(x, y)` of canvas points, and what lies under the open bars, the
@@ -62,17 +63,27 @@ function Lasso.encloses(el, xs, ys, n, measure_text, visible)
         end
         return true
     end
+    local a = Ink.angle(el)
     if LINEAR[el.type] then
         local pts, ox, oy = el.points, el.x, el.y
         local count = #pts
         if count == 0 then
             return false
         end
+        -- A turned stroke is judged by its points where they show.
+        local px, py
+        if a then
+            px, py = Ink.pivot(el, Ink.element_frame(el))
+        end
         local step = max(1, ceil(count / Lasso.SAMPLES))
         local count_in, judged = 0, 0
         local function judge(p)
             judged = judged + 1
-            if inside(ox + p[1], oy + p[2]) then
+            local x, y = ox + p[1], oy + p[2]
+            if a then
+                x, y = Geometry.rotate(x, y, px, py, a)
+            end
+            if inside(x, y) then
                 count_in = count_in + 1
             end
         end
@@ -84,8 +95,15 @@ function Lasso.encloses(el, xs, ys, n, measure_text, visible)
         end
         return count_in >= judged * Lasso.SHARE
     end
+    -- The middle of the frame, where it shows: a text turns around the
+    -- middle of its stored box, which may differ from the measured one.
     local f = Ink.element_frame(el, measure_text)
-    return inside((f[1] + f[3]) / 2, (f[2] + f[4]) / 2)
+    local mx, my = (f[1] + f[3]) / 2, (f[2] + f[4]) / 2
+    if a then
+        local px, py = Ink.pivot(el, f)
+        mx, my = Geometry.rotate(mx, my, px, py, a)
+    end
+    return inside(mx, my)
 end
 
 -- Ids of the elements inside the loop through the first n points of xs and

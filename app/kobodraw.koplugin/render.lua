@@ -10,9 +10,18 @@ With `rough` set the picture is pure black and white for the fast drag
 frames: every stroke and text is black, fills and the page pattern are
 left out. With `boxes` set, picture elements are drawn as black and
 white boxes (images.lua).
+
+An element turned on the computer (Excalidraw's angle) is painted turned
+around its pivot (Ink.pivot): its screen points are turned before they
+are painted, a turned rectangle is painted as a polygon, fills of turned
+shapes are filled polygons, and each glyph of a turned text is turned
+pixel by pixel into a reused 8 bit buffer and blended from there. An
+element that is not turned is painted exactly as before, with no extra
+work.
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
+local ffi = require("ffi")
 local Font = require("ui/font")
 local RenderText = require("ui/rendertext")
 local Screen = require("device").screen
@@ -24,6 +33,8 @@ local Raster = require("kobodraw.raster")
 local Style = require("kobodraw.style")
 
 local ceil, floor, max, min, sqrt = math.ceil, math.floor, math.max, math.min, math.sqrt
+local cos, sin = math.cos, math.sin
+local uint8pt = ffi.typeof("uint8_t *")
 local byte, find = string.byte, string.find
 local pack = Raster.pack
 local raster_fill, raster_polyline, raster_segment = Raster.fill, Raster.polyline, Raster.segment
@@ -86,6 +97,13 @@ function Renderer.new(opts)
         flat = {},
         outline = {},
         xs = {},
+        -- The turn of the element being painted (begin_turn): its cosine
+        -- and sine and its pivot on screen, while `turning` is true.
+        turning = false,
+        turn_cos = 1, turn_sin = 0, turn_x = 0, turn_y = 0,
+        -- Reused 8 bit buffer a turned glyph is turned into, grown as
+        -- needed, never shrunk.
+        glyph_bb = nil,
     }, Renderer)
 end
 
@@ -192,6 +210,27 @@ function Renderer:dots(bb, x, y, len, down, period, phase, color)
     raster_dots(self:target_for(bb), x, y, len, down, period, phase, pack(color), color)
 end
 
+-- Turned elements.
+
+-- Gets ready to paint a turned element: its angle and its pivot on
+-- screen at `view`.
+function Renderer:begin_turn(el, view, angle)
+    local px, py = Ink.pivot(el, Ink.element_frame(el))
+    self.turn_x, self.turn_y = view:to_screen(px, py)
+    self.turn_cos, self.turn_sin = cos(angle), sin(angle)
+    self.turning = true
+end
+
+-- Turns the first n points of a flat list x1, y1, x2, y2, ... of screen
+-- points in place with the element being painted.
+function Renderer:turn(flat, n)
+    local c, s, px, py = self.turn_cos, self.turn_sin, self.turn_x, self.turn_y
+    for i = 1, 2 * n - 1, 2 do
+        local dx, dy = flat[i] - px, flat[i + 1] - py
+        flat[i], flat[i + 1] = px + dx * c - dy * s, py + dx * s + dy * c
+    end
+end
+
 -- Paints the polyline of a freedraw, line or arrow. Returns the screen
 -- points of its last segment: start x, y and end x, y.
 function Renderer:draw_points(bb, el, view, w, color)
@@ -204,12 +243,20 @@ function Renderer:draw_points(bb, el, view, w, color)
         local p = pts[i]
         flat[2 * i - 1], flat[2 * i] = ox + p[1] * scale, oy + p[2] * scale
     end
+    if self.turning then
+        self:turn(flat, n)
+    end
     raster_polyline(self:target_for(bb), flat, n, w, pack(color), color)
     local last = n > 1 and n - 1 or 1
     return flat[2 * last - 1], flat[2 * last], flat[2 * n - 1], flat[2 * n]
 end
 
 function Renderer:draw_rectangle(bb, el, view, w, color)
+    if self.turning then
+        local flat, n = self:outline_points(el, view, self.outline)
+        self:draw_outline(bb, flat, w, color, n)
+        return
+    end
     local x, y = view:to_screen(el.x, el.y)
     local rw, rh = el.width * view.scale, el.height * view.scale
     local h = floor(w / 2)
@@ -244,17 +291,22 @@ function Renderer:draw_diamond(bb, el, view, w, color)
 end
 
 -- Screen points of an element's outline as a flat list x1, y1, x2, y2,
--- ...: the sides of a box shape or the points of a line or arrow. They go
--- into `out` (entries past them are cleared), else into a new list.
--- Returns the list and its length.
+-- ...: the sides of a box shape or the points of a line or arrow, turned
+-- with a turned element. They go into `out` (entries past them are
+-- cleared), else into a new list. Returns the list and its length.
 function Renderer:outline_points(el, view, out)
     local t = el.type
     local scale = view.scale
     local x, y = view:to_screen(el.x, el.y)
+    local flat, n
     if t == "ellipse" then
-        return Geometry.ellipse_points(x, y, el.width * scale, el.height * scale, nil, out)
+        flat, n = Geometry.ellipse_points(x, y, el.width * scale, el.height * scale, nil, out)
+        if self.turning then
+            self:turn(flat, n / 2)
+        end
+        return flat, n
     end
-    local flat, n = out or {}, 0
+    flat, n = out or {}, 0
     if t == "diamond" then
         -- The corners of Geometry.diamond_points.
         local w, h = el.width * scale, el.height * scale
@@ -277,6 +329,9 @@ function Renderer:outline_points(el, view, out)
     end
     for i = n + 1, #flat do
         flat[i] = nil
+    end
+    if self.turning then
+        self:turn(flat, n / 2)
     end
     return flat, n
 end
@@ -321,8 +376,13 @@ function Renderer:draw_broken(bb, el, view, w, color)
 end
 
 -- Fills the inside of a rectangle, diamond or ellipse with one colour.
--- Only the rows inside the clip rect are painted.
+-- Only the rows inside the clip rect are painted. A turned one is the
+-- polygon of its turned outline.
 function Renderer:draw_fill(bb, el, view, color)
+    if self.turning then
+        self:fill_polygon(bb, (self:outline_points(el, view, self.outline)), color)
+        return
+    end
     local x, y = view:to_screen(el.x, el.y)
     local w, h = el.width * view.scale, el.height * view.scale
     if el.type == "rectangle" then
@@ -407,6 +467,9 @@ function Renderer:draw_arrowhead(bb, el, position, view, w, color)
     local ox, oy = (el.x - view.x) * scale, (el.y - view.y) * scale
     if shape.lines then
         local l = to_screen(shape.lines, ox, oy, scale)
+        if self.turning then
+            self:turn(l, #l / 2)
+        end
         local t, v = self:target_for(bb), pack(color)
         for i = 1, #l - 3, 4 do
             raster_segment(t, l[i], l[i + 1], l[i + 2], l[i + 3], w, v, color)
@@ -420,6 +483,9 @@ function Renderer:draw_arrowhead(bb, el, position, view, w, color)
     else
         outline = to_screen(shape.points, ox, oy, scale)
         outline[#outline + 1], outline[#outline + 2] = outline[1], outline[2]
+    end
+    if self.turning then
+        self:turn(outline, #outline / 2)
     end
     self:fill_polygon(bb, outline, shape.outline and Renderer.WHITE or color)
     self:draw_outline(bb, outline, w, color)
@@ -545,6 +611,88 @@ local function glyph_run_width(face, text, i, e)
     return w
 end
 
+-- The reused 8 bit buffer for turned glyphs, at least w by h pixels.
+function Renderer:glyph_buffer(w, h)
+    local g = self.glyph_bb
+    if g and g:getWidth() >= w and g:getHeight() >= h then
+        return g
+    end
+    local gw, gh = max(w, g and g:getWidth() or 0), max(h, g and g:getHeight() or 0)
+    if g then
+        g:free()
+    end
+    g = Blitbuffer.new(gw, gh, Blitbuffer.TYPE_BB8)
+    self.glyph_bb = g
+    return g
+end
+
+-- Blits a glyph placed at (gx, gy) before the turn, turned with the text
+-- being painted: each screen pixel inside the clip rect and the turned
+-- glyph's box takes the glyph's coverage at the point that turns onto
+-- its middle (nearest neighbour), gathered into the reused 8 bit buffer
+-- and blended from there in the text's colour, as blit_glyph blends.
+function Renderer:blit_turned_glyph(bb, glyph, gx, gy, color, rgb)
+    local src = glyph.bb
+    local gw, gh = src:getWidth(), src:getHeight()
+    if gw < 1 or gh < 1 then
+        return
+    end
+    local c, s, px, py = self.turn_cos, self.turn_sin, self.turn_x, self.turn_y
+    -- The turned glyph's box on screen.
+    local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
+    for k = 0, 3 do
+        local dx = (k == 1 or k == 2) and gx + gw - px or gx - px
+        local dy = k >= 2 and gy + gh - py or gy - py
+        local x, y = px + dx * c - dy * s, py + dx * s + dy * c
+        x1, x2 = min(x1, x), max(x2, x)
+        y1, y2 = min(y1, y), max(y2, y)
+    end
+    local cx, cy, cw, ch = Geometry.rect_clip(floor(x1), floor(y1), ceil(x2) - floor(x1), ceil(y2) - floor(y1),
+        self.cx, self.cy, self.cw, self.ch)
+    if not cx then
+        return
+    end
+    local buf = self:glyph_buffer(cw, ch)
+    -- Pointers read and write plain 8 bit memory, unless Safe painting
+    -- asks for the buffers' own calls.
+    local fast = not Raster.safe and src:getType() == Blitbuffer.TYPE_BB8 and src:getRotation() == 0
+        and not src:getInverse()
+    local sp = fast and ffi.cast(uint8pt, src.data)
+    local sstride = fast and tonumber(src.stride)
+    local dp, dstride = ffi.cast(uint8pt, buf.data), tonumber(buf.stride)
+    local safe = Raster.safe
+    for row = 0, ch - 1 do
+        -- The middle of the first pixel of the row, turned back into the
+        -- glyph: each pixel to the right moves the source by (c, -s).
+        local dx, dy = cx + 0.5 - px, cy + row + 0.5 - py
+        local sx = px + dx * c + dy * s - gx
+        local sy = py - dx * s + dy * c - gy
+        local base = row * dstride
+        for col = 0, cw - 1 do
+            local ix, iy = floor(sx), floor(sy)
+            local v = 0
+            if ix >= 0 and ix < gw and iy >= 0 and iy < gh then
+                if fast then
+                    v = sp[iy * sstride + ix]
+                else
+                    v = src:getPixel(ix, iy):getColor8().a
+                end
+            end
+            if safe then
+                buf:setPixel(col, row, Blitbuffer.Color8(v))
+            else
+                dp[base + col] = v
+            end
+            sx, sy = sx + c, sy - s
+        end
+    end
+    if rgb then
+        bb:colorblitFromRGB32(buf, cx, cy, 0, 0, cw, ch, color)
+        return
+    end
+    bb:colorblitFrom(buf, cx, cy, 0, 0, cw, ch, color)
+end
+
 -- Blits the part of a glyph that lies inside the clip rect.
 function Renderer:blit_glyph(bb, glyph, gx, gy, color, rgb)
     local cx, cy, cw, ch = Geometry.rect_clip(gx, gy, glyph.bb:getWidth(), glyph.bb:getHeight(),
@@ -583,6 +731,12 @@ function Renderer:draw_text(bb, el, view, color)
     -- frame cross few lines of a text.
     local reach = 3 * px + 2
     local top, bottom = self.cy - reach, self.cy + self.ch + reach
+    -- A turned text's lines run across the screen in any direction, and
+    -- each glyph is clipped on its own.
+    local turning = self.turning
+    if turning then
+        top, bottom = -math.huge, math.huge
+    end
     -- Lines are walked in place, from byte i to the next newline.
     local text = el.text
     local n = #text
@@ -601,7 +755,11 @@ function Renderer:draw_text(bb, el, view, color)
                 cp, k = codepoint(text, k, e)
                 local glyph = RenderText:getGlyph(face, cp, false)
                 if glyph then
-                    self:blit_glyph(bb, glyph, pen_x + glyph.l, baseline - glyph.t, color, rgb)
+                    if turning then
+                        self:blit_turned_glyph(bb, glyph, pen_x + glyph.l, baseline - glyph.t, color, rgb)
+                    else
+                        self:blit_glyph(bb, glyph, pen_x + glyph.l, baseline - glyph.t, color, rgb)
+                    end
                     pen_x = pen_x + glyph.ax
                 end
             end
@@ -610,9 +768,10 @@ function Renderer:draw_text(bb, el, view, color)
     end
 end
 
--- Paints one element, clipped to the current clip rect. In rough mode its
--- ink is black and its fill is left out. Returns true when a picture
--- element's picture (not its outline) was painted inside the clip rect.
+-- Paints one element, clipped to the current clip rect, turned when it
+-- is turned. In rough mode its ink is black and its fill is left out.
+-- Returns true when a picture element's picture (not its outline) was
+-- painted inside the clip rect.
 function Renderer:draw_element(bb, el, view)
     local t = el.type
     if t == "image" then
@@ -622,6 +781,18 @@ function Renderer:draw_element(bb, el, view)
         end
         return false
     end
+    local angle = Ink.angle(el)
+    if angle then
+        self:begin_turn(el, view, angle)
+        self:paint_element(bb, el, view, t)
+        self.turning = false
+        return
+    end
+    self:paint_element(bb, el, view, t)
+end
+
+-- Paints one element other than a picture (draw_element).
+function Renderer:paint_element(bb, el, view, t)
     local rough = self.rough
     local color = rough and Renderer.BLACK or self:color(el.strokeColor, el.opacity)
     if t == "text" then

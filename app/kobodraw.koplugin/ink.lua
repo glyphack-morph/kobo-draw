@@ -213,10 +213,78 @@ function Ink.frame_holds(el, x, y, measure_text)
     return Geometry.box_contains_point(f, lx, ly)
 end
 
--- Canvas bounding box {x1, y1, x2, y2} of an element, including half its
--- stroke width (in scene units) and an arrow head.
+local LINEAR = { freedraw = true, line = true, arrow = true }
+
+-- Canvas box {x1, y1, x2, y2} around an element's geometry as it shows,
+-- turned by its angle: its points turned one by one, the corners of a
+-- diamond, the outline of an ellipse, the four corners of anything else.
+-- Ink.element_frame when it is not turned.
+function Ink.turned_frame(el, measure_text)
+    local f = Ink.element_frame(el, measure_text)
+    local a = Ink.angle(el)
+    if not a then
+        return f
+    end
+    local px, py = Ink.pivot(el, f)
+    local c, s = math.cos(a), math.sin(a)
+    local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
+    local function take(x, y)
+        local dx, dy = x - px, y - py
+        x, y = px + dx * c - dy * s, py + dx * s + dy * c
+        if x < x1 then x1 = x end
+        if x > x2 then x2 = x end
+        if y < y1 then y1 = y end
+        if y > y2 then y2 = y end
+    end
+    local t = el.type
+    if LINEAR[t] then
+        local pts, ox, oy = el.points, el.x, el.y
+        for i = 1, #pts do
+            take(ox + pts[i][1], oy + pts[i][2])
+        end
+    elseif t == "ellipse" then
+        -- The middle is the pivot; the half extents of a turned ellipse.
+        local rx, ry = (f[3] - f[1]) / 2, (f[4] - f[2]) / 2
+        local ex = math.sqrt(rx * rx * c * c + ry * ry * s * s)
+        local ey = math.sqrt(rx * rx * s * s + ry * ry * c * c)
+        return { px - ex, py - ey, px + ex, py + ey }
+    elseif t == "diamond" then
+        local mx, my = (f[1] + f[3]) / 2, (f[2] + f[4]) / 2
+        take(mx, f[2])
+        take(f[3], my)
+        take(mx, f[4])
+        take(f[1], my)
+    else
+        take(f[1], f[2])
+        take(f[3], f[2])
+        take(f[3], f[4])
+        take(f[1], f[4])
+    end
+    return { x1, y1, x2, y2 }
+end
+
+-- Shifts `copy`, an element turned like `el` whose geometry changed in
+-- el's frame before the turn (a piece cut from it, a box grown), so that
+-- the geometry both share shows where `el` showed it: an element turns
+-- around the middle of its own frame (Ink.pivot), which moved with the
+-- change. Nothing happens when `el` is not turned. Returns `copy`.
+function Ink.keep_turned_place(copy, el, measure_text)
+    local a = Ink.angle(el)
+    if not a then
+        return copy
+    end
+    local px, py = Ink.pivot(el, Ink.element_frame(el, measure_text))
+    local qx, qy = Ink.pivot(copy, Ink.element_frame(copy, measure_text))
+    local rx, ry = Geometry.rotate(qx, qy, px, py, a)
+    copy.x, copy.y = copy.x + rx - qx, copy.y + ry - qy
+    return copy
+end
+
+-- Canvas bounding box {x1, y1, x2, y2} of an element as it shows, turned
+-- by its angle, including half its stroke width (in scene units) and an
+-- arrow head.
 function Ink.element_bbox(el, measure_text)
-    local box = Ink.element_frame(el, measure_text)
+    local box = Ink.turned_frame(el, measure_text)
     local t = el.type
     if t == "text" then
         return box
@@ -1018,11 +1086,18 @@ end
 -- only by its outline.
 -- A locked element and a picture, locked or not, are never hit: erasing and
 -- a resting pen pass through pictures.
+-- A turned element is tested in its own frame: the circle turns back
+-- with it, the same circle there.
 function Ink.element_hit(el, cx, cy, r, measure_text)
     if el.locked == true or el.type == "image" then
         return false
     end
     local t = el.type
+    local frame
+    if Ink.angle(el) then
+        frame = Ink.element_frame(el, measure_text)
+        cx, cy = Ink.to_local(el, cx, cy, frame)
+    end
     if in_fill(el, cx, cy) then
         return true
     end
@@ -1054,8 +1129,11 @@ function Ink.element_hit(el, cx, cy, r, measure_text)
         local flat = Geometry.diamond_points(el.x, el.y, el.width, el.height)
         return Geometry.dist_sq_point_polyline(cx, cy, flat) <= reach_sq
     end
-    local box = Ink.element_bbox(el, measure_text)
-    return Geometry.box_contains_point(Geometry.box_expand(box, r), cx, cy)
+    -- Text and the rest: anywhere in the frame, grown by the circle and,
+    -- but for text, half the stroke width.
+    frame = frame or Ink.element_frame(el, measure_text)
+    local grow = t == "text" and r or reach
+    return Geometry.box_contains_point(Geometry.box_expand(frame, grow), cx, cy)
 end
 
 -- Elements touched by the eraser circle, in drawing order.
@@ -1157,14 +1235,20 @@ function Note:erase_pixels(cx, cy, r, spare)
         if el.type ~= "freedraw" then
             changes[#changes + 1] = self:apply(Ink.change({ el }, {}))
         else
-            local pieces = Ink.split_stroke(el, cx, cy, r)
+            -- A turned stroke is cut in its own frame, and each piece keeps
+            -- the angle and the place it showed at.
+            local lx, ly = cx, cy
+            if Ink.angle(el) then
+                lx, ly = Ink.to_local(el, cx, cy, Ink.element_frame(el))
+            end
+            local pieces = Ink.split_stroke(el, lx, ly, r)
             if pieces then
                 local added = {}
                 for _, piece in ipairs(pieces) do
                     local copy = Excalidraw.piece(el, self:next_id("freedraw"), piece.xs, piece.ys, piece.ps,
                         self:next_seed(), now_ms)
                     copy.groupIds = Groups.copy(Groups.ids(el))
-                    added[#added + 1] = copy
+                    added[#added + 1] = Ink.keep_turned_place(copy, el)
                 end
                 changes[#changes + 1] = self:apply(Ink.change({ el }, added, true))
             end

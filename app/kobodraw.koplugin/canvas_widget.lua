@@ -3540,16 +3540,11 @@ function Canvas:grow_write_box(w)
             ink[#ink + 1] = el
         end
     end
-    local frame = WriteBox.grown_frame(box.type, Ink.element_frame(box),
-        WriteBox.ink_points(ink, note.measure_text), WriteBox.PAD)
-    if not frame then
+    local now_ms = note:now_ms()
+    local grown = WriteBox.grown(box, ink, note.measure_text, now_ms)
+    if not grown then
         return
     end
-    local now_ms = note:now_ms()
-    local grown = Excalidraw.revised(box, now_ms)
-    grown.x, grown.y = frame[1], frame[2]
-    grown.width = Geometry.round(frame[3] - frame[1], 2)
-    grown.height = Geometry.round(frame[4] - frame[2], 2)
     local changed = { { old = box, new = grown } }
     if text then
         changed[2] = { old = text, new = Excalidraw.revised(text, now_ms) }

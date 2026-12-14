@@ -7,6 +7,7 @@ how far the box grows when ink ends up outside it, and when two pen taps
 make a double tap.
 ]]
 
+local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
 local Ink = require("kobodraw.ink")
 
@@ -51,9 +52,10 @@ function WriteBox.fit_area(sw, sh, top_inset, left_inset, toggle_w, done_strip)
     return left, top, max(1, sw - left), max(1, sh - top)
 end
 
--- Points around the ink of the elements, as flat lists xs, ys and the
--- reach of each point (half its stroke width): the samples of strokes,
--- lines and arrows, and the corners of the frame of anything else.
+-- Points around the ink of the elements as it shows, as flat lists xs, ys
+-- and the reach of each point (half its stroke width): the samples of
+-- strokes, lines and arrows, turned with them, and the corners of the box
+-- around anything else (Ink.turned_frame).
 function WriteBox.ink_points(elements, measure_text)
     local xs, ys, rs, n = {}, {}, {}, 0
     local function add(x, y, r)
@@ -63,11 +65,20 @@ function WriteBox.ink_points(elements, measure_text)
     for __, el in ipairs(elements) do
         local r = (tonumber(el.strokeWidth) or 0) / 2
         if type(el.points) == "table" and #el.points > 0 then
+            local a = Ink.angle(el)
+            local px, py
+            if a then
+                px, py = Ink.pivot(el, Ink.element_frame(el, measure_text))
+            end
             for __, p in ipairs(el.points) do
-                add(el.x + p[1], el.y + p[2], r)
+                local x, y = el.x + p[1], el.y + p[2]
+                if a then
+                    x, y = Geometry.rotate(x, y, px, py, a)
+                end
+                add(x, y, r)
             end
         else
-            local f = Ink.element_frame(el, measure_text)
+            local f = Ink.turned_frame(el, measure_text)
             add(f[1], f[2], r)
             add(f[3], f[2], r)
             add(f[1], f[4], r)
@@ -143,6 +154,32 @@ function WriteBox.grown_frame(shape_type, frame, points, pad)
         floor(box[1] * 100) / 100, floor(box[2] * 100) / 100,
         ceil(box[3] * 100) / 100, ceil(box[4] * 100) / 100,
     }
+end
+
+-- The box of write in box mode grown so that the ink elements lie inside
+-- it with PAD to spare (grown_frame), as a newer copy of it, or nil when
+-- the ink lies inside already. A box turned on the computer grows in its
+-- own frame: the ink is turned back with it first, and the grown box
+-- keeps the angle and shows its unchanged sides where they were
+-- (Ink.keep_turned_place).
+function WriteBox.grown(box, ink, measure_text, now_ms)
+    local frame = Ink.element_frame(box, measure_text)
+    local points = WriteBox.ink_points(ink, measure_text)
+    if Ink.angle(box) then
+        local xs, ys = points.xs, points.ys
+        for i = 1, points.n do
+            xs[i], ys[i] = Ink.to_local(box, xs[i], ys[i], frame)
+        end
+    end
+    local f = WriteBox.grown_frame(box.type, frame, points, WriteBox.PAD)
+    if not f then
+        return nil
+    end
+    local grown = Excalidraw.revised(box, now_ms)
+    grown.x, grown.y = f[1], f[2]
+    grown.width = round(f[3] - f[1], 2)
+    grown.height = round(f[4] - f[2], 2)
+    return Ink.keep_turned_place(grown, box, measure_text)
 end
 
 --[[

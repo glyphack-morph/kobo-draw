@@ -22,9 +22,10 @@ Holding the pen never selects a picture nor another locked element
 (Selection.selectable). The lasso may pick a picture (Selection.picture:
 any image element outside a card header, locked or not), and the
 selection keeps it, also when it comes along with its group
-(Selection.keeps). While the selection holds a picture, a corner drag
-scales everything evenly from the opposite corner, so the picture keeps
-its proportions (scaled_box).
+(Selection.keeps). While the selection holds a picture or an element
+turned on the computer, a corner drag scales everything evenly from the
+opposite corner, so the picture keeps its proportions and the turned
+element its shape (scaled_box).
 
 While a drag runs, `preview` holds moved or resized copies of the selected
 elements and their texts, and the box around them. The note itself changes
@@ -376,8 +377,8 @@ function Selection:begin_drag(part, cx, cy)
     local followers = {}
     local uniform = false
     for i, el in ipairs(originals) do
-        uniform = uniform or el.type == "image"
-        from = Geometry.box_union(from, Ink.element_frame(el, note.measure_text))
+        uniform = uniform or el.type == "image" or Ink.angle(el) ~= nil
+        from = Geometry.box_union(from, Ink.turned_frame(el, note.measure_text))
         start_box = Geometry.box_union(start_box, note:bbox(el))
         local text = BoundText.text_of(note, el)
         if text then
@@ -385,11 +386,13 @@ function Selection:begin_drag(part, cx, cy)
             start_box = Geometry.box_union(start_box, note:bbox(text))
         end
     end
-    -- `from` is the box around the geometry of the elements, without their
-    -- stroke widths; a resize maps it onto the stretched box. `start_box`
-    -- is the box around everything drawn, which a move only shifts. With a
-    -- picture among the elements a resize keeps the proportions
-    -- (`uniform`), so the picture never stretches.
+    -- `from` is the box around the geometry of the elements as it shows
+    -- (turned elements turned), without their stroke widths; a resize maps
+    -- it onto the stretched box. `start_box` is the box around everything
+    -- drawn, which a move only shifts. With a picture or a turned element
+    -- among the elements a resize keeps the proportions (`uniform`), as
+    -- Excalidraw does for a turned one: the picture never stretches, and a
+    -- turned element scaled evenly stays the same shape at the same angle.
     self.drag = { part = part, cx = cx, cy = cy, from = from, start_box = start_box,
         originals = originals, followers = followers, now_ms = nil, uniform = uniform }
     self.preview = nil
