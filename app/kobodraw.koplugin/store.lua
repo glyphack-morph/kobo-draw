@@ -82,17 +82,21 @@ function Store.write_atomic(path, data)
     if not f then
         return false, err
     end
+    -- A full disk may only show when the buffered bytes go out, so the
+    -- write, the flush and the close must all succeed before the rename;
+    -- otherwise a cut off file would take the place of the whole note.
     local ok, werr = f:write(data)
-    if not ok then
-        f:close()
-        os.remove(tmp)
-        return false, werr
+    if ok then
+        ok, werr = f:flush()
     end
-    f:flush()
-    if ffi_util.fsyncOpenedFile then
+    if ok and ffi_util.fsyncOpenedFile then
         pcall(ffi_util.fsyncOpenedFile, f)
     end
-    f:close()
+    local closed, cerr = f:close()
+    if not (ok and closed) then
+        os.remove(tmp)
+        return false, werr or cerr
+    end
     local renamed, rerr = os.rename(tmp, path)
     if not renamed then
         os.remove(tmp)
