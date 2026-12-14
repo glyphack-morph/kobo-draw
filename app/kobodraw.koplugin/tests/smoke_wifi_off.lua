@@ -1,14 +1,16 @@
 --[[
-Smoke test of Sync notes now (sync_now.lua) as main.lua runs it, over the
-stand-ins of tests/smoke_env.lua: with Wi-Fi off, from the Draw menu over
-an open note and from the notes list. A dialog with Cancel waits above
-the note while KOReader turns Wi-Fi on, so nothing is drawn meanwhile and
-the notes never go in the middle of a stroke; Cancel sends nothing; a
-Wi-Fi that is still busy or does not come on is said. The sending itself
-is a stand-in that records what was on the screen. Only the top widget
-is ever pressed. Run on its own:
+Smoke test of the Draw menu entries that need Wi-Fi, with Wi-Fi off, as
+main.lua runs them over the stand-ins of tests/smoke_env.lua: Sync notes
+now (sync_now.lua), from the menu over an open note and from the notes
+list, and Test connection, Pair with Mac and Find the Mac on this network.
+A dialog with Cancel waits above the note while KOReader turns Wi-Fi on,
+so nothing is drawn meanwhile and the screen never starts waiting for the
+network in the middle of a stroke; Cancel runs nothing; a Wi-Fi that is
+still busy or does not come on is said. Sending and testing are
+stand-ins that record what was on the screen. Only the top widget is
+ever pressed. Run on its own:
 
-  luajit tests/smoke_sync_now.lua
+  luajit tests/smoke_wifi_off.lua
 
 run.lua starts it in a process of its own.
 ]]
@@ -21,7 +23,7 @@ local tests_dir = script:match("^(.*)/[^/]+$")
 local Env = dofile(tests_dir .. "/smoke_env.lua").setup{ w = 600, h = 800 }
 
 local T = require("helper")
-T.file("smoke_sync_now.lua")
+T.file("smoke_wifi_off.lua")
 
 local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
 local Canvas = require("kobodraw.canvas_widget")
@@ -47,6 +49,14 @@ SyncClient.push_notes = function(o)
     local c = Canvas.current()
     pushes[#pushes + 1] = { ids = o.ids, pen_down = c and c.pen.down or false, top = Env.top() }
     return { ok = true, sent = 1, total = 1, mac = { hub = "Studio" } }
+end
+
+-- Each connection test records the same.
+local tests = {}
+SyncClient.test_connection = function()
+    local c = Canvas.current()
+    tests[#tests + 1] = { pen_down = c and c.pen.down or false }
+    return { ok = true, mac = { hub = "Studio" } }
 end
 
 -- KOReader turning Wi-Fi on: its own message on top until wifi.up().
@@ -214,6 +224,60 @@ T.case("Wi-Fi still busy or not coming on: one message says no notes were sent",
     T.eq(#UIManager._window_stack, 1, "KOReader's message alone")
     clear_screen()
     T.eq(#pushes, 0)
+    Env.check_errors()
+end)
+
+T.case("Test connection, Pair with Mac and Find the Mac over a note with Wi-Fi off: the same waiting dialog", function()
+    clear_screen()
+    plugin:new_note()
+    Env.tick()
+    local c = Canvas.current()
+    -- The stroke connection says it has no TLS support; the pen closes that.
+    pen_tap(300, 600)
+    T.eq(Env.top(), c)
+    local count = #c.note.elements
+    Env.NetworkMgr.wifi = false
+    local entries = {
+        { run = function() plugin:test_connection() end, title = "Waiting for Wi-Fi to test the connection…" },
+        { run = function() plugin:pair_with_mac() end, title = "Waiting for Wi-Fi to pair with a Mac…" },
+        { run = function() plugin:find_mac() end, title = "Waiting for Wi-Fi to look for Macs on this network…" },
+    }
+    for _, entry in ipairs(entries) do
+        local wifi = koreader_wifi()
+        Env.open_menu(c)
+        entry.run()
+        Env.tick()
+        T.eq(wifi.asked, 1, entry.title)
+        T.eq(Env.top(), wifi.info, "KOReader's message on top")
+        pen_tap(300, 600)
+        local waiting = Env.top()
+        T.eq(waiting.title, entry.title)
+        T.truthy(waiting.modal, "the waiting dialog is modal")
+        above_canvas(c, entry.title)
+        Env.stroke({ 150, 500, 200, 520, 250, 540 })
+        T.eq(#c.note.elements, count, "nothing drawn while waiting")
+        press_top("Cancel")
+        T.eq(Env.top().name, "top menu", "back to the menu")
+        wifi.up()
+        T.eq(Env.top().name, "top menu", "nothing runs after Cancel")
+        T.eq(shared.pair_run, nil)
+        Env.close_menu(Env.top())
+        Env.NetworkMgr.wifi = false
+    end
+    T.eq(#tests, 0)
+    -- Once Wi-Fi is up the test runs, with no stroke going on.
+    local wifi = koreader_wifi()
+    plugin:test_connection()
+    Env.tick()
+    pen_tap(300, 600)
+    Env.pen_down(300, 600, 1000)
+    wifi.up()
+    T.eq(#tests, 1)
+    T.eq(tests[1].pen_down, false, "no stroke going on while testing")
+    Env.pen_up(300, 600)
+    Env.tick()
+    T.eq(#c.note.elements, count)
+    clear_screen()
     Env.check_errors()
 end)
 

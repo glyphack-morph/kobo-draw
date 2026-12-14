@@ -313,6 +313,12 @@ function Messages.email_bad_to(part)
     return T(_("%1 is not an email address."), part)
 end
 
+-- Wi-Fi turned on for a tap that needs the network is still connecting
+-- from an earlier request, and KOReader dropped this one.
+function Messages.wifi_busy()
+    return _("Wi-Fi is still connecting from an earlier request. Try again in a moment.")
+end
+
 function Messages.email_no_wifi()
     return _("Wi-Fi did not connect, so nothing was sent. Check Wi-Fi and try again.")
 end

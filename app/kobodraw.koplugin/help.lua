@@ -96,7 +96,7 @@ Before the first sync with a Mac, open pairing on the Mac: choose Pair a tablet 
 
 If the tablet says it is not paired with the Mac at an address, or that the Mac's certificate changed, it stops connecting. Pair with that Mac, or tap the sync cell or pick the address again to try once more. If it says the Mac forgot this tablet, it stops connecting until you pair again. The sync cell shows Pair while the tablet waits for one of these. Forget this Mac removes the pairing of the Mac at the address in use from the tablet and keeps the others; to remove the tablet on the Mac as well, forget it there too.
 
-Test connection tells you right away whether the tablet can reach the hub. Notes are always saved on the tablet first, so drawing works without a hub; changes are sent when the connection comes back.]],
+Test connection tells you right away whether the tablet can reach the hub. When Wi-Fi is off, Pair with Mac, Test connection and Find the Mac on this network turn it on first, while a window with Cancel waits for it. Notes are always saved on the tablet first, so drawing works without a hub; changes are sent when the connection comes back.]],
     },
     {
         "Notes",

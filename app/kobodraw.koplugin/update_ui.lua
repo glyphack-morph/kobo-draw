@@ -27,6 +27,7 @@ local T = require("ffi/util").template
 local _ = require("gettext")
 
 local Canvas = require("kobodraw.canvas_widget")
+local Messages = require("kobodraw.messages")
 local ShareUI = require("kobodraw.share_ui")
 local Updater = require("kobodraw.updater")
 
@@ -308,7 +309,7 @@ function UpdateUI.start(opts)
         UpdateUI.check(ctx)
     end, {
         no_wifi = _("Wi-Fi did not connect, so Draw could not check for an update. Check Wi-Fi and try again."),
-        busy = _("Wi-Fi is still connecting from an earlier request. Try again in a moment."),
+        busy = Messages.wifi_busy(),
     })
 end
 
