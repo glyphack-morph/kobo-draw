@@ -223,9 +223,7 @@ func (e *exporter) ReplacePlainFiles(notes []*note.Note) {
 		if len(plain) == 0 {
 			continue
 		}
-		// Export makes the Obsidian file from the note alone; it reads
-		// the stored bytes only for .excalidraw files.
-		path, err := e.Export(n, nil)
+		path, err := e.Export(n)
 		if err != nil && !errors.Is(err, errUpToDate) {
 			log.Printf("export: kept the .excalidraw file of %s: %v", n.ID(), err)
 			continue
@@ -298,12 +296,12 @@ func (e *exporter) path(base string) string {
 // bytes, or the Obsidian file merged into prev, the note's file already
 // there (nil for a new one). A note with pictures gets them as data URLs, or
 // as image files next to the Obsidian file.
-func (e *exporter) render(n *note.Note, encoded []byte, prev *excalidraw.ObsidianFile) ([]byte, error) {
+func (e *exporter) render(n *note.Note, prev *excalidraw.ObsidianFile) ([]byte, error) {
 	if e.obsidian {
 		return n.Obsidian(prev, note.ObsidianOptions{Files: e.embedded(n, prev), DailyLink: e.dailyLink})
 	}
 	if len(n.FileIDs()) == 0 {
-		return encoded, nil
+		return n.Encode()
 	}
 	return n.EncodeWithFiles(e.files.documentFiles(n))
 }
@@ -311,17 +309,17 @@ func (e *exporter) render(n *note.Note, encoded []byte, prev *excalidraw.Obsidia
 // Export writes the note file and, when the name changed, removes the file
 // written under the note's previous name if it is still the note's. An
 // Obsidian file moving to a new name takes its back of the note and other
-// properties along. encoded holds the note as the bytes of its stored file.
-// It returns the written path. A file that already holds everything the
+// properties along. The file is made from n alone, the note the record of
+// the write describes. It returns the written path. A file that already holds everything the
 // note holds is not written again (see upToDate); Export then returns its
 // path with errUpToDate.
-func (e *exporter) Export(n *note.Note, encoded []byte) (string, error) {
+func (e *exporter) Export(n *note.Note) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	id := n.ID()
 	before, had := e.names.byID[id]
 	want, previous := e.names.Assign(id, n.Name())
-	path, err := e.write(n, encoded, want, previous)
+	path, err := e.write(n, want, previous)
 	if path == "" && had {
 		// Nothing was written: keep the name the note's file has, so the
 		// next try still finds the file of its previous name.
@@ -331,7 +329,7 @@ func (e *exporter) Export(n *note.Note, encoded []byte) (string, error) {
 }
 
 // write places and writes the note's file; see Export.
-func (e *exporter) write(n *note.Note, encoded []byte, want, previous string) (string, error) {
+func (e *exporter) write(n *note.Note, want, previous string) (string, error) {
 	id := n.ID()
 	base, prev, err := e.place(id, SafeName(n.Name()), want)
 	if err != nil {
@@ -356,7 +354,7 @@ func (e *exporter) write(n *note.Note, encoded []byte, want, previous string) (s
 			log.Printf("export: kept %s: the note's file %s exists too", e.path(previous), e.path(base))
 		}
 	}
-	data, err := e.render(n, encoded, prev)
+	data, err := e.render(n, prev)
 	if err != nil {
 		return "", err
 	}

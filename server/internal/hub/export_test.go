@@ -51,15 +51,6 @@ func TestNamerCollisions(t *testing.T) {
 	}
 }
 
-func encoded(t *testing.T, n *note.Note) []byte {
-	t.Helper()
-	b, err := n.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
-}
-
 func TestExporterWritesAndRenames(t *testing.T) {
 	dir := t.TempDir()
 	ex, err := newExporter(dir, false, nil)
@@ -69,8 +60,8 @@ func TestExporterWritesAndRenames(t *testing.T) {
 	a := note.New("a1", "Same", 1)
 	b := note.New("b2", "Same", 2)
 	ex.Reserve([]*note.Note{b, a})
-	pa, _ := ex.Export(a, encoded(t, a))
-	pb, _ := ex.Export(b, encoded(t, b))
+	pa, _ := ex.Export(a)
+	pb, _ := ex.Export(b)
 	if filepath.Base(pa) != "Same.excalidraw" || filepath.Base(pb) != "Same (b2).excalidraw" {
 		t.Errorf("paths %s %s", pa, pb)
 	}
@@ -80,7 +71,7 @@ func TestExporterWritesAndRenames(t *testing.T) {
 		t.Error("export is not byte for byte the stored document")
 	}
 	a.Rename("Other")
-	pa2, err := ex.Export(a, encoded(t, a))
+	pa2, err := ex.Export(a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +110,7 @@ func TestExporterObsidian(t *testing.T) {
 	dir := t.TempDir()
 	ex, _ := newExporter(dir, true, nil)
 	board := note.New("a1", "Board", 1)
-	p, err := ex.Export(board, encoded(t, board))
+	p, err := ex.Export(board)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +123,7 @@ func TestExporterObsidian(t *testing.T) {
 // export writes the note and fails the test on an error.
 func export(t *testing.T, ex *exporter, n *note.Note) string {
 	t.Helper()
-	p, err := ex.Export(n, encoded(t, n))
+	p, err := ex.Export(n)
 	if err != nil {
 		t.Fatal(err)
 	}

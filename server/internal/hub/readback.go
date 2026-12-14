@@ -573,6 +573,8 @@ func (h *Hub) watchExports() {
 // elements. When the note still holds something the file does not (a
 // change on the tablet in the meantime), the note is exported again.
 func (h *Hub) readExport(c fileChange) {
+	h.exportMu.Lock()
+	defer h.exportMu.Unlock()
 	n, ok := h.store.Get(c.id)
 	if !ok {
 		return

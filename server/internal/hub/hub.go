@@ -80,6 +80,12 @@ type Hub struct {
 	// macName is the name the hub gives itself when a tablet pairs.
 	macName string
 
+	// exportMu keeps the export of a note (persist) and the reading of a
+	// changed export file (readExport) apart. Without it persist could
+	// take the note just before readExport applied an edit from the file
+	// and recorded the file as read, and then write over that edit.
+	exportMu sync.Mutex
+
 	mu     sync.Mutex
 	active string
 	// hover says whether the device should stream hover positions. It
@@ -386,8 +392,9 @@ func (h *Hub) Close() error {
 // export file the user changed is read first (watchExports), which then
 // exports the note again when it still holds more than the file.
 func (h *Hub) persist(id string) {
-	data, err := h.store.Save(id)
-	if err != nil {
+	h.exportMu.Lock()
+	defer h.exportMu.Unlock()
+	if _, err := h.store.Save(id); err != nil {
 		log.Printf("save %s: %v", id, err)
 		return
 	}
@@ -399,7 +406,7 @@ func (h *Hub) persist(id string) {
 	if h.exporter == nil || h.exporter.unread(id) {
 		return
 	}
-	path, err := h.exporter.Export(n, data)
+	path, err := h.exporter.Export(n)
 	if errors.Is(err, errUpToDate) {
 		return
 	}
