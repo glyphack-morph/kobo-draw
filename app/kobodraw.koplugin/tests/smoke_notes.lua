@@ -664,5 +664,41 @@ T.case("a note that breaks while the list shows it: open, rename, export, share 
     Env.check_errors()
 end)
 
+T.case("Rename: a failed save says so and keeps the old name; ink stored meanwhile stays", function()
+    local ids = make_notes(1)
+    local menu = open_list()
+    Env.hold_item("Note 1")
+    Env.press_top("Rename")
+    local dialog = Env.top()
+    T.eq(dialog.kind, "input")
+    dialog.typed = "Renamed"
+    store.save = function() return nil, "No space left on device" end
+    local ok, err = pcall(Env.press_top, "Rename")
+    store.save = nil
+    assert(ok, err)
+    T.eq(Env.top().text, "The note could not be renamed: No space left on device\nIt keeps its old name.")
+    Env.UIManager:close(Env.top())
+    Env.tick()
+    T.eq(top_menu(), menu)
+    T.truthy(line("Note 1"), "listed under its old name")
+    T.eq(store:load(ids[1]).name, "Note 1")
+    -- A sync stores ink while the dialog is open: the rename keeps it.
+    Env.hold_item("Note 1")
+    Env.press_top("Rename")
+    Env.top().typed = "Renamed"
+    local note = store:load(ids[1])
+    local count = #note.elements
+    note:put_remote({ id = "from-mac", type = "freedraw", x = 10, y = 10, points = { { 0, 0 }, { 20, 20 } }, updated = os.time() * 1000 })
+    assert(#note.elements == count + 1, "a stroke added")
+    assert(store:save(note))
+    Env.press_top("Rename")
+    local after = store:load(ids[1])
+    T.eq(after.name, "Renamed")
+    T.eq(#after.elements, count + 1, "the ink stored meanwhile stays")
+    T.truthy(line("Renamed"))
+    close_list()
+    Env.check_errors()
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)

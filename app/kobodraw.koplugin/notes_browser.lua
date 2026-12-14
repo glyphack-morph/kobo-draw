@@ -426,6 +426,10 @@ function NotesBrowser:sync(id, name)
     })
 end
 
+-- Asks for a new name and saves the note under it. The note is loaded
+-- again when Rename is tapped, so ink a sync stored while the dialog was
+-- open stays; a failed save is said, and the note keeps its old name (the
+-- file is replaced whole or not at all).
 function NotesBrowser:rename(id)
     local note = self:load(id)
     if not note then
@@ -451,9 +455,18 @@ function NotesBrowser:rename(id)
                         if not name or name:match("^%s*$") then
                             return
                         end
-                        note.name = name
-                        note:touch(os.time())
-                        self.store:save(note)
+                        local now = self:load(id)
+                        if not now then
+                            return
+                        end
+                        now.name = name
+                        now:touch(os.time())
+                        local ok, err = self.store:save(now)
+                        if not ok then
+                            UIManager:show(InfoMessage:new{
+                                text = T(_("The note could not be renamed: %1\nIt keeps its old name."), tostring(err)),
+                            })
+                        end
                         self:reload()
                     end,
                 },
