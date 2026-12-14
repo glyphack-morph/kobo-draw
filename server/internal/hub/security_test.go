@@ -507,6 +507,8 @@ func TestPairingNeedsArmingOnTheMac(t *testing.T) {
 	if _, ok := p.read().(protocol.Paired); !ok {
 		t.Fatal("not paired")
 	}
+	// The tablet hears paired just before the hub ends the request.
+	v.expect("pair_done")
 	again := sendPair(t, h)
 	if m, ok := again.read().(protocol.PairFailed); !ok || m.Reason != "not_armed" {
 		t.Fatalf("pair after a pairing without arming again: %#v", m)
@@ -745,6 +747,8 @@ func TestPromptGapEndsAfterAPairing(t *testing.T) {
 	if _, ok := p.read().(protocol.Paired); !ok {
 		t.Fatal("not paired")
 	}
+	// The tablet hears paired just before the hub ends the request.
+	v.expect("pair_done")
 	next := startPairing(t, h)
 	if w, ok := next.read().(protocol.PairWait); !ok {
 		t.Fatalf("a second tablet right after a pairing got %#v", w)

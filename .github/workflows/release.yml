@@ -32,7 +32,7 @@ jobs:
         working-directory: app/kobodraw.koplugin
         run: luajit tests/run.lua
       - name: Spoon tests
-        run: luajit hammerspoon/tests/test_frame.lua
+        run: luajit hammerspoon/tests/test_frame.lua && luajit hammerspoon/tests/test_hub.lua
 
   build:
     needs: test

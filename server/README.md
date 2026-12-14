@@ -164,7 +164,7 @@ The page only works on this Mac. Port 8787 is not on the network.
 
 ## Pick the export folder
 
-The hub waits until a note has not changed for 1 second, then writes it. The file name is the note name. If two notes have the same name, the second one gets its id added, like "Meeting (20261109-143012-k7x2).excalidraw". When you rename a note, the old file is removed.
+The hub waits until a note has not changed for 1 second, then writes it. The file name is the note name. If two notes have the same name, the second one gets its id added, like "Meeting (20261109-143012-k7x2).excalidraw". When you rename a note, the old file is removed; a rename that only changes upper and lower case keeps it, since macOS sees the same file under both names.
 
 The hub never writes over a file that is not the note's. A .excalidraw file is the note's when its kobodraw.id is the note's id, a .excalidraw.md file when its kobodraw-id property is (see Obsidian). When another file already has the name, the note is written as "Name (note id)" instead, then "Name (note id) 2" up to 9, and the hub logs once which file it left alone. A note keeps writing to the file that is its own, also after a restart.
 
@@ -412,7 +412,7 @@ These are the choices the hub makes where the protocol leaves room.
 - screenshot from the tablet goes to every viewer. When no viewer is connected the hub answers the tablet with {"t":"background","note":"...","error":"no overlay connected"}.
 - A background message from the tablet without a url or an error removes that note's background, the same as DELETE /api/notes/NOTE-ID/background. The tablet sends {"t":"background","note":"...","cleared":true} when Hide screen is tapped.
 - A background message with an error from a viewer goes to every tablet. The overlay sends one when screen pictures are off on the Mac (Allow screen pictures in the chooser, off until turned on) or the capture failed.
-- Backgrounds live in <data-dir>/backgrounds as NOTE-ID.png or NOTE-ID.jpg, one per note. They are not part of the note document and are never exported. rev starts at 1 for images found at start and goes up by one on every new image or delete.
+- Backgrounds live in <data-dir>/backgrounds as NOTE-ID.png or NOTE-ID.jpg, one per note. They are not part of the note document and are never exported. rev is at least the time in milliseconds: an image found at start gets the time of its file, and every new image or delete gets a rev later than the last one and than the current time, so revs keep growing across restarts.
 - Viewers get the background url as a path, /api/notes/NOTE-ID/background.png. A tablet gets no url: it fetches the image on a second TLS connection with get_background. The hub sends the background message when the tablet makes a note active that has a background, and whenever a background changes.
 - A background message also carries "file": the id of the same bytes in the note's picture store (the SHA-1 of the bytes, in hex). A tablet with pictures fetches the image, places it in the note as a locked image element with that fileId below everything (customData.kobodraw_role "screen"), and answers {"t":"background","note":"...","rev":R,"taken":true}. When rev still matches, the hub then forgets the background without telling anyone, so it is not offered again; the picture lives on as an element. An older tablet never sends taken and keeps getting the background as before. rev may come as a float such as 3.0.
 

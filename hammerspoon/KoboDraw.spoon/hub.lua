@@ -47,9 +47,11 @@ local function defaultBinary()
 end
 
 -- Matches only a process whose command line starts with the binary path, so
--- the shell running the check itself is never counted.
+-- the shell running the check itself is never counted. pgrep and pkill read
+-- the pattern as an extended regular expression, so the characters that
+-- mean something there, like the ( ) of "Dropbox (Personal)", are escaped.
 local function processPattern(bin)
-    return "^" .. bin .. "( |$)"
+    return "^" .. bin:gsub("[%]%[%(%)%.%*%+%?{}|%^%$\\]", "\\%0") .. "( |$)"
 end
 
 function Hub.running(bin)
@@ -101,16 +103,37 @@ function Hub.stop(bin)
     hs.execute("pkill -f " .. shellQuote(processPattern(bin)))
 end
 
--- Stops the hub, then starts it again a second later with the options of
--- the last start call and prints the ready block.
+-- How often Restart hub looks whether the old hub has exited, and how long
+-- it waits for that, in seconds. A hub saves and exports pending notes
+-- before it exits, which can take a while in a cloud folder.
+local STOP_POLL = 0.25
+local STOP_WAIT = 15
+
+-- Stops the hub, then starts it again with the options of the last start
+-- call once the old one has exited, and prints the ready block. A hub the
+-- Spoon did not start (run with hub = false) is left alone.
 function Hub.restart()
-    local cfg = config or {}
+    local cfg = config
+    if not cfg then
+        Util.log("Restart hub does nothing: run was given hub = false, so the hub runs some other way")
+        return
+    end
     Hub.stop(cfg.bin)
-    Util.log("hub stopped, starting it again")
-    hs.timer.doAfter(1, function()
+    Util.log("hub stopping, it starts again once it has exited")
+    local waited = 0
+    local function startAgain()
+        if Hub.running(cfg.bin) and waited < STOP_WAIT then
+            waited = waited + STOP_POLL
+            hs.timer.doAfter(STOP_POLL, startAgain)
+            return
+        end
+        if waited >= STOP_WAIT then
+            Util.log("the hub did not exit within " .. STOP_WAIT .. " seconds; see " .. (cfg.log or "the hub log"))
+        end
         Hub.start(cfg)
         Hub.announce()
-    end)
+    end
+    hs.timer.doAfter(STOP_POLL, startAgain)
 end
 
 ------------------------------------------------------------------------------

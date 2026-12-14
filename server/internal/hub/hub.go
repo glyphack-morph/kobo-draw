@@ -262,6 +262,7 @@ func (h *Hub) Start() error {
 			h.readExport(c)
 		}
 		h.exporter.ReplacePlainFiles(h.allNotes())
+		h.exporter.RemoveUnshownPictures()
 	}
 	h.startDiscovery()
 	h.httpSrv = &http.Server{Handler: h.guard(h.routes()), ReadHeaderTimeout: 10 * time.Second}

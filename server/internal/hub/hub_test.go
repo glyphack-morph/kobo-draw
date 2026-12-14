@@ -140,6 +140,19 @@ func (d *fakeDevice) send(lines ...string) {
 	}
 }
 
+// sync waits until the hub has applied every line sent before: the hub
+// takes lines in order and answers a later hello with welcome. Lines read
+// on the way are dropped.
+func (d *fakeDevice) sync() {
+	d.t.Helper()
+	d.send(`{"t":"hello","proto":3,"device":"test","app":"test","token":"` + d.token + `"}`)
+	for {
+		if _, ok := d.read().(protocol.Welcome); ok {
+			return
+		}
+	}
+}
+
 func (d *fakeDevice) read() protocol.Message {
 	d.t.Helper()
 	d.conn.SetReadDeadline(time.Now().Add(3 * time.Second))
@@ -324,8 +337,7 @@ func TestViewerOpenAndFollow(t *testing.T) {
 	other := note.New("other-note", "Other", 1)
 	ob, _ := protocol.Encode(protocol.Snapshot{Note: other})
 	d.send(snapshotLine("Main", 100), string(ob), `{"t":"active","note":"`+testNote+`"}`)
-	d.read()
-	d.read()
+	d.sync()
 
 	v := dialViewer(t, h)
 	v.expect("notes")
