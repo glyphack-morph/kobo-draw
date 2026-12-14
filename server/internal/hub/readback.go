@@ -312,9 +312,8 @@ func (e *exporter) knows(id, path string, st stamp) bool {
 
 // unread reports whether the note's export file changed since the hub
 // last wrote or read it. The hub reads it before it writes the note there.
+// The caller holds mu.
 func (e *exporter) unread(id string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	path, ok := e.watched(id)
 	if !ok {
 		return false

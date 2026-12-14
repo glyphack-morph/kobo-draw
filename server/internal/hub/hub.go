@@ -403,11 +403,11 @@ func (h *Hub) persist(id string) {
 		return
 	}
 	h.pruneFiles(n)
-	if h.exporter == nil || h.exporter.unread(id) {
+	if h.exporter == nil {
 		return
 	}
 	path, err := h.exporter.Export(n)
-	if errors.Is(err, errUpToDate) {
+	if errors.Is(err, errUpToDate) || errors.Is(err, errUnread) {
 		return
 	}
 	if err != nil {

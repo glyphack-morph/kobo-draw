@@ -120,6 +120,22 @@ func TestExporterObsidian(t *testing.T) {
 	}
 }
 
+// readFile records the note's file at path as read, the way the hub does
+// once it took the edits in it (readExport): with its drawing when it is
+// the note's file, without when it cannot be read as one.
+func readFile(t *testing.T, ex *exporter, n *note.Note, path string) {
+	t.Helper()
+	st, _ := statFile(path)
+	c := fileChange{id: n.ID(), path: path, st: st}
+	f, err := ex.readBack(c)
+	if err != nil {
+		ex.read(c.id, path, st, nil, 0, 0)
+		return
+	}
+	els, _, _ := f.elements(n, ex.known(c.id, path).els())
+	ex.read(c.id, path, st, fingerprints(els), metaHash(n), 0)
+}
+
 // export writes the note and fails the test on an error.
 func export(t *testing.T, ex *exporter, n *note.Note) string {
 	t.Helper()
@@ -161,6 +177,7 @@ func TestObsidianExportKeepsTheUsersParts(t *testing.T) {
 	edited := strings.Replace(first, "  - excalidraw\n", "  - excalidraw\n  - sketch\nproject: \"[[Garden]]\"\n", 1)
 	edited = strings.Replace(edited, day, "Ideas for the garden.\n", 1)
 	writeString(t, p, edited)
+	readFile(t, ex, n, p)
 	n.Kobodraw.Updated += 3600
 	n.Rename("Board")
 	export(t, ex, n)
@@ -217,6 +234,7 @@ func TestExportNeverWritesOverOtherFiles(t *testing.T) {
 	// The note's own file that can no longer be merged is left as it is.
 	broken := "---\nkobodraw-id: a1\n---\nthe drawing data was deleted\n"
 	writeString(t, p, broken)
+	readFile(t, ex2, n, p)
 	p3 := export(t, ex2, n)
 	if p3 == p || readString(t, p) != broken {
 		t.Errorf("written to %s; broken file now:\n%s", p3, readString(t, p))
@@ -355,11 +373,20 @@ func snapshot(t *testing.T, dir string) string {
 	return strings.Join(out, "\n")
 }
 
-// startObsidian runs what an Obsidian hub runs at start on dir.
-func startObsidian(dir string, files *fileStore, notes []*note.Note) *exporter {
+// startObsidian runs what an Obsidian hub runs at start on dir: the
+// note's files that changed are read, then the plain files replaced.
+func startObsidian(t *testing.T, dir string, files *fileStore, notes []*note.Note) *exporter {
+	t.Helper()
 	ex, _ := newExporter(dir, true, files)
 	ex.dailyLink = false
 	ex.Reserve(notes)
+	for _, c := range ex.changed(true) {
+		for _, n := range notes {
+			if n.ID() == c.id {
+				readFile(t, ex, n, c.path)
+			}
+		}
+	}
 	ex.ReplacePlainFiles(notes)
 	ex.RemoveUnshownPictures()
 	return ex
@@ -394,7 +421,7 @@ func TestObsidianStartReplacesPlainFiles(t *testing.T) {
 	mdBoth := export(t, ob, both)
 	writeString(t, mdBoth, strings.Replace(readString(t, mdBoth), "⚠==\n", "⚠==\nmy text\n", 1))
 
-	startObsidian(dir, files, notes)
+	startObsidian(t, dir, files, notes)
 	for _, name := range []string{"Board.excalidraw", "Both.excalidraw", "Pictures p4.excalidraw", "Board (e6).excalidraw"} {
 		if exists(filepath.Join(dir, name)) {
 			t.Errorf("%s was not removed", name)
@@ -431,7 +458,7 @@ func TestObsidianStartReplacesPlainFiles(t *testing.T) {
 	// The next start writes and removes nothing.
 	before := snapshot(t, dir)
 	time.Sleep(20 * time.Millisecond)
-	startObsidian(dir, files, notes)
+	startObsidian(t, dir, files, notes)
 	if after := snapshot(t, dir); after != before {
 		t.Errorf("the second start changed the folder:\n%s\n%s", before, after)
 	}
@@ -456,7 +483,7 @@ func TestObsidianStartLeavesOddPlainFiles(t *testing.T) {
 	if _, err := os.ReadFile(lockedPath); err == nil {
 		t.Skip("running with rights that read any file")
 	}
-	startObsidian(dir, nil, notes)
+	startObsidian(t, dir, nil, notes)
 	if !exists(filepath.Join(dir, "Linked.excalidraw")) || !exists(elsewhere) || !exists(lockedPath) {
 		t.Error("a link or an unreadable file was removed")
 	}

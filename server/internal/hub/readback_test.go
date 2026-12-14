@@ -534,8 +534,9 @@ func TestRecordFromBeforeGenerations(t *testing.T) {
 	n := note.New(testNote, "Board", 1)
 	putAll(t, n, rectJSON("r1", 0, 100), rectJSON("r2", 20, 100))
 	path := export(t, ex, n)
+	st, _ := statFile(path)
 	ex.mu.Lock()
-	ex.written[testNote] = &written{Path: path, Els: fingerprints(n.Elements)}
+	ex.written[testNote] = &written{Path: path, Size: st.size, Mod: st.mod, Els: fingerprints(n.Elements)}
 	ex.mu.Unlock()
 	old := slices.Clone(n.Elements)
 

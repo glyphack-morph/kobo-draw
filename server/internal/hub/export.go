@@ -155,6 +155,11 @@ const picturesDir = "kobodraw-files"
 // holds everything the note holds.
 var errUpToDate = errors.New("the export file is up to date")
 
+// errUnread says Export did not write the note's file, since the file
+// changed after the hub last wrote or read it, or while it was writing.
+// The hub reads the file first.
+var errUnread = errors.New("the export file changed since the hub last wrote or read it")
+
 func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("create export dir: %w", err)
@@ -274,7 +279,7 @@ func (e *exporter) plainFiles(n *note.Note) []string {
 	var out []string
 	for _, base := range variants(SafeName(n.Name()), n.ID()) {
 		path := filepath.Join(e.dir, base+".excalidraw")
-		if st, _, _ := e.inspectAs(path, n.ID(), false); st == fileOurs {
+		if e.inspectAs(path, n.ID(), false).state == fileOurs {
 			out = append(out, path)
 		}
 	}
@@ -310,13 +315,18 @@ func (e *exporter) render(n *note.Note, prev *excalidraw.ObsidianFile) ([]byte, 
 // written under the note's previous name if it is still the note's. An
 // Obsidian file moving to a new name takes its back of the note and other
 // properties along. The file is made from n alone, the note the record of
-// the write describes. It returns the written path. A file that already holds everything the
-// note holds is not written again (see upToDate); Export then returns its
-// path with errUpToDate.
+// the write describes. It returns the written path. A file that already
+// holds everything the note holds is not written again (see upToDate);
+// Export then returns its path with errUpToDate. A note's file that changed
+// since the hub last wrote or read it, or that changes while Export writes,
+// is left as it is, to be read first: Export then returns errUnread.
 func (e *exporter) Export(n *note.Note) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	id := n.ID()
+	if e.unread(id) {
+		return "", errUnread
+	}
 	before, had := e.names.byID[id]
 	want, previous := e.names.Assign(id, n.Name())
 	path, err := e.write(n, want, previous)
@@ -331,7 +341,7 @@ func (e *exporter) Export(n *note.Note) (string, error) {
 // write places and writes the note's file; see Export.
 func (e *exporter) write(n *note.Note, want, previous string) (string, error) {
 	id := n.ID()
-	base, prev, err := e.place(id, SafeName(n.Name()), want)
+	base, target, err := e.place(id, SafeName(n.Name()), want)
 	if err != nil {
 		return "", err
 	}
@@ -341,15 +351,16 @@ func (e *exporter) write(n *note.Note, want, previous string) (string, error) {
 		e.shown[id] = n.FileIDs()
 		return path, errUpToDate
 	}
-	old := ""
+	prev := target.parsed
+	var old *look
 	if previous != "" && previous != base && !sameFile(e.path(previous), path) {
-		st, f, _ := e.inspect(e.path(previous), id)
+		l := e.inspect(e.path(previous), id)
 		switch {
-		case st != fileOurs:
+		case l.state != fileOurs:
 		case !e.obsidian:
-			old = e.path(previous)
+			old = &l
 		case prev == nil:
-			prev, old = f, e.path(previous)
+			prev, old = l.parsed, &l
 		default:
 			log.Printf("export: kept %s: the note's file %s exists too", e.path(previous), e.path(base))
 		}
@@ -358,7 +369,7 @@ func (e *exporter) write(n *note.Note, want, previous string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := store.WriteFileAtomic(path, data); err != nil {
+	if err := store.WriteFileIf(path, data, target.unchanged); err != nil {
 		return "", err
 	}
 	e.wrote(n, path)
@@ -366,10 +377,14 @@ func (e *exporter) write(n *note.Note, want, previous string) (string, error) {
 		e.shown[id] = n.FileIDs()
 		e.cleanPictures()
 	}
-	if old == "" {
+	if old == nil {
 		return path, nil
 	}
-	if err := os.Remove(old); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if old.unchanged() != nil {
+		log.Printf("export: kept %s: it changed while the note was written to %s", old.path, path)
+		return path, nil
+	}
+	if err := os.Remove(old.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return path, fmt.Errorf("remove old export: %w", err)
 	}
 	return path, nil
@@ -378,9 +393,11 @@ func (e *exporter) write(n *note.Note, want, previous string) (string, error) {
 // place picks the file the note is written to among its names: the first
 // whose file is the note's, or else the first that is free. Names another
 // note holds and files that are not the note's are passed over. It returns
-// the base and, for Obsidian, the note's file there parsed, or nil when the
-// file is new.
-func (e *exporter) place(id, safe, want string) (string, *excalidraw.ObsidianFile, error) {
+// the base and what the exporter saw of the file there: missing, or the
+// note's (for Obsidian parsed). The note's file the hub has a record of
+// must be as the hub last wrote or read it; one that changed since is
+// errUnread.
+func (e *exporter) place(id, safe, want string) (string, look, error) {
 	names := []string{want}
 	for _, v := range variants(safe, id) {
 		if v != want {
@@ -392,27 +409,29 @@ func (e *exporter) place(id, safe, want string) (string, *excalidraw.ObsidianFil
 		if e.names.takenByOther(id, base) {
 			continue
 		}
-		path := e.path(base)
-		st, f, why := e.inspect(path, id)
-		switch st {
+		l := e.inspect(e.path(base), id)
+		switch l.state {
 		case fileOurs:
-			delete(e.warned, path)
-			return base, f, nil
+			delete(e.warned, l.path)
+			if w := e.written[id]; w != nil && w.Path == l.path && w.stamp() != l.stamp {
+				return "", look{}, errUnread
+			}
+			return base, l, nil
 		case fileMissing:
 			if free == "" {
 				free = base
 			}
 		default:
-			if e.warned[path] != why.Error() {
-				e.warned[path] = why.Error()
-				log.Printf("export: leaving %s as it is: %v", path, why)
+			if e.warned[l.path] != l.why.Error() {
+				e.warned[l.path] = l.why.Error()
+				log.Printf("export: leaving %s as it is: %v", l.path, l.why)
 			}
 		}
 	}
 	if free == "" {
-		return "", nil, fmt.Errorf("no free file name for %q: other files hold all of its names", safe)
+		return "", look{}, fmt.Errorf("no free file name for %q: other files hold all of its names", safe)
 	}
-	return free, nil, nil
+	return free, look{path: e.path(free), state: fileMissing}, nil
 }
 
 // sameFile reports whether two paths name the same existing file, as
@@ -454,43 +473,74 @@ func statFile(path string) (stamp, bool) {
 	return stampOf(info), true
 }
 
+// look is what the exporter saw of a file in the export folder.
+type look struct {
+	path  string
+	state fileState
+	// stamp is the file's stamp before it was read, zero when missing.
+	stamp stamp
+	// parsed is the note's Obsidian file, nil otherwise.
+	parsed *excalidraw.ObsidianFile
+	// why says why a file is not the note's.
+	why error
+}
+
+// unchanged returns errUnread when the file is not as the exporter saw
+// it: changed, or there now while it was missing.
+func (l look) unchanged() error {
+	st, ok := statFile(l.path)
+	if ok != (l.state != fileMissing) || st != l.stamp {
+		return errUnread
+	}
+	return nil
+}
+
 // inspect tells whether the file at path, in the exporter's format, is
 // missing, the note's own or not; see inspectAs.
-func (e *exporter) inspect(path, id string) (fileState, *excalidraw.ObsidianFile, error) {
+func (e *exporter) inspect(path, id string) look {
 	return e.inspectAs(path, id, e.obsidian)
 }
 
 // inspectAs tells whether the file at path is missing, the note's own or
 // not, reading it as an Obsidian file or as a .excalidraw file. A note's
 // Obsidian file comes back parsed. A file that cannot be read or parsed
-// safely counts as not the note's, so it is never written over; the error
-// says why.
-func (e *exporter) inspectAs(path, id string, obsidian bool) (fileState, *excalidraw.ObsidianFile, error) {
+// safely counts as not the note's, so it is never written over; why says
+// why.
+func (e *exporter) inspectAs(path, id string, obsidian bool) look {
+	l := look{path: path, state: fileOther}
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fileMissing, nil, nil
+		l.state = fileMissing
+		return l
 	}
 	if err != nil {
-		return fileOther, nil, err
+		l.why = err
+		return l
 	}
 	if !info.Mode().IsRegular() {
-		return fileOther, nil, errors.New("not a regular file")
+		l.why = errors.New("not a regular file")
+		return l
 	}
+	l.stamp = stampOf(info)
 	ours := e.ours(id, path)
-	if !obsidian && ours && e.written[id].stamp() == stampOf(info) {
-		return fileOurs, nil, nil
+	if !obsidian && ours && e.written[id].stamp() == l.stamp {
+		l.state = fileOurs
+		return l
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return fileOther, nil, err
+		l.why = err
+		return l
 	}
 	other := ""
 	var f *excalidraw.ObsidianFile
 	if obsidian {
 		if f, err = excalidraw.ParseObsidian(b); errors.Is(err, excalidraw.ErrNoFrontMatter) {
-			return fileOther, nil, errors.New("it is not a kobo-draw note file")
+			l.why = errors.New("it is not a kobo-draw note file")
+			return l
 		} else if err != nil {
-			return fileOther, nil, fmt.Errorf("it cannot be merged safely: %w", err)
+			l.why = fmt.Errorf("it cannot be merged safely: %w", err)
+			return l
 		}
 		other = f.NoteID()
 	} else if scene, err := excalidraw.ParseScene(b); err == nil {
@@ -503,11 +553,13 @@ func (e *exporter) inspectAs(path, id string, obsidian bool) (fileState, *excali
 	}
 	switch other {
 	case id:
-		return fileOurs, f, nil
+		l.state, l.parsed = fileOurs, f
 	case "":
-		return fileOther, nil, errors.New("it is not a kobo-draw note file")
+		l.why = errors.New("it is not a kobo-draw note file")
+	default:
+		l.why = fmt.Errorf("it is the file of note %s", other)
 	}
-	return fileOther, nil, fmt.Errorf("it is the file of note %s", other)
+	return l
 }
 
 // embedded returns the Embedded Files lines of the note's pictures. A
