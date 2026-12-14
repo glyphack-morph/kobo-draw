@@ -239,7 +239,9 @@ func oldestFirst(notes []*note.Note) {
 // when it could not; with keep the file becomes the note's own file. It
 // gets every .excalidraw file of the note the hub did not write or read
 // as it is now (one under another of the note's names, say), which stays
-// when it cannot be read.
+// when it cannot be read, and the note's Obsidian file when Export finds
+// it is not as the hub wrote or read it (an Obsidian file from before the
+// folder was plain, edited meanwhile).
 //
 // A .excalidraw file also stays when the Obsidian file cannot be written
 // or does not link every picture the hub stores for the note, since the
@@ -269,6 +271,14 @@ func (e *exporter) ReplacePlainFiles(notes []*note.Note, take func(c fileChange,
 			continue
 		}
 		path, err := e.Export(n)
+		if errors.Is(err, errUnread) {
+			if c, ok := e.unreadFile(n.ID()); ok {
+				if m, ok := take(c, true); ok {
+					n = m
+					path, err = e.Export(n)
+				}
+			}
+		}
 		if err != nil && !errors.Is(err, errUpToDate) {
 			log.Printf("export: kept the .excalidraw file of %s: %v", n.ID(), err)
 			continue
@@ -408,7 +418,7 @@ func (e *exporter) Export(n *note.Note) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	id := n.ID()
-	if e.unread(id) {
+	if _, unread := e.unread(id); unread {
 		return "", errUnread
 	}
 	before, had := e.names.byID[id]
@@ -441,6 +451,11 @@ func (e *exporter) write(n *note.Note, want, previous string) (string, error) {
 		l := e.inspect(e.path(previous), id)
 		switch {
 		case l.state != fileOurs:
+		case !e.knows(id, l.path, l.stamp):
+			if msg := "unread"; e.warned[l.path] != msg {
+				e.warned[l.path] = msg
+				log.Printf("export: kept %s: the hub has not read it as it is", l.path)
+			}
 		case !e.obsidian:
 			old = &l
 		case prev == nil:
@@ -478,9 +493,11 @@ func (e *exporter) write(n *note.Note, want, previous string) (string, error) {
 // whose file is the note's, or else the first that is free. Names another
 // note holds and files that are not the note's are passed over. It returns
 // the base and what the exporter saw of the file there: missing, or the
-// note's (for Obsidian parsed). The note's file the hub has a record of
-// must be as the hub last wrote or read it; one that changed since is
-// errUnread.
+// note's (for Obsidian parsed). The note's file must be as the hub last
+// wrote or read it. One that is not, changed since or never read (a file
+// from before the folder changed format, or one put back from a backup),
+// is errUnread: it becomes the note's own file, which the hub reads
+// before it writes the note there.
 func (e *exporter) place(id, safe, want string) (string, look, error) {
 	names := []string{want}
 	for _, v := range variants(safe, id) {
@@ -497,7 +514,10 @@ func (e *exporter) place(id, safe, want string) (string, look, error) {
 		switch l.state {
 		case fileOurs:
 			delete(e.warned, l.path)
-			if w := e.written[id]; w != nil && w.Path == l.path && w.stamp() != l.stamp {
+			if !e.knows(id, l.path, l.stamp) {
+				if w := e.written[id]; w == nil || w.Path != l.path {
+					e.keep(id, &written{Path: l.path})
+				}
 				return "", look{}, errUnread
 			}
 			return base, l, nil
