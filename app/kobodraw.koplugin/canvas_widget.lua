@@ -2890,16 +2890,29 @@ end
 
 -- Eraser.
 
+-- The ids the eraser leaves alone, as a set: in write in box mode the box
+-- and its text, which the ink is written into. Nil otherwise.
+function Canvas:eraser_spares()
+    local w = self.writing
+    local box = w and self.note.by_id[w.box_id]
+    if not box then
+        return nil
+    end
+    local text = BoundText.text_of(self.note, box)
+    return { [box.id] = true, [text and text.id or box.id] = true }
+end
+
 -- Erases what the eraser circle at a canvas point touches and tells the
 -- hub. Returns the canvas box of what changed, or nil.
 function Canvas:erase_step(cx, cy)
     local note = self.note
     local r = self.eraser_radius
+    local spare = self:eraser_spares()
     local changes
     if self.state.eraser_mode == "pixel" then
-        changes = note:erase_pixels(cx, cy, r)
+        changes = note:erase_pixels(cx, cy, r, spare)
     else
-        local change = note:erase_whole(cx, cy, r)
+        local change = note:erase_whole(cx, cy, r, spare)
         changes = change and { change } or nil
     end
     if not changes then

@@ -200,6 +200,50 @@ T.case("the erasers leave ink under the corner toggles and the Done button alone
     Env.check_errors()
 end)
 
+T.case("in write in box mode the erasers never take the box or its text, only the ink", function()
+    local c = new_canvas()
+    local box, text = boxed_text(c, 150, 300, 350, 400, "words")
+    c:enter_write_mode(box.id)
+    Env.advance(1)
+    T.truthy(c.writing, "write in box mode is on")
+    local x, y, w, h = c.view:box_to_screen_rect(Ink.element_frame(box))
+    Env.stroke({ x + w * 0.2, y + h * 0.3, x + w * 0.5, y + h * 0.35, x + w * 0.8, y + h * 0.3 })
+    local ink = last(c)
+    T.eq(ink.type, "freedraw", "the pen wrote")
+    for _, mode in ipairs({ "stroke", "pixel" }) do
+        c.state.eraser_mode = mode
+        for _, e in ipairs(erasers()) do
+            local name, start, stop = e[1], e[2], e[3]
+            start()
+            -- Along the outline, inside and outside it, and over the text.
+            Env.stroke({ x + 10, y, x + w / 2, y + 2, x + w - 10, y - 2 })
+            Env.stroke({ x + 2, y + 10, x - 2, y + h / 2, x + 1, y + h - 10 })
+            local tx, ty = c.view:to_screen(text.x + text.width / 2, text.y + text.height / 2)
+            Env.stroke({ tx - 20, ty, tx + 20, ty })
+            stop()
+            T.truthy(c.note.by_id[box.id], mode .. ", " .. name .. ": the box stays")
+            T.truthy(c.note.by_id[text.id], mode .. ", " .. name .. ": its text stays")
+        end
+    end
+    c.state.eraser_mode = "stroke"
+    Env.pen_tool = 2
+    Env.stroke({ x + w * 0.5, y + h * 0.2, x + w * 0.5, y + h * 0.45 })
+    Env.pen_tool = 1
+    T.falsy(c.note.by_id[ink.id], "the ink written in the box is erased")
+    c:leave_write_mode(true)
+    Env.advance(2)
+    T.truthy(c.note.by_id[box.id], "the box is there after the mode")
+    -- Out of the mode the box erases as before.
+    local fx, fy, fw = c.view:box_to_screen_rect(Ink.element_frame(c.note.by_id[box.id]))
+    Env.pen_tool = 2
+    Env.stroke({ fx + 10, fy, fx + fw / 2, fy })
+    Env.pen_tool = 1
+    T.falsy(c.note.by_id[box.id], "out of the mode the eraser takes the box")
+    Env.advance(2)
+    Env.shows_full_render(c, "after the erasers")
+    Env.check_errors()
+end)
+
 T.case("a lasso across an open bar or the corner toggles leaves the ink hidden under them out", function()
     local c = new_canvas()
     Env.stroke({ 200, 30, 230, 35, 260, 40 })

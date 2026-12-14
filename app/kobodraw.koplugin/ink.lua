@@ -1098,10 +1098,28 @@ function Ink.split_stroke(el, cx, cy, r)
     return pieces
 end
 
--- Stroke eraser: removes every element the circle touches. A shape and its
--- text go together. Returns the applied change, or nil when nothing was hit.
-function Note:erase_whole(cx, cy, r)
+-- What the eraser circle takes: the elements it touches, a shape with its
+-- text and a text with its shape, leaving out the ids in the set `spare`.
+local function erasable(self, cx, cy, r, spare)
     local hits = BoundText.with_partners(self, self:hit_test(cx, cy, r))
+    if not spare then
+        return hits
+    end
+    local kept = {}
+    for _, el in ipairs(hits) do
+        if not spare[el.id] then
+            kept[#kept + 1] = el
+        end
+    end
+    return kept
+end
+
+-- Stroke eraser: removes every element the circle touches. A shape and its
+-- text go together. The ids in the set `spare` (optional) are never
+-- erased, nor is a shape or text through its partner among them. Returns
+-- the applied change, or nil when nothing was hit.
+function Note:erase_whole(cx, cy, r, spare)
+    local hits = erasable(self, cx, cy, r, spare)
     if #hits == 0 then
         return nil
     end
@@ -1111,10 +1129,11 @@ end
 -- Pixel eraser: freedraws lose the points under the circle and split into
 -- pieces with new ids that keep the stroke's look and groups
 -- (Excalidraw.piece); other elements are removed whole, a shape together
--- with its text. Returns the list of applied changes (one per touched
+-- with its text. The ids in the set `spare` are left alone, as in
+-- erase_whole. Returns the list of applied changes (one per touched
 -- element), or nil.
-function Note:erase_pixels(cx, cy, r)
-    local hits = BoundText.with_partners(self, self:hit_test(cx, cy, r))
+function Note:erase_pixels(cx, cy, r, spare)
+    local hits = erasable(self, cx, cy, r, spare)
     if #hits == 0 then
         return nil
     end
