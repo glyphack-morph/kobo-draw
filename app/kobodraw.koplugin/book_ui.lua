@@ -33,7 +33,13 @@ end
 -- The file name of a path without folder and extension.
 local function base_name(path)
     local name = tostring(path or ""):match("([^/]+)$") or ""
-    return name:gsub("%.[^.]*$", "")
+    return (name:gsub("%.[^.]*$", ""))
+end
+
+-- A title that has something to show, or nil: KOReader keeps a title of
+-- only white space as it is.
+local function title_text(v)
+    return type(v) == "string" and v:find("%S") and v or nil
 end
 
 -- The book a reader shows as a book block (book.lua), or nil when the
@@ -45,13 +51,7 @@ function BookUI.book_of(ui)
         return nil
     end
     local props = ui.doc_props or {}
-    local title = props.title
-    if type(title) ~= "string" or title == "" then
-        title = props.display_title
-    end
-    if type(title) ~= "string" or title == "" then
-        title = base_name(doc.file)
-    end
+    local title = title_text(props.title) or title_text(props.display_title) or base_name(doc.file)
     local id = ui.doc_settings and ui.doc_settings:readSetting("partial_md5_checksum")
     return Book.block{ title = title, authors = props.authors, file = doc.file, id = id }
 end

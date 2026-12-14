@@ -785,6 +785,24 @@ T.case("a moved book: Go to opens it at its new place, a gone one says so", func
     Env.check_errors()
 end)
 
+T.case("a title of only white space: the note is named after the file", function()
+    local f = Env.data_dir .. "/No title here.pdf"
+    io.open(f, "wb"):close()
+    local r = Env.new_reader{ file = f, title = " \n ", md5 = "md5blank" }
+    Env.ReaderUI.instance = r
+    local p = KoboDraw:new{ ui = r }
+    p:onReaderReady()
+    T.eq(p.book.title, "No title here")
+    p:onKoboDrawBookNote()
+    Env.tick()
+    local c = canvas()
+    T.eq(c.note.name, "No title here")
+    c:on_button("close")
+    Env.tick()
+    Env.ReaderUI.instance = nil
+    Env.check_errors()
+end)
+
 T.case("the file manager's instance: no book, the Draw menu and actions", function()
     if canvas() then
         canvas():onClose()
