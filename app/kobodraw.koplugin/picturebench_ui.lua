@@ -1303,7 +1303,7 @@ It works on throwaway notes in a folder of its own, which it deletes at the end,
 
 The report is saved on the tablet and sent to the paired Mac when Wi-Fi is on.]]
 
--- opts as for SpeedTestUI.start: shared, hub_target(), reopen(id).
+-- opts as for SpeedTestUI.start: shared, hub_target(), reopen(canvas).
 function PictureBenchUI.start(opts)
     SpeedTestUI.start{
         shared = opts.shared,

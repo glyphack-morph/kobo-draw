@@ -720,8 +720,9 @@ local function report_hook(_, ev)
 end
 
 -- opts: shared (settings, store, sync, net, macs), hub_target() ({ host,
--- port } or nil, without telling the owner anything), reopen(id) (opens a
--- note again). For another test on the same runner: kind (the report's
+-- port } or nil, without telling the owner anything), reopen(canvas)
+-- (called with the open note as the test closes it; returns the function
+-- that opens it again at the end as it was). For another test on the same runner: kind (the report's
 -- kind and the start of its file name, "speed" when nil), title (shown on
 -- its messages and the report) and body(run, ui) (runs inside the
 -- coroutine and returns the report text, or false when the owner did not
@@ -747,6 +748,7 @@ function SpeedTestUI.start(opts)
     local open = Canvas.current()
     if open then
         self.open_id = open.note.id
+        self.reopen = opts.reopen and opts.reopen(open)
         UIManager:close(open)
     end
     self.co = coroutine.create(function() return self:body() end)
@@ -1091,8 +1093,8 @@ function Run:finish(text, failure)
     end
     if text == false then
         -- The owner did not start it: nothing to save, send or show.
-        if self.open_id and self.opts.reopen then
-            self.opts.reopen(self.open_id)
+        if self.reopen then
+            self.reopen()
         else
             UIManager:setDirty("all", "full")
         end
@@ -1103,8 +1105,8 @@ function Run:finish(text, failure)
     local path, err = SpeedTestUI.save(text, self.kind)
     lines[#lines + 1] = path and ("Saved on the tablet: " .. path) or ("Not saved: " .. tostring(err))
     lines[#lines + 1] = self:send(text)
-    if self.open_id and self.opts.reopen then
-        self.opts.reopen(self.open_id)
+    if self.reopen then
+        self.reopen()
     else
         UIManager:setDirty("all", "full")
     end

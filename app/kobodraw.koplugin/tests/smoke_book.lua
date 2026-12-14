@@ -435,6 +435,33 @@ T.case("Close on a card opened from the whole note goes back to the whole note",
     Env.check_errors()
 end)
 
+T.case("after a speed test a book note opens again with its book, on the card screen it showed", function()
+    local card_id = Cards.list(shared.store:load(card_note_id))[1].id
+    plugin:open_card(card_note_id, card_id)
+    Env.tick()
+    local c = canvas()
+    T.truthy(c and c.card, "on the card screen")
+    T.eq(c.on_exit, nil, "Close goes back to the book")
+    -- The picture speed test closes the note and asks first; not started,
+    -- it opens the note again at once. The speed test does the same.
+    plugin:picture_test()
+    Env.tick()
+    T.falsy(canvas(), "closed for the test")
+    Env.press_top("Cancel")
+    Env.advance(1)
+    local again = canvas()
+    T.truthy(again and again ~= c, "opened again")
+    T.eq(again.note.id, card_note_id)
+    T.truthy(again.card and again.card.id == card_id, "on the same card screen")
+    T.eq(again.on_exit, nil, "Close still goes back to the book")
+    T.truthy(again.note.book, "with its book")
+    again:on_button("close")
+    Env.tick()
+    T.falsy(canvas(), "closed")
+    T.falsy(Env.top() and Env.top().title == "Draw", "back in the book, no Draw window")
+    Env.check_errors()
+end)
+
 T.case("opening a card draws only the card, never the whole note first", function()
     -- The whole note's view shows the cards, whose pictures would be
     -- decoded for nothing.

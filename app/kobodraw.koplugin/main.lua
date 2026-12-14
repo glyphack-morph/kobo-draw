@@ -787,7 +787,9 @@ end
 -- date with, for a moved file), stamp_ref (the reader's place, for the
 -- page stamp), from_book (closing shows the reader again), card (the id
 -- of a card whose card screen opens), rotation (the rotation to put back
--- when the note closes, handed over by the notes list).
+-- when the note closes, handed over by the notes list). The canvas keeps
+-- opts as open_opts, so a speed test can open the note again the same way
+-- (test_opts).
 function KoboDraw:open_note(id, opts)
     opts = opts or {}
     local s = self.shared
@@ -830,6 +832,7 @@ function KoboDraw:open_note(id, opts)
         stamp_ref = opts.stamp_ref,
         card_id = opts.card,
         on_goto = function(ref) BookUI.go_to(ref, note.book) end,
+        open_opts = opts,
     }, "full")
 end
 
@@ -1003,7 +1006,12 @@ function KoboDraw:show_home()
 end
 
 -- What the speed tests need from the plugin: the shared state, where the
--- hub is and how to open a note again.
+-- hub is and how to open a note again. reopen(canvas) is called with the
+-- open note as a test closes it and returns what opens it again at the
+-- end as it was: a book note with its book (Close goes back to the book),
+-- on the card screen it showed, with a page stamp still to come. The
+-- screen is not turned back: the note's close already put KOReader's
+-- rotation back.
 function KoboDraw:test_opts()
     local s = self.shared
     return {
@@ -1015,9 +1023,18 @@ function KoboDraw:test_opts()
             end
             return { host = host, port = tonumber(s.settings:get("hub_port")) or Protocol.DEFAULT_PORT }
         end,
-        reopen = function(id)
-            if s.store:exists(id) then
-                self:open_note(id)
+        reopen = function(c)
+            local id, opened = c.note.id, c.open_opts or {}
+            local how = {
+                book = opened.book,
+                from_book = opened.from_book,
+                stamp_ref = c.stamp_ref,
+                card = c.card and c.card.id,
+            }
+            return function()
+                if s.store:exists(id) then
+                    self:open_note(id, how)
+                end
             end
         end,
     }
