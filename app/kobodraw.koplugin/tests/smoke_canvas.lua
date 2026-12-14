@@ -1464,5 +1464,56 @@ T.case("a setting changed with no note open does nothing to a note", function()
     Env.check_errors()
 end)
 
+T.case("a number setting refuses what it does not take, says why and keeps its dialog", function()
+    T.falsy(canvas())
+    local settings = shared.settings
+    local port = settings:get("hub_port")
+    local ports = {}
+    shared.sync.set_address = function(self, host, p)
+        ports[#ports + 1] = p
+        return getmetatable(self).__index.set_address(self, host, p)
+    end
+    -- Saves `typed` in the open dialog and returns the message it gave.
+    local function refused(dialog, typed)
+        dialog.typed = typed
+        Env.press_top("Save")
+        local said = Env.top()
+        T.truthy(said ~= dialog and said.text, "a message for " .. typed)
+        Env.UIManager:close(said)
+        Env.tick()
+        T.eq(Env.top(), dialog, "the dialog stays for " .. typed)
+        return said.text
+    end
+    Env.settings_item(plugin, "Hub port").callback(nil)
+    local dialog = Env.top()
+    T.eq(dialog.kind, "input")
+    T.eq(dialog.input_type, "number")
+    for _, bad in ipairs({ "", "0", "65536", "80.5", "port" }) do
+        T.eq(refused(dialog, bad), "Hub port takes a whole number from 1 to 65535. Nothing was saved.")
+    end
+    T.eq(settings:get("hub_port"), port, "nothing saved")
+    T.eq(#ports, 0, "the sync client kept its port")
+    dialog.typed = "8790"
+    Env.press_top("Save")
+    T.falsy(Env.shown(dialog))
+    T.eq(settings:get("hub_port"), 8790)
+    T.same(ports, { 8790 })
+    shared.sync.set_address = nil
+    settings:set("hub_port", port)
+    shared.sync:set_address(settings:get("hub_host"), port)
+    Env.settings_item(plugin, "Refresh every N samples").callback(nil)
+    dialog = Env.top()
+    T.eq(refused(dialog, "2.5"), "Refresh every N samples takes a whole number of 1 or more. Nothing was saved.")
+    Env.press_top("Cancel")
+    Env.settings_item(plugin, "Pen width multiplier").callback(nil)
+    dialog = Env.top()
+    T.eq(refused(dialog, "0"), "Pen width multiplier takes a number above 0, like 2.5. Nothing was saved.")
+    Env.press_top("Cancel")
+    T.eq(settings:get("refresh_every"), SETTINGS_BEFORE.refresh_every)
+    T.eq(settings:get("pen_multiplier"), SETTINGS_BEFORE.pen_multiplier)
+    T.falsy(Env.shown(dialog), "the dialog closed")
+    Env.check_errors()
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)

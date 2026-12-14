@@ -126,3 +126,18 @@ T.case("every way an email can fail has its own text", function()
     has(Messages.email_bad_to("bob"), "bob is not an email address")
     has(Messages.email_bad_to(""), "at least one address")
 end)
+
+T.case("a refused number says what the setting takes", function()
+    local Settings = require("kobodraw.settings")
+    T.eq(Messages.number_refused("Hub port", Settings.NUMBERS.hub_port),
+        "Hub port takes a whole number from 1 to 65535. Nothing was saved.")
+    T.eq(Messages.number_refused("Refresh every N samples", Settings.NUMBERS.refresh_every),
+        "Refresh every N samples takes a whole number of 1 or more. Nothing was saved.")
+    T.eq(Messages.number_refused("Pen width multiplier", Settings.NUMBERS.pen_multiplier),
+        "Pen width multiplier takes a number above 0, like 2.5. Nothing was saved.")
+    for key, rule in pairs(Settings.NUMBERS) do
+        local text = Messages.number_refused(key, rule)
+        T.truthy(text:find("%d"), key .. ": " .. text)
+        T.falsy(text:find("\226\128\148", 1, true), key .. ": an em dash")
+    end
+end)

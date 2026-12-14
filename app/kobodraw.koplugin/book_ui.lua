@@ -23,8 +23,14 @@ local Cards = require("kobodraw.cards")
 local BookUI = {}
 
 -- The note KOReader shows on a highlight that has a drawing, so the reader
--- can see it has one. A tap on such a highlight offers the drawing.
-BookUI.MARK = _("Drawing in Draw")
+-- can see it has one, in the language KOReader shows. A tap on such a
+-- highlight offers the drawing. MARK_TEXT is the untranslated text.
+BookUI.MARK_TEXT = "Drawing in Draw"
+BookUI.MARK = _(BookUI.MARK_TEXT)
+-- The field of the annotation that says it has a drawing, whatever
+-- language its note was written in. KOReader keeps the annotation table
+-- as it is in the book's settings.
+BookUI.MARK_FIELD = "kobodraw_drawing"
 
 local function tell(text)
     UIManager:show(InfoMessage:new{ text = text })
@@ -67,6 +73,19 @@ end
 
 -- The place in the book the reader shows: page number, chapter title and,
 -- for a reflowable book, the xpointer of the top of the page.
+-- The book's own label of page `page` (KOReader's reference page labels,
+-- or the page in its flow when the book hides some flows), or nil when
+-- the book has none, as KOReader's annotation list shows it. `where` is
+-- the xpointer in a reflowable book, else nil.
+local function page_label(ui, where, page)
+    local annotation = ui.annotation
+    if not (page and annotation and annotation.getPageRef) then
+        return nil
+    end
+    local ok, label = pcall(annotation.getPageRef, annotation, where or page, page)
+    return ok and label or nil
+end
+
 function BookUI.here(ui, book)
     local xp
     if ui.rolling then
@@ -74,13 +93,14 @@ function BookUI.here(ui, book)
     end
     local page = ui:getCurrentPage()
     return Book.ref{ file = book.file, id = book.id, title = book.title, page = page, xp = xp,
-        chapter = chapter_at(ui, xp or page) }
+        label = page_label(ui, xp, page), chapter = chapter_at(ui, xp or page) }
 end
 
 -- The place of page `page` of a page based book, which in scroll mode
 -- need not be the page the reader counts as shown.
 function BookUI.page_ref(ui, book, page)
-    return Book.ref{ file = book.file, id = book.id, title = book.title, page = page, chapter = chapter_at(ui, page) }
+    return Book.ref{ file = book.file, id = book.id, title = book.title, page = page,
+        label = page_label(ui, nil, page), chapter = chapter_at(ui, page) }
 end
 
 -- Highlights.
@@ -95,29 +115,10 @@ end
 -- The link of a card to a KOReader annotation (cards.lua).
 function BookUI.item_link(ui, item)
     if ui.paging then
-        return Cards.link{ datetime = item.datetime, page = item.page, pos0 = xy(item.pos0), pos1 = xy(item.pos1) }
+        return Cards.link{ datetime = item.datetime, page = item.page, pos0 = xy(item.pos0), pos1 = xy(item.pos1),
+            boxes = item.pboxes }
     end
     return Cards.link{ datetime = item.datetime, page = item.page, pos0 = item.pos0, pos1 = item.pos1 }
-end
-
--- How far apart, in page units, two word boxes may be and still be the
--- same: KOReader writes its settings with 14 digits.
-local BOX_SLACK = 0.01
-
--- True when two lists of boxes { x, y, w, h } are the same.
-local function same_boxes(a, b)
-    if type(a) ~= "table" or type(b) ~= "table" or #a == 0 or #a ~= #b then
-        return false
-    end
-    for i = 1, #a do
-        for __, k in ipairs({ "x", "y", "w", "h" }) do
-            local u, v = tonumber(a[i][k]), tonumber(b[i][k])
-            if not (u and v) or math.abs(u - v) > BOX_SLACK then
-                return false
-            end
-        end
-    end
-    return true
 end
 
 -- The highlight of a page based book on page `page` whose text has the
@@ -128,7 +129,7 @@ local function highlight_with_boxes(ui, page, boxes)
         return nil
     end
     for __, item in ipairs(annotations) do
-        if item.page == page and same_boxes(item.pboxes, boxes) then
+        if item.page == page and Cards.same_boxes(item.pboxes, boxes) then
             return item
         end
     end
@@ -139,12 +140,13 @@ end
 -- in a reflowable book, the positions KOReader's Highlight would save
 -- (extended to the sentence segment). In a page based book the positions
 -- are where the finger went down and up, so the same words selected again
--- have others: there the highlight of the same words on that page, when
--- there is one, gives its link too.
+-- have others: there the link carries the word boxes, which a card keeps
+-- too, and the highlight of the same words on that page, when there is
+-- one, gives its link as well (for cards made before they kept boxes).
 function BookUI.selection_links(ui, sel)
     if ui.paging then
         local page = type(sel.pos0) == "table" and sel.pos0.page or nil
-        local out = { Cards.link{ page = page, pos0 = xy(sel.pos0), pos1 = xy(sel.pos1) } }
+        local out = { Cards.link{ page = page, pos0 = xy(sel.pos0), pos1 = xy(sel.pos1), boxes = sel.pboxes } }
         local item = highlight_with_boxes(ui, page, sel.pboxes)
         if item then
             out[2] = BookUI.item_link(ui, item)
@@ -174,15 +176,19 @@ end
 function BookUI.item_ref(ui, book, item)
     local xp = not ui.paging and type(item.pos0) == "string" and item.pos0 or nil
     local page = tonumber(item.pageno) or (type(item.page) == "number" and item.page) or nil
+    -- KOReader keeps the label of a highlight's page as pageref.
     return Book.ref{ file = book.file, id = book.id, title = book.title, page = page, xp = xp,
+        label = item.pageref or page_label(ui, xp, page),
         chapter = type(item.chapter) == "string" and item.chapter or "" }
 end
 
--- Gives a highlight the note that says it has a drawing, the way
--- KOReader's own note editor does: the counts of highlights and notes
--- follow, and a PDF gets the note written into it when KOReader writes
--- highlights there. A highlight that has a note already keeps it.
+-- Marks a highlight as having a drawing: the field MARK_FIELD, and the
+-- note that says so, the way KOReader's own note editor does: the counts
+-- of highlights and notes follow, and a PDF gets the note written into it
+-- when KOReader writes highlights there. A highlight that has a note
+-- already keeps it and gets the field only.
 function BookUI.mark_drawing(ui, item)
+    item[BookUI.MARK_FIELD] = true
     if item.note then
         return
     end
@@ -193,9 +199,19 @@ function BookUI.mark_drawing(ui, item)
     end
 end
 
--- True when an annotation is marked as having a drawing.
+-- True when an annotation is marked as having a drawing: by the field,
+-- or by its note in English or in the language KOReader shows now (marks
+-- made before the field).
 function BookUI.is_marked(item)
-    return type(item) == "table" and type(item.note) == "string" and item.note:find(BookUI.MARK, 1, true) ~= nil
+    if type(item) ~= "table" then
+        return false
+    end
+    if item[BookUI.MARK_FIELD] == true then
+        return true
+    end
+    local note = item.note
+    return type(note) == "string"
+        and (note:find(BookUI.MARK_TEXT, 1, true) ~= nil or note:find(BookUI.MARK, 1, true) ~= nil)
 end
 
 -- Pictures of the page.

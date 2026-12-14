@@ -156,7 +156,8 @@ local function shared()
     -- paired Macs, shared with the sync client. pair_run is the pairing in
     -- progress: { session, dialog, dialog_open, host, port, fallback,
     -- discovered }. pair_search is true while pairing asks the network
-    -- for a Mac. finder searches the network for hubs.
+    -- for a Mac. finder searches the network for hubs. home is the Draw
+    -- window shown after a note closed (show_home), while it shows.
     s = { settings = settings, store = store, sync = sync, net = sync.net, macs = macs, pair_run = nil,
         pair_search = false, finder = finder }
     PluginShare.kobodraw = s
@@ -227,20 +228,17 @@ function KoboDraw:onKoboDrawOpen()
     return true
 end
 
--- The reader and the file manager each have their own instance of the
--- plugin; only the reader's has a document. doc_props is filled after
--- plugins start, so the book is read here.
-function KoboDraw:onReaderReady()
-    self.book = BookUI.book_of(self.ui)
-end
-
--- The book open in this instance's reader, or nil.
+-- The book open in this instance's reader, or nil: the reader and the
+-- file manager each have their own instance of the plugin, and only the
+-- reader's has a document. Read each time from the reader, which is
+-- cheap, so a title edited in KOReader while the book is open (Book
+-- information) is the one used; doc_props is filled once the reader is
+-- ready, before any Draw action can run.
 function KoboDraw:open_book()
     if not (self.ui and self.ui.document) then
         return nil
     end
-    self.book = self.book or BookUI.book_of(self.ui)
-    return self.book
+    return BookUI.book_of(self.ui)
 end
 
 function KoboDraw:onKoboDrawBookNote()
@@ -260,19 +258,30 @@ function KoboDraw:open_book_note()
         return
     end
     local ref = BookUI.here(self.ui, book)
-    self:open_note(self:book_note_id(book), { stamp_ref = ref, book = book, from_book = true })
+    local id, why = self:book_note_id(book)
+    if not id then
+        tell(why)
+        return
+    end
+    self:open_note(id, { stamp_ref = ref, book = book, from_book = true })
 end
 
 -- The id of the note of a book, which is created when there is none yet.
 -- A new one first shows the area above y = 0, which the drawings of
--- highlights (cards) below it leave free.
+-- highlights (cards) below it leave free. nil and why not when it could
+-- not be made. A note of the book that cannot be read is still its note:
+-- no second one is made beside it.
 function KoboDraw:book_note_id(book)
     local store = self.shared.store
     local id = store:find_book(book)
     if id then
         return id
     end
-    local note = store:create_book(os.time(), book)
+    local note, err = store:create_book(os.time(), book)
+    if not note then
+        logger.warn("kobodraw: cannot make the note of a book:", err)
+        return nil, Messages.note_not_made(err)
+    end
     note.view = Geometry.Viewport.new(0, -Device.screen:getHeight(), 1)
     Paper.set(note, self.shared.settings:get("paper"))
     store:save(note)
@@ -313,17 +322,28 @@ function KoboDraw:hook_highlights(hl)
 end
 
 -- The book note of the book in the reader and its cards; creates the note
--- when `create` is set. Returns note, cards (or nil).
+-- when `create` is set. Returns note, cards, or nil, nil and, when the book
+-- has a note that cannot be read or none could be made, the text that says
+-- why.
 function KoboDraw:book_cards(create)
     local book = self:open_book()
     if not book then
         return nil
     end
     local store = self.shared.store
-    local id = create and self:book_note_id(book) or store:find_book(book)
-    local note = id and store:load(id)
+    local id, why
+    if create then
+        id, why = self:book_note_id(book)
+    else
+        id = store:find_book(book)
+    end
+    if not id then
+        return nil, nil, why
+    end
+    local note, err, kind = store:load(id)
     if not note then
-        return nil
+        logger.warn("kobodraw: cannot read the note of the book", id, err)
+        return nil, nil, Messages.note_unreadable(kind, err, store:path(id))
     end
     return note, Cards.list(note)
 end
@@ -387,7 +407,15 @@ function KoboDraw:draw_note_for_selection(hl, index)
             hl:clear()
             return
         end
-        note, cards = self:book_cards(false)
+        local why
+        note, cards, why = self:book_cards(false)
+        if why then
+            -- The book's note cannot be read: no highlight is saved for a
+            -- card that cannot be made.
+            hl:clear()
+            tell(why)
+            return
+        end
         local card = note and BookUI.card_for_selection(self.ui, cards, sel)
         if card then
             hl:clear()
@@ -401,11 +429,12 @@ function KoboDraw:draw_note_for_selection(hl, index)
             return
         end
     end
+    local why
     if not note then
-        note, cards = self:book_cards(true)
+        note, cards, why = self:book_cards(true)
     end
     if not note then
-        tell(_("The note of this book cannot be opened."))
+        tell(why or _("The note of this book cannot be opened."))
         return
     end
     local link = BookUI.item_link(self.ui, item)
@@ -423,14 +452,14 @@ function KoboDraw:draw_note_for_selection(hl, index)
     end
 end
 
--- Adds a card to a note, to the right of the other cards, and saves the
--- note. args: ref, hl, pic, quote, picture, picture_max (cards.lua).
+-- Adds a card to a note, to the right of the other cards and of all ink,
+-- and saves the note. args: ref, hl, pic, quote, picture, picture_max (cards.lua).
 -- Returns the new card.
 function KoboDraw:add_card(note, cards, args)
     local screen = Device.screen
     local renderer = Renderer.new{}
     args.id = Cards.new_id(os.time())
-    args.x = Cards.next_x(cards)
+    args.x = Cards.next_x(cards, note:content_box())
     args.w = math.min(screen:getWidth(), screen:getHeight())
     args.next_id = function(t) return note:next_id(t) end
     args.next_seed = function() return note:next_seed() end
@@ -537,9 +566,9 @@ end
 -- picture of the book it was made of, for a long press to find the card
 -- again (cards.lua), or nil.
 function KoboDraw:add_picture_card(data, ref, on_it, pic)
-    local note, cards = self:book_cards(true)
+    local note, cards, why = self:book_cards(true)
     if not note then
-        tell(_("The note of this book cannot be opened."))
+        tell(why or _("The note of this book cannot be opened."))
         return
     end
     local mime, ext_or_err, w, h = ImageFiles.check(data)
@@ -720,7 +749,15 @@ end
 
 -- The "Drawings in this book" list: one entry per card, left to right.
 function KoboDraw:cards_menu()
-    local note, cards = self:book_cards(false)
+    local note, cards, why = self:book_cards(false)
+    if why then
+        -- The book's note cannot be read: say so instead of "no drawings".
+        return { {
+            text = _("The note of this book cannot be read (tap for details)"),
+            keep_menu_open = true,
+            callback = function() tell(why) end,
+        } }
+    end
     local items = {}
     for __, card in ipairs(cards or {}) do
         -- A card without a quote or picture is named by its place already.
@@ -747,7 +784,9 @@ end
 -- date with, for a moved file), stamp_ref (the reader's place, for the
 -- page stamp), from_book (closing shows the reader again), card (the id
 -- of a card whose card screen opens), rotation (the rotation to put back
--- when the note closes, handed over by the notes list).
+-- when the note closes, handed over by the notes list). The canvas keeps
+-- opts as open_opts, so a speed test can open the note again the same way
+-- (test_opts).
 function KoboDraw:open_note(id, opts)
     opts = opts or {}
     local s = self.shared
@@ -757,11 +796,16 @@ function KoboDraw:open_note(id, opts)
     if open then
         UIManager:close(open)
     end
-    local note, err = s.store:load(id)
+    -- The Draw window of a note closed before, when a gesture opens a note
+    -- while it shows: closing this note shows a new one.
+    self:close_home()
+    local note, err, kind = s.store:load(id)
     if not note then
+        -- The list shows the note marked as one that cannot be read; the
+        -- file stays as it is.
         logger.warn("kobodraw: cannot open note", id, err)
         self:show_browser(opts.rotation)
-        tell(Messages.note_unreadable())
+        tell(Messages.note_unreadable(kind, err, s.store:path(id)))
         return
     end
     if opts.book and note.book and not util.tableEquals(opts.book, note.book) then
@@ -785,6 +829,7 @@ function KoboDraw:open_note(id, opts)
         stamp_ref = opts.stamp_ref,
         card_id = opts.card,
         on_goto = function(ref) BookUI.go_to(ref, note.book) end,
+        open_opts = opts,
     }, "full")
 end
 
@@ -809,7 +854,12 @@ end
 -- Makes a note and opens it; `rotation` as for open_note.
 function KoboDraw:new_note(rotation)
     local s = self.shared
-    local note = s.store:create(os.time())
+    local note, err = s.store:create(os.time())
+    if not note then
+        logger.warn("kobodraw: cannot make a new note:", err)
+        tell(Messages.note_not_made(err))
+        return
+    end
     -- A new note gets the page pattern chosen in the settings.
     if Paper.set(note, s.settings:get("paper")) then
         s.store:save(note)
@@ -864,10 +914,11 @@ end
 
 -- Shares a stored note by email, from the notes list.
 function KoboDraw:share_stored(id)
-    local note, err = self.shared.store:load(id)
+    local store = self.shared.store
+    local note, err, kind = store:load(id)
     if not note then
         logger.warn("kobodraw: cannot share note", id, err)
-        tell(Messages.note_unreadable())
+        tell(Messages.note_unreadable(kind, err, store:path(id)))
         return
     end
     self:share(note, nil)
@@ -904,9 +955,21 @@ function KoboDraw:email_menu()
     return items
 end
 
+-- Closes the Draw window of show_home when it shows.
+function KoboDraw:close_home()
+    local home = self.shared.home
+    self.shared.home = nil
+    if home and UIManager:isWidgetShown(home) then
+        UIManager:close(home)
+    end
+end
+
 -- Dialog shown after a note is closed: the same first choices as the Draw
--- menu, so the next note is one tap away.
+-- menu, so the next note is one tap away. There is one at most: the
+-- shared state of the plugin instances keeps it, and showing it again or
+-- opening a note closes the one shown.
 function KoboDraw:show_home()
+    self:close_home()
     local dialog
     local function button(text, fn)
         return {
@@ -935,11 +998,17 @@ function KoboDraw:show_home()
             },
         },
     }
+    self.shared.home = dialog
     UIManager:show(dialog)
 end
 
 -- What the speed tests need from the plugin: the shared state, where the
--- hub is and how to open a note again.
+-- hub is and how to open a note again. reopen(canvas) is called with the
+-- open note as a test closes it and returns what opens it again at the
+-- end as it was: a book note with its book (Close goes back to the book),
+-- on the card screen it showed, with a page stamp still to come. The
+-- screen is not turned back: the note's close already put KOReader's
+-- rotation back.
 function KoboDraw:test_opts()
     local s = self.shared
     return {
@@ -951,9 +1020,18 @@ function KoboDraw:test_opts()
             end
             return { host = host, port = tonumber(s.settings:get("hub_port")) or Protocol.DEFAULT_PORT }
         end,
-        reopen = function(id)
-            if s.store:exists(id) then
-                self:open_note(id)
+        reopen = function(c)
+            local id, opened = c.note.id, c.open_opts or {}
+            local how = {
+                book = opened.book,
+                from_book = opened.from_book,
+                stamp_ref = c.stamp_ref,
+                card = c.card and c.card.id,
+            }
+            return function()
+                if s.store:exists(id) then
+                    self:open_note(id, how)
+                end
             end
         end,
     }
@@ -1084,17 +1162,21 @@ function KoboDraw:book_menu_items()
     }
 end
 
--- Menu item that edits a setting through an InputDialog. opts: numeric
--- (only numbers are accepted), help (text under the title), apply (called
--- with the new value instead of storing it under `key`).
+-- Menu item that edits a setting through an InputDialog. A number
+-- setting (Settings.NUMBERS) takes only the numbers its rule allows:
+-- anything else is said and the dialog stays. opts: help (text under the
+-- title), apply (called with the new value instead of storing it under
+-- `key`).
 function KoboDraw:input_item(label, key, opts)
     opts = opts or {}
     local settings = self.shared.settings
+    local rule = Settings.NUMBERS[key]
     local function save(dialog, touchmenu)
         local value = dialog:getInputText()
-        if opts.numeric then
-            value = tonumber(value)
+        if rule then
+            value = Settings.number(key, value)
             if not value then
+                tell(Messages.number_refused(label, rule))
                 return
             end
         end
@@ -1121,7 +1203,7 @@ function KoboDraw:input_item(label, key, opts)
             dialog = InputDialog:new{
                 title = label,
                 input = tostring(settings:get(key) or ""),
-                input_type = opts.numeric and "number" or nil,
+                input_type = rule and "number" or nil,
                 description = opts.help,
                 buttons = {
                     {
@@ -1349,7 +1431,6 @@ end
 function KoboDraw:hub_port_item()
     local settings = self.shared.settings
     return self:input_item(_("Hub port"), "hub_port", {
-        numeric = true,
         apply = function(port)
             settings:set("hub_port", port)
             self.shared.sync:set_address(settings:get("hub_host"), port)
@@ -1620,7 +1701,6 @@ end
 
 function KoboDraw:settings_menu()
     local colors, widths, sizes = ink_choices()
-    local number = { numeric = true }
     return {
         self:hub_address_item(),
         self:hub_port_item(),
@@ -1647,23 +1727,21 @@ function KoboDraw:settings_menu()
             { "du", _("DU") },
             { "ui", _("UI (slower, some colour)") },
         }),
-        self:input_item(_("Refresh every N samples"), "refresh_every", number),
-        self:input_item(_("Refresh interval (ms, 0 = off)"), "refresh_interval_ms", number),
-        self:input_item(_("Clean refresh delay (ms)"), "cleanup_delay_ms", number),
+        self:input_item(_("Refresh every N samples"), "refresh_every"),
+        self:input_item(_("Refresh interval (ms, 0 = off)"), "refresh_interval_ms"),
+        self:input_item(_("Clean refresh delay (ms)"), "cleanup_delay_ms"),
         self:choice_item(_("Clean refresh of black ink"), "cleanup_mode", {
             { "full", _("Full (sharpest, ink blinks)") },
             { "gentle", _("Gentle (no blink)") },
             { "off", _("Off") },
         }),
         self:input_item(_("Pen width multiplier"), "pen_multiplier", {
-            numeric = true,
             help = _("Device pixels per unit of stroke width at zoom 1 for pen strokes. 4.25 matches Excalidraw on the computer."),
         }),
         self:input_item(_("Shape width multiplier"), "width_multiplier", {
-            numeric = true,
             help = _("Device pixels per unit of stroke width at zoom 1 for shapes, lines and arrows."),
         }),
-        self:input_item(_("Eraser radius"), "eraser_radius", number),
+        self:input_item(_("Eraser radius"), "eraser_radius"),
         self:choice_item(_("Default color"), "color", colors),
         self:choice_item(_("Default width"), "width", widths),
         self:choice_item(_("Text size"), "text_size", sizes),
@@ -1698,7 +1776,6 @@ function KoboDraw:settings_menu()
         self:toggle_item(_("Show pen diagnostics"), "pen_diagnostics"),
         self:toggle_item(_("Debug logging"), "debug_log"),
         self:input_item(_("Display power down delay (ms, 0 = off)"), "display_pwrdown_delay", {
-            numeric = true,
             help = _("How long the display chip stays powered after an update while a note is open. Higher values make the first stroke after a pause appear sooner."),
         }),
         self:toggle_item(_("Boost CPU while drawing"), "cpu_boost"),

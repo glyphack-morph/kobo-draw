@@ -9,10 +9,13 @@ Only title is required; the others are left out when unknown.
 
 A reference to a place in the book (customData.kobodraw_ref of a stamp or
 a card header) is
-  { file, id, title, page, xp, chapter }
-with page the page number shown when it was made, xp the xpointer of a
-reflowable book (nil for PDF and other page based books) and chapter the
-title of the chapter from the table of contents (may be empty).
+  { file, id, title, page, label, xp, chapter }
+with page the page number shown when it was made, label the book's own
+label of that page when it has them (KOReader's reference page labels or
+the page in its flow; nil otherwise), xp the xpointer of a reflowable book
+(nil for PDF and other page based books) and chapter the title of the
+chapter from the table of contents (may be empty). Labels and stamps show
+the label where there is one; going there uses xp, or page.
 
 No KOReader requires.
 ]]
@@ -168,11 +171,13 @@ function Book.ref(t)
     if not page and not xp then
         return nil
     end
+    local label = t.label
     return {
         file = str(t.file),
         id = str(t.id),
         title = str(t.title),
         page = page and math.floor(page) or nil,
+        label = (type(label) == "string" or type(label) == "number") and str(tostring(label)) or nil,
         xp = xp,
         chapter = type(t.chapter) == "string" and t.chapter or "",
     }
@@ -190,15 +195,20 @@ end
 -- The reference ready to go into customData.
 function Book.encode_ref(ref)
     return codec.object({
-        file = ref.file, id = ref.id, title = ref.title, page = ref.page, xp = ref.xp,
+        file = ref.file, id = ref.id, title = ref.title, page = ref.page, label = ref.label, xp = ref.xp,
         chapter = ref.chapter or "",
     })
 end
 
+-- The page as the book names it: its own label, else the number.
+local function page_name(ref)
+    return ref.label or ref.page
+end
+
 -- "Ch. title, p. 41", or "p. 41" without a chapter, with long chapter
--- titles shortened.
+-- titles shortened; the book's own page label where there is one.
 function Book.label(ref)
-    local page = ref.page and ("p. " .. ref.page) or ""
+    local page = page_name(ref) and ("p. " .. page_name(ref)) or ""
     local chapter = Book.short(ref.chapter, Book.CHAPTER_CHARS)
     if chapter == "" then
         return page
@@ -211,8 +221,8 @@ end
 
 -- The text of the button that goes to a reference.
 function Book.goto_text(ref)
-    if ref.page then
-        return "Go to p. " .. ref.page
+    if page_name(ref) then
+        return "Go to p. " .. page_name(ref)
     end
     return "Go to this place"
 end

@@ -32,6 +32,7 @@ local _ = require("gettext")
 
 local MailMime = require("kobodraw.mail_mime")
 local Messages = require("kobodraw.messages")
+local Settings = require("kobodraw.settings")
 local Share = require("kobodraw.share")
 local SharePng = require("kobodraw.share_png")
 local Smtp = require("kobodraw.smtp")
@@ -100,13 +101,9 @@ function ShareUI.field_text(settings, field)
     return T("%1: %2", field.label, tostring(value))
 end
 
--- The port as a number from 1 to 65535, or nil.
+-- The port as a number from 1 to 65535, or nil (Settings.NUMBERS).
 local function valid_port(value)
-    local n = tonumber(value)
-    if n and n >= 1 and n <= 65535 and n % 1 == 0 then
-        return n
-    end
-    return nil
+    return Settings.number("email_port", value)
 end
 
 -- Edits one setting in a dialog. after() runs when the dialog closes,
@@ -294,6 +291,11 @@ end
 -- lets the pen close, so the dialog under it is what keeps the pen off the
 -- note while it waits: the sending must not start in the middle of a
 -- stroke. The dialog has no tap-outside close; only Cancel cancels.
+-- KOReader can also end its attempt without calling back: it gives up
+-- after about 45 s with its own error, or its list of networks is closed.
+-- Its NetworkMgr.pending_connection turns false then, so a check each
+-- second while the dialog waits closes it too: fn runs if Wi-Fi is up
+-- after all. (A KOReader without that flag leaves the dialog to Cancel.)
 -- `failed` (optional) holds the texts for Wi-Fi that does not come on
 -- (no_wifi) and for KOReader still busy connecting (busy); the email's
 -- when nil.
@@ -327,26 +329,45 @@ function ShareUI.when_connected(text, fn, failed)
         UIManager:close(waiting)
         fn()
     end
+    -- Closes the dialog for Wi-Fi that did not come on. KOReader usually
+    -- said why already in a message over it (one other than its own
+    -- "Connecting" message `info`); a second message would only stack on
+    -- top of it.
+    local function not_connected(info)
+        state = "done"
+        local top = UIManager:getTopmostVisibleWidget()
+        UIManager:close(waiting)
+        if top == waiting or (info and top == info) then
+            tell(failed.no_wifi or Messages.email_no_wifi())
+        end
+    end
     local status = NetworkMgr:turnOnWifiAndWaitForConnection(connected)
     if state ~= "waiting" then
         -- Wi-Fi was up after all and fn already ran.
         return
     end
     if status == false then
-        -- KOReader usually said why already; a second message would only
-        -- stack on top of it.
-        state = "done"
-        local koreader_said = UIManager:getTopmostVisibleWidget() ~= waiting
-        UIManager:close(waiting)
-        if not koreader_said then
-            tell(failed.no_wifi or Messages.email_no_wifi())
-        end
+        not_connected()
     elseif status == nil then
         -- Another connection attempt is still going on; KOReader drops
         -- this one.
         state = "done"
         UIManager:close(waiting)
         tell(failed.busy or Messages.email_wifi_busy())
+    else
+        local function check()
+            if state ~= "waiting" or not UIManager:isWidgetShown(waiting) then
+                return
+            end
+            if NetworkMgr.pending_connection ~= false then
+                UIManager:scheduleIn(1, check)
+            elseif NetworkMgr:isConnected() then
+                connected()
+            else
+                not_connected(status)
+            end
+        end
+        UIManager:scheduleIn(1, check)
     end
 end
 

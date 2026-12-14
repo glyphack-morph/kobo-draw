@@ -197,24 +197,8 @@ local function tap_update()
     Env.tick()
 end
 
-local function koreader_wifi()
-    local InfoMessage = require("ui/widget/infomessage")
-    local wifi = { asked = 0 }
-    function Env.NetworkMgr.turnOnWifiAndWaitForConnection(_, fn)
-        wifi.asked = wifi.asked + 1
-        wifi.fn = fn
-        wifi.info = InfoMessage:new{ text = "Connecting to Wi-Fi…" }
-        UIManager:show(wifi.info)
-        return wifi.info
-    end
-    function wifi.up()
-        Env.NetworkMgr.wifi = true
-        UIManager:close(wifi.info)
-        wifi.fn()
-        Env.tick()
-    end
-    return wifi
-end
+-- KOReader turning Wi-Fi on (smoke_env.lua).
+local koreader_wifi = Env.koreader_wifi
 
 local OFFER = "A new version of Draw is out.\n\nInstalled: v0.9.0\nLatest: v0.10.0 (1 KB)\n\n"
     .. "Update downloads it from GitHub, checks it and replaces the plugin. KOReader then needs a restart."
@@ -264,7 +248,18 @@ T.case("without a note: Checking, both versions, Update, Downloading, the plugin
     T.eq(offer.cancel_text, "Cancel")
     T.truthy(offer.modal)
     T.eq(#web.requests, 1, "only the check so far")
+    -- A module not loaded yet is read from its file when first required.
+    local LATER = "kobodraw.speedtest_ui"
+    local function source(key)
+        return debug.getinfo(package.preload[key], "S").source
+    end
+    T.eq(package.loaded[LATER], nil)
+    T.truthy(source(LATER):find("/loader.lua$"), source(LATER))
     press_top("Update")
+    -- After the update it is this version's, compiled before the swap, so
+    -- Restart later never runs a mix of versions (tests/test_loader.lua).
+    T.eq(package.loaded[LATER], nil, "compiled, not run")
+    T.truthy(source(LATER):find("/speedtest_ui.lua$"), source(LATER))
     T.eq(web.seen[2].text, "Getting the checksum of Draw v0.10.0 from GitHub…")
     T.eq(web.seen[5].path, FakeGithub.ASSETS .. "kobodraw.koplugin.zip?sp=r&sig=abc")
     T.eq(web.seen[5].text, "Downloading Draw v0.10.0 (1 KB) from GitHub…")

@@ -11,7 +11,9 @@ development build) it says so, and installs only when that button is
 tapped. Then "Downloading..." with the size and how far it got, then
 "Checking and installing...", and at the end KOReader's own question to
 restart (Restart now or Restart later). An open note is saved and closed
-before that question. Any failure ends in one message that says what went
+before that question. Before the plugin folder is replaced, every module
+not loaded yet is compiled (Loader.freeze), so after Restart later the
+old version runs whole until the restart. Any failure ends in one message that says what went
 wrong and whether the installed plugin changed (it never does, except in
 the one case the message spells out).
 
@@ -266,6 +268,9 @@ function UpdateUI.install(ctx, release)
         end
     end
     msg.show(T(_("Getting the checksum of Draw %1 from GitHub…"), tag))
+    -- Until KOReader restarts, modules first used after the update must
+    -- still be this version's (loader.lua).
+    require("kobodraw.loader").freeze()
     local result = blocking(msg, function() return Updater.install(ctx, release, report) end)
     if not result.ok then
         logger.warn("kobodraw: update to", tag, "failed:", result.kind, result.stage, result.error)

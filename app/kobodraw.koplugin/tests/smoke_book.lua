@@ -69,7 +69,6 @@ local reader = Env.new_reader{ file = book_file, page = 12 }
 Env.ReaderUI.instance = reader
 local plugin = KoboDraw:new{ ui = reader }
 local shared = plugin.shared
-plugin:onReaderReady()
 
 local function ref_elements(note)
     local out = {}
@@ -82,7 +81,7 @@ local function ref_elements(note)
 end
 
 T.case("the book note opens from the reader and stamps the first stroke", function()
-    T.truthy(plugin.book, "the book is known")
+    T.truthy(plugin:open_book(), "the book is known")
     T.truthy(reader.highlight._highlight_buttons["12_draw_note"], "Draw note is in the highlight dialog")
     plugin:onKoboDrawBookNote()
     Env.tick()
@@ -145,6 +144,18 @@ T.case("Draw note on a selection makes a card and opens the card screen", functi
     T.truthy(item, "the highlight was saved")
     T.truthy(BookUI.is_marked(item), "and marked as having a drawing")
     T.eq(#Cards.list(c.note), 1)
+    -- The note had ink already (the stroke and stamp above): the card's
+    -- column is clear of it.
+    local card = Cards.list(c.note)[1]
+    local others = 0
+    for _, el in ipairs(c.note.elements) do
+        if not Cards.data_of(el) then
+            others = others + 1
+            local b = c.note:bbox(el)
+            T.truthy(b[3] < card.x or b[1] > card.x + card.w, "the card column is clear of " .. el.id)
+        end
+    end
+    T.eq(others, 2, "the stroke and its stamp")
     clean(c, "card screen")
     Env.check_errors()
 end)
@@ -412,7 +423,7 @@ T.case("a tap on the header offers the whole note, then the card again", functio
 end)
 
 T.case("Close on a card opened from the whole note goes back to the whole note", function()
-    plugin:open_note(card_note_id, { book = plugin.book, from_book = true })
+    plugin:open_note(card_note_id, { book = plugin:open_book(), from_book = true })
     Env.tick()
     local c = canvas()
     T.falsy(c.card, "the whole note shows")
@@ -432,6 +443,33 @@ T.case("Close on a card opened from the whole note goes back to the whole note",
     c:on_button("close")
     Env.tick()
     T.falsy(canvas(), "closed")
+    Env.check_errors()
+end)
+
+T.case("after a speed test a book note opens again with its book, on the card screen it showed", function()
+    local card_id = Cards.list(shared.store:load(card_note_id))[1].id
+    plugin:open_card(card_note_id, card_id)
+    Env.tick()
+    local c = canvas()
+    T.truthy(c and c.card, "on the card screen")
+    T.eq(c.on_exit, nil, "Close goes back to the book")
+    -- The picture speed test closes the note and asks first; not started,
+    -- it opens the note again at once. The speed test does the same.
+    plugin:picture_test()
+    Env.tick()
+    T.falsy(canvas(), "closed for the test")
+    Env.press_top("Cancel")
+    Env.advance(1)
+    local again = canvas()
+    T.truthy(again and again ~= c, "opened again")
+    T.eq(again.note.id, card_note_id)
+    T.truthy(again.card and again.card.id == card_id, "on the same card screen")
+    T.eq(again.on_exit, nil, "Close still goes back to the book")
+    T.truthy(again.note.book, "with its book")
+    again:on_button("close")
+    Env.tick()
+    T.falsy(canvas(), "closed")
+    T.falsy(Env.top() and Env.top().title == "Draw", "back in the book, no Draw window")
     Env.check_errors()
 end)
 
@@ -485,6 +523,38 @@ T.case("tapping the highlight offers its drawing", function()
     T.eq(#Cards.list(c.note), 1, "no second card")
     c:on_button("close")
     Env.tick()
+    Env.check_errors()
+end)
+
+T.case("the drawing of a highlight is found after a language change, old marks too", function()
+    local hl = reader.highlight
+    local item = reader.annotation.annotations[1]
+    local english, note = BookUI.MARK, item.note
+    T.eq(note, "Drawing in Draw")
+    T.eq(item.kobodraw_drawing, true, "the mark carries a field no language changes")
+    local function offers(label)
+        hl.shown_note = nil
+        hl:showHighlightNoteOrDialog(1)
+        Env.tick()
+        T.falsy(hl.shown_note, label .. ": KOReader's own dialog is not shown first")
+        Env.press_top("Open drawing")
+        local c = canvas()
+        T.truthy(c and c.card, label .. ": the card screen opened")
+        c:on_button("close")
+        Env.tick()
+    end
+    -- KOReader in another language: the mark written in English.
+    BookUI.MARK = "Zeichnung in Draw"
+    offers("an English mark read in German")
+    -- A mark written in German, read in French.
+    item.note = "Zeichnung in Draw"
+    BookUI.MARK = "Dessin dans Draw"
+    offers("a German mark read in French")
+    -- A mark from before the field, in English.
+    item.kobodraw_drawing = nil
+    item.note = "Drawing in Draw"
+    offers("an old English mark")
+    BookUI.MARK, item.note, item.kobodraw_drawing = english, note, true
     Env.check_errors()
 end)
 
@@ -636,6 +706,17 @@ T.case("in a PDF, Draw note on highlighted text selected again opens its card", 
     local id3, cards3 = draw_note(76, 303, 120, 308, { { x = 72 + 1 / 3, y = 300.1, w = 80, h = 12.7 } })
     T.truthy(id3 ~= id, "another card")
     T.eq(cards3, cards + 1)
+    -- The highlight deleted in KOReader: the same words selected again
+    -- still open their card, found by its own copy of the word boxes.
+    for i, it in ipairs(reader.annotation.annotations) do
+        if it == item then
+            table.remove(reader.annotation.annotations, i)
+            break
+        end
+    end
+    local id4, cards4 = draw_note(78, 304, 182, 321, again)
+    T.eq(id4, id, "the same card opened after its highlight was deleted")
+    T.eq(cards4, cards + 1, "no new card")
     Env.check_errors()
 end)
 
@@ -761,7 +842,6 @@ T.case("an EPUB reader: xpointer stamps and going back", function()
     local r2 = Env.new_reader{ file = epub_file, epub = true, title = "Other", md5 = "md5other" }
     Env.ReaderUI.instance = r2
     local p2 = KoboDraw:new{ ui = r2 }
-    p2:onReaderReady()
     p2:onKoboDrawBookNote()
     Env.tick()
     local c = canvas()
@@ -802,6 +882,42 @@ T.case("an EPUB reader: xpointer stamps and going back", function()
     Env.check_errors()
 end)
 
+T.case("an EPUB with its own page labels: stamps and cards show them, Go to goes by the xpointer", function()
+    local epub_file = Env.data_dir .. "/Labelled.epub"
+    io.open(epub_file, "wb"):close()
+    local r = Env.new_reader{ file = epub_file, epub = true, title = "Labelled", md5 = "md5labels", page = 17 }
+    r.page_labels = { [17] = "xii" }
+    Env.ReaderUI.instance = r
+    local p = KoboDraw:new{ ui = r }
+    p:onKoboDrawBookNote()
+    Env.tick()
+    local c = canvas()
+    Env.stroke({ 150, 300, 200, 320, 260, 330 })
+    local stamp = ref_elements(c.note)[1]
+    T.eq(stamp.text, "Ch. Chapter One, p. xii", "the stamp shows the book's label")
+    T.eq(Book.ref_of(stamp).page, 17, "the page number is kept")
+    local sx, sy = c.view:to_screen(stamp.x + 3, stamp.y + 3)
+    Env.advance(1)
+    c:onTap(nil, { pos = { x = sx, y = sy } })
+    Env.tick()
+    Env.press("Go to p. xii")
+    Env.advance(0.1)
+    T.eq(r.events[#r.events].name, "GotoXPointer", "going there uses the xpointer")
+    -- A card from a selection on that page.
+    r.highlight.selected_text = { pos0 = "/body/p[5]/text().0", pos1 = "/body/p[5]/text().9", text = "labelled",
+        datetime = "2026-12-09 09:00:00" }
+    r.highlight._highlight_buttons["12_draw_note"](r.highlight, nil).callback()
+    Env.tick()
+    c = canvas()
+    T.truthy(c and c.card, "on the card screen")
+    T.eq(Book.label(c.card.card.ref), "Ch. Chapter One, p. xii", "the card's place shows the label")
+    local items = p:cards_menu()
+    T.truthy(items[1].text:find("p. xii", 1, true), items[1].text)
+    c:on_button("close")
+    Env.tick()
+    Env.check_errors()
+end)
+
 -- Taps the first page stamp of the open note and its Go to button.
 local function go_to_stamp(label)
     local c = canvas()
@@ -824,7 +940,6 @@ T.case("a moved book: Go to opens it at its new place, a gone one says so", func
     local r = Env.new_reader{ file = old, title = "Moved", md5 = "md5moved", page = 5 }
     Env.ReaderUI.instance = r
     local p = KoboDraw:new{ ui = r }
-    p:onReaderReady()
     p:onKoboDrawBookNote()
     Env.tick()
     local c = canvas()
@@ -838,7 +953,6 @@ T.case("a moved book: Go to opens it at its new place, a gone one says so", func
     r = Env.new_reader{ file = new, title = "Moved", md5 = "md5moved", page = 9 }
     Env.ReaderUI.instance = r
     p = KoboDraw:new{ ui = r }
-    p:onReaderReady()
     p:onKoboDrawBookNote()
     Env.tick()
     c = canvas()
@@ -876,14 +990,95 @@ T.case("a title of only white space: the note is named after the file", function
     local r = Env.new_reader{ file = f, title = " \n ", md5 = "md5blank" }
     Env.ReaderUI.instance = r
     local p = KoboDraw:new{ ui = r }
-    p:onReaderReady()
-    T.eq(p.book.title, "No title here")
+    T.eq(p:open_book().title, "No title here")
     p:onKoboDrawBookNote()
     Env.tick()
     local c = canvas()
     T.eq(c.note.name, "No title here")
     c:on_button("close")
     Env.tick()
+    Env.ReaderUI.instance = nil
+    Env.check_errors()
+end)
+
+T.case("a title changed in KOReader while the book is open is the one Draw uses", function()
+    local title = reader.doc_props.title
+    T.eq(plugin:open_book().title, title)
+    -- Book information, edit the title: KOReader changes doc_props.
+    reader.doc_props.title = "A Book, Revised"
+    T.eq(plugin:open_book().title, "A Book, Revised")
+    Env.ReaderUI.instance = reader
+    plugin:onKoboDrawBookNote()
+    Env.tick()
+    local c = canvas()
+    T.eq(c.note.book.title, "A Book, Revised", "the note's book block follows")
+    -- Somewhere empty, away from the cards, so the stroke gets a stamp.
+    c.view.x, c.view.y = -5000, -5000
+    c:gesture_end()
+    local before = #ref_elements(c.note)
+    Env.stroke({ 150, 500, 200, 520, 260, 530 })
+    local stamps = ref_elements(c.note)
+    T.eq(#stamps, before + 1, "a stamp")
+    T.eq(Book.ref_of(stamps[#stamps]).title, "A Book, Revised", "and the place a stamp keeps")
+    c:on_button("close")
+    Env.tick()
+    reader.doc_props.title = title
+    Env.check_errors()
+end)
+
+T.case("a book note that cannot be read: said, never replaced by a second note, no highlight saved", function()
+    local f = Env.data_dir .. "/Broken book.pdf"
+    io.open(f, "wb"):close()
+    local r = Env.new_reader{ file = f, title = "Broken book", md5 = "md5broken" }
+    Env.ReaderUI.instance = r
+    local last = shared.settings:get("last_note")
+    local p = KoboDraw:new{ ui = r }
+    p:onKoboDrawBookNote()
+    Env.tick()
+    local c = canvas()
+    local id = c.note.id
+    c:on_button("close")
+    Env.tick()
+    local store = shared.store
+    local data = '{"type":"excalidraw","elements":[{"id":"cut'
+    local fh = assert(io.open(store:path(id), "wb"))
+    fh:write(data)
+    fh:close()
+    local function count()
+        local notes, broken = store:list()
+        return #notes + #broken
+    end
+    local before = count()
+    local function said(label)
+        local top = Env.top()
+        T.truthy(top and top.text and top.text:find("cannot be read", 1, true), label .. ": said why")
+        while Env.top() do
+            Env.UIManager:close(Env.top())
+        end
+        Env.tick()
+    end
+    -- Note for this book.
+    p:onKoboDrawBookNote()
+    Env.tick()
+    T.falsy(canvas(), "no note opened")
+    said("Note for this book")
+    -- Draw note on a selection.
+    local hl = r.highlight
+    hl.selected_text = { pos0 = { x = 1, y = 2, page = 3 }, pos1 = { x = 50, y = 2, page = 3 }, text = "Some words" }
+    hl._highlight_buttons["12_draw_note"](hl, nil).callback()
+    Env.tick()
+    T.falsy(canvas(), "no card opened")
+    said("Draw note")
+    T.eq(#r.annotation.annotations, 0, "no highlight saved for a card that cannot be made")
+    -- Drawings in this book says it too.
+    local items = p:cards_menu()
+    T.truthy(items[1].text:find("cannot be read", 1, true), items[1].text)
+    T.eq(count(), before, "no second note of the book")
+    local back = assert(io.open(store:path(id), "rb"))
+    T.eq(back:read("*a"), data, "the file is left as it was")
+    back:close()
+    store:delete(id)
+    shared.settings:set("last_note", last)
     Env.ReaderUI.instance = nil
     Env.check_errors()
 end)

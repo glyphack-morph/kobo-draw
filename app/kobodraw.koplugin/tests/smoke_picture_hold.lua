@@ -146,7 +146,6 @@ end
 
 local plugin = KoboDraw:new{ ui = reader }
 local shared = plugin.shared
-plugin:onReaderReady()
 T.truthy(hl.onHold ~= nil and #originals == 0)
 
 -- A long press at screen point x, y; returns what the hold handler
@@ -439,7 +438,7 @@ T.case("a KOReader whose viewer takes no row gets the Draw buttons in a dialog",
     -- Draw on it still makes a card.
     hold(200, 150)
     bb = png_bbs[#png_bbs]
-    local n = #Cards.list(shared.store:load(shared.store:find_book(plugin.book)))
+    local n = #Cards.list(shared.store:load(shared.store:find_book(plugin:open_book())))
     Env.press_top("Draw on it")
     T.falsy(allocated(bb))
     local c = canvas()
@@ -590,7 +589,6 @@ function phl:onHold()
     return "original"
 end
 local pplugin = KoboDraw:new{ ui = pdf }
-pplugin:onReaderReady()
 
 local function phold(x, y)
     local result = phl:onHold(nil, { pos = { x = x, y = y } })

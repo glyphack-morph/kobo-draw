@@ -134,3 +134,34 @@ T.case("email settings start empty and stay private", function()
     T.truthy(Settings.PRIVATE.email_password)
     T.truthy(Settings.PRIVATE.hub_host)
 end)
+
+T.case("a number setting takes only the numbers its rule allows", function()
+    local number = Settings.number
+    T.eq(number("hub_port", "8788"), 8788)
+    T.eq(number("hub_port", " 9000 "), 9000, "spaces around it")
+    T.eq(number("hub_port", 65535), 65535, "a stored number")
+    for _, bad in ipairs({ "", "  ", "abc", "0", "-1", "65536", "80.5", "1e999" }) do
+        T.eq(number("hub_port", bad), nil, "port " .. bad)
+    end
+    T.eq(number("email_port", "587"), 587)
+    T.eq(number("email_port", "0"), nil)
+    T.eq(number("refresh_every", "1"), 1)
+    T.eq(number("refresh_every", "0"), nil)
+    T.eq(number("refresh_every", "2.5"), nil, "whole")
+    T.eq(number("refresh_interval_ms", "0"), 0, "0 = off")
+    T.eq(number("cleanup_delay_ms", "-5"), nil)
+    T.eq(number("display_pwrdown_delay", "0"), 0)
+    T.eq(number("pen_multiplier", "4.25"), 4.25)
+    T.eq(number("pen_multiplier", "0"), nil, "above 0")
+    T.eq(number("width_multiplier", "-2"), nil)
+    T.eq(number("eraser_radius", "0.5"), 0.5)
+    T.eq(number("eraser_radius", "0"), nil)
+    T.eq(number("eraser_radius", "1e999"), nil, "not endless")
+    T.eq(number("hub_host", "12"), nil, "not a number setting")
+end)
+
+T.case("every number setting's default is one its rule takes", function()
+    for key in pairs(Settings.NUMBERS) do
+        T.eq(Settings.number(key, Settings.DEFAULTS[key]), Settings.DEFAULTS[key], key)
+    end
+end)
