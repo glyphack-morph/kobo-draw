@@ -105,7 +105,9 @@ The notes list shows your notes, newest first. Tap a note to open it. Long press
 
 Opened from a note (Notes or Delete on the side bar, or Draw > Notes in the menu over the note), the list is turned the way the note was, and the note you open from it opens that way too. Closing the list without opening a note turns the screen back to KOReader's own rotation.
 
-Delete notes lets you delete many notes at once. Tap notes to select them: a selected note has a filled box in front of its name, the others an empty box. Tap a selected note again to unselect it. Select all selects every note (it reads Select none when all are selected). The title says how many notes are selected. Tap Delete the selected notes, then Delete in the question. Cancel leaves without deleting. Notes are deleted from this tablet only: the Mac keeps its copies.]],
+Delete notes lets you delete many notes at once. Tap notes to select them: a selected note has a filled box in front of its name, the others an empty box. Tap a selected note again to unselect it. Select all selects every note (it reads Select none when all are selected). The title says how many notes are selected. Tap Delete the selected notes, then Delete in the question. Cancel leaves without deleting. Notes are deleted from this tablet only: the Mac keeps its copies.
+
+A note whose file cannot be read (cut short or damaged, for example after the storage failed, or saved by a newer version of Draw) stays in the list, at the top, under the name it last had, with "cannot be read" where the date goes. Tap it to see what is wrong and where its file is. Draw never changes, replaces or deletes such a file; only Delete in that window does, after asking once more. Copy the file to a computer over USB to look at it; if the note went to the Mac before, the hub there keeps a copy. A note saved by a newer Draw opens again after Update. Delete notes shows such a note greyed out and never selects it. When the note of a book cannot be read, Note for this book and Draw note say so, and no second note is made for the book.]],
     },
     {
         "Sync notes now",

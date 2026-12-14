@@ -260,19 +260,30 @@ function KoboDraw:open_book_note()
         return
     end
     local ref = BookUI.here(self.ui, book)
-    self:open_note(self:book_note_id(book), { stamp_ref = ref, book = book, from_book = true })
+    local id, why = self:book_note_id(book)
+    if not id then
+        tell(why)
+        return
+    end
+    self:open_note(id, { stamp_ref = ref, book = book, from_book = true })
 end
 
 -- The id of the note of a book, which is created when there is none yet.
 -- A new one first shows the area above y = 0, which the drawings of
--- highlights (cards) below it leave free.
+-- highlights (cards) below it leave free. nil and why not when it could
+-- not be made. A note of the book that cannot be read is still its note:
+-- no second one is made beside it.
 function KoboDraw:book_note_id(book)
     local store = self.shared.store
     local id = store:find_book(book)
     if id then
         return id
     end
-    local note = store:create_book(os.time(), book)
+    local note, err = store:create_book(os.time(), book)
+    if not note then
+        logger.warn("kobodraw: cannot make the note of a book:", err)
+        return nil, Messages.note_not_made(err)
+    end
     note.view = Geometry.Viewport.new(0, -Device.screen:getHeight(), 1)
     Paper.set(note, self.shared.settings:get("paper"))
     store:save(note)
@@ -313,17 +324,28 @@ function KoboDraw:hook_highlights(hl)
 end
 
 -- The book note of the book in the reader and its cards; creates the note
--- when `create` is set. Returns note, cards (or nil).
+-- when `create` is set. Returns note, cards, or nil, nil and, when the book
+-- has a note that cannot be read or none could be made, the text that says
+-- why.
 function KoboDraw:book_cards(create)
     local book = self:open_book()
     if not book then
         return nil
     end
     local store = self.shared.store
-    local id = create and self:book_note_id(book) or store:find_book(book)
-    local note = id and store:load(id)
+    local id, why
+    if create then
+        id, why = self:book_note_id(book)
+    else
+        id = store:find_book(book)
+    end
+    if not id then
+        return nil, nil, why
+    end
+    local note, err, kind = store:load(id)
     if not note then
-        return nil
+        logger.warn("kobodraw: cannot read the note of the book", id, err)
+        return nil, nil, Messages.note_unreadable(kind, err, store:path(id))
     end
     return note, Cards.list(note)
 end
@@ -387,7 +409,15 @@ function KoboDraw:draw_note_for_selection(hl, index)
             hl:clear()
             return
         end
-        note, cards = self:book_cards(false)
+        local why
+        note, cards, why = self:book_cards(false)
+        if why then
+            -- The book's note cannot be read: no highlight is saved for a
+            -- card that cannot be made.
+            hl:clear()
+            tell(why)
+            return
+        end
         local card = note and BookUI.card_for_selection(self.ui, cards, sel)
         if card then
             hl:clear()
@@ -401,11 +431,12 @@ function KoboDraw:draw_note_for_selection(hl, index)
             return
         end
     end
+    local why
     if not note then
-        note, cards = self:book_cards(true)
+        note, cards, why = self:book_cards(true)
     end
     if not note then
-        tell(_("The note of this book cannot be opened."))
+        tell(why or _("The note of this book cannot be opened."))
         return
     end
     local link = BookUI.item_link(self.ui, item)
@@ -537,9 +568,9 @@ end
 -- picture of the book it was made of, for a long press to find the card
 -- again (cards.lua), or nil.
 function KoboDraw:add_picture_card(data, ref, on_it, pic)
-    local note, cards = self:book_cards(true)
+    local note, cards, why = self:book_cards(true)
     if not note then
-        tell(_("The note of this book cannot be opened."))
+        tell(why or _("The note of this book cannot be opened."))
         return
     end
     local mime, ext_or_err, w, h = ImageFiles.check(data)
@@ -720,7 +751,15 @@ end
 
 -- The "Drawings in this book" list: one entry per card, left to right.
 function KoboDraw:cards_menu()
-    local note, cards = self:book_cards(false)
+    local note, cards, why = self:book_cards(false)
+    if why then
+        -- The book's note cannot be read: say so instead of "no drawings".
+        return { {
+            text = _("The note of this book cannot be read (tap for details)"),
+            keep_menu_open = true,
+            callback = function() tell(why) end,
+        } }
+    end
     local items = {}
     for __, card in ipairs(cards or {}) do
         -- A card without a quote or picture is named by its place already.
@@ -757,11 +796,13 @@ function KoboDraw:open_note(id, opts)
     if open then
         UIManager:close(open)
     end
-    local note, err = s.store:load(id)
+    local note, err, kind = s.store:load(id)
     if not note then
+        -- The list shows the note marked as one that cannot be read; the
+        -- file stays as it is.
         logger.warn("kobodraw: cannot open note", id, err)
         self:show_browser(opts.rotation)
-        tell(Messages.note_unreadable())
+        tell(Messages.note_unreadable(kind, err, s.store:path(id)))
         return
     end
     if opts.book and note.book and not util.tableEquals(opts.book, note.book) then
@@ -809,7 +850,12 @@ end
 -- Makes a note and opens it; `rotation` as for open_note.
 function KoboDraw:new_note(rotation)
     local s = self.shared
-    local note = s.store:create(os.time())
+    local note, err = s.store:create(os.time())
+    if not note then
+        logger.warn("kobodraw: cannot make a new note:", err)
+        tell(Messages.note_not_made(err))
+        return
+    end
     -- A new note gets the page pattern chosen in the settings.
     if Paper.set(note, s.settings:get("paper")) then
         s.store:save(note)
@@ -864,10 +910,11 @@ end
 
 -- Shares a stored note by email, from the notes list.
 function KoboDraw:share_stored(id)
-    local note, err = self.shared.store:load(id)
+    local store = self.shared.store
+    local note, err, kind = store:load(id)
     if not note then
         logger.warn("kobodraw: cannot share note", id, err)
-        tell(Messages.note_unreadable())
+        tell(Messages.note_unreadable(kind, err, store:path(id)))
         return
     end
     self:share(note, nil)

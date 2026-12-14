@@ -217,6 +217,132 @@ T.case("listing uses the index and only decodes changed files", function()
     T.eq(found.name, "Renamed elsewhere")
 end)
 
+local function write(path, data)
+    local f = assert(io.open(path, "wb"))
+    f:write(data)
+    f:close()
+end
+
+-- True when the file can be read back at all (false under chmod 000,
+-- unless the tests run as root).
+local function readable(path)
+    local f = io.open(path, "rb")
+    if f then
+        f:close()
+        return true
+    end
+    return false
+end
+
+T.case("a note file that cannot be read stays listed apart, with its last known name and why", function()
+    local fresh_dir = dir .. "-broken"
+    local s = Store.new{ dir = fresh_dir, list_dir = list_dir, make_dir = make_dir, clock = function() return 1 end }
+    local kinds = {}
+    local cases = {
+        { name = "Cut short", data = '{"type":"excalidraw","elements":[{"id":"a"', kind = "json" },
+        { name = "Empty", data = "", kind = "empty" },
+        { name = "Newer", data = '{"type":"excalidraw","elements":[],"kobodraw":{"id":"x","format":99}}', kind = "format" },
+        { name = "Not a note", data = '{"hello":1}', kind = "invalid" },
+    }
+    for i, c in ipairs(cases) do
+        local note = assert(s:create(1762700000 + i, function() return i end))
+        note.name = c.name
+        assert(s:save(note))
+        c.id = note.id
+    end
+    local good = assert(s:create(1762700100, function() return 9 end))
+    T.eq(#s:list(), #cases + 1, "all readable and indexed")
+    for _, c in ipairs(cases) do
+        write(s:path(c.id), c.data)
+    end
+    -- A fresh store, as after a restart: the index still names them.
+    s = Store.new{ dir = fresh_dir, list_dir = list_dir, make_dir = make_dir, clock = function() return 1 end }
+    local notes, broken = s:list()
+    T.eq(#notes, 1, "only the readable note in the list of notes")
+    T.eq(notes[1].id, good.id)
+    T.eq(#broken, #cases, "every unreadable note listed apart")
+    for _, b in ipairs(broken) do
+        kinds[b.id] = b
+    end
+    for _, c in ipairs(cases) do
+        local b = kinds[c.id]
+        T.truthy(b, c.name .. " listed")
+        T.eq(b.name, c.name, "its last known name")
+        T.eq(b.kind, c.kind, c.name)
+        T.truthy(b.unreadable)
+        T.eq(type(b.error), "string")
+        local note, err, kind = s:load(c.id)
+        T.eq(note, nil)
+        T.eq(kind, c.kind, c.name .. ": load says why")
+        T.eq(type(err), "string")
+        local f = assert(io.open(s:path(c.id), "rb"))
+        T.eq(f:read("*a"), c.data, c.name .. ": the file is left as it was")
+        f:close()
+    end
+    -- Listing again does not decode a broken file whose size stayed.
+    local loads, load = 0, s.load
+    s.load = function(self, id) loads = loads + 1; return load(self, id) end
+    s:list()
+    T.eq(loads, 0, "no decode while the sizes stay")
+    s.load = nil
+    -- A file that cannot be opened at all.
+    local locked = assert(s:create(1762700200, function() return 11 end))
+    s:list()
+    os.execute('chmod 000 "' .. s:path(locked.id) .. '"')
+    if not readable(s:path(locked.id)) then
+        local _, again = s:list()
+        local found
+        for _, b in ipairs(again) do
+            if b.id == locked.id then found = b end
+        end
+        T.truthy(found, "a file that cannot be opened is listed")
+        T.eq(found and found.kind, "open")
+        T.eq(found and found.name, locked.name)
+    end
+    os.execute('chmod 644 "' .. s:path(locked.id) .. '"')
+    os.execute('rm -rf "' .. fresh_dir .. '"')
+end)
+
+T.case("a new note never takes the id of a note file that cannot be opened", function()
+    local fresh_dir = dir .. "-taken"
+    local s = Store.new{ dir = fresh_dir, list_dir = list_dir, make_dir = make_dir, clock = function() return 1 end }
+    local first = assert(s:create(1762700000, function() return 1 end))
+    write(s:path(first.id), "kept as it is")
+    os.execute('chmod 000 "' .. s:path(first.id) .. '"')
+    if not readable(s:path(first.id)) then
+        T.truthy(s:exists(first.id), "a file that cannot be opened still exists")
+        -- The same time and the same random letters first, then others.
+        local n = 0
+        local note = assert(s:create(1762700000, function()
+            n = n + 1
+            return n <= 4 and 1 or 2
+        end))
+        T.truthy(note.id ~= first.id, "another id")
+        os.execute('chmod 644 "' .. s:path(first.id) .. '"')
+        local f = assert(io.open(s:path(first.id), "rb"))
+        T.eq(f:read("*a"), "kept as it is", "the file is untouched")
+        f:close()
+    end
+    os.execute('chmod 644 "' .. s:path(first.id) .. '" 2>/dev/null')
+    -- With no free id a new note is refused instead of looping for ever.
+    local note, err = s:create(1762700000, function() return 1 end)
+    T.eq(note, nil)
+    T.eq(type(err), "string")
+    os.execute('rm -rf "' .. fresh_dir .. '"')
+end)
+
+T.case("the note of a book that cannot be read is still found for its book", function()
+    local fresh_dir = dir .. "-book"
+    local s = Store.new{ dir = fresh_dir, list_dir = list_dir, make_dir = make_dir, clock = function() return 1 end }
+    local book = { title = "A Book", authors = {}, file = "/b/a.epub", id = "md5" }
+    local note = assert(s:create_book(1762700000, book, function() return 1 end))
+    T.eq(s:find_book(book), note.id)
+    write(s:path(note.id), "{ broken")
+    s = Store.new{ dir = fresh_dir, list_dir = list_dir, make_dir = make_dir, clock = function() return 1 end }
+    T.eq(s:find_book(book), note.id, "found through the index, so no second note is made")
+    os.execute('rm -rf "' .. fresh_dir .. '"')
+end)
+
 T.case("saving recreates a deleted notes folder", function()
     local note = store:create(1762700400, function() return 6 end)
     os.execute('rm -rf "' .. dir .. '"')

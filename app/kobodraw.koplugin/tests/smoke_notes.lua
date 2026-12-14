@@ -37,7 +37,8 @@ plugin.sync_notes = function(_, opts)
 end
 
 -- Makes `n` notes named "Note 1" (oldest) to "Note n" (newest), after
--- deleting every note there is, and returns their ids, oldest first.
+-- deleting every note there is (also those that cannot be read), and
+-- returns their ids, oldest first.
 -- Whatever a failed case left on the screen is closed first, so one
 -- failure does not fail the cases after it.
 local function make_notes(n)
@@ -45,8 +46,11 @@ local function make_notes(n)
         Env.UIManager:close(Env.top())
     end
     Env.tick()
-    for _, s in ipairs(store:list()) do
-        store:delete(s.id)
+    local notes, broken = store:list()
+    for _, list in ipairs({ notes, broken }) do
+        for _, s in ipairs(list) do
+            store:delete(s.id)
+        end
     end
     local ids = {}
     for i = 1, n do
@@ -503,39 +507,159 @@ T.case("Draw > Notes over an open note closes it first; deleting it there sticks
     Env.check_errors()
 end)
 
-T.case("a note that cannot be read says so when opened, renamed or exported", function()
+-- Writes `data` over the file of note `id`, as a damaged card or a cut
+-- copy would leave it.
+local function break_note(id, data)
+    local f = assert(io.open(store:path(id), "wb"))
+    f:write(data or "{ broken")
+    f:close()
+end
+
+local function file_of(id)
+    local f = io.open(store:path(id), "rb")
+    if not f then
+        return nil
+    end
+    local data = f:read("*a")
+    f:close()
+    return data
+end
+
+-- The line of the page shown whose text is `text`, or nil.
+local function line(text)
+    for _, item in ipairs(top_menu().shown) do
+        if item.text == text then
+            return item
+        end
+    end
+    return nil
+end
+
+T.case("a note that cannot be read stays in the list, marked, and says what is wrong", function()
+    local ids = make_notes(3)
+    break_note(ids[2])
+    local menu = open_list()
+    T.same(texts(), { "+ New note", "Sync notes now", "Delete notes", "Note 2", "Note 3", "Note 1" },
+        "listed first, under the name it had")
+    local item = line("Note 2").entry
+    T.eq(item.mandatory, "cannot be read", "marked where the date goes")
+    -- A tap says why and where the file is, and opens nothing.
+    Env.tap_item("Note 2")
+    T.eq(Canvas.current(), nil, "no note opened")
+    local box = Env.top()
+    T.eq(box.kind, "confirm", "a question on top")
+    T.truthy(box.text:find("cannot be read: the file is cut short or damaged", 1, true), box.text)
+    T.truthy(box.text:find(store:path(ids[2]), 1, true), "names the file")
+    T.truthy(box.text:find("stays on the tablet as it is", 1, true))
+    T.eq(box.ok_text, "Delete")
+    T.eq(box.cancel_text, "Close")
+    Env.press_top("Close")
+    T.eq(top_menu(), menu)
+    -- A long press says the same; the other actions are not offered.
+    Env.hold_item("Note 2")
+    T.eq(Env.top().kind, "confirm")
+    T.truthy(Env.top().text:find("cannot be read", 1, true))
+    Env.press_top("Close")
+    T.eq(file_of(ids[2]), "{ broken", "the file is left as it was")
+    -- Select mode leaves it alone: it shows, dimmed, and is never selected.
+    Env.tap_item("Delete notes")
+    T.same(texts(), { "Select all", "Delete the selected notes (0)", "Cancel",
+        "Note 2", BOX .. "Note 3", BOX .. "Note 1" })
+    T.truthy(line("Note 2").dim, "dimmed")
+    Env.tap_item("Select all")
+    T.eq(menu.shown_title, "Delete notes: 2 selected")
+    Env.tap_item("Delete the selected notes (2)")
+    Env.press_top("Delete")
+    T.eq(file_of(ids[2]), "{ broken", "deleting the selected notes leaves it")
+    T.same(texts(), { "+ New note", "Sync notes now", "Delete notes", "Note 2" })
+    close_list()
+    Env.check_errors()
+end)
+
+T.case("a note that cannot be read is deleted only after two questions", function()
+    local ids = make_notes(2)
+    break_note(ids[1], "")
+    settings:set("last_note", ids[1])
+    open_list()
+    Env.tap_item("Note 1")
+    T.truthy(Env.top().text:find("the file is empty", 1, true), Env.top().text)
+    Env.press_top("Delete")
+    local box = Env.top()
+    T.eq(box.kind, "confirm", "a second question")
+    T.truthy(box.text:find("Note 1", 1, true))
+    Env.press_top("Cancel")
+    T.eq(file_of(ids[1]), "", "kept after Cancel")
+    Env.tap_item("Note 1")
+    Env.press_top("Delete")
+    Env.press_top("Delete")
+    T.eq(file_of(ids[1]), nil, "deleted")
+    T.eq(settings:get("last_note"), nil, "and forgotten as the last note")
+    T.same(texts(), { "+ New note", "Sync notes now", "Delete notes", "Note 2" })
+    close_list()
+    Env.check_errors()
+end)
+
+T.case("a note saved by a newer Draw says to update", function()
+    local ids = make_notes(1)
+    break_note(ids[1], '{"type":"excalidraw","elements":[],"kobodraw":{"id":"' .. ids[1] .. '","format":99}}')
+    open_list()
+    Env.tap_item("Note 1")
+    T.truthy(Env.top().text:find("saved by a newer version of Draw", 1, true), Env.top().text)
+    Env.press_top("Close")
+    close_list()
+    Env.check_errors()
+end)
+
+T.case("a note that breaks while the list shows it: open, rename, export, share and send say so and change nothing", function()
     local ids = make_notes(2)
     settings:set("export_dir", Env.data_dir .. "/export")
-    local menu = open_list()
-    -- The file breaks after the list was made.
-    local f = assert(io.open(store:path(ids[1]), "wb"))
-    f:write("{ broken")
-    f:close()
-    local UNREADABLE = "This note could not be read."
-    for _, action in ipairs({ "Rename", "Export" }) do
+    local shares = 0
+    local share = plugin.share
+    plugin.share = function() shares = shares + 1 end
+    for _, action in ipairs({ "Rename", "Export", "Share by email", "Send to Mac" }) do
+        local menu = open_list()
+        -- The file breaks after the list was made.
+        break_note(ids[1])
+        sync_request = nil
         Env.hold_item("Note 1")
         Env.press(action)
-        T.eq(Env.top().text, UNREADABLE, action)
+        local text = Env.top().text
+        T.truthy(text and text:find("cannot be read", 1, true), action .. ": " .. tostring(text))
         Env.UIManager:close(Env.top())
         Env.tick()
-        T.eq(top_menu(), menu)
+        T.eq(top_menu(), menu, action .. ": the same list")
+        T.eq(line("Note 1").entry.mandatory, "cannot be read", action .. ": now marked")
+        T.eq(file_of(ids[1]), "{ broken", action .. ": the file is left as it was")
+        T.eq(sync_request, nil, action .. ": nothing sent")
+        close_list()
+        -- Readable again for the next action.
+        local note = assert(store:create(os.time() + 100))
+        store:delete(note.id)
+        note.id, note.name = ids[1], "Note 1"
+        assert(store:save(note))
     end
+    T.eq(shares, 0, "nothing shared")
+    open_list()
+    break_note(ids[1])
     Env.tap_item("Note 1")
     T.eq(Canvas.current(), nil, "no note opened")
-    T.eq(Env.top().text, UNREADABLE)
+    T.truthy(Env.top().text:find("cannot be read", 1, true))
     Env.UIManager:close(Env.top())
     Env.tick()
-    top_menu()
-    -- Open last note on it says the same.
+    T.eq(line("Note 1").entry.mandatory, "cannot be read")
+    -- Open last note on it says the same over the list, where it shows.
     settings:set("last_note", ids[1])
     close_list()
     plugin:open_last()
     Env.tick()
     T.eq(Canvas.current(), nil)
-    T.eq(Env.top().text, UNREADABLE)
+    T.truthy(Env.top().text:find("cannot be read", 1, true))
     Env.UIManager:close(Env.top())
     Env.tick()
+    T.eq(line("Note 1").entry.mandatory, "cannot be read", "the list under it shows it marked")
     close_list()
+    T.eq(file_of(ids[1]), "{ broken")
+    plugin.share = share
     settings:set("export_dir", nil)
     Env.check_errors()
 end)

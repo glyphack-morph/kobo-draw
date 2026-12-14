@@ -3,7 +3,7 @@ Texts the user sees about the hub connection: why the tablet stopped
 connecting, how a pairing ended, what Test connection found, why a Mac
 screen picture did not load, and how Sync notes now went. Also the texts
 of Share by email: the subject and body of the email, and what came of
-sending it. And the one for a stored note that cannot be read.
+sending it. And those for a stored note that cannot be read or made.
 ]]
 
 local _ = require("gettext")
@@ -258,10 +258,41 @@ function Messages.sync_result(result, where, note_name)
     return Messages.test_result(result, where)
 end
 
--- A stored note that could not be loaded, when it is opened, renamed,
--- exported or shared.
-function Messages.note_unreadable()
-    return _("This note could not be read.")
+-- Why a note file did not load, by the kind Store:load gives; err is its
+-- error.
+local UNREADABLE = {
+    open = function(err) return T(_("the file cannot be opened (%1)"), err) end,
+    empty = function() return _("the file is empty") end,
+    json = function(err) return T(_("the file is cut short or damaged (%1)"), err) end,
+    invalid = function(err) return T(_("the file is not a Draw note (%1)"), err) end,
+}
+
+-- A stored note that could not be loaded (Store:load's kind and error, and
+-- the path of its file), when it is opened, renamed, exported, shared or
+-- sent, or tapped in the notes list: what is wrong, that the file stays as
+-- it is, and what can be done.
+function Messages.note_unreadable(kind, err, path)
+    if kind == "missing" then
+        return _("This note is not on the tablet any more.")
+    end
+    if kind == "format" then
+        return T(_("This note was saved by a newer version of Draw, so this version cannot open it. Update Draw (Draw menu, Update), then open it again.\n\nIts file stays on the tablet as it is:\n%1"),
+            path)
+    end
+    local why = UNREADABLE[kind] or UNREADABLE.invalid
+    return T(_("This note cannot be read: %1.\n\nIts file stays on the tablet as it is:\n%2\nDraw does not change or delete it; only Delete here does. Copy it to a computer over USB to look at it. If the note went to the Mac before, the hub there keeps a copy of it."),
+        why(tostring(err)), path)
+end
+
+-- The question before the file of a note that cannot be read is deleted.
+function Messages.delete_unreadable(name)
+    return T(_("Delete the file of the note \"%1\" from this device?\nIt cannot be read, so what is in it cannot be shown first. If the note went to the Mac before, the hub keeps its copy."),
+        name)
+end
+
+-- A new note that could not be made, with why.
+function Messages.note_not_made(err)
+    return T(_("The new note could not be saved: %1"), tostring(err))
 end
 
 -- Share by email.

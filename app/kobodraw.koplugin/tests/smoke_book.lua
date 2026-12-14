@@ -888,6 +888,64 @@ T.case("a title of only white space: the note is named after the file", function
     Env.check_errors()
 end)
 
+T.case("a book note that cannot be read: said, never replaced by a second note, no highlight saved", function()
+    local f = Env.data_dir .. "/Broken book.pdf"
+    io.open(f, "wb"):close()
+    local r = Env.new_reader{ file = f, title = "Broken book", md5 = "md5broken" }
+    Env.ReaderUI.instance = r
+    local last = shared.settings:get("last_note")
+    local p = KoboDraw:new{ ui = r }
+    p:onReaderReady()
+    p:onKoboDrawBookNote()
+    Env.tick()
+    local c = canvas()
+    local id = c.note.id
+    c:on_button("close")
+    Env.tick()
+    local store = shared.store
+    local data = '{"type":"excalidraw","elements":[{"id":"cut'
+    local fh = assert(io.open(store:path(id), "wb"))
+    fh:write(data)
+    fh:close()
+    local function count()
+        local notes, broken = store:list()
+        return #notes + #broken
+    end
+    local before = count()
+    local function said(label)
+        local top = Env.top()
+        T.truthy(top and top.text and top.text:find("cannot be read", 1, true), label .. ": said why")
+        while Env.top() do
+            Env.UIManager:close(Env.top())
+        end
+        Env.tick()
+    end
+    -- Note for this book.
+    p:onKoboDrawBookNote()
+    Env.tick()
+    T.falsy(canvas(), "no note opened")
+    said("Note for this book")
+    -- Draw note on a selection.
+    local hl = r.highlight
+    hl.selected_text = { pos0 = { x = 1, y = 2, page = 3 }, pos1 = { x = 50, y = 2, page = 3 }, text = "Some words" }
+    hl._highlight_buttons["12_draw_note"](hl, nil).callback()
+    Env.tick()
+    T.falsy(canvas(), "no card opened")
+    said("Draw note")
+    T.eq(#r.annotation.annotations, 0, "no highlight saved for a card that cannot be made")
+    -- Drawings in this book says it too.
+    local items = p:cards_menu()
+    T.truthy(items[1].text:find("cannot be read", 1, true), items[1].text)
+    T.eq(count(), before, "no second note of the book")
+    local back = assert(io.open(store:path(id), "rb"))
+    T.eq(back:read("*a"), data, "the file is left as it was")
+    back:close()
+    store:delete(id)
+    shared.settings:set("last_note", last)
+    Env.ReaderUI.instance = nil
+    Env.check_errors()
+end)
+
 T.case("the file manager's instance: no book, the Draw menu and actions", function()
     if canvas() then
         canvas():onClose()

@@ -10,6 +10,12 @@ Writes go to a temporary file first and are then renamed over the old file,
 so a crash never leaves half a note. Directory listing and folder creation
 are passed in, so this module runs both inside KOReader and under plain
 luajit.
+
+A note file that cannot be loaded (cut short, damaged, saved by a newer
+Draw, or not readable at all) is never written over, renamed over or
+deleted here, except by delete() when the owner asks: list() returns it
+apart with its last known name and why it cannot be read, a new note
+never takes its id, and nothing saves a note that did not load.
 ]]
 
 local Book = require("kobodraw.book")
@@ -42,6 +48,9 @@ function Store.new(opts)
         make_dir = opts.make_dir,
         clock = opts.clock,
         summaries = nil,
+        -- Note files that did not load, by id: { size, error, kind }, so
+        -- listing again does not decode them again while their size stays.
+        bad_files = {},
     }, Store)
     if self.make_dir then
         self.make_dir(self.dir)
@@ -53,13 +62,20 @@ function Store:path(id)
     return self.dir .. "/" .. id .. Store.EXT
 end
 
+-- The errno io.open gives for a file that is not there.
+local ENOENT = 2
+
+-- The bytes of a file, or nil, the error and its errno.
 local function read_file(path)
-    local f = io.open(path, "rb")
+    local f, err, code = io.open(path, "rb")
     if not f then
-        return nil
+        return nil, err, code
     end
-    local data = f:read("*a")
+    local data, rerr = f:read("*a")
     f:close()
+    if not data then
+        return nil, rerr
+    end
     return data
 end
 
@@ -277,19 +293,34 @@ function Store:export_document(id)
     return codec.encode(t)
 end
 
--- Loads a note by id. Returns the note or nil and an error.
+-- Loads a note by id. Returns the note, or nil, an error and what kind of
+-- failure it is (Messages.note_unreadable says it to the owner):
+--   missing  there is no such file
+--   open     the file is there but cannot be opened or read
+--   empty    the file is empty
+--   json     the file is no complete JSON: cut short or damaged
+--   format   saved by a newer Draw, in a note format this one does not know
+--   invalid  JSON, but no note of this plugin
 function Store:load(id)
-    local data = read_file(self:path(id))
+    local data, rerr, code = read_file(self:path(id))
     if not data then
-        return nil, "not found"
+        if code == ENOENT then
+            return nil, "not found", "missing"
+        end
+        return nil, tostring(rerr), "open"
+    end
+    if data == "" then
+        return nil, "empty file", "empty"
     end
     local t, err = codec.decode(data)
     if not t then
-        return nil, err
+        return nil, tostring(err), "json"
     end
     local note, derr = Ink.note_from_table(t, self.clock)
     if not note then
-        return nil, derr
+        local meta = type(t) == "table" and t.kobodraw
+        local format = type(meta) == "table" and tonumber(meta.format)
+        return nil, tostring(derr), (format and format > Ink.FORMAT) and "format" or "invalid"
     end
     note.id = id
     return note
@@ -346,10 +377,12 @@ function Store:delete(id)
     return os.remove(self:path(id))
 end
 
+-- True when the note's file is there, also when it cannot be opened: only
+-- a file that is not there at all counts as missing.
 function Store:exists(id)
-    local f = io.open(self:path(id), "rb")
+    local f, _, code = io.open(self:path(id), "rb")
     if not f then
-        return false
+        return code ~= ENOENT
     end
     f:close()
     return true
@@ -392,18 +425,26 @@ function Store:_save_index()
 end
 
 -- The summary of one note file: the indexed one while the file keeps its
--- size, else one decoded from the file and indexed. nil when the file does
--- not load.
+-- size, else one decoded from the file and indexed. When the file does not
+-- load: nil and { size, error, kind } (kind as for load). The index entry
+-- of such a file stays, for its last known name and book.
 function Store:_summary(id)
     local size = file_size(self:path(id))
     local s = self.summaries[id]
     if s and s.size == size then
         return s
     end
-    local note = self:load(id)
-    if not note then
-        return nil
+    local bad = self.bad_files[id]
+    if bad and bad.size == size then
+        return nil, bad
     end
+    local note, err, kind = self:load(id)
+    if not note then
+        bad = { size = size, error = err, kind = kind }
+        self.bad_files[id] = bad
+        return nil, bad
+    end
+    self.bad_files[id] = nil
     s = note:summary()
     s.size = size
     self.summaries[id] = s
@@ -411,23 +452,37 @@ function Store:_summary(id)
     return s
 end
 
--- Summaries {id, name, created, updated, files, book} of every note, newest
--- first; files lists the file ids its pictures show, book is { id, file }
--- for the note of a book. A
--- note file is only decoded when the index has no entry for it or its size
--- changed, so listing many notes stays quick.
+-- Summaries {id, name, created, updated, files, book} of every note that
+-- loads, newest first; files lists the file ids its pictures show, book is
+-- { id, file } for the note of a book. A note file is only decoded when the
+-- index has no entry for it or its size changed, so listing many notes
+-- stays quick.
+-- Second: the note files that do not load, newest first, as { id, name,
+-- updated, book, error, kind, unreadable = true }, with the name, time and
+-- book the index last knew (the id for a name when it knew none) and kind
+-- as for load. Everything that sends, merges or finds pictures uses only
+-- the first list, so it never touches them.
 function Store:list()
     self:_load_index()
-    local out, present = {}, {}
+    local out, broken, present = {}, {}, {}
     for _, name in ipairs(self.list_dir(self.dir)) do
         local id = name:match("^(.+)%.excalidraw$")
         if id then
             present[id] = true
-            local s = self:_summary(id)
+            local s, bad = self:_summary(id)
             if s then
                 out[#out + 1] = { id = id, name = s.name, created = s.created, updated = s.updated,
                     files = s.files or {}, book = s.book }
+            elseif bad.kind ~= "missing" then
+                local old = self.summaries[id] or {}
+                broken[#broken + 1] = { id = id, name = old.name or id, updated = old.updated, book = old.book,
+                    error = bad.error, kind = bad.kind, unreadable = true }
             end
+        end
+    end
+    for id in pairs(self.bad_files) do
+        if not present[id] then
+            self.bad_files[id] = nil
         end
     end
     for id in pairs(self.summaries) do
@@ -439,21 +494,35 @@ function Store:list()
     if self.index_dirty then
         self:_save_index()
     end
-    table.sort(out, function(a, b)
-        if a.updated ~= b.updated then
-            return a.updated > b.updated
+    local function newest_first(a, b)
+        if (a.updated or 0) ~= (b.updated or 0) then
+            return (a.updated or 0) > (b.updated or 0)
         end
         return a.id > b.id
-    end)
-    return out
+    end
+    table.sort(out, newest_first)
+    table.sort(broken, newest_first)
+    return out, broken
 end
 
--- Creates, saves and returns an empty note named after `now`.
+-- How many ids a new note tries before it gives up.
+Store.CREATE_TRIES = 100
+
+-- Creates, saves and returns an empty note named after `now`, under an id
+-- no file has, readable or not. nil and why not when no free id was found
+-- or the note could not be saved.
 function Store:create(now, random)
     local id
-    repeat
-        id = Ink.new_note_id(now, random)
-    until not self:exists(id)
+    for _ = 1, Store.CREATE_TRIES do
+        local try = Ink.new_note_id(now, random)
+        if not self:exists(try) then
+            id = try
+            break
+        end
+    end
+    if not id then
+        return nil, "no free note id"
+    end
     local note = Ink.new_note{
         id = id,
         name = Ink.default_name(now),
@@ -461,22 +530,35 @@ function Store:create(now, random)
         updated = now,
         clock = self.clock,
     }
-    self:save(note)
+    local ok, err = self:save(note)
+    if not ok then
+        return nil, tostring(err)
+    end
     return note
 end
 
 -- The id of the note of a book (book.lua), found by the book's id first
--- and then by its file, or nil.
+-- and then by its file, or nil. A note that loads comes first; else one
+-- that does not load but whose book the index knew, so a note of the book
+-- that cannot be read is never replaced by a second one.
 function Store:find_book(book)
-    return Book.find_note(self:list(), book)
+    local notes, broken = self:list()
+    return Book.find_note(notes, book) or Book.find_note(broken, book)
 end
 
--- Creates, saves and returns the note of a book, named after its title.
+-- Creates, saves and returns the note of a book, named after its title;
+-- nil and why not as for create.
 function Store:create_book(now, book, random)
-    local note = self:create(now, random)
+    local note, err = self:create(now, random)
+    if not note then
+        return nil, err
+    end
     note.name = Book.note_name(book)
     note.book = book
-    self:save(note)
+    local ok, serr = self:save(note)
+    if not ok then
+        return nil, tostring(serr)
+    end
     return note
 end
 

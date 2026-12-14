@@ -14,6 +14,13 @@ count and are deleted, so a note that left the list after a sync is never
 deleted unseen. Deleting removes notes from this device only: the hub
 keeps its copies.
 
+A note whose file cannot be read stays in the list, first, under the name
+the index last knew, with "cannot be read" where the date goes. A tap or a
+long press says what is wrong and where the file is, and offers Delete,
+which asks once more. Nothing else touches it: select mode shows it dimmed
+and never selects it, and an action on a note whose file broke while the
+list showed it says so, builds the list again and changes nothing.
+
 Opened from a note, the list shows the screen turned as the note had it
 and holds the rotation to put back. A note opened from the list takes it
 over; closing the list any other way puts it back.
@@ -70,10 +77,25 @@ function NotesBrowser.new(opts)
     }, NotesBrowser)
 end
 
--- Builds the item table from the store. In select mode it also drops from
--- the selection the ids of notes no longer in the list.
+-- The line of a note whose file cannot be read (Store:list's second
+-- list): a tap or a long press says why; dimmed in select mode.
+function NotesBrowser:unreadable_item(s)
+    return {
+        text = s.name,
+        name = s.name,
+        mandatory = _("cannot be read"),
+        note_id = s.id,
+        unreadable = s,
+        dim = self.selected and true or nil,
+        callback = function() self:explain(s) end,
+    }
+end
+
+-- Builds the item table from the store: the lines above the notes, the
+-- notes that cannot be read, then the notes. In select mode it also drops
+-- from the selection the ids of notes no longer in the list.
 function NotesBrowser:items()
-    local notes = self.store:list()
+    local notes, broken = self.store:list()
     local items
     local selected = self.selected
     if selected then
@@ -102,12 +124,15 @@ function NotesBrowser:items()
                 callback = function() self:sync() end,
             },
         }
-        if #notes > 0 then
+        if #notes + #broken > 0 then
             items[3] = {
                 text = _("Delete notes"),
                 callback = function() self:enter_select() end,
             }
         end
+    end
+    for i = 1, #broken do
+        items[#items + 1] = self:unreadable_item(broken[i])
     end
     self.first_note = #items + 1
     for i = 1, #notes do
@@ -279,7 +304,9 @@ function NotesBrowser:show()
             end
         end,
         onMenuHold = function(__, item)
-            if item.note_id and not browser.selected then
+            if item.unreadable then
+                browser:explain(item.unreadable)
+            elseif item.note_id and not browser.selected then
                 browser:show_actions(item)
             end
             return true
@@ -299,6 +326,40 @@ function NotesBrowser:reload()
     if self.menu then
         self:update_menu(self:items())
     end
+end
+
+-- Says why a note that cannot be read (Store:list's second list) cannot be
+-- read and where its file is, with Delete (which asks once more) and
+-- Close. Modal, as every question here.
+function NotesBrowser:explain(s)
+    UIManager:show(ConfirmBox:new{
+        text = Messages.note_unreadable(s.kind, s.error, self.store:path(s.id)),
+        ok_text = _("Delete"),
+        cancel_text = _("Close"),
+        ok_callback = function()
+            UIManager:show(ConfirmBox:new{
+                text = Messages.delete_unreadable(s.name),
+                ok_text = _("Delete"),
+                ok_callback = function()
+                    NotesBrowser.delete_notes(self.store, self.settings, { s.id })
+                    self:reload()
+                end,
+            })
+        end,
+    })
+end
+
+-- The note `id` for an action of the list, or nil after saying why it
+-- cannot be read; the list is built again then, so it shows the note as
+-- one that cannot be read. Nothing is written.
+function NotesBrowser:load(id)
+    local note, err, kind = self.store:load(id)
+    if note then
+        return note
+    end
+    UIManager:show(InfoMessage:new{ text = Messages.note_unreadable(kind, err, self.store:path(id)) })
+    self:reload()
+    return nil
 end
 
 function NotesBrowser:show_actions(item)
@@ -334,14 +395,18 @@ function NotesBrowser:show_actions(item)
                     text = _("Send to Mac"),
                     callback = function()
                         UIManager:close(dialog)
-                        self:sync(item.note_id, item.text)
+                        if self:load(item.note_id) then
+                            self:sync(item.note_id, item.text)
+                        end
                     end,
                 },
                 self.on_share and {
                     text = _("Share by email"),
                     callback = function()
                         UIManager:close(dialog)
-                        self.on_share(item.note_id)
+                        if self:load(item.note_id) then
+                            self.on_share(item.note_id)
+                        end
                     end,
                 } or nil,
             },
@@ -361,15 +426,9 @@ function NotesBrowser:sync(id, name)
     })
 end
 
--- Says that a stored note could not be loaded.
-local function tell_unreadable()
-    UIManager:show(InfoMessage:new{ text = Messages.note_unreadable() })
-end
-
 function NotesBrowser:rename(id)
-    local note = self.store:load(id)
+    local note = self:load(id)
     if not note then
-        tell_unreadable()
         return
     end
     local dialog
@@ -452,10 +511,13 @@ end
 -- Writes the note to the export folder as <name>.excalidraw, with its
 -- pictures inside, so it opens on its own.
 function NotesBrowser:export(id)
-    local note = self.store:load(id)
-    local raw = self.store:export_document(id)
-    if not note or not raw then
-        tell_unreadable()
+    local note = self:load(id)
+    if not note then
+        return
+    end
+    local raw, rerr = self.store:export_document(id)
+    if not raw then
+        UIManager:show(InfoMessage:new{ text = T(_("Export failed: %1"), tostring(rerr)) })
         return
     end
     local dir = self:export_dir()

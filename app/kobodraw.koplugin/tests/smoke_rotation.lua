@@ -437,7 +437,7 @@ T.case("a note that fails to load from the sideways list: the list comes back si
     T.truthy(#Env.warnings > warnings and Env.warnings[#Env.warnings]:find("cannot open note", 1, true),
         "the load failed")
     T.eq(Canvas.current(), nil, "no note opened")
-    T.eq(Env.top().text, "This note could not be read.", "said above the new list")
+    T.eq(Env.top().text, "This note is not on the tablet any more.", "said above the new list")
     UIManager:close(Env.top())
     Env.tick()
     T.truthy(top_list() ~= menu, "a new list")
