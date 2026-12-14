@@ -503,5 +503,42 @@ T.case("Draw > Notes over an open note closes it first; deleting it there sticks
     Env.check_errors()
 end)
 
+T.case("a note that cannot be read says so when opened, renamed or exported", function()
+    local ids = make_notes(2)
+    settings:set("export_dir", Env.data_dir .. "/export")
+    local menu = open_list()
+    -- The file breaks after the list was made.
+    local f = assert(io.open(store:path(ids[1]), "wb"))
+    f:write("{ broken")
+    f:close()
+    local UNREADABLE = "This note could not be read."
+    for _, action in ipairs({ "Rename", "Export" }) do
+        Env.hold_item("Note 1")
+        Env.press(action)
+        T.eq(Env.top().text, UNREADABLE, action)
+        Env.UIManager:close(Env.top())
+        Env.tick()
+        T.eq(top_menu(), menu)
+    end
+    Env.tap_item("Note 1")
+    T.eq(Canvas.current(), nil, "no note opened")
+    T.eq(Env.top().text, UNREADABLE)
+    Env.UIManager:close(Env.top())
+    Env.tick()
+    top_menu()
+    -- Open last note on it says the same.
+    settings:set("last_note", ids[1])
+    close_list()
+    plugin:open_last()
+    Env.tick()
+    T.eq(Canvas.current(), nil)
+    T.eq(Env.top().text, UNREADABLE)
+    Env.UIManager:close(Env.top())
+    Env.tick()
+    close_list()
+    settings:set("export_dir", nil)
+    Env.check_errors()
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)

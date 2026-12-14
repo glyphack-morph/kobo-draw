@@ -63,6 +63,17 @@ local function tell(text)
     UIManager:show(InfoMessage:new{ text = text })
 end
 
+-- Runs fn once Wi-Fi is connected, for a Draw menu entry that needs the
+-- network. When Wi-Fi is off, ShareUI.when_connected's dialog that says
+-- `text`, with Cancel, keeps the pen off an open note while KOReader
+-- turns Wi-Fi on, so fn never starts in the middle of a stroke.
+local function when_connected(text, fn)
+    ShareUI.when_connected(text, fn, {
+        no_wifi = _("Wi-Fi did not connect. Check Wi-Fi and try again."),
+        busy = Messages.wifi_busy(),
+    })
+end
+
 local function list_dir(dir)
     local out = {}
     local ok, iter, dir_obj = pcall(lfs.dir, dir)
@@ -750,6 +761,7 @@ function KoboDraw:open_note(id, opts)
     if not note then
         logger.warn("kobodraw: cannot open note", id, err)
         self:show_browser(opts.rotation)
+        tell(Messages.note_unreadable())
         return
     end
     if opts.book and note.book and not util.tableEquals(opts.book, note.book) then
@@ -855,7 +867,7 @@ function KoboDraw:share_stored(id)
     local note, err = self.shared.store:load(id)
     if not note then
         logger.warn("kobodraw: cannot share note", id, err)
-        tell(_("This note could not be read."))
+        tell(Messages.note_unreadable())
         return
     end
     self:share(note, nil)
@@ -1248,7 +1260,7 @@ end
 -- name, address and whether this tablet is paired with them. Picking one
 -- makes its address the hub address; after() runs then.
 function KoboDraw:find_mac(after)
-    NetworkMgr:runWhenConnected(function()
+    when_connected(_("Waiting for Wi-Fi to look for Macs on this network…"), function()
         self:search_network(_("Looking for Macs on this network..."), function(result)
             if #result.hubs == 0 then
                 tell(Messages.find_none(result))
@@ -1372,7 +1384,7 @@ function KoboDraw:test_connection()
         tell(Messages.block(missing))
         return
     end
-    NetworkMgr:runWhenConnected(function()
+    when_connected(_("Waiting for Wi-Fi to test the connection…"), function()
         local result = SyncClient.test_connection{
             net = s.net,
             host = target.host,
@@ -1420,7 +1432,7 @@ function KoboDraw:pair_with_mac()
         return
     end
     local host, port = s.settings:get("hub_host"), self:hub_port()
-    NetworkMgr:runWhenConnected(function()
+    when_connected(_("Waiting for Wi-Fi to pair with a Mac…"), function()
         if not host or host == "" then
             self:pair_by_search(_("Set the hub address first."))
             return

@@ -36,9 +36,9 @@ Share.MAX_SIDE = 4096
 Share.MAX_PIXELS = 4000000
 -- The MIME type Excalidraw gives its files.
 Share.EXCALIDRAW_MIME = "application/vnd.excalidraw+json"
--- The longest attachment name before its extension, in bytes (UTF-8);
--- with the extension it stays well under the 255 bytes file systems take.
-Share.MAX_NAME = 100
+-- The longest attachment name before its extension: the same as for
+-- Export's file names.
+Share.MAX_NAME = Excalidraw.MAX_NAME
 
 local function is_ref_kept(ref, key, keep)
     return type(ref) == "table" and type(ref[key]) == "string" and keep[ref[key]] == true

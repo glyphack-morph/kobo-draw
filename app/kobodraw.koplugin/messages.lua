@@ -3,7 +3,7 @@ Texts the user sees about the hub connection: why the tablet stopped
 connecting, how a pairing ended, what Test connection found, why a Mac
 screen picture did not load, and how Sync notes now went. Also the texts
 of Share by email: the subject and body of the email, and what came of
-sending it.
+sending it. And the one for a stored note that cannot be read.
 ]]
 
 local _ = require("gettext")
@@ -192,6 +192,12 @@ function Messages.sync_connecting(where)
     return T(_("Connecting to %1 at %2..."), mac_name(nil, where), where.host)
 end
 
+-- Shown while Sync notes now waits for Wi-Fi to come on. `where` as for
+-- sync_connecting.
+function Messages.sync_waiting(where)
+    return T(_("Waiting for Wi-Fi to send notes to %1…"), mac_name(nil, where))
+end
+
 -- Shown while Sync notes now sends `total` notes to the Mac named `hub`.
 function Messages.sync_sending(total, hub)
     if total == 1 then
@@ -252,6 +258,12 @@ function Messages.sync_result(result, where, note_name)
     return Messages.test_result(result, where)
 end
 
+-- A stored note that could not be loaded, when it is opened, renamed,
+-- exported or shared.
+function Messages.note_unreadable()
+    return _("This note could not be read.")
+end
+
 -- Share by email.
 
 -- The subject of a shared note: its name, marked when only a selection
@@ -299,6 +311,12 @@ function Messages.email_bad_to(part)
         return _("Type at least one address to send to.")
     end
     return T(_("%1 is not an email address."), part)
+end
+
+-- Wi-Fi turned on for a tap that needs the network is still connecting
+-- from an earlier request, and KOReader dropped this one.
+function Messages.wifi_busy()
+    return _("Wi-Fi is still connecting from an earlier request. Try again in a moment.")
 end
 
 function Messages.email_no_wifi()

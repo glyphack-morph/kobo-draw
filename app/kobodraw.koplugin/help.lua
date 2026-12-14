@@ -96,7 +96,7 @@ Before the first sync with a Mac, open pairing on the Mac: choose Pair a tablet 
 
 If the tablet says it is not paired with the Mac at an address, or that the Mac's certificate changed, it stops connecting. Pair with that Mac, or tap the sync cell or pick the address again to try once more. If it says the Mac forgot this tablet, it stops connecting until you pair again. The sync cell shows Pair while the tablet waits for one of these. Forget this Mac removes the pairing of the Mac at the address in use from the tablet and keeps the others; to remove the tablet on the Mac as well, forget it there too.
 
-Test connection tells you right away whether the tablet can reach the hub. Notes are always saved on the tablet first, so drawing works without a hub; changes are sent when the connection comes back.]],
+Test connection tells you right away whether the tablet can reach the hub. When Wi-Fi is off, Pair with Mac, Test connection and Find the Mac on this network turn it on first, while a window with Cancel waits for it. Notes are always saved on the tablet first, so drawing works without a hub; changes are sent when the connection comes back.]],
     },
     {
         "Notes",
@@ -110,7 +110,7 @@ Delete notes lets you delete many notes at once. Tap notes to select them: a sel
     {
         "Sync notes now",
         [[
-Sends your notes to the Mac without opening one. It is in the Draw menu under Notes and on the second line of the notes list. It sends every note the Mac does not have yet or has an older copy of, then says to which Mac and how many notes went, or why it could not: not paired, Mac not reachable, or Wi-Fi did not connect. When Wi-Fi is off, the tap turns it on first. To send just one note, long press it in the notes list and tap Send to Mac; that note goes even when the Mac already has it.
+Sends your notes to the Mac without opening one. It is in the Draw menu under Notes and on the second line of the notes list. It sends every note the Mac does not have yet or has an older copy of, then says to which Mac and how many notes went, or why it could not: not paired, Mac not reachable, or Wi-Fi did not connect. When Wi-Fi is off, the tap turns it on first, while a window says the notes wait for Wi-Fi; nothing can be drawn meanwhile, and Cancel there stops the sending. To send just one note, long press it in the notes list and tap Send to Mac; that note goes even when the Mac already has it.
 
 When the tablet is paired with more than one Mac, it first asks which one, listing each Mac by name with its last known address and the one in use first. The Mac you pick becomes the hub address in use, as if you had picked its address under Hub address. With one paired Mac it does not ask. On an open note the same list comes up when you hold the sync cell.
 
