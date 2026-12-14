@@ -200,6 +200,148 @@ T.case("the erasers leave ink under the corner toggles and the Done button alone
     Env.check_errors()
 end)
 
+T.case("the eraser circle never reaches under the bars, the toggles or the Done button", function()
+    local c = new_canvas()
+    local r = c.eraser_radius * c.view.scale
+    T.truthy(r > 8, "the circle is wider than the gaps below")
+    -- Ink just inside where each part lies, and the eraser's middle just
+    -- outside it, closer than its radius.
+    local function rub(label, under, x, y)
+        for _, e in ipairs(erasers()) do
+            local name, start, stop = e[1], e[2], e[3]
+            for _, mode in ipairs({ "stroke", "pixel" }) do
+                c.state.eraser_mode = mode
+                start()
+                Env.stroke({ x, y, x + 1, y })
+                stop()
+                T.truthy(c.note.by_id[under.id], label .. ", " .. name .. ", " .. mode .. ": the ink under it stays")
+            end
+        end
+        c.state.eraser_mode = "stroke"
+    end
+    -- The toggles: ink 3 pixels inside their right edge.
+    local c76 = c.toolbar.CELL or 76
+    rub("the toggles", ink_at(c, c76 - 3 - 5, 110), c76 + 5, 110)
+    -- The open top bar and side bar.
+    c:on_button("top")
+    c:on_button("side")
+    Env.advance(1)
+    local top, left = c:drawable_top(), c:drawable_left()
+    rub("the top bar", ink_at(c, 300, top - 3), 300, top + 5)
+    rub("the side bar", ink_at(c, left - 3 - 5, 400), left + 5, 400)
+    -- Ink on the page right by the bar still erases.
+    local near = ink_at(c, 300, top + 5)
+    Env.pen_tool = 2
+    Env.stroke({ 300, top + 5, 301, top + 5 })
+    Env.pen_tool = 1
+    T.falsy(c.note.by_id[near.id], "ink by the bar, on the page, still erases")
+    c:on_button("top")
+    c:on_button("side")
+    Env.advance(1)
+    -- The Done button of write in box mode.
+    c:on_button("rectangle")
+    Env.stroke({ 200, 300, 300, 350, 400, 400 })
+    c:on_button("pen")
+    c:enter_write_mode(last(c).id)
+    Env.advance(1)
+    T.truthy(c.writing, "write in box mode is on")
+    local d = c.toolbar:done_rect(c.state)
+    -- The box is zoomed to fill the screen: ink_at's stroke is 10 canvas
+    -- units long.
+    local half = 5 * c.view.scale
+    rub("the Done button", ink_at(c, d[1] + 3 + half, d[2] + 30), d[1] - 5, d[2] + 30)
+    c:leave_write_mode(true)
+    Env.advance(2)
+    Env.shows_full_render(c, "after the erasers")
+    Env.check_errors()
+end)
+
+-- A copy of the screen rect x, y, w, h of `bb`.
+local function grab(bb, x, y, w, h)
+    local copy = Env.Blitbuffer.new(w, h, bb:getType())
+    copy:blitFrom(bb, 0, 0, x, y, w, h)
+    return copy
+end
+
+-- Fails unless `bb` shows `copy` at x, y.
+local function still(copy, bb, x, y, label)
+    local w, h = copy:getWidth(), copy:getHeight()
+    local now = grab(bb, x, y, w, h)
+    T.eq(Env.differing(copy, now, 0, 0, w, h), 0, label)
+    now:free()
+end
+
+T.case("live ink, a lasso and a shape preview pass under the toggles and the Done button", function()
+    local c = new_canvas()
+    local c76 = 76
+    -- The backing squares of both toggles, as they show before; the canvas
+    -- shows between and around them.
+    local squares = { grab(c.canvas_bb, 10, 10, c76 - 20, c76 - 20), grab(c.canvas_bb, 10, c76 + 10, c76 - 20, c76 - 20) }
+    local function check(label)
+        for i, sq in ipairs(squares) do
+            local y = i == 1 and 10 or c76 + 10
+            still(sq, c.canvas_bb, 10, y, label .. ", toggle " .. i .. ": the canvas buffer")
+            still(sq, Env.Screen.bb, 10, y, label .. ", toggle " .. i .. ": the screen")
+        end
+    end
+    -- Live ink from the page across both toggles, checked before the pen
+    -- lifts.
+    Env.pen_down(200, 38)
+    Env.pen_move(120, 38)
+    Env.pen_move(40, 38)
+    Env.pen_move(40, 120)
+    Env.pen_move(5, 120)
+    check("live ink")
+    Env.pen_up(5, 120)
+    Env.advance(2)
+    check("after the stroke")
+    -- A lasso over them.
+    c:on_button("select")
+    Env.pen_down(200, 110)
+    Env.pen_move(140, 110)
+    Env.pen_move(80, 110)
+    Env.pen_move(20, 110)
+    Env.pen_move(20, 30)
+    Env.pen_move(140, 30)
+    check("the lasso")
+    Env.pen_up(140, 30)
+    Env.advance(2)
+    c:deselect()
+    -- A rectangle dragged over them.
+    c:on_button("rectangle")
+    Env.pen_down(200, 200)
+    Env.pen_move(150, 150)
+    Env.pen_move(30, 30)
+    check("the shape preview")
+    Env.pen_up(30, 30)
+    Env.advance(2)
+    c:on_button("pen")
+    squares[1]:free()
+    squares[2]:free()
+    -- Live ink across the Done button of write in box mode.
+    c:on_button("rectangle")
+    Env.stroke({ 200, 400, 300, 450, 400, 500 })
+    c:on_button("pen")
+    c:enter_write_mode(last(c).id)
+    Env.advance(1)
+    local d = c.toolbar:done_rect(c.state)
+    local done = grab(c.canvas_bb, d[1], d[2], d[3], d[4])
+    local y = d[2] + d[4] / 2
+    Env.pen_down(d[1] - 60, y + 200)
+    Env.pen_move(d[1] - 30, y + 100)
+    Env.pen_move(d[1] + 20, y)
+    Env.pen_move(d[1] + d[3] - 10, y)
+    still(done, c.canvas_bb, d[1], d[2], "Done, the canvas buffer")
+    still(done, Env.Screen.bb, d[1], d[2], "Done, the screen")
+    Env.pen_up(d[1] + d[3] - 10, y)
+    Env.advance(2)
+    done:free()
+    c:leave_write_mode(true)
+    Env.advance(2)
+    Env.shows_full_render(c, "after the strokes")
+    Env.check_errors()
+end)
+
 T.case("in write in box mode the erasers never take the box or its text, only the ink", function()
     local c = new_canvas()
     local box, text = boxed_text(c, 150, 300, 350, 400, "words")

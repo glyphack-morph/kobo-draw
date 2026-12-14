@@ -143,6 +143,8 @@ function Tools:lasso_move(sx, sy, now)
     local rx, ry = max(min(l.sx, sx) - half, l.left), max(min(l.sy, sy) - half, l.top)
     local rw, rh = max(l.sx, sx) + half - rx, max(l.sy, sy) + half - ry
     if rw > 0 and rh > 0 then
+        -- The line passes under the toggles and the Done button.
+        self:paint_chrome_over(rx, ry, rw, rh, true)
         self:queue_refresh(rx, ry, rw, rh, now)
     end
     local cx, cy = self.view:to_canvas(sx, sy)

@@ -49,6 +49,45 @@ T.case("write in box mode shows a Done button under the top bar", function()
     T.eq(Toolbar.DONE_STRIP, 84)
 end)
 
+T.case("the clearance is the distance to the nearest bar, toggle or Done button", function()
+    local tb, s = new_toolbar(), state()
+    tb:layout(s)
+    T.eq(tb:clearance(10, 10, s), 0, "on a toggle")
+    T.eq(tb:clearance(86, 100, s), 10, "right of the toggles")
+    T.eq(tb:clearance(40, 162, s), 10, "under them")
+    T.eq(tb:clearance(79, 156, s), 5, "off their corner")
+    T.eq(tb:clearance(600, 600, s), math.sqrt(524 ^ 2 + 448 ^ 2), "far away, the toggles are nearest")
+    s.top_open = true
+    tb:layout(s)
+    local top = tb:top_inset(s)
+    T.eq(tb:clearance(600, top + 7, s), 7, "under the open top bar")
+    T.eq(tb:clearance(600, top - 1, s), 0, "on it")
+    s.top_open, s.side_open = false, true
+    tb:layout(s)
+    T.eq(tb:clearance(76 + 9, 900, s), 9, "right of the open side bar")
+    s.side_open, s.writing = false, true
+    local d = tb:done_rect(s)
+    T.eq(tb:clearance(d[1] - 6, d[2] + 20, s), 6, "left of Done")
+    T.eq(tb:clearance(d[1] + 6, d[2] + 20, s), 0, "on Done")
+end)
+
+T.case("the parts on the canvas that a screen rect meets", function()
+    local tb, s = new_toolbar(), state()
+    tb:layout(s)
+    T.same({ tb:canvas_parts(60, 30, 40, 10, s) }, { true, false, false }, "the top toggle")
+    T.same({ tb:canvas_parts(60, 70, 40, 20, s) }, { true, true, false }, "both toggles")
+    T.same({ tb:canvas_parts(76, 30, 40, 10, s) }, { false, false, false }, "right of them")
+    s.top_open = true
+    tb:layout(s)
+    T.same({ tb:canvas_parts(0, 0, 76, 152, s) }, { false, true, false }, "the open top bar holds its toggle")
+    s.top_open, s.side_open = false, true
+    tb:layout(s)
+    T.same({ tb:canvas_parts(0, 0, 76, 152, s) }, { false, false, false }, "the open side bar holds both")
+    s.side_open, s.writing = false, true
+    local d = tb:done_rect(s)
+    T.same({ tb:canvas_parts(d[1] - 5, d[2] + 5, 10, 10, s) }, { false, false, true }, "Done")
+end)
+
 T.case("only the sync cell has a long press", function()
     local tb, s = new_toolbar(), state{ side_open = true, top_open = true }
     tb:layout(s)
