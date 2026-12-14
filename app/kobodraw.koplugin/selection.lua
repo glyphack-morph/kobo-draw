@@ -18,7 +18,8 @@ Elements in a group act as one as well, the way Excalidraw does it: the
 selection holds every element of the outermost group of each element it
 was made from, so a move, a resize and a new style apply to all of them.
 
-Holding the pen never selects a picture nor another locked element
+Holding the pen never selects a picture, another locked element nor a
+kind of element the tablet does not draw, such as a frame
 (Selection.selectable). The lasso may pick a picture (Selection.picture:
 any image element outside a card header, locked or not), and the
 selection keeps it, also when it comes along with its group
@@ -73,10 +74,9 @@ for __, c in ipairs(CORNERS) do
 end
 
 -- True when the pen selects an element by resting on it, or by a tap with
--- Select: anything but a picture and a locked element.
-function Selection.selectable(el)
-    return el.locked ~= true and el.type ~= "image"
-end
+-- Select: what the erasers find (Ink.touchable), so anything the tablet
+-- draws but a picture and a locked element.
+Selection.selectable = Ink.touchable
 
 -- True for an element of the header of a book card (cards.lua): its
 -- label, quote or picture. A header is never selected, and it is opaque

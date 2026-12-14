@@ -20,8 +20,9 @@ A point counts only where the screen shows it: Lasso.pick takes a test
 corner toggles or the Done button is never inside, however the loop runs
 over them (Canvas:in_ink_area).
 
-The pictures in the header of a book card and the other locked elements
-are never picked (Selection.picture, Selection.selectable). Text inside a
+The pictures in the header of a book card, the other locked elements and
+the kinds of element the tablet does not draw (a frame, an embedded web
+page) are never picked (Selection.picture, Selection.selectable). Text inside a
 shape is never picked on its own; the shape is picked by its own middle
 and brings its text along in the selection. The selection adds the rest of
 each picked element's group (selection.lua).

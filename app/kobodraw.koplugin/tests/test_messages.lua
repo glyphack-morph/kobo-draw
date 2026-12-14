@@ -72,6 +72,20 @@ T.case("sync now says which Mac got how many notes", function()
     has(Messages.sync_result({ ok = true, mac = mac, total = 1, sent = 1, merged = 1 }, WHERE, "Groceries"), "It came back with changes")
 end)
 
+T.case("sync now says which notes could not be read and did not go", function()
+    local mac = { hub = "Office Mac" }
+    local one = Messages.sync_result({ ok = true, mac = mac, total = 0, sent = 0, merged = 0, unreadable = 1 }, WHERE,
+        "Groceries")
+    has(one, "\"Groceries\" cannot be read any more")
+    T.falsy(one:find("already has", 1, true), one)
+    local some = Messages.sync_result({ ok = true, mac = mac, total = 3, sent = 3, merged = 0, unreadable = 2 }, WHERE)
+    has(some, "Sent 3 notes to Office Mac")
+    has(some, "2 notes cannot be read, so they were not sent")
+    local none = Messages.sync_result({ ok = true, mac = mac, total = 0, sent = 0, merged = 0, unreadable = 1 }, WHERE)
+    has(none, "1 note cannot be read, so it was not sent")
+    T.falsy(none:find("already has", 1, true), none)
+end)
+
 T.case("sync now says why nothing or not everything went", function()
     has(Messages.sync_result({ ok = false, kind = "connect", error = "timeout" }, WHERE), "Could not reach Home Mac at 10.0.0.2:8788")
     has(Messages.sync_result({ ok = false, kind = "connect", error = "timeout" }, { host = "10.0.0.2", port = 8788 }), "Could not reach the Mac")

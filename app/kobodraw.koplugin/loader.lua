@@ -11,8 +11,9 @@ loaded. Loader.freeze, called just before the update, compiles every
 module not loaded yet into package.preload, so until the restart every
 module is this version's. Compiling runs no module code and costs a
 fraction of a second, once per update; nothing changes at plugin start.
-Files other than modules (icons, the test pictures) are still read from
-the folder as it is.
+The files that are not modules are kept by their own modules at the same
+moment (update_ui.lua): the toolbar renders every icon and the picture
+test reads its pictures into memory.
 ]]
 
 local Loader = {}

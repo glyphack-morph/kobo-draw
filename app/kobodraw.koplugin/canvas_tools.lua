@@ -75,9 +75,9 @@ function Tools:header_key(cx, cy)
 end
 
 -- The topmost element within `reach` canvas units of a canvas point that
--- the pen selects by resting on it (Selection.selectable: not a picture,
--- not locked), or nil. Nothing under a card header at the point counts
--- (header_key).
+-- the pen selects by resting on it (Selection.selectable: drawn, not a
+-- picture, not locked), or nil. Nothing under a card header at the point
+-- counts (header_key).
 function Tools:element_at(cx, cy, reach)
     local note = self.note
     local hits = note:hit_test(cx, cy, reach)
@@ -143,6 +143,8 @@ function Tools:lasso_move(sx, sy, now)
     local rx, ry = max(min(l.sx, sx) - half, l.left), max(min(l.sy, sy) - half, l.top)
     local rw, rh = max(l.sx, sx) + half - rx, max(l.sy, sy) + half - ry
     if rw > 0 and rh > 0 then
+        -- The line passes under the toggles and the Done button.
+        self:paint_chrome_over(rx, ry, rw, rh, true)
         self:queue_refresh(rx, ry, rw, rh, now)
     end
     local cx, cy = self.view:to_canvas(sx, sy)

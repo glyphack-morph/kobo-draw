@@ -37,9 +37,7 @@ local util = require("util")
 local T = require("ffi/util").template
 local _ = require("gettext")
 
-local Excalidraw = require("kobodraw.excalidraw")
 local Messages = require("kobodraw.messages")
-local Store = require("kobodraw.store")
 
 local NotesBrowser = {}
 NotesBrowser.__index = NotesBrowser
@@ -524,23 +522,17 @@ function NotesBrowser:export_dir()
 end
 
 -- Writes the note to the export folder as <name>.excalidraw, with its
--- pictures inside, so it opens on its own.
+-- pictures inside, so it opens on its own; never over the export of
+-- another note (Store:export).
 function NotesBrowser:export(id)
-    local note = self:load(id)
-    if not note then
-        return
-    end
-    local raw, rerr = self.store:export_document(id)
-    if not raw then
-        UIManager:show(InfoMessage:new{ text = T(_("Export failed: %1"), tostring(rerr)) })
+    if not self:load(id) then
         return
     end
     local dir = self:export_dir()
     util.makePath(dir)
-    local path = dir .. "/" .. Excalidraw.safe_name(note.name) .. Store.EXT
-    local ok, err = Store.write_atomic(path, raw)
+    local path, err = self.store:export(id, dir)
     UIManager:show(InfoMessage:new{
-        text = ok and T(_("Exported to\n%1"), path) or T(_("Export failed: %1"), tostring(err)),
+        text = path and T(_("Exported to\n%1"), path) or T(_("Export failed: %1"), tostring(err)),
     })
 end
 

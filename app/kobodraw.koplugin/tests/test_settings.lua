@@ -165,3 +165,26 @@ T.case("every number setting's default is one its rule takes", function()
         T.eq(Settings.number(key, Settings.DEFAULTS[key]), Settings.DEFAULTS[key], key)
     end
 end)
+
+T.case("a stored number its rule refuses reads as the default, as if it were not set", function()
+    local file = fake_file()
+    local s = Settings.new(file)
+    -- Saved by a version from before the checks, or edited by hand.
+    file.values.hub_port = 0
+    T.eq(s:get("hub_port"), Settings.DEFAULTS.hub_port)
+    file.values.hub_port = "9000"
+    T.eq(s:get("hub_port"), 9000, "a number stored as text reads as the number")
+    file.values.email_port = 70000
+    T.eq(s:get("email_port"), Settings.DEFAULTS.email_port)
+    file.values.refresh_every = 0
+    T.eq(s:get("refresh_every"), Settings.DEFAULTS.refresh_every)
+    file.values.eraser_radius = "big"
+    T.eq(s:get("eraser_radius"), Settings.DEFAULTS.eraser_radius)
+    file.values.pen_multiplier = -1
+    T.eq(s:get("pen_multiplier"), Settings.DEFAULTS.pen_multiplier)
+    file.values.refresh_interval_ms = 0
+    T.eq(s:get("refresh_interval_ms"), 0, "a number the rule takes stays")
+    -- The stored value is left in the file.
+    T.eq(file.values.hub_port, "9000")
+    T.eq(file.values.eraser_radius, "big")
+end)

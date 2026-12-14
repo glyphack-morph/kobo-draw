@@ -442,18 +442,19 @@ local function changed_text(note)
     return os.date("%Y-%m-%d %H:%M", math.floor(t))
 end
 
--- Makes the picture, the document and the message of a share. Returns
--- the message, or nil and the text that says why not.
-function ShareUI.build(ctx, job, elements, to)
+-- Makes the picture, the document and the message of a share: the
+-- picture of `shown`, the document of `all` (Share.elements). Returns the
+-- message, or nil and the text that says why not.
+function ShareUI.build(ctx, job, shown, all, to)
     local settings, store, note = ctx.settings, ctx.store, job.note
     -- Pictures too large for any email are refused before they are read
     -- or drawn; MailMime.build checks the exact size at the end.
-    local least = Share.pictures_mail_size(elements, function(file_id) return store:file_size(note.id, file_id) end)
+    local least = Share.pictures_mail_size(all, function(file_id) return store:file_size(note.id, file_id) end)
     if least > MailMime.MAX_BYTES then
         return nil, Messages.email_too_large(least)
     end
     local png, err = SharePng.render({
-        elements = elements,
+        elements = shown,
         width_multiplier = settings:get("width_multiplier"),
         pen_multiplier = settings:get("pen_multiplier"),
         file_path = function(file_id) return store:file_path(note.id, file_id) end,
@@ -466,12 +467,12 @@ function ShareUI.build(ctx, job, elements, to)
         logger.warn("kobodraw: the picture of a share failed:", err)
         return nil, T(_("The picture could not be made: %1"), err)
     end
-    local files, missing = Share.files(elements, note.files,
+    local files, missing = Share.files(all, note.files,
         function(file_id) return store:read_file(note.id, file_id) end, os.time() * 1000)
     if missing > 0 then
         logger.warn("kobodraw: pictures missing from a share:", missing)
     end
-    local doc = Share.document(elements, files)
+    local doc = Share.document(all, files)
     local base = Share.mail_name(note.name)
     local selection = job.ids ~= nil
     local msg, why, size = MailMime.build({
@@ -541,8 +542,8 @@ end
 -- Shares a note or part of it. job: note (an Ink note with the latest
 -- strokes), ids (the selected element ids, nil for the whole note).
 function ShareUI.share(ctx, job)
-    local elements = Share.elements(job.note, job.ids)
-    if #elements == 0 then
+    local shown, all = Share.elements(job.note, job.ids)
+    if #shown == 0 then
         tell(Messages.email_nothing())
         return
     end
@@ -556,7 +557,7 @@ function ShareUI.share(ctx, job)
     local title = job.ids and _("Share the selection by email") or _("Share by email")
     ShareUI.ask_recipients(ctx, title, function(to)
         send(ctx, to, _("Waiting for Wi-Fi to send to %1…"), _("Sending to %1…"),
-            function() return ShareUI.build(ctx, job, elements, to) end)
+            function() return ShareUI.build(ctx, job, shown, all, to) end)
     end)
 end
 

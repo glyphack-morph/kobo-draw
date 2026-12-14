@@ -154,7 +154,8 @@ Settings.PRIVATE = {
 -- The number settings and the numbers each takes: whole (no fraction),
 -- min (at least), above (more than) and max (at most). Settings.number
 -- checks a typed value against them; the settings menu and the email
--- settings refuse anything else and say why (Messages.number_refused).
+-- settings refuse anything else and say why (Messages.number_refused),
+-- and Settings:get reads a stored value they refuse as not set.
 Settings.NUMBERS = {
     hub_port = { whole = true, min = 1, max = 65535 },
     email_port = { whole = true, min = 1, max = 65535 },
@@ -205,8 +206,14 @@ function Settings.number(key, value)
     return n
 end
 
+-- The value of a setting, its default while it is not set. A stored
+-- number its rule refuses (Settings.number; saved before the checks, or
+-- edited by hand) counts as not set, and is left in the file.
 function Settings:get(key)
     local v = self.store:readSetting(key)
+    if v ~= nil and Settings.NUMBERS[key] then
+        v = Settings.number(key, v)
+    end
     if v == nil then
         return Settings.DEFAULTS[key]
     end

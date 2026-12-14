@@ -599,6 +599,25 @@ T.case("a note that cannot be read is deleted only after two questions", functio
     Env.check_errors()
 end)
 
+T.case("a note mended with a file of the same size is read again", function()
+    local ids = make_notes(1)
+    local good = file_of(ids[1])
+    -- Broken with the same size, then the good copy put back (as over
+    -- USB): only the modification time tells them apart.
+    break_note(ids[1], "{" .. string.rep(" ", #good - 1))
+    os.execute('touch -d @1700000000 "' .. store:path(ids[1]) .. '"')
+    open_list()
+    T.eq(line("Note 1").entry.mandatory, "cannot be read")
+    close_list()
+    break_note(ids[1], good)
+    os.execute('touch -d @1700000100 "' .. store:path(ids[1]) .. '"')
+    open_list()
+    T.truthy(line("Note 1"), "listed")
+    T.truthy(line("Note 1").entry.mandatory ~= "cannot be read", "readable again")
+    close_list()
+    Env.check_errors()
+end)
+
 T.case("a note saved by a newer Draw says to update", function()
     local ids = make_notes(1)
     break_note(ids[1], '{"type":"excalidraw","elements":[],"kobodraw":{"id":"' .. ids[1] .. '","format":99}}')
@@ -660,6 +679,42 @@ T.case("a note that breaks while the list shows it: open, rename, export, share 
     close_list()
     T.eq(file_of(ids[1]), "{ broken")
     plugin.share = share
+    settings:set("export_dir", nil)
+    Env.check_errors()
+end)
+
+T.case("Export: two notes whose names give one file name get a file each", function()
+    local ids = make_notes(2)
+    local out = Env.data_dir .. "/export-names"
+    settings:set("export_dir", out)
+    -- Both names become Plan_ in a file name.
+    for i, name in ipairs({ "Plan?", "Plan*" }) do
+        local note = assert(store:load(ids[i]))
+        note.name = name
+        assert(store:save(note))
+    end
+    local paths = {}
+    for i, name in ipairs({ "Plan?", "Plan*", "Plan?" }) do
+        open_list()
+        Env.hold_item(name)
+        Env.press("Export")
+        local text = Env.top().text
+        paths[i] = text:match("Exported to\n(.*)$")
+        T.truthy(paths[i], tostring(text))
+        Env.UIManager:close(Env.top())
+        Env.tick()
+        close_list()
+    end
+    T.eq(paths[1], out .. "/Plan_.excalidraw")
+    T.eq(paths[2], out .. "/Plan_ (2).excalidraw", "the second note does not write over the first")
+    T.eq(paths[3], paths[1], "a note writes over its own export again")
+    local codec = require("kobodraw.jsoncodec")
+    for i = 1, 2 do
+        local f = assert(io.open(paths[i], "rb"))
+        T.eq(codec.decode(f:read("*a")).kobodraw.id, ids[i])
+        f:close()
+    end
+    os.execute('rm -rf "' .. out .. '"')
     settings:set("export_dir", nil)
     Env.check_errors()
 end)

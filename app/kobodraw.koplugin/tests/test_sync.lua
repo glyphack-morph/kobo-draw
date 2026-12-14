@@ -37,10 +37,28 @@ local function new_client(sock, store, live, extra)
     return c, function(dt) t = t + dt end
 end
 
+-- A store whose note files are the texts in `raw`, loaded and encoded as
+-- Store does.
 local function fake_store(summaries, raw)
     return {
         list = function() local out = {} for i, s in ipairs(summaries) do out[i] = { id = s.id, updated = s.updated } end return out end,
         read_raw = function(_, id) return raw[id] end,
+        load = function(_, id)
+            if not raw[id] then
+                return nil, "not found", "missing"
+            end
+            local t, err = codec.decode(raw[id])
+            if not t then
+                return nil, err, "json"
+            end
+            local note, derr = Ink.note_from_table(t)
+            if not note then
+                return nil, derr, "invalid"
+            end
+            return note
+        end,
+        encode = function(_, note) return codec.encode(note:to_table()) end,
+        loads = function(self, id) return self:load(id) ~= nil end,
     }
 end
 
@@ -79,6 +97,29 @@ T.case("welcome resends missing and newer notes, live note first", function()
     T.eq(lines[4].t, "note"); T.eq(lines[4].note.kobodraw.id, "live")
     T.eq(lines[5].t, "note"); T.eq(lines[5].note.kobodraw.id, "new")
     T.eq(#lines, 5)
+end)
+
+T.case("a note whose file broke after it was listed is not resent", function()
+    local sock, conn = fake_socket()
+    local raw = { new = '{"type":"excalidraw","kobodraw":{"id":"new"}}', other = '{"type":"excalidraw","kobodraw":{"id":"other"}}' }
+    local store = fake_store({ { id = "new", updated = 40 }, { id = "other", updated = 30 } }, raw)
+    local c, advance = new_client(sock, store)
+    c:start()
+    c:waitEvent(); c:waitEvent()
+    -- The list (this fake's does not read the files) still names it; the
+    -- file is cut short before its turn.
+    raw.new = '{"type":"excalidraw","kobodraw":{"id":"new"},"elem'
+    conn.inbox = '{"t":"welcome","proto":2,"known":[]}\n'
+    for _ = 1, 5 do advance(0.01); c:waitEvent() end
+    local ids = {}
+    for line in conn.sent:gmatch("(.-)\n") do
+        local l = codec.decode(line)
+        T.truthy(l, "every line is whole JSON: " .. line)
+        if l and l.t == "note" then
+            ids[#ids + 1] = l.note.kobodraw.id
+        end
+    end
+    T.same(ids, { "other" })
 end)
 
 T.case("stroke points stream in 50 ms batches and end", function()
@@ -942,6 +983,49 @@ T.case("a note whose file is gone is skipped and not counted", function()
     T.eq(result.total, 1)
     T.eq(result.sent, 1)
     T.eq(#sent_lines(conn), 2)
+end)
+
+T.case("a note whose file broke after the check is never sent, and the result counts it", function()
+    local welcome = '{"t":"welcome","proto":3,"known":[]}\n'
+    local store = push_store({ { id = "a", updated = 5 }, { id = "b", updated = 9 }, { id = "c", updated = 3 } })
+    -- Cut short after the notes list checked it.
+    store.read_raw = function(_, id)
+        return id == "b" and '{"type":"excalidraw","kobodraw":{"id":"b"},"elements":[{"id":"x"' or
+            '{"type":"excalidraw","kobodraw":{"id":"' .. id .. '"}}'
+    end
+    local raw_load = store.load
+    store.load = function(self, id)
+        if id == "b" then
+            return nil, "cut short", "json"
+        end
+        return raw_load(self, id)
+    end
+    local result, conn = push_with(welcome .. ack("a") .. ack("c"), { store = store, ids = { "a", "b", "c" } })
+    T.truthy(result.ok)
+    T.eq(result.sent, 2)
+    T.eq(result.total, 2)
+    T.eq(result.unreadable, 1)
+    local lines = sent_lines(conn)
+    T.eq(#lines, 3, "hello and two notes, every line whole JSON")
+    T.eq(lines[2].note.kobodraw.id, "a")
+    T.eq(lines[3].note.kobodraw.id, "c")
+end)
+
+T.case("what goes is the note as loaded, not the bytes of its file", function()
+    local welcome = '{"t":"welcome","proto":3,"known":[]}\n'
+    local store = push_store({ { id = "a", updated = 5 } })
+    local el = '{"id":"r1","type":"rectangle","x":0,"y":0,"width":5,"height":5,"updated":7}'
+    store.read_raw = function()
+        return '{"type":"excalidraw","kobodraw":{"id":"a"},"elements":[' .. el .. "," .. el .. "]}"
+    end
+    local raw = store.read_raw()
+    store.load = function()
+        return Ink.note_from_table(codec.decode(raw))
+    end
+    local result, conn = push_with(welcome .. ack("a"), { store = store, ids = { "a" } })
+    T.truthy(result.ok)
+    local lines = sent_lines(conn)
+    T.eq(#lines[2].note.elements, 1, "one element per id, as the tablet keeps the note")
 end)
 
 T.case("sync now uses the token of the Mac that answered", function()

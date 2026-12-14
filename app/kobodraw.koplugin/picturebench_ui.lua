@@ -118,7 +118,7 @@ end
 
 -- The built-in pictures. A test may replace it.
 function PictureBenchUI.pictures_dir()
-    return require("kobodraw.plugin_dir") .. "/benchmark-pictures"
+    return PictureBench.pictures_dir()
 end
 
 function PictureBenchUI.work_dir()
@@ -307,15 +307,22 @@ end
 -- Pictures.
 
 -- The built-in pictures, read from the plugin's folder in the order of
--- PictureBench.PICTURES.
+-- PictureBench.PICTURES; after an update, until the restart, the ones
+-- this version kept in memory (PictureBench.keep_pictures).
 local function read_pictures(say)
     local list = {}
     local dir = PictureBenchUI.pictures_dir()
+    local kept = PictureBench.kept
     for __, entry in ipairs(PictureBench.PICTURES) do
         say(_("Reading the pictures:") .. " " .. entry.name)
         local p = { file = entry.file, kind = entry.kind, name = entry.name }
         local t0 = clock()
-        local data = read_all(dir .. "/" .. entry.file)
+        local data
+        if kept then
+            data = kept[entry.file]
+        else
+            data = read_all(dir .. "/" .. entry.file)
+        end
         p.read_ms = (clock() - t0) * 1000
         if not data then
             p.error = "could not be read from " .. dir

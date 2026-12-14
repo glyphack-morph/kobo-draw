@@ -864,7 +864,7 @@ function Canvas:make_buffers()
     self:pictures_resized()
     self.canvas_bb = Blitbuffer.new(self.sw, self.sh, Screen.bb:getType())
     self.toolbar = Toolbar.new{ width = self.sw, screen_height = self.sh, renderer = self.renderer,
-        icon_dir = require("kobodraw.plugin_dir") .. "/icons" }
+        icon_dir = Toolbar.icons_dir() }
     if self.diag.enabled then
         self.toolbar.extra_height = DIAG_HEIGHT
     end
@@ -1467,15 +1467,62 @@ function Canvas:drawable_left()
     return self.toolbar:left_inset(self.state)
 end
 
--- True when a screen point lies in the area the pen draws into: below an
--- open top bar or the pinned header of the card screen, right of an open
--- side bar, and off the toolbar toggles and the Done button of write in
--- box mode, which lie on the canvas. What lies outside it is hidden: the
--- eraser does not reach there and the lasso does not pick it. Below the
--- bars only the toggles and Done can be hit (Toolbar:hit), and asking
--- allocates nothing, so the eraser asks at every step.
+-- Screen distance from a point to the nearest area the pen does not draw
+-- into: an open bar, the pinned header of the card screen, the toolbar
+-- toggles and the Done button of write in box mode, which lie on the
+-- canvas (Toolbar:clearance); 0 in one. What lies there is hidden: the
+-- eraser circle never reaches it (erase_step) and the lasso does not pick
+-- it. Asking allocates nothing, so the eraser asks at every step.
+function Canvas:ink_clearance(sx, sy)
+    local d = self.toolbar:clearance(sx, sy, self.state)
+    local top = self:ink_top()
+    if top > 0 then
+        d = min(d, max(sy - top, 0))
+    end
+    return d
+end
+
+-- True when a screen point lies in the area the pen draws into, off every
+-- hidden area (ink_clearance).
 function Canvas:in_ink_area(sx, sy)
-    return sy >= self:ink_top() and sx >= self:drawable_left() and self.toolbar:hit(sx, sy, self.state) == nil
+    return self:ink_clearance(sx, sy) > 0
+end
+
+-- Paints the toolbar parts that lie on the canvas (Toolbar:canvas_parts:
+-- the toggles and the Done button) into the canvas again where they meet
+-- the screen rect x, y, w, h, after something was drawn there, so a
+-- redraw, live ink, a lasso and a shape preview pass under them as under
+-- the open bars. With `to_screen` the canvas also goes to the screen
+-- where those parts meet the rect. Allocates nothing unless a part is
+-- met, so live ink asks at every segment.
+function Canvas:paint_chrome_over(x, y, w, h, to_screen)
+    local tb, state, bb = self.toolbar, self.state, self.canvas_bb
+    local top, side, done = tb:canvas_parts(x, y, w, h, state)
+    if not (top or side or done) then
+        return
+    end
+    local c = Toolbar.CELL
+    local function show(px, py, pw, ph)
+        local cx, cy, cw, ch = Geometry.rect_clip(x, y, w, h, px, py, pw, ph)
+        if to_screen and cx then
+            local x1, y1 = floor(cx), floor(cy)
+            local x2, y2 = min(ceil(cx + cw), px + pw), min(ceil(cy + ch), py + ph)
+            Screen.bb:blitFrom(bb, x1, y1, x1, y1, x2 - x1, y2 - y1)
+        end
+    end
+    if top then
+        tb:paint_toggle(bb, state, false)
+        show(0, 0, c, c)
+    end
+    if side then
+        tb:paint_toggle(bb, state, true)
+        show(0, c, c, c)
+    end
+    if done then
+        tb:paint_done(bb, state)
+        local dx, dy = tb:done_xy(state)
+        show(dx, dy, Toolbar.DONE_WIDTH, Toolbar.DONE_HEIGHT)
+    end
 end
 
 -- True when a screen point lies on an open bar or on a toolbar toggle.
@@ -1682,15 +1729,7 @@ function Canvas:redraw_rect(x, y, w, h)
     if self:render(rx, ry, rw, rh) then
         self.refresh.color = true
     end
-    -- The toggles lie on the canvas in the top left corner.
-    if rx < Toolbar.CELL and ry < 2 * Toolbar.CELL then
-        self.toolbar:paint_toggles(self.canvas_bb, self.state)
-    end
-    -- So does the Done button of write in box mode.
-    local d = self.toolbar:done_rect(self.state)
-    if d and Geometry.rect_clip(rx, ry, rw, rh, d[1], d[2], d[3], d[4]) then
-        self.toolbar:paint_done(self.canvas_bb, self.state)
-    end
+    self:paint_chrome_over(rx, ry, rw, rh)
     Screen.bb:blitFrom(self.canvas_bb, rx, ry, rx, ry, rw, rh)
     return rx, ry, rw, rh
 end
@@ -2213,7 +2252,8 @@ function Canvas:wake_display(now, min_gap)
 end
 
 -- Paints a pen segment in screen coordinates into the canvas and the
--- framebuffer, clipped to the area outside the open bars, and queues its
+-- framebuffer, clipped to the area outside the open bars and under the
+-- toggles and the Done button (paint_chrome_over), and queues its
 -- refresh. With `continued` the start point was painted by the segment
 -- before it.
 function Canvas:ink_segment(x1, y1, x2, y2, now, continued)
@@ -2231,6 +2271,7 @@ function Canvas:ink_segment(x1, y1, x2, y2, now, continued)
     if rw <= 0 or rh <= 0 then
         return
     end
+    self:paint_chrome_over(rx, ry, rw, rh, true)
     self:queue_refresh(rx, ry, rw, rh, now)
 end
 
@@ -2903,10 +2944,17 @@ function Canvas:eraser_spares()
 end
 
 -- Erases what the eraser circle at a canvas point touches and tells the
--- hub. Returns the canvas box of what changed, or nil.
+-- hub. The circle shrinks where it would reach into an area the pen does
+-- not draw into (ink_clearance), so what lies hidden under the open bars,
+-- the toggles, the Done button and the pinned header of the card screen
+-- is never erased; with its middle in one it erases nothing. Returns the
+-- canvas box of what changed, or nil.
 function Canvas:erase_step(cx, cy)
-    local note = self.note
-    local r = self.eraser_radius
+    local note, view = self.note, self.view
+    local r = min(self.eraser_radius, self:ink_clearance(view:to_screen(cx, cy)) / view.scale)
+    if r <= 0 then
+        return nil
+    end
     local spare = self:eraser_spares()
     local changes
     if self.state.eraser_mode == "pixel" then
@@ -2941,10 +2989,8 @@ end
 
 -- Erases along the move from the last eraser point, in steps of half the
 -- radius so a fast eraser does not skip strokes, then redraws everything
--- the steps erased at once. Steps outside the area the pen draws into
--- (in_ink_area) are left out: the drawing under the open bars, the
--- toggles, the Done button and the pinned header of the card screen is
--- hidden.
+-- the steps erased at once. Each step keeps off the hidden areas
+-- (erase_step).
 function Canvas:erase_along(sx, sy)
     local pen, view = self.pen, self.view
     local cx, cy = view:to_canvas(sx, sy)
@@ -2955,7 +3001,7 @@ function Canvas:erase_along(sx, sy)
     local box
     for i = 1, n do
         local ex, ey = pen.erase_cx + dx * i / n, pen.erase_cy + dy * i / n
-        local b = self:in_ink_area(view:to_screen(ex, ey)) and self:erase_step(ex, ey)
+        local b = self:erase_step(ex, ey)
         if b then
             box = Geometry.box_union(box, b)
         end
@@ -2999,6 +3045,7 @@ function Canvas:preview_element(el)
     local top, left = self:ink_top(), self:drawable_left()
     self.renderer:set_clip(left, top, self.sw - left, self.sh - top)
     self.renderer:draw_element(self.canvas_bb, el, self.view)
+    self:paint_chrome_over(x, y, w, h)
     local cx, cy, cw, ch = Geometry.rect_clip(x, y, w, h, left, top, self.sw - left, self.sh - top)
     if cx then
         cx, cy, cw, ch = floor(cx), floor(cy), ceil(cw) + 1, ceil(ch) + 1
@@ -3356,13 +3403,15 @@ end
 -- Replaces elements by newer copies of themselves as one undo step, tells
 -- the hub and redraws them, unless `quiet` is set because the caller
 -- repaints the whole screen. `changed` is a list of { old = element, new =
--- element }.
+-- element }. A copy that leaves its Excalidraw frame leaves the frame
+-- (Note:fit_frame).
 function Canvas:replace_elements(changed, quiet)
     local note = self.note
     local box
     local changes = {}
     note:begin_group()
     for i, pair in ipairs(changed) do
+        note:fit_frame(pair.old, pair.new)
         box = Geometry.box_union(box, note:bbox(pair.old))
         changes[i] = note:apply(Ink.change({ pair.old }, { pair.new }, true))
         box = Geometry.box_union(box, note:bbox(pair.new))
@@ -4576,25 +4625,32 @@ function Canvas:on_remote(msg)
     -- Where the selection frame is before the change moves or removes a
     -- selected element.
     local fx, fy, fw, fh = self:selection_area()
-    local box
+    -- changed: the note's file has to be written, also for a change to an
+    -- element the tablet cannot read (kept apart, never shown).
+    local box, changed
     if msg.t == "delete" then
-        for __, el in ipairs(note:delete_remote(msg.ids)) do
+        local removed
+        removed, changed = note:delete_remote(msg.ids)
+        for __, el in ipairs(removed) do
             box = Geometry.box_union(box, Ink.element_bbox(el, note.measure_text))
         end
     elseif type(msg.el) == "table" then
-        local stored, old = note:put_remote(msg.el)
-        if not stored then
-            return
+        local old
+        changed, old = note:put_remote(msg.el)
+        if note.by_id[msg.el.id] == msg.el then
+            box = note:bbox(msg.el)
         end
-        box = note:bbox(msg.el)
         if old then
             box = Geometry.box_union(box, Ink.element_bbox(old, note.measure_text))
         end
     end
-    if not box then
+    if not changed then
         return
     end
     self.autosaver:mark_dirty()
+    if not box then
+        return
+    end
     self:show_box(box)
     self:show_rect(fx, fy, fw, fh)
     self:check_selection()

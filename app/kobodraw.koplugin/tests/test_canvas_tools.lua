@@ -59,6 +59,7 @@ local function fake_canvas(fields)
         return function(self, ...) self.log[#self.log + 1] = { name, ... } end
     end
     for __, name in ipairs({ "preview_element", "add_shape", "redraw_rect", "send_fast_refresh", "deselect",
+        "paint_chrome_over",
         "select", "show_rect", "queue_refresh", "flush_refresh", "dbgf", "full_repaint", "selection_changed",
         "sync_effects", "after_change", "check_background" }) do
         c[name] = rec(name)

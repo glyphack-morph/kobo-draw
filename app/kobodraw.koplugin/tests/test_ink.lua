@@ -110,25 +110,81 @@ T.case("both erasers leave the spared ids alone, a shape and its text together",
     T.eq(#note.elements, 0, "with its text")
 end)
 
-T.case("a frame is hit on its outline only, an embed also inside, as in Excalidraw", function()
+-- Elements of kinds the tablet does not draw, as the computer's
+-- Excalidraw makes them.
+local function undrawn(note)
+    local out = {}
+    for i, t in ipairs({ "frame", "magicframe", "embeddable", "iframe", "sticker" }) do
+        out[i] = X.complete({ id = t, type = t, x = (i - 1) * 300, y = 0, width = 200, height = 100, name = "F",
+            strokeWidth = 2 })
+    end
+    note:apply(Ink.change({}, out))
+    return out
+end
+
+T.case("elements the tablet does not draw (frames, embeds, unknown kinds) are never hit, erased or cleared", function()
     local note = new_note()
-    local frame = X.complete({ id = "f1", type = "frame", x = 0, y = 0, width = 200, height = 100, name = "F",
-        strokeWidth = 2 })
-    local magic = X.complete({ id = "m1", type = "magicframe", x = 300, y = 0, width = 200, height = 100,
-        strokeWidth = 2 })
-    local embed = X.complete({ id = "e1", type = "embeddable", x = 0, y = 300, width = 200, height = 100,
-        strokeWidth = 2 })
-    local iframe = X.complete({ id = "i1", type = "iframe", x = 300, y = 300, width = 200, height = 100,
-        strokeWidth = 2 })
-    note:apply(Ink.change({}, { frame, magic, embed, iframe }))
-    T.eq(#note:hit_test(100, 50, 10), 0, "inside a frame")
-    T.eq(#note:hit_test(400, 50, 10), 0, "inside a magic frame")
-    T.eq(ids(note:hit_test(100, 5, 10)), "f1", "near the frame's top side")
-    T.eq(ids(note:hit_test(495, 50, 10)), "m1", "near the magic frame's right side")
-    T.eq(ids(note:hit_test(100, 350, 10)), "e1", "inside an embed")
-    T.eq(ids(note:hit_test(400, 350, 10)), "i1", "inside an iframe")
-    T.eq(#note:hit_test(100, 420, 10), 0, "beyond an embed's reach")
-    T.eq(note:erase_whole(100, 50, 10), nil, "an eraser inside a frame takes nothing")
+    local hidden = undrawn(note)
+    for i, el in ipairs(hidden) do
+        local x = (i - 1) * 300
+        T.eq(#note:hit_test(x + 100, 50, 10), 0, el.type .. ": inside")
+        T.eq(#note:hit_test(x + 100, 2, 10), 0, el.type .. ": on its outline")
+        T.falsy(Ink.touchable(el), el.type)
+    end
+    T.eq(note:erase_whole(100, 2, 10), nil, "the eraser takes nothing")
+    T.eq(note:erase_pixels(100, 2, 10), nil, "the pixel eraser takes nothing")
+    -- Ink inside a frame is found on its own.
+    local s = stroke(note, { 50, 150 }, { 50, 50 })
+    note:apply(Ink.change({}, { s }))
+    T.eq(ids(note:hit_test(100, 50, 5)), s.id)
+    T.truthy(Ink.touchable(s))
+    -- Clear takes what the tablet shows and leaves the rest.
+    local change = note:clear()
+    T.eq(ids(change.removed), s.id)
+    T.eq(#note.elements, #hidden)
+    T.eq(note:clear(), nil, "nothing shown is left")
+end)
+
+T.case("an element moved out of its Excalidraw frame on the tablet leaves the frame", function()
+    local note = new_note()
+    local frame = X.complete({ id = "f1", type = "frame", x = 0, y = 0, width = 200, height = 100, name = "F" })
+    local function child(id, x1, y1, x2, y2)
+        local el = X.box(id, "rectangle", "#1e1e1e", 2, x1, y1, x2, y2, 1, 1)
+        el.frameId = "f1"
+        return el
+    end
+    local inside, edge = child("c1", 20, 20, 60, 60), child("c2", 150, 20, 260, 60)
+    note:apply(Ink.change({}, { frame, inside, edge }))
+    local function moved(el, dx, dy)
+        local copy = X.revised(el, 2)
+        copy.x, copy.y = el.x + dx, el.y + dy
+        return copy
+    end
+    -- Still wholly inside: it stays in the frame.
+    local copy = moved(inside, 50, 10)
+    note:fit_frame(inside, copy)
+    T.eq(copy.frameId, "f1")
+    -- Partly out: Excalidraw would show only the part inside the frame.
+    copy = moved(inside, 150, 0)
+    note:fit_frame(inside, copy)
+    T.truthy(codec.is_null(copy.frameId), "out of the frame")
+    -- A copy in the same place (a new colour) stays, also where it was
+    -- partly outside already.
+    copy = X.revised(edge, 2)
+    copy.strokeColor = "#e03131"
+    note:fit_frame(edge, copy)
+    T.eq(copy.frameId, "f1")
+    -- A frame the tablet does not hold: a moved copy leaves it.
+    local orphan = child("c3", 20, 20, 60, 60)
+    orphan.frameId = "gone"
+    copy = moved(orphan, 1, 0)
+    note:fit_frame(orphan, copy)
+    T.truthy(codec.is_null(copy.frameId))
+    -- No frame, nothing changes.
+    local plain = X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 10, 10, 1, 1)
+    copy = moved(plain, 500, 0)
+    note:fit_frame(plain, copy)
+    T.eq(copy.frameId, plain.frameId)
 end)
 
 T.case("pixel eraser splits a stroke into new pieces in place", function()
@@ -293,7 +349,10 @@ T.case("an element from the hub loses against a newer copy or a later deletion",
     T.eq(note:put_remote(remote_box("x1", 7, 500)), false)
     T.truthy(note:put_remote(remote_box("x1", 7, 501)))
     T.eq(note.deleted.x1, nil)
-    T.eq(note:put_remote({ id = "bad", type = "rectangle", x = 0, y = 0 }), false)
+    -- One the tablet cannot read is kept apart, never shown.
+    T.eq(note:put_remote({ id = "bad", type = "rectangle", x = 0, y = 0 }), true)
+    T.eq(note.by_id.bad, nil)
+    T.truthy(note.unread_by_id.bad)
 end)
 
 T.case("ids the hub deleted are removed and remembered", function()
@@ -385,22 +444,203 @@ T.case("note document round trip matches the spec", function()
     T.eq(back:next_id("freedraw"), "s3")
 end)
 
-T.case("loading drops deleted and broken elements and completes the rest", function()
+T.case("loading drops deleted elements, keeps unreadable ones apart and completes the rest", function()
     local doc = {
         type = "excalidraw", version = 2, elements = {
             { id = "a", type = "rectangle", x = 0, y = 0, width = 5, height = 5, strokeColor = "#1e1e1e", strokeWidth = 2 },
             { id = "b", type = "rectangle", x = 0, y = 0, width = 5, height = 5, isDeleted = true },
             { id = "c", type = "freedraw", x = 0, y = 0 },
             { id = "d", type = "diamond", x = 1, y = 2, width = 3, height = 4 },
+            { type = "freedraw", x = 0, y = 0 },
         },
         appState = {}, files = {}, kobodraw = { format = 2, id = "n1", created = 1, updated = 2 },
     }
     local note, dropped = Ink.note_from_table(doc)
-    T.eq(dropped, 2)
+    T.eq(dropped, 2, "the deleted one and the one without an id")
     T.eq(ids(note.elements), "a,d")
     T.eq(note.elements[1].opacity, 100)
     T.eq(note.elements[1].roughness, 1)
+    T.eq(#note.unread, 1)
+    T.eq(note.unread[1].el.id, "c")
     T.eq(Ink.note_from_table({ type = "excalidraw", elements = {} }), nil)
+end)
+
+-- A document holding `elements`, of the note "n1".
+local function doc_of(elements, deleted)
+    return { type = "excalidraw", version = 2, elements = elements, appState = {}, files = {},
+        kobodraw = { format = 2, id = "n1", created = 1, updated = 2, deleted = deleted } }
+end
+
+-- Ids of a document's elements, in their order.
+local function doc_ids(t)
+    return ids(t.elements)
+end
+
+T.case("elements the tablet cannot read stay unchanged in their place in the file, never shown or hit", function()
+    local odd = { id = "s1", type = "freedraw", x = 1000, y = 1000, points = {}, customField = { deep = { 1, 2 } },
+        updated = 50, strokeWidth = 2 }
+    local future = { id = "z9", type = "hologram", x = "here", y = 0, updated = 60 }
+    local doc = doc_of({
+        future,
+        { id = "a", type = "rectangle", x = 0, y = 0, width = 50, height = 50, strokeWidth = 2 },
+        odd,
+        { id = "d", type = "diamond", x = 100, y = 100, width = 30, height = 40, strokeWidth = 2 },
+    })
+    local note = Ink.note_from_table(doc, clock)
+    T.eq(ids(note.elements), "a,d", "only what the tablet reads is shown")
+    T.eq(note.by_id.s1, nil)
+    T.eq(#note:hit_test(1000, 1000, 20), 0, "never hit")
+    T.same(note:content_box(), { -1, -1, 131, 141 }, "not counted as content")
+    T.eq(note:summary().files[1], nil)
+    local t = note:to_table()
+    T.eq(doc_ids(t), "z9,a,s1,d", "written back in their place")
+    T.eq(t.elements[3], odd, "unchanged: the very table read")
+    T.eq(t.elements[1], future)
+    T.eq(odd.opacity, nil, "never completed with defaults")
+    T.truthy(note:next_id("freedraw") ~= "s1", "a new element never takes its id")
+    -- New ink goes after the last element, and the unreadable ones stay put.
+    note:apply(Ink.change({}, { stroke(note, { 0, 5 }, { 0, 5 }) }))
+    T.eq(doc_ids(note:to_table()):match("^z9,a,s1,d,"), "z9,a,s1,d,")
+    -- An element they followed goes: they come before the one after it.
+    note:apply(Ink.change({ note.by_id.a }, {}))
+    T.eq(doc_ids(note:to_table()):match("^z9,s1,d,"), "z9,s1,d,")
+    -- Clear and undo leave them alone.
+    note:clear()
+    T.eq(doc_ids(note:to_table()), "z9,s1")
+    note:undo()
+    T.eq(doc_ids(note:to_table()):match("^z9,s1,d,"), "z9,s1,d,")
+    -- A round trip through the codec keeps them.
+    local back = Ink.note_from_table(codec.decode(codec.encode(note:to_table())), clock)
+    T.eq(doc_ids(back:to_table()):match("^z9,s1,d,"), "z9,s1,d,")
+    T.eq(back.unread[2].el.customField.deep[2], 2)
+end)
+
+T.case("two elements with one id: the newer stays, the readable one on a tie, never both", function()
+    local function rect(id, x, updated) return { id = id, type = "rectangle", x = x, y = 0, width = 5, height = 5,
+        updated = updated } end
+    local function odd(id, updated) return { id = id, type = "freedraw", x = 0, y = 0, updated = updated } end
+    local note = Ink.note_from_table(doc_of({
+        rect("old_first", 1, 10), rect("old_first", 2, 20),
+        rect("tie", 3, 10), rect("tie", 4, 10),
+        odd("bad_newer", 30), rect("bad_newer", 5, 20),
+        rect("good_tie", 6, 10), odd("good_tie", 10),
+        odd("good_newer", 10), rect("good_newer", 7, 40),
+    }), clock)
+    T.eq(note.by_id.old_first.x, 2, "the newer of two readable ones")
+    T.eq(note.by_id.tie.x, 3, "the first of two equal ones")
+    T.eq(note.by_id.bad_newer, nil, "an unreadable newer one wins")
+    T.eq(note.unread_by_id.bad_newer.el.type, "freedraw")
+    T.eq(note.by_id.good_tie.x, 6, "the readable one on a tie")
+    T.eq(note.unread_by_id.good_tie, nil)
+    T.eq(note.by_id.good_newer.x, 7)
+    local seen = {}
+    for _, el in ipairs(note:to_table().elements) do
+        T.falsy(seen[el.id], "one element per id: " .. el.id)
+        seen[el.id] = true
+    end
+end)
+
+T.case("the hub's copy of an unreadable element: the newer or readable one wins, a delete takes it", function()
+    local function odd(id, updated, tag) return { id = id, type = "freedraw", x = 0, y = 0, updated = updated, tag = tag } end
+    local note = Ink.note_from_table(doc_of({
+        { id = "a", type = "rectangle", x = 0, y = 0, width = 5, height = 5, updated = 10 },
+        odd("u1", 100, "first"),
+        { id = "b", type = "rectangle", x = 9, y = 0, width = 5, height = 5, updated = 10 },
+    }), clock)
+    -- An older readable copy loses; an equal or newer one takes its place.
+    T.eq(note:put_remote(remote_box("u1", 1, 99)), false)
+    T.eq(note.unread_by_id.u1.el.tag, "first")
+    local stored, old = note:put_remote(remote_box("u1", 1, 100))
+    T.truthy(stored)
+    T.eq(old, nil, "nothing shown was replaced")
+    T.eq(note.unread_by_id.u1, nil)
+    T.eq(ids(note.elements), "a,u1,b", "where the unreadable one was")
+    T.eq(doc_ids(note:to_table()), "a,u1,b")
+    -- A newer unreadable copy from the hub replaces a readable one, which
+    -- leaves the screen; an older one is ignored.
+    T.eq(note:put_remote(odd("u1", 50, "older")), false)
+    T.eq(note.by_id.u1.x, 1)
+    stored, old = note:put_remote(odd("u1", 200, "newer"))
+    T.truthy(stored)
+    T.eq(old.x, 1, "the shown copy it replaced")
+    T.eq(note.by_id.u1, nil)
+    T.eq(ids(note.elements), "a,b")
+    T.eq(doc_ids(note:to_table()), "a,u1,b", "in the same place")
+    T.eq(note:put_remote(odd("u1", 200, "tie")), true, "a tie between two unreadable copies: the hub's")
+    T.eq(note.unread_by_id.u1.el.tag, "tie")
+    -- A new unreadable element from the hub is kept at the end.
+    T.truthy(note:put_remote(odd("u2", 5, "new")))
+    T.eq(doc_ids(note:to_table()), "a,u1,b,u2")
+    -- Neither is ever shown; deleted ids stay deleted.
+    note.deleted.u3 = 500
+    T.eq(note:put_remote(odd("u3", 400)), false)
+    T.eq(note:put_remote({ type = "freedraw", x = 0, y = 0 }), false, "no id")
+    T.eq(note:put_remote(odd("u4", 1, nil)) and note.unread_by_id.u4 ~= nil, true)
+    -- The hub deletes an unreadable element: it goes and is remembered.
+    local removed, changed = note:delete_remote({ "u2", "nope" })
+    T.eq(#removed, 0, "nothing shown went")
+    T.eq(changed, true)
+    T.eq(note.unread_by_id.u2, nil)
+    T.eq(note.deleted.u2, clock())
+    T.eq(doc_ids(note:to_table()), "a,u1,b,u4")
+    removed, changed = note:delete_remote({ "nope" })
+    T.eq(changed, false)
+    -- A readable element that comes back by undo takes the place of an
+    -- unreadable copy with its id: never two with one id.
+    local c = X.box("c1", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 10)
+    note:apply(Ink.change({}, { c }))
+    note:apply(Ink.change({ c }, {}))
+    T.truthy(note:put_remote(odd("c1", 1e15)))
+    note:undo()
+    T.eq(note.by_id.c1, c)
+    T.eq(note.unread_by_id.c1, nil)
+end)
+
+T.case("merging the hub's copy keeps unreadable elements of both sides by the same rules", function()
+    local function odd(id, updated, tag) return { id = id, type = "freedraw", x = 0, y = 0, updated = updated, tag = tag } end
+    local note = Ink.note_from_table(doc_of({
+        { id = "a", type = "rectangle", x = 0, y = 0, width = 5, height = 5, updated = 10 },
+        odd("mine", 10, "mine"),
+        odd("both", 10, "tablet"),
+        odd("fixed", 10, "tablet"),
+        odd("erased", 10, "tablet"),
+        { id = "spoilt", type = "rectangle", x = 0, y = 0, width = 5, height = 5, updated = 10 },
+    }), clock)
+    local doc = doc_of({
+        odd("mac", 5, "mac"),
+        { id = "a", type = "rectangle", x = 0, y = 0, width = 5, height = 5, updated = 10 },
+        odd("both", 20, "hub"),
+        { id = "fixed", type = "rectangle", x = 3, y = 0, width = 5, height = 5, updated = 10 },
+        odd("spoilt", 30, "hub"),
+    }, { erased = 50 })
+    T.truthy(note:merge_document(doc))
+    T.eq(note.unread_by_id.mac.el.tag, "mac", "new from the hub")
+    T.eq(note.unread_by_id.both.el.tag, "hub", "the newer copy")
+    T.eq(note.by_id.fixed.x, 3, "a readable copy wins a tie")
+    T.eq(note.unread_by_id.fixed, nil)
+    T.eq(note.unread_by_id.erased, nil, "deleted on the hub after its time")
+    T.eq(note.by_id.spoilt, nil, "a newer unreadable copy replaces a readable one")
+    T.eq(note.unread_by_id.spoilt.el.tag, "hub")
+    T.eq(note.unread_by_id.mine.el.tag, "mine", "only the tablet's")
+    local t = note:to_table()
+    local seen = {}
+    for _, el in ipairs(t.elements) do
+        T.falsy(seen[el.id], "one element per id: " .. el.id)
+        seen[el.id] = true
+    end
+    T.eq(doc_ids(t), "mac,a,both,mine,fixed,spoilt", "the tablet's own one stays after what it followed")
+    T.eq(note:merge_document(codec.decode(codec.encode(note:to_table()))), false, "nothing new the second time")
+end)
+
+T.case("the pictures of unreadable image elements count for keeping their files", function()
+    local shown, hidden = string.rep("ab", 20), string.rep("cd", 20)
+    local note = Ink.note_from_table(doc_of({
+        X.image("i1", shown, 0, 0, 10, 10, 1, 1),
+        { id = "i2", type = "image", x = 0, y = 0, width = 0, height = 10, fileId = hidden },
+        { id = "i3", type = "image", x = 0, y = 0, width = 5, height = 10, fileId = "../bad" },
+    }), clock)
+    T.eq(table.concat(note:file_ids(), ","), shown, "the note shows one picture")
+    T.eq(table.concat(note:file_ids(true), ","), shown .. "," .. hidden, "and keeps the file of another")
 end)
 
 T.case("pictures: validated, locked against the eraser, placed below, files kept", function()

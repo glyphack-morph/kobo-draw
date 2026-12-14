@@ -25,7 +25,7 @@ local Ink = require("kobodraw.ink")
 local Paper = require("kobodraw.paper")
 local Style = require("kobodraw.style")
 
-local floor, max, min = math.floor, math.max, math.min
+local floor, max, min, sqrt = math.floor, math.max, math.min, math.sqrt
 
 local Toolbar = {}
 Toolbar.__index = Toolbar
@@ -236,15 +236,72 @@ function Toolbar:left_inset(state)
     return state.side_open and Toolbar.CELL or 0
 end
 
--- The screen rect { x, y, w, h } of the Done button: in the top right
--- corner under the top bar while write in box mode is on, otherwise nil.
-function Toolbar:done_rect(state)
+-- The screen point x, y of the Done button's top left corner, in the top
+-- right corner under the top bar while write in box mode is on, otherwise
+-- nil. Its size is DONE_WIDTH by DONE_HEIGHT.
+function Toolbar:done_xy(state)
     if not state.writing then
         return nil
     end
-    local gap = Toolbar.DONE_GAP
-    return { self.width - Toolbar.DONE_WIDTH - gap, self:top_inset(state) + gap,
-        Toolbar.DONE_WIDTH, Toolbar.DONE_HEIGHT }
+    return self.width - Toolbar.DONE_WIDTH - Toolbar.DONE_GAP, self:top_inset(state) + Toolbar.DONE_GAP
+end
+
+-- The screen rect { x, y, w, h } of the Done button, or nil (done_xy).
+function Toolbar:done_rect(state)
+    local x, y = self:done_xy(state)
+    if not x then
+        return nil
+    end
+    return { x, y, Toolbar.DONE_WIDTH, Toolbar.DONE_HEIGHT }
+end
+
+-- Distance from a point to a rect, 0 on or in it.
+local function rect_distance(px, py, x, y, w, h)
+    local dx = max(x - px, 0, px - x - w)
+    local dy = max(y - py, 0, py - y - h)
+    return sqrt(dx * dx + dy * dy)
+end
+
+-- True when two rects x, y, w, h overlap.
+local function meets(x, y, w, h, rx, ry, rw, rh)
+    return x < rx + rw and rx < x + w and y < ry + rh and ry < y + h
+end
+
+-- Screen distance from a point to the nearest part of the toolbar the
+-- pen never draws under: an open bar, the corner of the toggles (as hit
+-- finds them) and the Done button; 0 on one. Allocates nothing, so the
+-- eraser asks at every step (Canvas:ink_clearance).
+function Toolbar:clearance(x, y, state)
+    local c = Toolbar.CELL
+    local d = rect_distance(x, y, 0, 0, c, 2 * c)
+    local top = self:top_inset(state)
+    if top > 0 then
+        d = min(d, max(y - top, 0))
+    end
+    local left = self:left_inset(state)
+    if left > 0 then
+        d = min(d, max(x - left, 0))
+    end
+    local dx, dy = self:done_xy(state)
+    if dx then
+        d = min(d, rect_distance(x, y, dx, dy, Toolbar.DONE_WIDTH, Toolbar.DONE_HEIGHT))
+    end
+    return d
+end
+
+-- Which parts of the toolbar that lie on the canvas meet the screen rect
+-- x, y, w, h: the top bar's toggle (while both bars are closed), the side
+-- bar's toggle (while the side bar is closed) and the Done button. What
+-- is drawn on the canvas passes under them, as under the open bars
+-- (Canvas:paint_chrome_over). Allocates nothing.
+function Toolbar:canvas_parts(x, y, w, h, state)
+    local c = Toolbar.CELL
+    local side_closed = not state.side_open
+    local top = side_closed and not state.top_open and meets(x, y, w, h, 0, 0, c, c)
+    local side = side_closed and meets(x, y, w, h, 0, c, c, c)
+    local dx, dy = self:done_xy(state)
+    local done = dx ~= nil and meets(x, y, w, h, dx, dy, Toolbar.DONE_WIDTH, Toolbar.DONE_HEIGHT)
+    return top, side, done
 end
 
 -- The screen rects the toolbar occupies, as a list of { x, y, w, h }: the
@@ -381,23 +438,50 @@ local function label_for(def, state)
     return def.label
 end
 
+-- The icon `name` of the folder `dir` rendered at ICON_SIZE, once, as
+-- { bb, straight_alpha }, or false when the file cannot be rendered.
+local function icon_of(dir, name)
+    local size = Toolbar.ICON_SIZE
+    local key = dir .. "/" .. name .. ".svg@" .. size
+    local cached = icon_cache[key]
+    if cached == nil then
+        local ok, icon_bb, straight = pcall(RenderImage.renderSVGImageFile, RenderImage,
+            dir .. "/" .. name .. ".svg", size, size)
+        cached = ok and icon_bb and { bb = icon_bb, straight_alpha = straight == true } or false
+        icon_cache[key] = cached
+    end
+    return cached
+end
+
 -- The rendered icon of a name as { bb, straight_alpha }, or nil when there
 -- is no icon folder or the file cannot be rendered.
 function Toolbar:icon(name)
     if not self.icon_dir then
         return nil
     end
-    local size = Toolbar.ICON_SIZE
-    local key = self.icon_dir .. "/" .. name .. ".svg@" .. size
-    local cached = icon_cache[key]
-    if cached ~= nil then
-        return cached or nil
+    return icon_of(self.icon_dir, name) or nil
+end
+
+-- The folder of the icons that come with the plugin.
+function Toolbar.icons_dir()
+    return require("kobodraw.plugin_dir") .. "/icons"
+end
+
+-- Renders every icon of the plugin's folder into the cache (about 230 KB),
+-- so the toolbar keeps showing this version's icons after an update
+-- replaced the folder, until KOReader restarts (update_ui.lua).
+function Toolbar.keep_icons()
+    local dir = Toolbar.icons_dir()
+    local ok, iter, dir_obj = pcall(require("libs/libkoreader-lfs").dir, dir)
+    if not ok then
+        return
     end
-    local ok, icon_bb, straight = pcall(RenderImage.renderSVGImageFile, RenderImage,
-        self.icon_dir .. "/" .. name .. ".svg", size, size)
-    cached = ok and icon_bb and { bb = icon_bb, straight_alpha = straight == true } or false
-    icon_cache[key] = cached
-    return cached or nil
+    for file in iter, dir_obj do
+        local name = file:match("^(.+)%.svg$")
+        if name then
+            icon_of(dir, name)
+        end
+    end
 end
 
 -- Draws an icon centred in a cell, lightened when disabled.
@@ -527,13 +611,21 @@ end
 -- Paints the two toggles: the top bar's in the corner, the side bar's
 -- under it. The closed side bar's toggle is inverted while one of its
 -- switches (finger lock, mouse) is on.
-function Toolbar:paint_toggles(bb, state)
-    local c = Toolbar.CELL
+-- Paints the side bar's toggle with `side`, else the top bar's.
+function Toolbar:paint_toggle(bb, state, side)
     local top_open, side_open = state.top_open, state.side_open
-    self:draw_toggle(bb, 0, top_open and "close-top" or "open-top", top_open and "<" or ">",
-        not top_open and not side_open, false)
-    self:draw_toggle(bb, c, side_open and "close-side" or "open-side", side_open and "^" or "v",
-        not side_open, not side_open and (state.pan_lock or state.mouse) and true or false)
+    if side then
+        self:draw_toggle(bb, Toolbar.CELL, side_open and "close-side" or "open-side", side_open and "^" or "v",
+            not side_open, not side_open and (state.pan_lock or state.mouse) and true or false)
+    else
+        self:draw_toggle(bb, 0, top_open and "close-top" or "open-top", top_open and "<" or ">",
+            not top_open and not side_open, false)
+    end
+end
+
+function Toolbar:paint_toggles(bb, state)
+    self:paint_toggle(bb, state, false)
+    self:paint_toggle(bb, state, true)
 end
 
 -- Paints the Done button, white on black, while write in box mode is on.

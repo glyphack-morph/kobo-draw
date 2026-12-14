@@ -146,6 +146,30 @@ PictureBench.PICTURES = {
     { file = "photo.jpg", kind = "photo", name = "photo" },
     { file = "web-page.jpg", kind = "web_jpeg", name = "web page" },
 }
+-- The folder of the built-in pictures, inside the plugin's folder.
+function PictureBench.pictures_dir()
+    return require("kobodraw.plugin_dir") .. "/benchmark-pictures"
+end
+
+-- The bytes of the built-in pictures by file name once keep_pictures read
+-- them, else nil.
+PictureBench.kept = nil
+
+-- Reads the built-in pictures into memory (about 3.6 MB), so the picture
+-- test uses this version's pictures after an update replaced the plugin
+-- folder, until KOReader restarts (update_ui.lua).
+function PictureBench.keep_pictures()
+    local dir, kept = PictureBench.pictures_dir(), {}
+    for _, entry in ipairs(PictureBench.PICTURES) do
+        local f = io.open(dir .. "/" .. entry.file, "rb")
+        if f then
+            kept[entry.file] = f:read("*a")
+            f:close()
+        end
+    end
+    PictureBench.kept = kept
+end
+
 -- The most bytes the built-in pictures may take together: the plugin
 -- ships them.
 PictureBench.PICTURES_MAX_BYTES = 4 * 1024 * 1024
