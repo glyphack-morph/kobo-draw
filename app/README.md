@@ -54,7 +54,7 @@ The one gap: a power cut exactly between the two renames leaves plugins/kobodraw
 ## Use
 
 - Open last note opens the last note you used. When there is none, it opens the notes list.
-- The pen writes. Fingers move around: one finger drags the canvas, two fingers pinch to zoom, a two finger tap undoes.
+- The pen writes. Fingers move around: one finger drags the canvas, two fingers pinch to zoom, a two finger tap undoes. The undo comes half a second after the tap, and not at all when the pen shows up (hovering or touching) in that time: a palm that lands as the hand comes back to write taps like two fingers before the pen is near enough to block it, and used to undo the last stroke.
 - Hold the side button of the pen and move the pen to drag the canvas.
 - Flip the pen and use the eraser end to erase with the current eraser mode. Hold it still on a picture for half a second to remove the picture (see Pictures).
 - A note opens with only two small arrows in the top left corner. Tap the one pointing right, with a finger or the pen, to open the top bar; tap the one pointing down to open the side bar. Each arrow turns around while its bar is open and closes it again.

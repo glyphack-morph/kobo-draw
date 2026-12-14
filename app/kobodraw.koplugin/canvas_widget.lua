@@ -88,6 +88,9 @@ local HOVER_WAKE_GAP = 0.4
 local HOVER_INTERVAL = 0.033
 local HOVER_END = 0.15
 local GESTURE_GAP = 1
+-- Seconds a two finger tap waits for the pen before it undoes; the pen
+-- seen in that time cancels the undo (onTwoFingerTap).
+local TAP_UNDO_DELAY = 0.5
 local LOOKUP_BACKOFF = { 5, 15, 60 }
 local STALE_SAVE = 30
 local DIAG_INTERVAL = 0.5
@@ -4061,12 +4064,27 @@ end
 
 Canvas.onSpread = Canvas.onPinch
 
+-- A two finger tap undoes once TAP_UNDO_DELAY has passed without the pen:
+-- a palm that lands as the hand comes back to write, before the pen is
+-- near enough to block it, taps like two fingers, and the pen showing up
+-- (hovering or touching) in that time means it was the palm, so nothing
+-- is undone. Each tap waits on its own.
 function Canvas:onTwoFingerTap()
     if self:finger_blocked(false, true) or self.state.pan_lock then
         return true
     end
-    self:undo()
+    local at = now_s()
+    UIManager:scheduleIn(TAP_UNDO_DELAY, function() self:tap_undo(at) end)
     return true
+end
+
+-- The undo of a two finger tap at time `at`, unless the pen came since.
+function Canvas:tap_undo(at)
+    local pen = self.pen
+    if not self.active or pen.down or pen.last_seen >= at then
+        return
+    end
+    self:undo()
 end
 
 function Canvas:onTap(__, ges)
