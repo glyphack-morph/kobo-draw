@@ -248,7 +248,18 @@ T.case("without a note: Checking, both versions, Update, Downloading, the plugin
     T.eq(offer.cancel_text, "Cancel")
     T.truthy(offer.modal)
     T.eq(#web.requests, 1, "only the check so far")
+    -- A module not loaded yet is read from its file when first required.
+    local LATER = "kobodraw.speedtest_ui"
+    local function source(key)
+        return debug.getinfo(package.preload[key], "S").source
+    end
+    T.eq(package.loaded[LATER], nil)
+    T.truthy(source(LATER):find("/loader.lua$"), source(LATER))
     press_top("Update")
+    -- After the update it is this version's, compiled before the swap, so
+    -- Restart later never runs a mix of versions (tests/test_loader.lua).
+    T.eq(package.loaded[LATER], nil, "compiled, not run")
+    T.truthy(source(LATER):find("/speedtest_ui.lua$"), source(LATER))
     T.eq(web.seen[2].text, "Getting the checksum of Draw v0.10.0 from GitHub…")
     T.eq(web.seen[5].path, FakeGithub.ASSETS .. "kobodraw.koplugin.zip?sp=r&sig=abc")
     T.eq(web.seen[5].text, "Downloading Draw v0.10.0 (1 KB) from GitHub…")
