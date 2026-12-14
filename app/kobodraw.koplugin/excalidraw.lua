@@ -296,6 +296,14 @@ function Excalidraw.resized(el, from, to, now_ms)
     if t == "text" then
         copy.fontSize = math.max(Excalidraw.MIN_FONT_SIZE, Geometry.round(el.fontSize * ky, 2))
         copy.width, copy.height = Excalidraw.text_size(el.text, copy.fontSize)
+        if (tonumber(el.angle) or 0) ~= 0 then
+            -- A turned text turns around the middle of its box, which lands
+            -- where the resize takes it.
+            local mx = to[1] + (el.x + (tonumber(el.width) or 0) / 2 - from[1]) * kx
+            local my = to[2] + (el.y + (tonumber(el.height) or 0) / 2 - from[2]) * ky
+            copy.x = Geometry.round(mx - copy.width / 2, 2)
+            copy.y = Geometry.round(my - copy.height / 2, 2)
+        end
         return copy
     end
     if type(el.points) == "table" then

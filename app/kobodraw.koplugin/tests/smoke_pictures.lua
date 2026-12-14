@@ -581,6 +581,35 @@ T.case("a card header picture is never picked by the lasso nor removed by a held
     Env.check_errors()
 end)
 
+T.case("a card header picture blocks a Select tap and a held eraser: the picture under it stays put", function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    local below = add_picture(c, 50, 150, 450, 450)
+    local header = add_picture(c, 100, 200, 300, 300, { custom = {
+        kobodraw_card = codec.object({ id = "c1", x = 0, w = 600, part = "picture" }) } })
+    c:on_button("select")
+    Env.pen_tap(200, 250)
+    Env.advance(1)
+    T.falsy(c.selection, "a tap on the header selects nothing")
+    Env.pen_tool = 2
+    Env.pen_down(200, 250, 1000)
+    Env.advance(0.8)
+    Env.pen_up(200, 250)
+    Env.pen_tool = 1
+    T.truthy(c.note.by_id[below.id], "the held eraser removed nothing under the header")
+    T.truthy(c.note.by_id[header.id])
+    -- Beside the header the picture under it answers as always.
+    Env.pen_tap(400, 400)
+    Env.advance(1)
+    T.same(ids(c.selection:elements()), { below.id }, "a tap beside the header")
+    c:deselect()
+    c:on_button("pen")
+    Env.advance(1)
+    shows_full_render(c, "card header over a picture")
+    Env.check_errors()
+end)
+
 T.case("a picture that fills the view, picked with a Select tap, is let go when another tool is picked", function()
     plugin:new_note()
     Env.tick()

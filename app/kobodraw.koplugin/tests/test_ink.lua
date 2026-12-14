@@ -90,6 +90,47 @@ T.case("stroke eraser removes whole elements touched", function()
     T.eq(#note.elements, 0)
 end)
 
+T.case("both erasers leave the spared ids alone, a shape and its text together", function()
+    local BoundText = require("kobodraw.boundtext")
+    local note = new_note()
+    local box = X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 100, 100, 1, 1)
+    local text = BoundText.new_text("t1", box, "hi", 20, "#1e1e1e", 1, 1)
+    box.boundElements = BoundText.links(box, text.id)
+    BoundText.fit(box, text)
+    local s = stroke(note, { 0, 100 }, { 50, 50 })
+    note:apply(Ink.change({}, { box, text, s }))
+    local spare = { r1 = true, t1 = true }
+    T.eq(note:erase_whole(0, 10, 6, spare), nil, "the outline")
+    T.eq(note:erase_whole(text.x + 2, text.y + 2, 6, spare), nil, "the text")
+    T.eq(note:erase_pixels(100, 10, 6, spare), nil, "the outline, pixel eraser")
+    local ch = note:erase_whole(0, 50, 6, spare)
+    T.eq(ids(ch.removed), s.id, "the stroke on the outline goes, the box stays")
+    T.eq(ids(note.elements), "r1,t1")
+    T.truthy(note:erase_whole(0, 10, 6), "without spares the box goes")
+    T.eq(#note.elements, 0, "with its text")
+end)
+
+T.case("a frame is hit on its outline only, an embed also inside, as in Excalidraw", function()
+    local note = new_note()
+    local frame = X.complete({ id = "f1", type = "frame", x = 0, y = 0, width = 200, height = 100, name = "F",
+        strokeWidth = 2 })
+    local magic = X.complete({ id = "m1", type = "magicframe", x = 300, y = 0, width = 200, height = 100,
+        strokeWidth = 2 })
+    local embed = X.complete({ id = "e1", type = "embeddable", x = 0, y = 300, width = 200, height = 100,
+        strokeWidth = 2 })
+    local iframe = X.complete({ id = "i1", type = "iframe", x = 300, y = 300, width = 200, height = 100,
+        strokeWidth = 2 })
+    note:apply(Ink.change({}, { frame, magic, embed, iframe }))
+    T.eq(#note:hit_test(100, 50, 10), 0, "inside a frame")
+    T.eq(#note:hit_test(400, 50, 10), 0, "inside a magic frame")
+    T.eq(ids(note:hit_test(100, 5, 10)), "f1", "near the frame's top side")
+    T.eq(ids(note:hit_test(495, 50, 10)), "m1", "near the magic frame's right side")
+    T.eq(ids(note:hit_test(100, 350, 10)), "e1", "inside an embed")
+    T.eq(ids(note:hit_test(400, 350, 10)), "i1", "inside an iframe")
+    T.eq(#note:hit_test(100, 420, 10), 0, "beyond an embed's reach")
+    T.eq(note:erase_whole(100, 50, 10), nil, "an eraser inside a frame takes nothing")
+end)
+
 T.case("pixel eraser splits a stroke into new pieces in place", function()
     local note = new_note()
     local xs, ys = {}, {}

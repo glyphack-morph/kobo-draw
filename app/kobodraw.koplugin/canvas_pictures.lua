@@ -279,7 +279,7 @@ function CanvasPictures.install(Canvas, helpers)
     -- (x, y, w, h), each clipped to it, to the flat list `out` after its
     -- first n numbers, and returns the new count of numbers. A picture's
     -- rect is its box in the note's index (Note:bbox), which holds what
-    -- the painter draws: a turned picture too, which it draws upright
+    -- the painter draws: for a turned picture the box round it turned
     -- (Images:draw).
     local function add_picture_rects(note, view, x, y, w, h, out, n)
         local list = note:elements_in_box(view:screen_rect_to_box(x, y, w, h), found)

@@ -1468,10 +1468,14 @@ function Canvas:drawable_left()
 end
 
 -- True when a screen point lies in the area the pen draws into: below an
--- open top bar or the pinned header of the card screen, and right of an
--- open side bar.
+-- open top bar or the pinned header of the card screen, right of an open
+-- side bar, and off the toolbar toggles and the Done button of write in
+-- box mode, which lie on the canvas. What lies outside it is hidden: the
+-- eraser does not reach there and the lasso does not pick it. Below the
+-- bars only the toggles and Done can be hit (Toolbar:hit), and asking
+-- allocates nothing, so the eraser asks at every step.
 function Canvas:in_ink_area(sx, sy)
-    return sy >= self:ink_top() and sx >= self:drawable_left()
+    return sy >= self:ink_top() and sx >= self:drawable_left() and self.toolbar:hit(sx, sy, self.state) == nil
 end
 
 -- True when a screen point lies on an open bar or on a toolbar toggle.
@@ -2886,16 +2890,29 @@ end
 
 -- Eraser.
 
+-- The ids the eraser leaves alone, as a set: in write in box mode the box
+-- and its text, which the ink is written into. Nil otherwise.
+function Canvas:eraser_spares()
+    local w = self.writing
+    local box = w and self.note.by_id[w.box_id]
+    if not box then
+        return nil
+    end
+    local text = BoundText.text_of(self.note, box)
+    return { [box.id] = true, [text and text.id or box.id] = true }
+end
+
 -- Erases what the eraser circle at a canvas point touches and tells the
 -- hub. Returns the canvas box of what changed, or nil.
 function Canvas:erase_step(cx, cy)
     local note = self.note
     local r = self.eraser_radius
+    local spare = self:eraser_spares()
     local changes
     if self.state.eraser_mode == "pixel" then
-        changes = note:erase_pixels(cx, cy, r)
+        changes = note:erase_pixels(cx, cy, r, spare)
     else
-        local change = note:erase_whole(cx, cy, r)
+        local change = note:erase_whole(cx, cy, r, spare)
         changes = change and { change } or nil
     end
     if not changes then
@@ -2925,20 +2942,20 @@ end
 -- Erases along the move from the last eraser point, in steps of half the
 -- radius so a fast eraser does not skip strokes, then redraws everything
 -- the steps erased at once. Steps outside the area the pen draws into
--- (in_ink_area) are left out: the drawing under the open bars and the
--- pinned header of the card screen is hidden.
+-- (in_ink_area) are left out: the drawing under the open bars, the
+-- toggles, the Done button and the pinned header of the card screen is
+-- hidden.
 function Canvas:erase_along(sx, sy)
-    local pen = self.pen
-    local cx, cy = self.view:to_canvas(sx, sy)
+    local pen, view = self.pen, self.view
+    local cx, cy = view:to_canvas(sx, sy)
     local dx, dy = cx - pen.erase_cx, cy - pen.erase_cy
     local dist = sqrt(dx * dx + dy * dy)
     local step = max(1, self.eraser_radius / 2)
     local n = max(1, ceil(dist / step))
-    local min_cx, min_cy = self.view:to_canvas(self:drawable_left(), self:ink_top())
     local box
     for i = 1, n do
         local ex, ey = pen.erase_cx + dx * i / n, pen.erase_cy + dy * i / n
-        local b = ex >= min_cx and ey >= min_cy and self:erase_step(ex, ey)
+        local b = self:in_ink_area(view:to_screen(ex, ey)) and self:erase_step(ex, ey)
         if b then
             box = Geometry.box_union(box, b)
         end
@@ -3523,16 +3540,11 @@ function Canvas:grow_write_box(w)
             ink[#ink + 1] = el
         end
     end
-    local frame = WriteBox.grown_frame(box.type, Ink.element_frame(box),
-        WriteBox.ink_points(ink, note.measure_text), WriteBox.PAD)
-    if not frame then
+    local now_ms = note:now_ms()
+    local grown = WriteBox.grown(box, ink, note.measure_text, now_ms)
+    if not grown then
         return
     end
-    local now_ms = note:now_ms()
-    local grown = Excalidraw.revised(box, now_ms)
-    grown.x, grown.y = frame[1], frame[2]
-    grown.width = Geometry.round(frame[3] - frame[1], 2)
-    grown.height = Geometry.round(frame[4] - frame[2], 2)
     local changed = { { old = box, new = grown } }
     if text then
         changed[2] = { old = text, new = Excalidraw.revised(text, now_ms) }

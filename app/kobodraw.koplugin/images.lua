@@ -8,8 +8,21 @@ budget; the least recently used decoded pictures are freed first. From the
 decoded picture one scaled copy per element is made for the current zoom,
 flattened onto white in the canvas buffer type, and only blitted after
 that. When the element at this zoom would be larger than the copy limit,
-only the part on screen is scaled. Rotation and crop are ignored: the
-picture is stretched over the element's box.
+only the part on screen is scaled. Crop is ignored: the picture is
+stretched over the element's box.
+
+A picture turned on the computer (Excalidraw's angle, around the middle
+of its box) is drawn turned from the same upright copy: each screen pixel
+inside the turned box takes the copy pixel it turns back onto, nearest
+neighbour (Stretch.turned), only inside the clip rect. Measured in the
+simulator that costs several times an upright blit (app/README.md,
+Pictures), paid only by redraws, never by a pan's frames or the live
+ink. The copy is made as for an upright picture, and a copy of part of
+a large picture holds the part the screen shows, turned back. The box of
+a pan and the outline are turned with it, filled row by row as polygons
+(Renderer:fill_polygon), so a box drawn in strips still equals one drawn
+at once. With Safe painting (nothing written through pointers) a turned
+picture shows as its turned outline.
 
 Stored copies (stored_copy.lua, when opts.copy_path is given): a picture
 larger than the screen can show is loaded from its screen-sized copy next
@@ -67,10 +80,12 @@ Everything that touches KOReader goes through `opts` so tests can fake it.
 ]]
 
 local ImageFiles = require("kobodraw.image_files")
+local Ink = require("kobodraw.ink")
 local StoredCopy = require("kobodraw.stored_copy")
 local Stretch = require("kobodraw.stretch")
 
-local floor, max, min = math.floor, math.max, math.min
+local abs, ceil, cos, sin = math.abs, math.ceil, math.cos, math.sin
+local floor, max, min, sqrt = math.floor, math.max, math.min, math.sqrt
 
 local Images = {}
 Images.__index = Images
@@ -478,9 +493,100 @@ function Images:make_copy(el, src, W, H, ox, oy, w, h, bb_type, zoomed)
     return entry
 end
 
--- The thin outline that stands in for a picture.
-function Images:outline(bb, renderer, x, y, w, h)
+-- Turned pictures: a picture at screen (x, y), w by h pixels, turned by
+-- the angle whose cosine and sine are c and s turns around its middle
+-- (mx, my) = (x + w / 2, y + h / 2); the point (dx, dy) from the middle
+-- of the upright picture shows at (mx + c dx - s dy, my + s dx + c dy).
+
+-- Puts the screen point of (dx, dy) into the flat list out at i, i + 1.
+local function put(out, i, mx, my, c, s, dx, dy)
+    out[i], out[i + 1] = mx + c * dx - s * dy, my + s * dx + c * dy
+end
+
+-- Reused corner lists: one rect, and a ring (a rect less the rect inside
+-- it, both closed and joined at their first corners, so the even-odd rule
+-- fills only the ring).
+local quad, ring = {}, {}
+
+-- Fills the rect of half sides hw, hh around (mx, my) turned by (c, s),
+-- less the rect `line` pixels inside its edge when line is given.
+local function turned_rect(bb, renderer, mx, my, c, s, hw, hh, line, color)
+    local out = line and ring or quad
+    put(out, 1, mx, my, c, s, -hw, -hh)
+    put(out, 3, mx, my, c, s, hw, -hh)
+    put(out, 5, mx, my, c, s, hw, hh)
+    put(out, 7, mx, my, c, s, -hw, hh)
+    if line then
+        local iw, ih = max(0, hw - line), max(0, hh - line)
+        out[9], out[10] = out[1], out[2]
+        put(out, 11, mx, my, c, s, -iw, -ih)
+        put(out, 13, mx, my, c, s, iw, -ih)
+        put(out, 15, mx, my, c, s, iw, ih)
+        put(out, 17, mx, my, c, s, -iw, ih)
+        out[19], out[20] = out[11], out[12]
+    end
+    renderer:fill_polygon(bb, out, color)
+end
+
+-- Fills a diagonal of that rect, `line` pixels thick, from corner to
+-- corner, rising (its bottom left to its top right before the turn) or
+-- not, its ends `line` pixels short of the corners, so it stays inside.
+local function turned_diagonal(bb, renderer, mx, my, c, s, hw, hh, line, rising, color)
+    local len = sqrt(hw * hw + hh * hh)
+    local f, k = 1 - line / len, line / 2 / len
+    local ey = rising and -hh or hh
+    local ex, ny = hw * f, hw * k
+    local nx = -ey * k
+    ey = ey * f
+    put(quad, 1, mx, my, c, s, ex + nx, ey + ny)
+    put(quad, 3, mx, my, c, s, ex - nx, ey - ny)
+    put(quad, 5, mx, my, c, s, -ex - nx, -ey - ny)
+    put(quad, 7, mx, my, c, s, -ex + nx, -ey + ny)
+    renderer:fill_polygon(bb, quad, color)
+end
+
+-- The part of a picture at screen (x, y), W by H pixels, turned by (c, s)
+-- (1, 0 when upright) that the screen rect x1 <= x < x2, y1 <= y < y2
+-- shows, in the picture's pixels: the box round that rect turned back,
+-- inside the picture. Returns ox, oy, w, h, whole pixels, or nil when
+-- that is empty.
+local function part(x, y, W, H, c, s, x1, y1, x2, y2)
+    local u1, v1, u2, v2 = x1 - x, y1 - y, x2 - x, y2 - y
+    if s ~= 0 then
+        local hx, hy = (x2 - x1) / 2, (y2 - y1) / 2
+        local dx, dy = (x1 + x2 - W) / 2 - x, (y1 + y2 - H) / 2 - y
+        local cu, cv = W / 2 + c * dx + s * dy, H / 2 - s * dx + c * dy
+        local eu, ev = abs(c) * hx + abs(s) * hy, abs(s) * hx + abs(c) * hy
+        u1, v1, u2, v2 = floor(cu - eu), floor(cv - ev), ceil(cu + eu), ceil(cv + ev)
+    end
+    u1, v1, u2, v2 = max(0, u1), max(0, v1), min(W, u2), min(H, v2)
+    if u2 - u1 < 1 or v2 - v1 < 1 then
+        return nil
+    end
+    return u1, v1, u2 - u1, v2 - v1
+end
+
+-- Paints the screen rect x1 <= x < x2, y1 <= y < y2 with `copy` of a
+-- picture at screen (x, y), W by H pixels now (the copy may be of another
+-- size), turned by (c, s): each pixel takes the copy pixel it turns back
+-- onto, where the copy has one (Stretch.turned). Call Stretch.can first.
+-- Returns the number of pixels written.
+local function turned_blit(bb, copy, x, y, W, H, c, s, x1, y1, x2, y2)
+    local kx, ky = copy.W / W, copy.H / H
+    local mx, my = x + W / 2, y + H / 2
+    return Stretch.turned(bb, x1, y1, x2, y2, copy.bb,
+        kx * (W / 2 - c * mx - s * my) - copy.ox, kx * c, kx * s,
+        ky * (H / 2 + s * mx - c * my) - copy.oy, -ky * s, ky * c)
+end
+
+-- The thin outline that stands in for a picture, turned by (c, s) when s
+-- is given and not 0.
+function Images:outline(bb, renderer, x, y, w, h, c, s)
     local color = renderer:color(Images.OUTLINE)
+    if s and s ~= 0 then
+        turned_rect(bb, renderer, x + w / 2, y + h / 2, c, s, w / 2, h / 2, 1, color)
+        return
+    end
     renderer:fill(bb, x, y, w, 1, color)
     renderer:fill(bb, x, y + h - 1, w, 1, color)
     renderer:fill(bb, x, y, 1, h, color)
@@ -501,10 +607,22 @@ end
 -- small for them, no cross in one too small for it. Every pixel depends
 -- only on the box, never on the clip rect, so a box drawn in strips
 -- equals one drawn at once, and the strip a pan's frame renders costs
--- only its own rows (Renderer:diagonal).
-function Images:box(bb, renderer, x, y, w, h)
+-- only its own rows (Renderer:diagonal). Turned by (c, s) when s is given
+-- and not 0: the same box turned, its parts filled as polygons row by row
+-- (turned_rect, turned_diagonal), which keeps both of those.
+function Images:box(bb, renderer, x, y, w, h, c, s)
     local line = min(Images.BOX_LINE, max(1, floor(min(w, h) / 4)))
     local black = renderer:color("#000000")
+    if s and s ~= 0 then
+        local mx, my, hw, hh = x + w / 2, y + h / 2, w / 2, h / 2
+        turned_rect(bb, renderer, mx, my, c, s, hw, hh, nil, renderer:color("#ffffff"))
+        turned_rect(bb, renderer, mx, my, c, s, hw, hh, line, black)
+        if w > 4 * line and h > 4 * line then
+            turned_diagonal(bb, renderer, mx, my, c, s, hw, hh, line, false, black)
+            turned_diagonal(bb, renderer, mx, my, c, s, hw, hh, line, true, black)
+        end
+        return
+    end
     renderer:fill(bb, x, y, w, h, renderer:color("#ffffff"))
     renderer:fill(bb, x, y, w, line, black)
     renderer:fill(bb, x, y + h - line, w, line, black)
@@ -552,47 +670,55 @@ function Images:end_gesture()
 end
 
 -- Stretches the copy of the picture at screen (x, y), W by H pixels now,
--- over the part of the clip rect (cx1, cy1)-(cx2, cy2) it reaches. Returns
--- false, painting nothing, when the gesture's stretching is off, the
--- buffers do not allow it, or it would take longer than the frame has
--- left.
-function Images:stretch(bb, copy, x, y, W, H, cx1, cy1, cx2, cy2)
-    local s = self.stretching
-    if not s or s.off or not Stretch.can(bb, copy.bb) then
+-- turned by (c, s), over the part of the clip rect (cx1, cy1)-(cx2, cy2)
+-- it reaches (the clip rect already inside the turned picture's box when
+-- turned). Returns false, painting nothing, when the gesture's
+-- stretching is off, the buffers do not allow it, or it would take
+-- longer than the frame has left.
+function Images:stretch(bb, copy, x, y, W, H, c, s, cx1, cy1, cx2, cy2)
+    local g = self.stretching
+    if not g or g.off or not Stretch.can(bb, copy.bb) then
         return false
     end
     -- Where the copy lands at the new size: its pixels are copy.W / W of
     -- a new pixel each way.
     local kx, ky = copy.W / W, copy.H / H
     local fx, fy = x + copy.ox / kx, y + copy.oy / ky
-    local x1 = max(cx1, math.ceil(fx - 0.5))
-    local y1 = max(cy1, math.ceil(fy - 0.5))
-    local x2 = min(cx2, math.ceil(fx + copy.w / kx - 0.5))
-    local y2 = min(cy2, math.ceil(fy + copy.h / ky - 0.5))
+    local x1, y1, x2, y2 = cx1, cy1, cx2, cy2
+    if s == 0 then
+        x1 = max(cx1, ceil(fx - 0.5))
+        y1 = max(cy1, ceil(fy - 0.5))
+        x2 = min(cx2, ceil(fx + copy.w / kx - 0.5))
+        y2 = min(cy2, ceil(fy + copy.h / ky - 0.5))
+    end
     if x2 <= x1 or y2 <= y1 then
         return true
     end
     local pixels = (x2 - x1) * (y2 - y1)
-    local rate = s.rate
-    if rate and s.spent + pixels * rate > s.budget then
-        s.off = true
+    local rate = g.rate
+    if rate and g.spent + pixels * rate > g.budget then
+        g.off = true
         return false
     end
     local t = self.clock()
-    Stretch.blit(bb, x1, y1, x2, y2, copy.bb, fx, fy, kx, ky)
+    if s == 0 then
+        Stretch.blit(bb, x1, y1, x2, y2, copy.bb, fx, fy, kx, ky)
+    else
+        turned_blit(bb, copy, x, y, W, H, c, s, x1, y1, x2, y2)
+    end
     local took = self.clock() - t
-    s.spent = s.spent + took
-    s.n = s.n + 1
+    g.spent = g.spent + took
+    g.n = g.n + 1
     if pixels >= Images.STRETCH_SAMPLE then
-        s.rate = took / pixels
+        g.rate = took / pixels
     end
     return true
 end
 
 -- Paints the picture element `el` for `view`, inside the renderer's clip
--- rect: the box (Images:box) while renderer.boxes is set. Returns true
--- when the picture itself (not its outline or box) was painted inside the
--- clip rect.
+-- rect, turned when it is turned: the box (Images:box) while
+-- renderer.boxes is set. Returns true when the picture itself (not its
+-- outline or box) was painted inside the clip rect.
 function Images:draw(bb, el, view, renderer)
     local x, y = view:to_screen(el.x, el.y)
     x, y = round(x), round(y)
@@ -600,59 +726,77 @@ function Images:draw(bb, el, view, renderer)
     if W < 1 or H < 1 then
         return false
     end
-    -- The part of the element inside the clip rect, in screen pixels.
-    local cx1, cy1 = max(x, renderer.cx), max(y, renderer.cy)
-    local cx2, cy2 = min(x + W, renderer.cx + renderer.cw), min(y + H, renderer.cy + renderer.ch)
+    local angle = Ink.angle(el)
+    local c, s = 1, 0
+    if angle then
+        c, s = cos(angle), sin(angle)
+    end
+    -- The part of the screen box round the (turned) picture inside the
+    -- clip rect; upright that box is x, y, W, H exactly.
+    local mx, my = x + W / 2, y + H / 2
+    local ex, ey = (abs(c) * W + abs(s) * H) / 2, (abs(s) * W + abs(c) * H) / 2
+    local cx1, cy1 = max(floor(mx - ex), renderer.cx), max(floor(my - ey), renderer.cy)
+    local cx2, cy2 = min(ceil(mx + ex), renderer.cx + renderer.cw), min(ceil(my + ey), renderer.cy + renderer.ch)
     if cx2 <= cx1 or cy2 <= cy1 then
         return false
     end
     if renderer.boxes then
-        self:box(bb, renderer, x, y, W, H)
+        self:box(bb, renderer, x, y, W, H, c, s)
         return false
     end
-    -- The part of the element a copy must hold: all of it when it is small
-    -- enough, else the part on screen. In element pixels.
+    -- The part of the picture the clip rect shows, and the part a copy
+    -- must hold: all of it when it is small enough, else the part on
+    -- screen. In the picture's pixels at this size.
+    local qx, qy, qw, qh = part(x, y, W, H, c, s, cx1, cy1, cx2, cy2)
+    if not qx then
+        return false
+    end
     local ox, oy, w, h = 0, 0, W, H
     if W * H > self.screen_w * self.screen_h then
-        ox, oy = max(0, -x), max(0, -y)
-        w = min(W, self.screen_w - x) - ox
-        h = min(H, self.screen_h - y) - oy
-        if w < 1 or h < 1 then
-            ox, oy, w, h = cx1 - x, cy1 - y, cx2 - cx1, cy2 - cy1
+        ox, oy, w, h = part(x, y, W, H, c, s, 0, 0, self.screen_w, self.screen_h)
+        if not ox then
+            ox, oy, w, h = qx, qy, qw, qh
         end
     end
     local copy = self.copies[el.id]
     local fits = copy and copy.file == el.fileId and copy.W == W and copy.H == H
-    local covers = fits and copy.ox <= cx1 - x and copy.oy <= cy1 - y
-        and copy.ox + copy.w >= cx2 - x and copy.oy + copy.h >= cy2 - y
+    local covers = fits and copy.ox <= qx and copy.oy <= qy
+        and copy.ox + copy.w >= qx + qw and copy.oy + copy.h >= qy + qh
     local rough = renderer.rough
     if not covers and not (fits and rough) then
         if rough then
             local stretched = copy and copy.file == el.fileId
-                and self:stretch(bb, copy, x, y, W, H, cx1, cy1, cx2, cy2)
+                and self:stretch(bb, copy, x, y, W, H, c, s, cx1, cy1, cx2, cy2)
             if stretched then
                 copy.used = self:tick()
                 if copy.w < copy.W or copy.h < copy.H then
                     -- Only part of the picture is in the copy.
-                    self:outline(bb, renderer, x, y, W, H)
+                    self:outline(bb, renderer, x, y, W, H, c, s)
                 end
                 return true
             end
-            local s = self.stretching
-            if s then
-                s.outlines = s.outlines + 1
+            local g = self.stretching
+            if g then
+                g.outlines = g.outlines + 1
             end
-            self:outline(bb, renderer, x, y, W, H)
+            self:outline(bb, renderer, x, y, W, H, c, s)
             return false
         end
         local src = self:decoded_bb(el.fileId)
         copy = src and self:make_copy(el, src, W, H, ox, oy, w, h, bb:getType(), view.scale > 1)
         if not copy then
-            self:outline(bb, renderer, x, y, W, H)
+            self:outline(bb, renderer, x, y, W, H, c, s)
             return false
         end
     end
     copy.used = self:tick()
+    if s ~= 0 then
+        if not Stretch.can(bb, copy.bb) then
+            self:outline(bb, renderer, x, y, W, H, c, s)
+            return false
+        end
+        return turned_blit(bb, copy, x, y, W, H, c, s, cx1, cy1, cx2, cy2) > 0
+    end
     -- Blit the part of the copy inside the clip rect.
     local bx1, by1 = max(cx1, x + copy.ox), max(cy1, y + copy.oy)
     local bx2, by2 = min(cx2, x + copy.ox + copy.w), min(cy2, y + copy.oy + copy.h)

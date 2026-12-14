@@ -154,13 +154,13 @@ T.case("picture_rects lists the screen rects of the pictures on the screen, thro
     T.near(out[2], 98, 1e-9)
     T.near(out[3], 204, 1e-9)
     T.near(out[4], 104, 1e-9)
-    -- A turned picture counts with its box, where the painter draws it
-    -- upright.
+    -- A turned picture counts with the box around it as it shows, turned
+    -- a quarter around its middle (200, 200).
     local turned = X.image("t1", "f1", 150, 175, 100, 50, 1, 1)
     turned.angle = math.pi / 2
     c.note:apply(Ink.change({}, { turned }))
     T.eq(c:picture_rects(out), 2)
-    local want = { 98, 98, 204, 104, 98, 248, 204, 104 }
+    local want = { 98, 98, 204, 104, 148, 198, 104, 204 }
     for i = 1, 8 do
         T.near(out[i], want[i], 1e-9)
     end
@@ -176,7 +176,7 @@ T.case("picture_rects lists the screen rects of the pictures on the screen, thro
     c.card = { layout = { pane = { 0, 250 } }, hview = Geometry.Viewport.new(150, 100, 1) }
     T.eq(c:picture_rects(out), 3)
     T.eq(#out, 12)
-    want = { 0, 0, 101, 51, 0, 74, 101, 52, 98, 250, 204, 102 }
+    want = { 0, 0, 101, 51, 24, 49, 52, 102, 148, 250, 104, 152 }
     for i = 1, 12 do
         T.near(out[i], want[i], 1e-9)
     end
