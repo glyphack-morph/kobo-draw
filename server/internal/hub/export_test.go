@@ -92,6 +92,29 @@ func TestExporterWritesAndRenames(t *testing.T) {
 	}
 }
 
+// TestRenameOnlyInCase: on macOS, which ignores case in file names, the
+// file of the old name is the note's file under the new name. A hard link
+// stands in for that here. The hub must not remove it after writing.
+func TestRenameOnlyInCase(t *testing.T) {
+	for _, obsidian := range []bool{false, true} {
+		dir := t.TempDir()
+		ex, _ := newExporter(dir, obsidian, nil)
+		n := note.New("a1", "meeting", 1)
+		old := export(t, ex, n)
+		renamed := filepath.Join(dir, "Meeting"+ex.ext())
+		if err := os.Link(old, renamed); err != nil {
+			t.Skip("no hard links here")
+		}
+		n.Rename("Meeting")
+		if p := export(t, ex, n); p != renamed {
+			t.Fatalf("written to %s", p)
+		}
+		if !exists(old) {
+			t.Errorf("obsidian %v: the file of the old name, the same file as the new one, was removed", obsidian)
+		}
+	}
+}
+
 func TestExporterObsidian(t *testing.T) {
 	dir := t.TempDir()
 	ex, _ := newExporter(dir, true, nil)

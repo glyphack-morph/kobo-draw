@@ -344,7 +344,7 @@ func (e *exporter) write(n *note.Note, encoded []byte, want, previous string) (s
 		return path, errUpToDate
 	}
 	old := ""
-	if previous != "" && previous != base {
+	if previous != "" && previous != base && !sameFile(e.path(previous), path) {
 		st, f, _ := e.inspect(e.path(previous), id)
 		switch {
 		case st != fileOurs:
@@ -415,6 +415,17 @@ func (e *exporter) place(id, safe, want string) (string, *excalidraw.ObsidianFil
 		return "", nil, fmt.Errorf("no free file name for %q: other files hold all of its names", safe)
 	}
 	return free, nil, nil
+}
+
+// sameFile reports whether two paths name the same existing file, as
+// two names that differ only in case do on macOS.
+func sameFile(a, b string) bool {
+	ia, err := os.Lstat(a)
+	if err != nil {
+		return false
+	}
+	ib, err := os.Lstat(b)
+	return err == nil && os.SameFile(ia, ib)
 }
 
 // fileState says whose a file in the export folder is.

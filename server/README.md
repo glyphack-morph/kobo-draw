@@ -164,7 +164,7 @@ The page only works on this Mac. Port 8787 is not on the network.
 
 ## Pick the export folder
 
-The hub waits until a note has not changed for 1 second, then writes it. The file name is the note name. If two notes have the same name, the second one gets its id added, like "Meeting (20261109-143012-k7x2).excalidraw". When you rename a note, the old file is removed.
+The hub waits until a note has not changed for 1 second, then writes it. The file name is the note name. If two notes have the same name, the second one gets its id added, like "Meeting (20261109-143012-k7x2).excalidraw". When you rename a note, the old file is removed; a rename that only changes upper and lower case keeps it, since macOS sees the same file under both names.
 
 The hub never writes over a file that is not the note's. A .excalidraw file is the note's when its kobodraw.id is the note's id, a .excalidraw.md file when its kobodraw-id property is (see Obsidian). When another file already has the name, the note is written as "Name (note id)" instead, then "Name (note id) 2" up to 9, and the hub logs once which file it left alone. A note keeps writing to the file that is its own, also after a restart.
 
