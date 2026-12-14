@@ -272,6 +272,56 @@ T.case("a lasso across an open bar or the corner toggles leaves the ink hidden u
     Env.check_errors()
 end)
 
+T.case("live ink is the stroke as every redraw paints it, at any zoom and in write in box mode", function()
+    local c = new_canvas()
+    -- Writes a wavy stroke of whole screen points, as the panel reports
+    -- them, and compares the canvas while the pen is still down with a
+    -- full render after it lifted.
+    local function live_vs_redrawn(label, x0, y0)
+        local pts = {}
+        for i = 0, 30 do
+            pts[#pts + 1] = x0 + i * 9
+            pts[#pts + 1] = y0 + math.floor(40 * math.sin(i / 4) + 0.5)
+        end
+        Env.pen_down(pts[1], pts[2])
+        for i = 3, #pts - 1, 2 do
+            Env.advance(0.01)
+            Env.pen_move(pts[i], pts[i + 1])
+        end
+        local live = Env.Blitbuffer.new(c.sw, c.sh, c.canvas_bb:getType())
+        live:blitFrom(c.canvas_bb, 0, 0, 0, 0, c.sw, c.sh)
+        Env.pen_up(pts[#pts - 1], pts[#pts])
+        Env.advance(1.5)
+        T.eq(last(c).type, "freedraw", label .. ": the pen wrote")
+        local ref = Env.full_render(c)
+        T.eq(Env.differing(live, ref, 0, 0, c.sw, c.sh), 0, label .. ": live ink and the redraw")
+        live:free()
+        ref:free()
+    end
+    -- The view where a pan and a pinch leave it: zoomed and moved by
+    -- fractions of a canvas unit.
+    for _, zoom in ipairs({ 1, 1.37, 2.34, 3.1 }) do
+        c.view.scale = zoom
+        c.view.x, c.view.y = 13.37, 7.913
+        c:redraw_all()
+        Env.tick()
+        live_vs_redrawn("zoom " .. zoom, 150, 420)
+    end
+    c:on_button("home")
+    Env.advance(1)
+    c:on_button("rectangle")
+    Env.stroke({ 150, 300, 300, 400, 450, 500 })
+    c:on_button("pen")
+    c:enter_write_mode(last(c).id)
+    Env.advance(1)
+    T.truthy(c.writing, "write in box mode is on")
+    local x, y, w, h = c.view:box_to_screen_rect(Ink.element_frame(last(c)))
+    live_vs_redrawn("write in box mode", math.floor(x + 20), math.floor(y + h / 2))
+    c:leave_write_mode(true)
+    Env.advance(2)
+    Env.check_errors()
+end)
+
 T.case("colour, text size and opacity of a selected shape reach the text inside it", function()
     local c = new_canvas()
     local box, text = boxed_text(c, 150, 300, 350, 400, "words in a box")

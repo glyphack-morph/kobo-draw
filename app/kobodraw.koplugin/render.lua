@@ -231,20 +231,45 @@ function Renderer:turn(flat, n)
     end
 end
 
+-- Points are stored rounded to 0.01 of a canvas unit (protocol.lua), so a
+-- point the pen gave on a whole screen pixel comes back up to this many
+-- canvas units off it, and the painter's floor would put a point that
+-- falls a hair short of the pixel on the one before.
+Renderer.STORED_OFF = 0.005
+
+-- A screen coordinate within `near` of a whole pixel, put on it.
+local function snap(v, near)
+    local r = floor(v + 0.5)
+    if v - r <= near and r - v <= near then
+        return r
+    end
+    return v
+end
+
 -- Paints the polyline of a freedraw, line or arrow. Returns the screen
--- points of its last segment: start x, y and end x, y.
+-- points of its last segment: start x, y and end x, y. A point within the
+-- rounding of the stored points of a whole screen pixel is painted on
+-- that pixel, so a stroke redrawn at the zoom it was written at paints
+-- the pixels its live ink did (Canvas:ink_segment paints the pen's whole
+-- pixels); a turned element is turned instead.
 function Renderer:draw_points(bb, el, view, w, color)
     local pts = el.points
     local n = #pts
     local scale = view.scale
     local ox, oy = (el.x - view.x) * scale, (el.y - view.y) * scale
     local flat = self.flat
-    for i = 1, n do
-        local p = pts[i]
-        flat[2 * i - 1], flat[2 * i] = ox + p[1] * scale, oy + p[2] * scale
-    end
     if self.turning then
+        for i = 1, n do
+            local p = pts[i]
+            flat[2 * i - 1], flat[2 * i] = ox + p[1] * scale, oy + p[2] * scale
+        end
         self:turn(flat, n)
+    else
+        local near = Renderer.STORED_OFF * scale + 1e-6
+        for i = 1, n do
+            local p = pts[i]
+            flat[2 * i - 1], flat[2 * i] = snap(ox + p[1] * scale, near), snap(oy + p[2] * scale, near)
+        end
     end
     raster_polyline(self:target_for(bb), flat, n, w, pack(color), color)
     local last = n > 1 and n - 1 or 1
