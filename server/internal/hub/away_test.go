@@ -3,6 +3,7 @@ package hub
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -102,5 +103,97 @@ func TestMacEditsReachATabletThatWasAway(t *testing.T) {
 	waitExported(t, h, path, "t9")
 	if s := readString(t, path); strings.Contains(s, `"id":"r3"`) || !strings.Contains(s, `"id":"u1"`) {
 		t.Fatalf("file:\n%s", s)
+	}
+}
+
+// TestFailedExportIsTriedAgain makes the export folder unwritable, so the
+// export of a tablet change fails, and edits the file meanwhile. Once the
+// folder is writable again the hub writes the file by itself, with the
+// tablet's change and the edit, after trying a few times, not without
+// pause.
+func TestFailedExportIsTriedAgain(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into any folder")
+	}
+	h := startHubWith(t, Config{DataDir: t.TempDir(), ExportDir: t.TempDir()})
+	d := dialDevice(t, h)
+	n := note.New(testNote, "Board", 1)
+	putAll(t, n, rectJSON("r1", 0, 100))
+	sendNote(t, d, n)
+	path := filepath.Join(h.exportDir, "Board.excalidraw")
+	waitRecord(t, h, path)
+
+	os.Chmod(h.exportDir, 0o555)
+	t.Cleanup(func() { os.Chmod(h.exportDir, 0o755) })
+	d.send(`{"t":"add","note":"` + testNote + `","el":` + rectJSON("t2", 5, time.Now().UnixMilli()) + `}`)
+	d.sync()
+	writeString(t, path, `{"type":"excalidraw","elements":[`+rectJSON("r1", 0, 100)+`,`+rectJSON("u1", 7, time.Now().UnixMilli())+`]}`)
+	time.Sleep(10 * h.cfg.Quiet)
+	h.retryMu.Lock()
+	r := h.retries[testNote]
+	tries := 0
+	if r != nil {
+		tries = r.tries
+	}
+	h.retryMu.Unlock()
+	if tries == 0 || tries > 6 {
+		t.Fatalf("%d failed exports in %v", tries, 10*h.cfg.Quiet)
+	}
+	if got, _ := h.store.Get(testNote); len(got.Elements) != 3 {
+		t.Fatalf("note while the folder is unwritable: %v", elementIDs(got.Elements))
+	}
+
+	os.Chmod(h.exportDir, 0o755)
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if s := readString(t, path); strings.Contains(s, `"id":"t2"`) && strings.Contains(s, `"id":"u1"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the failed export was not tried again:\n%s", readString(t, path))
+		}
+	}
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		h.retryMu.Lock()
+		left := len(h.retries)
+		h.retryMu.Unlock()
+		if left == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the hub still tries after the export worked")
+		}
+	}
+}
+
+// TestFailedExportIsWrittenAfterARestart stops the hub while the export
+// of a tablet change fails: the next start writes the file.
+func TestFailedExportIsWrittenAfterARestart(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into any folder")
+	}
+	cfg := Config{DataDir: t.TempDir(), ExportDir: t.TempDir()}
+	h := startHubWith(t, cfg)
+	d := dialDevice(t, h)
+	n := note.New(testNote, "Board", 1)
+	putAll(t, n, rectJSON("r1", 0, 100))
+	sendNote(t, d, n)
+	path := filepath.Join(h.exportDir, "Board.excalidraw")
+	waitRecord(t, h, path)
+
+	os.Chmod(h.exportDir, 0o555)
+	t.Cleanup(func() { os.Chmod(h.exportDir, 0o755) })
+	d.send(`{"t":"add","note":"` + testNote + `","el":` + rectJSON("t2", 5, time.Now().UnixMilli()) + `}`)
+	d.sync()
+	h.Close()
+	if strings.Contains(readString(t, path), `"id":"t2"`) {
+		t.Fatal("the export did not fail")
+	}
+
+	os.Chmod(h.exportDir, 0o755)
+	startHubWith(t, cfg)
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(readString(t, path), `"id":"t2"`); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the start did not write the file the run before could not")
+		}
 	}
 }

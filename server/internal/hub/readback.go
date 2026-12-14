@@ -341,6 +341,16 @@ func (e *exporter) upToDate(n *note.Note, path string) bool {
 	return ok && st == w.stamp() && !w.behind(n)
 }
 
+// fellBehind reports whether the note's export file, which held the
+// note's drawing when the hub last wrote or read it, lacks something the
+// note holds now: its export failed or was cut short.
+func (e *exporter) fellBehind(n *note.Note) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	w := e.written[n.ID()]
+	return w != nil && w.Els != nil && w.behind(n)
+}
+
 // stale reports whether the note holds something its export file does not.
 func (e *exporter) stale(n *note.Note) bool {
 	e.mu.Lock()

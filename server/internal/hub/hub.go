@@ -85,6 +85,10 @@ type Hub struct {
 	// take the note just before readExport applied an edit from the file
 	// and recorded the file as read, and then write over that edit.
 	exportMu sync.Mutex
+	// retries holds the notes whose save or export failed, until it
+	// works (see persist).
+	retryMu sync.Mutex
+	retries map[string]*retry
 
 	mu     sync.Mutex
 	active string
@@ -138,7 +142,7 @@ func New(cfg Config) (*Hub, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &Hub{cfg: cfg, store: st, bg: bg, files: files, hover: true, devices: map[*deviceConn]bool{}, viewers: map[*viewer]bool{},
+	h := &Hub{cfg: cfg, store: st, bg: bg, files: files, hover: true, devices: map[*deviceConn]bool{}, viewers: map[*viewer]bool{}, retries: map[string]*retry{},
 		limiter: auth.NewLimiter(), pending: make(chan struct{}, maxPending), macName: macName(), ctx: ctx, cancel: cancel}
 	if err := h.openSecrets(); err != nil {
 		cancel()
@@ -262,13 +266,20 @@ func (h *Hub) Start() error {
 	}
 	// Only a hub that could start takes over the export folder. Edits
 	// made in export files while the hub was off come in before it
-	// writes any.
+	// writes any. Files a run before could not write are written soon
+	// after.
 	if h.exporter != nil {
 		for _, c := range h.exporter.changed(true) {
 			h.readExport(c)
 		}
-		h.exporter.ReplacePlainFiles(h.allNotes())
+		notes := h.allNotes()
+		h.exporter.ReplacePlainFiles(notes)
 		h.exporter.RemoveUnshownPictures()
+		for _, n := range notes {
+			if h.exporter.fellBehind(n) {
+				h.saver.Touch(n.ID())
+			}
+		}
 	}
 	h.startDiscovery()
 	h.httpSrv = &http.Server{Handler: h.guard(h.routes()), ReadHeaderTimeout: 10 * time.Second}
@@ -383,37 +394,84 @@ func (h *Hub) Close() error {
 	err := h.httpSrv.Shutdown(ctx)
 	h.closeViewers()
 	h.wg.Wait()
+	h.retryMu.Lock()
+	for id, r := range h.retries {
+		r.timer.Stop()
+		h.saver.Touch(id)
+	}
+	h.retryMu.Unlock()
 	h.saver.Flush()
 	return err
 }
 
-// persist saves a note to disk when it is not there yet, deletes old
+// retry is a note whose save or export failed: how often in a row, and
+// the timer of the next try.
+type retry struct {
+	tries int
+	timer *time.Timer
+}
+
+// persist saves and exports a note (see save). When that fails it is
+// tried again after Quiet, and twice as long after each failure that
+// follows, up to a minute, until it works or the hub stops. Close tries
+// once more. The export never writes over a file changed meanwhile: the
+// hub reads that first.
+func (h *Hub) persist(id string) {
+	err := h.save(id)
+	h.retryMu.Lock()
+	defer h.retryMu.Unlock()
+	r := h.retries[id]
+	if r != nil {
+		r.timer.Stop()
+	}
+	if err != nil {
+		log.Print(err)
+	}
+	if err == nil || h.ctx.Err() != nil {
+		delete(h.retries, id)
+		return
+	}
+	if r == nil {
+		r = &retry{}
+		h.retries[id] = r
+	}
+	r.tries++
+	r.timer = time.AfterFunc(min(h.cfg.Quiet<<min(r.tries-1, 16), time.Minute), func() {
+		h.retryMu.Lock()
+		defer h.retryMu.Unlock()
+		if h.ctx.Err() == nil {
+			h.saver.Touch(id)
+		}
+	})
+}
+
+// save saves a note to disk when it is not there yet, deletes old
 // pictures no element shows any more and writes its export file. An
 // export file the user changed is read first (watchExports), which then
-// exports the note again when it still holds more than the file.
-func (h *Hub) persist(id string) {
+// exports the note again when it still holds more than the file; until
+// then the export is left out without an error.
+func (h *Hub) save(id string) error {
 	h.exportMu.Lock()
 	defer h.exportMu.Unlock()
 	if _, err := h.store.Save(id); err != nil {
-		log.Printf("save %s: %v", id, err)
-		return
+		return fmt.Errorf("save %s: %w", id, err)
 	}
 	// After the export, which copies the pictures of the note as it
 	// takes it.
 	defer h.pruneFiles(id)
 	n, ok := h.store.Get(id)
 	if !ok || h.exporter == nil {
-		return
+		return nil
 	}
 	path, err := h.exporter.Export(n)
 	if errors.Is(err, errUpToDate) || errors.Is(err, errUnread) {
-		return
+		return nil
 	}
 	if err != nil {
-		log.Printf("export %s: %v", id, err)
-		return
+		return fmt.Errorf("export %s: %w", id, err)
 	}
 	log.Printf("exported %s", path)
+	return nil
 }
 
 // status is the body of GET /api/status.
