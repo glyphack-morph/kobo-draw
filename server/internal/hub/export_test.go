@@ -458,13 +458,22 @@ func TestObsidianStartKeepsPlainFileWithoutPictures(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := pictureNote("p4", 5, pic)
+	state := t.TempDir()
 	plain, _ := newExporter(dir, false, files)
+	plain.loadState(state)
 	p := export(t, plain, n)
 	// A file holds the name of the pictures folder.
 	writeString(t, filepath.Join(dir, picturesDir), "not a folder")
-	startObsidian(dir, files, []*note.Note{n})
-	if !exists(p) || !strings.Contains(readString(t, p), "data:image/png;base64,") {
-		t.Error("the plain file holding the picture was removed though the picture file was not written")
+	// The second start finds the Obsidian file of the first up to date,
+	// and it still lacks the picture.
+	for start := 1; start <= 2; start++ {
+		ex, _ := newExporter(dir, true, files)
+		ex.loadState(state)
+		ex.Reserve([]*note.Note{n})
+		ex.ReplacePlainFiles([]*note.Note{n})
+		if !exists(p) || !strings.Contains(readString(t, p), "data:image/png;base64,") {
+			t.Fatalf("start %d removed the plain file holding the picture, though the picture file was not written", start)
+		}
 	}
 }
 
