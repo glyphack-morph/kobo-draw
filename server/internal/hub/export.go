@@ -322,12 +322,45 @@ func (e *exporter) path(base string) string {
 // as image files next to the Obsidian file.
 func (e *exporter) render(n *note.Note, prev *excalidraw.ObsidianFile) ([]byte, error) {
 	if e.obsidian {
-		return n.Obsidian(prev, note.ObsidianOptions{Files: e.embedded(n, prev), DailyLink: e.dailyLink})
+		return n.Obsidian(prev, note.ObsidianOptions{Files: e.embedded(n, prev), DailyLink: e.dailyLink, Erased: e.erased(n, prev)})
 	}
 	if len(n.FileIDs()) == 0 {
 		return n.Encode()
 	}
 	return n.EncodeWithFiles(e.files.documentFiles(n))
+}
+
+// erased returns the elements the previous Obsidian file shows that the
+// note deleted since, marked deleted, in the file's ids. The plugin merges
+// a changed file into a drawing it has open: it takes out what the file
+// marks deleted but keeps what the file just lacks, and saves that back.
+// Read back, the marks change nothing (see fileEdits); the next write
+// leaves them out once the file has them.
+func (e *exporter) erased(n *note.Note, prev *excalidraw.ObsidianFile) []excalidraw.Element {
+	if prev == nil || len(n.Kobodraw.Deleted) == 0 {
+		return nil
+	}
+	b, err := prev.Scene()
+	if err != nil {
+		return nil
+	}
+	scene, err := excalidraw.ParseScene(b)
+	if err != nil {
+		return nil
+	}
+	els, _ := scene.DecodeElements()
+	ids := noteIDs(n, e.written[n.ID()].els())
+	var out []excalidraw.Element
+	for _, el := range els {
+		id := cmp.Or(ids[el.ID], el.ID)
+		at, deleted := n.Kobodraw.Deleted[id]
+		if _, held := n.Element(id); held || !deleted || at < el.Updated || el.IsDeleted || !el.Type.Known() {
+			continue
+		}
+		el.IsDeleted, el.Version, el.Updated = true, el.Version+1, at
+		out = append(out, el)
+	}
+	return out
 }
 
 // Export writes the note file and, when the name changed, removes the file

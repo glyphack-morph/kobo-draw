@@ -669,6 +669,9 @@ type ObsidianOptions struct {
 	// Location is the time zone of the created and updated properties and
 	// the daily note. Nil means local time.
 	Location *time.Location
+	// Erased are elements to write marked deleted after the note's, in
+	// the file's ids.
+	Erased []excalidraw.Element
 }
 
 // obsidianTime is the format of the created and updated properties, which
@@ -683,6 +686,7 @@ const obsidianTime = "2006-01-02T15:04"
 // files map is left empty, as the plugin keeps it.
 func (n *Note) Obsidian(prev *excalidraw.ObsidianFile, o ObsidianOptions) ([]byte, error) {
 	c, blocks := n.obsidianCopy()
+	c.Elements = append(c.Elements, o.Erased...)
 	scene, err := json.MarshalIndent(c, "", "\t")
 	if err != nil {
 		return nil, err
