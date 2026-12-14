@@ -3328,19 +3328,26 @@ function Canvas:replace_elements(changed, quiet)
 end
 
 -- Gives every selected element that an attribute applies to a new value
--- for it.
+-- for it, and the text inside each selected shape too, as Excalidraw
+-- does: a text inside a shape is never selected on its own. A text with a
+-- new size is wrapped inside its shape again, and the shape grows when the
+-- text no longer fits.
 function Canvas:restyle_selection(key, value)
     local sel = self.selection
     if not sel then
         return
     end
-    local now_ms = self.note:now_ms()
+    local note = self.note
+    local now_ms = note:now_ms()
     local changed = {}
-    for __, el in ipairs(sel:elements()) do
+    for __, el in ipairs(sel:with_text()) do
         local copy = Style.restyled(el, key, value, now_ms)
         if copy then
             changed[#changed + 1] = { old = el, new = copy }
         end
+    end
+    if key == "fontSize" then
+        BoundText.refit(note, changed, note.measure_line, now_ms)
     end
     if #changed > 0 then
         -- A new stroke width or font size changes the frame, and the menu

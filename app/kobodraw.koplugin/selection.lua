@@ -11,8 +11,8 @@ the caller passes the drawable area and the rects to keep clear of as
 `bounds` (see Selection:button).
 
 A shape and the text inside it act as one: the selection holds the shape,
-and its text follows every move and resize. Text inside a shape is never
-selected on its own.
+and its text follows every move, resize and new colour, opacity or text
+size. Text inside a shape is never selected on its own.
 
 Elements in a group act as one as well, the way Excalidraw does it: the
 selection holds every element of the outermost group of each element it

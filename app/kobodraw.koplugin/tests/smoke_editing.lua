@@ -20,7 +20,10 @@ local T = require("helper")
 T.file("smoke_editing.lua")
 
 local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
+local BoundText = require("kobodraw.boundtext")
 local Canvas = require("kobodraw.canvas_widget")
+local Excalidraw = require("kobodraw.excalidraw")
+local Ink = require("kobodraw.ink")
 
 local plugin = KoboDraw:new{}
 local shared = plugin.shared
@@ -35,6 +38,54 @@ end
 -- The last element of the note.
 local function last(c)
     return c.note.elements[#c.note.elements]
+end
+
+-- A finger tap at a screen point, away from the pen.
+local function tap(c, x, y)
+    Env.advance(0.5)
+    c:onTouch()
+    c:onTap(nil, { pos = { x = x, y = y } })
+    Env.tick()
+end
+
+-- A finger tap on a button of the open top bar.
+local function tap_button(c, id)
+    for _, b in ipairs(c.toolbar.buttons) do
+        if b.def.id == id then
+            tap(c, b.x + b.w / 2, c.toolbar.height / 2)
+            return
+        end
+    end
+    error("no button " .. id)
+end
+
+-- A finger tap on the cell of the open popup that holds `value`; in the
+-- style panel, the cell of `key` with that value.
+local function tap_value(c, value, key)
+    for _, cell in ipairs(c.toolbar.popup_cells) do
+        local v = cell.value
+        if (key and type(v) == "table" and v.key == key and v.value == value) or (not key and v == value) then
+            tap(c, cell.x + cell.w / 2, cell.y + cell.h / 2)
+            return
+        end
+    end
+    error("no popup cell " .. tostring(value))
+end
+
+-- Adds a rectangle with a text inside it, as one undo step, and shows it.
+-- Returns both.
+local function boxed_text(c, x1, y1, x2, y2, words)
+    local note = c.note
+    local box = Excalidraw.box(note:next_id("rectangle"), "rectangle", "#1e1e1e", 2, x1, y1, x2, y2,
+        note:next_seed(), note:now_ms())
+    local text = BoundText.new_text(note:next_id("text"), box, words, 20, "#1e1e1e", note:next_seed(),
+        note:now_ms())
+    box.boundElements = BoundText.links(box, text.id)
+    BoundText.fit(box, text, note.measure_line)
+    note:apply(Ink.change({}, { box, text }))
+    c:full_repaint("partial")
+    Env.advance(2)
+    return box, text
 end
 
 -- The ways to erase with the pen: the eraser end, and the tip with the
@@ -91,6 +142,52 @@ T.case("the erasers leave ink hidden under the open bars alone", function()
     c:on_button("side")
     Env.advance(2)
     Env.shows_full_render(c, "the bars closed")
+    Env.check_errors()
+end)
+
+T.case("colour, text size and opacity of a selected shape reach the text inside it", function()
+    local c = new_canvas()
+    local box, text = boxed_text(c, 150, 300, 350, 400, "words in a box")
+    c:on_button("top")
+    Env.advance(1)
+    Env.hold_select(c, 150, 350)
+    T.same(c.selection.ids, { box.id })
+    tap_button(c, "color")
+    tap_value(c, "#e03131")
+    T.eq(c.note.by_id[box.id].strokeColor, "#e03131", "the shape")
+    T.eq(c.note.by_id[text.id].strokeColor, "#e03131", "the text inside it")
+    tap_button(c, "style")
+    tap_value(c, 50, "opacity")
+    T.eq(c.note.by_id[box.id].opacity, 50)
+    T.eq(c.note.by_id[text.id].opacity, 50)
+    tap_button(c, "style")
+    -- The width button sets the text size while the text tool is picked.
+    tap_button(c, "text")
+    tap_button(c, "width")
+    local cells = c.toolbar.popup_cells
+    local size = cells[#cells].value
+    tap_value(c, size)
+    local grown = c.note.by_id[text.id]
+    T.eq(grown.fontSize, size, "the text inside takes the size")
+    T.eq(grown.containerId, box.id)
+    local shape = c.note.by_id[box.id]
+    -- Wrapped and centred in its shape again.
+    T.truthy(grown.width <= BoundText.max_width(shape) + 0.01, "wrapped to the shape")
+    T.near(grown.x + grown.width / 2, shape.x + shape.width / 2, 0.01)
+    T.near(grown.y + grown.height / 2, shape.y + shape.height / 2, 0.01)
+    Env.advance(2)
+    Env.shows_full_render(c, "after the new size")
+    -- One undo each: the size, the opacity, the colour.
+    c:on_button("undo")
+    T.eq(c.note.by_id[text.id].fontSize, 20)
+    T.eq(c.note.by_id[box.id].height, box.height, "the shape is back to its height")
+    c:on_button("undo")
+    T.eq(c.note.by_id[text.id].opacity, 100)
+    c:on_button("undo")
+    T.eq(c.note.by_id[text.id].strokeColor, "#1e1e1e")
+    T.eq(c.note.by_id[box.id].strokeColor, "#1e1e1e")
+    Env.advance(2)
+    Env.shows_full_render(c, "after the undos")
     Env.check_errors()
 end)
 
