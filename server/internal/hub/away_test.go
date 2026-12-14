@@ -1,0 +1,106 @@
+package hub
+
+import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"kobodraw/internal/note"
+	"kobodraw/internal/protocol"
+)
+
+// TestMacEditsReachATabletThatWasAway edits a note on the live page and
+// in its export file while the tablet is away. The tablet drops the lines
+// it held back when its connection drops (sync.lua _drop), and its copy
+// of the note never had the edits. Once it is back and sends the note it
+// has open, as old as it is and with a stroke drawn while away, it gets
+// every edit back, and the note and the file hold both sides.
+func TestMacEditsReachATabletThatWasAway(t *testing.T) {
+	h := startHubWith(t, Config{DataDir: t.TempDir(), ExportDir: t.TempDir()})
+	d := dialDevice(t, h)
+	n := note.New(testNote, "Board", 1)
+	n.Kobodraw.Updated = 100
+	putAll(t, n, rectJSON("r1", 0, 100), rectJSON("r2", 20, 100), rectJSON("r3", 40, 100))
+	sendNote(t, d, n)
+	d.send(`{"t":"active","note":"` + testNote + `"}`)
+	d.sync()
+	path := filepath.Join(h.exportDir, "Board.excalidraw")
+	waitRecord(t, h, path)
+	v := dialViewer(t, h)
+	shown := v.expect("note").(protocol.Snapshot).Note
+	d.conn.Close()
+
+	// On the live page: r1 moved, m1 drawn, r3 erased.
+	r1, _ := shown.Element("r1")
+	r3, _ := shown.Element("r3")
+	v.send(fmt.Sprintf(`{"t":"update","note":%q,"el":%s,"base":%d}`, testNote, rectJSON("r1", 9, 100), r1.Version))
+	v.send(fmt.Sprintf(`{"t":"update","note":%q,"el":%s}`, testNote, rectJSON("m1", 60, 100)))
+	v.send(fmt.Sprintf(`{"t":"delete","note":%q,"ids":["r3"],"base":{"r3":%d}}`, testNote, r3.Version))
+	waitExported(t, h, path, "m1")
+
+	// In the file: r2 moved and u1 drawn.
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(readString(t, path)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	els := []any{}
+	for _, e := range doc["elements"].([]any) {
+		if el := e.(map[string]any); el["id"] == "r2" {
+			el["x"], el["updated"] = 77, now
+		}
+		els = append(els, e)
+	}
+	var u1 any
+	json.Unmarshal([]byte(rectJSON("u1", 80, now)), &u1)
+	doc["elements"] = append(els, u1)
+	edited, _ := json.Marshal(doc)
+	writeString(t, path, string(edited))
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		got, _ := h.store.Get(testNote)
+		if _, ok := got.Element("u1"); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the hub did not take the file's edits")
+		}
+	}
+
+	// Back: the tablet sends its open note, without any of it.
+	putAll(t, n, rectJSON("t9", 3, time.Now().UnixMilli()))
+	n.Kobodraw.Updated = time.Now().UnixMilli()
+	back := dialTLS(t, h)
+	back.token = d.token
+	back.send(`{"t":"hello","proto":3,"device":"test","app":"test","token":"` + d.token + `"}`)
+	back.read()
+	b, _ := protocol.Encode(protocol.Snapshot{Note: n})
+	back.send(string(b))
+	reply, ok := back.read().(protocol.Snapshot)
+	if !ok {
+		t.Fatal("the old note was not answered with the merged note")
+	}
+	check := func(what string, got *note.Note) {
+		t.Helper()
+		ids := elementIDs(got.Elements)
+		slices.Sort(ids)
+		r1, _ := got.Element("r1")
+		r2, _ := got.Element("r2")
+		if !slices.Equal(ids, []string{"m1", "r1", "r2", "t9", "u1"}) || r1.X != 9 || r2.X != 77 {
+			t.Fatalf("%s: %v, r1 x %g, r2 x %g", what, ids, r1.X, r2.X)
+		}
+	}
+	check("merged note", reply.Note)
+	if reply.Note.Kobodraw.Deleted["r3"] == 0 {
+		t.Error("the merged note does not list the erased r3")
+	}
+	got, _ := h.store.Get(testNote)
+	check("the hub's note", got)
+	waitExported(t, h, path, "t9")
+	if s := readString(t, path); strings.Contains(s, `"id":"r3"`) || !strings.Contains(s, `"id":"u1"`) {
+		t.Fatalf("file:\n%s", s)
+	}
+}
