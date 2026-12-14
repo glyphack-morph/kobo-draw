@@ -41,16 +41,20 @@ Store.INDEX = ".index.json"
 Store.COPY_EXT = "copy"
 
 -- opts: dir (notes folder), list_dir (function(dir) returning a list of file
--- names), make_dir (function(dir)), clock (unix ms, for new elements).
+-- names), make_dir (function(dir)), clock (unix ms, for new elements),
+-- modified (function(path) returning the file's modification time, or
+-- nil; optional, without it a file counts as changed only by its size).
 function Store.new(opts)
     local self = setmetatable({
         dir = opts.dir,
         list_dir = opts.list_dir,
         make_dir = opts.make_dir,
         clock = opts.clock,
+        modified = opts.modified,
         summaries = nil,
-        -- Note files that did not load, by id: { size, error, kind }, so
-        -- listing again does not decode them again while their size stays.
+        -- Note files that did not load, by id: { size, modified, error,
+        -- kind }, so listing again does not decode them again while they
+        -- stay as they were (unchanged).
         bad_files = {},
     }, Store)
     if self.make_dir then
@@ -378,6 +382,7 @@ function Store:save(note)
     if ok and self.summaries then
         local s = note:summary()
         s.size = #data
+        s.modified = self.modified and self.modified(self:path(note.id))
         self.summaries[note.id] = s
         self.index_dirty = true
     end
@@ -441,6 +446,9 @@ function Store:_load_index()
             if type(s.book) ~= "table" then
                 s.book = nil
             end
+            if type(s.modified) ~= "number" then
+                s.modified = nil
+            end
             self.summaries[id] = s
         end
     end
@@ -449,7 +457,7 @@ end
 function Store:_save_index()
     local t = {}
     for id, s in pairs(self.summaries) do
-        t[id] = { name = s.name, created = s.created, updated = s.updated, size = s.size,
+        t[id] = { name = s.name, created = s.created, updated = s.updated, size = s.size, modified = s.modified,
             files = codec.array(s.files or {}),
             book = s.book and codec.object({ id = s.book.id, file = s.book.file }) or nil }
     end
@@ -458,29 +466,45 @@ function Store:_save_index()
     end
 end
 
--- The summary of one note file: the indexed one while the file keeps its
--- size, else one decoded from the file and indexed. When the file does not
--- load: nil and { size, error, kind } (kind as for load). The index entry
--- of such a file stays, for its last known name and book.
+-- The size and modification time of a note file, nil for what is not
+-- known.
+function Store:_stamp(id)
+    local path = self:path(id)
+    return file_size(path), self.modified and self.modified(path)
+end
+
+-- True when an entry { size, modified } of what was read from a file still
+-- describes it: the same size and the same modification time. An index
+-- entry from before times were kept goes by its size until the note is
+-- read or saved again.
+local function unchanged(entry, size, modified)
+    return entry.size == size and (entry.modified == nil or entry.modified == modified)
+end
+
+-- The summary of one note file: the indexed one while the file is
+-- unchanged, else one decoded from the file and indexed. When the file
+-- does not load: nil and { size, modified, error, kind } (kind as for
+-- load). The index entry of such a file stays, for its last known name and
+-- book.
 function Store:_summary(id)
-    local size = file_size(self:path(id))
+    local size, modified = self:_stamp(id)
     local s = self.summaries[id]
-    if s and s.size == size then
+    if s and unchanged(s, size, modified) then
         return s
     end
     local bad = self.bad_files[id]
-    if bad and bad.size == size then
+    if bad and unchanged(bad, size, modified) then
         return nil, bad
     end
     local note, err, kind = self:load(id)
     if not note then
-        bad = { size = size, error = err, kind = kind }
+        bad = { size = size, modified = modified, error = err, kind = kind }
         self.bad_files[id] = bad
         return nil, bad
     end
     self.bad_files[id] = nil
     s = note:summary()
-    s.size = size
+    s.size, s.modified = size, modified
     self.summaries[id] = s
     self.index_dirty = true
     return s
@@ -489,8 +513,8 @@ end
 -- Summaries {id, name, created, updated, files, book} of every note that
 -- loads, newest first; files lists the file ids its pictures show, book is
 -- { id, file } for the note of a book. A note file is only decoded when the
--- index has no entry for it or its size changed, so listing many notes
--- stays quick.
+-- index has no entry for it or its size or modification time changed, so
+-- listing many notes stays quick.
 -- Second: the note files that do not load, newest first, as { id, name,
 -- updated, book, error, kind, unreadable = true }, with the name, time and
 -- book the index last knew (the id for a name when it knew none) and kind

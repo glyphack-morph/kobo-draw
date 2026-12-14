@@ -117,6 +117,7 @@ local function shared()
         list_dir = list_dir,
         make_dir = function(dir) util.makePath(dir) end,
         clock = now_ms,
+        modified = function(path) return lfs.attributes(path, "modification") end,
     }
     local ssl, ssl_err = Tls.load_ssl()
     if not ssl then

@@ -586,3 +586,53 @@ T.case("Export never writes over another note's export or another file", functio
     end
     os.execute('rm -rf "' .. out .. '"')
 end)
+
+T.case("a note file is read again when its size or its modification time changes", function()
+    local fresh_dir = dir .. "-stamps"
+    local times = {}
+    local function new_store()
+        return Store.new{ dir = fresh_dir, list_dir = list_dir, make_dir = make_dir, clock = function() return 1 end,
+            modified = function(path) return times[path] end }
+    end
+    local s = new_store()
+    local note = assert(s:create(1762700000, function() return 3 end))
+    note.name = "Kept"
+    assert(s:save(note))
+    local path = s:path(note.id)
+    local f = assert(io.open(path, "rb"))
+    local good = f:read("*a")
+    f:close()
+    times[path] = 100
+    T.eq(#s:list(), 1)
+    -- Broken, with the same size: listed apart.
+    local broken = "{" .. string.rep(" ", #good - 1)
+    write(path, broken)
+    times[path] = 200
+    local notes, bad = s:list()
+    T.eq(#notes, 0)
+    T.eq(#bad, 1)
+    -- Mended with the same size again (copied back over USB): it is read
+    -- again because its time changed.
+    write(path, good)
+    times[path] = 300
+    notes, bad = s:list()
+    T.eq(#notes, 1, "the mended note is listed")
+    T.eq(#bad, 0)
+    T.eq(notes[1].name, "Kept")
+    -- A readable note replaced by another of the same size, as after a
+    -- restart: the index entry is not trusted.
+    local other = good:gsub('"name":"Kept"', '"name":"Gone"')
+    T.eq(#other, #good)
+    write(path, other)
+    times[path] = 400
+    s = new_store()
+    notes = s:list()
+    T.eq(notes[1].name, "Gone", "read again after a restart")
+    -- Unchanged: not decoded again.
+    local loads, load = 0, s.load
+    s.load = function(self, id) loads = loads + 1; return load(self, id) end
+    s:list()
+    T.eq(loads, 0)
+    s.load = nil
+    os.execute('rm -rf "' .. fresh_dir .. '"')
+end)

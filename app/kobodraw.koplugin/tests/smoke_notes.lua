@@ -599,6 +599,25 @@ T.case("a note that cannot be read is deleted only after two questions", functio
     Env.check_errors()
 end)
 
+T.case("a note mended with a file of the same size is read again", function()
+    local ids = make_notes(1)
+    local good = file_of(ids[1])
+    -- Broken with the same size, then the good copy put back (as over
+    -- USB): only the modification time tells them apart.
+    break_note(ids[1], "{" .. string.rep(" ", #good - 1))
+    os.execute('touch -d @1700000000 "' .. store:path(ids[1]) .. '"')
+    open_list()
+    T.eq(line("Note 1").entry.mandatory, "cannot be read")
+    close_list()
+    break_note(ids[1], good)
+    os.execute('touch -d @1700000100 "' .. store:path(ids[1]) .. '"')
+    open_list()
+    T.truthy(line("Note 1"), "listed")
+    T.truthy(line("Note 1").entry.mandatory ~= "cannot be read", "readable again")
+    close_list()
+    Env.check_errors()
+end)
+
 T.case("a note saved by a newer Draw says to update", function()
     local ids = make_notes(1)
     break_note(ids[1], '{"type":"excalidraw","elements":[],"kobodraw":{"id":"' .. ids[1] .. '","format":99}}')
