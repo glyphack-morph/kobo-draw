@@ -133,6 +133,24 @@ T.case("a stroke that rests at its end snaps to a line that then follows the pen
     T.eq(c.pen.snap, nil)
 end)
 
+T.case("a snapped line ends where the pen lifts, even between preview redraws", function()
+    scheduled = {}
+    clock.now = 150
+    local c = fake_canvas()
+    c.pen.mode = "snap"
+    c.pen.snap = { kind = "line", x1 = 100, y1 = 100, x2 = 400, y2 = 100 }
+    c.pen.last_redraw = clock.now
+    c.pen.last_sx, c.pen.last_sy = 400, 100
+    -- Moved again 10 ms after the last preview: too soon to redraw it.
+    clock.now = clock.now + 0.01
+    c:snap_move(500, 200, clock.now)
+    T.eq(called(c, "preview_element"), nil, "no redraw yet")
+    c:snap_commit()
+    local el = called(c, "add_shape")[2]
+    T.eq(el.points[2][1], 400)
+    T.eq(el.points[2][2], 100)
+end)
+
 T.case("a pen still moving keeps the timer waiting, a scribble never snaps", function()
     scheduled = {}
     clock.now = 200
