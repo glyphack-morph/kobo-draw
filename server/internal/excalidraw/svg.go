@@ -31,16 +31,48 @@ func (e *Element) abs() [][2]float64 {
 	return out
 }
 
-func (e *Element) bounds() box {
-	pad := e.drawWidth() / 2
-	if len(e.Points) == 0 {
-		return box{e.X - pad, e.Y - pad, e.X + e.Width + pad, e.Y + e.Height + pad}
+// linear reports whether the element is drawn through its points: a
+// stroke, line or arrow.
+func (e *Element) linear() bool {
+	return (e.Type == Freedraw || e.Type == Line || e.Type == Arrow) && len(e.Points) > 0
+}
+
+// pivot is the point the element turns around, as Excalidraw turns it:
+// the middle of its box, for a stroke, line or arrow the middle of its
+// points' box.
+func (e *Element) pivot() (float64, float64) {
+	if !e.linear() {
+		return e.X + e.Width/2, e.Y + e.Height/2
 	}
-	pts := e.abs()
+	b := pointBox(e.abs())
+	return (b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2
+}
+
+// pointBox is the box around points, which must not be empty.
+func pointBox(pts [][2]float64) box {
 	b := box{pts[0][0], pts[0][1], pts[0][0], pts[0][1]}
 	for _, p := range pts[1:] {
 		b.add(box{p[0], p[1], p[0], p[1]})
 	}
+	return b
+}
+
+// bounds is the box the element covers on the page, turned with it.
+func (e *Element) bounds() box {
+	pad := e.drawWidth() / 2
+	pts := [][2]float64{{e.X, e.Y}, {e.X + e.Width, e.Y}, {e.X, e.Y + e.Height}, {e.X + e.Width, e.Y + e.Height}}
+	if e.linear() {
+		pts = e.abs()
+	}
+	if e.Angle != 0 {
+		cx, cy := e.pivot()
+		c, s := math.Cos(e.Angle), math.Sin(e.Angle)
+		for i, p := range pts {
+			dx, dy := p[0]-cx, p[1]-cy
+			pts[i] = [2]float64{cx + dx*c - dy*s, cy + dx*s + dy*c}
+		}
+	}
+	b := pointBox(pts)
 	return box{b.minX - pad, b.minY - pad, b.maxX + pad, b.maxY + pad}
 }
 
@@ -67,7 +99,8 @@ func (e *Element) drawWidth() float64 {
 // SVG renders elements as a plain SVG image on a white background, cropped
 // to them with a small margin: strokes as polylines, shapes as outlines
 // with their fill colour, dashed and dotted outlines, arrows with their
-// arrowheads, text, and pictures, each at its opacity. images maps the file id of each picture to the URL it is shown
+// arrowheads, text, and pictures, each at its opacity and turned by its
+// angle. images maps the file id of each picture to the URL it is shown
 // from, usually a data URL; a picture without one is drawn as a thin grey
 // frame.
 func SVG(elements []Element, images map[string]string) []byte {
@@ -86,10 +119,18 @@ func SVG(elements []Element, images map[string]string) []byte {
 		num(x), num(y), num(w), num(h), num(w), num(h))
 	fmt.Fprintf(&s, `<rect x="%s" y="%s" width="%s" height="%s" fill="#ffffff"/>`+"\n", num(x), num(y), num(w), num(h))
 	for i := range elements {
-		if elements[i].Type == Image {
-			s.WriteString(elements[i].svgImage(images[elements[i].FileID]))
+		e := &elements[i]
+		if e.Angle != 0 {
+			cx, cy := e.pivot()
+			fmt.Fprintf(&s, `<g transform="rotate(%s %s %s)">`, num(e.Angle*180/math.Pi), num(cx), num(cy))
+		}
+		if e.Type == Image {
+			s.WriteString(e.svgImage(images[e.FileID]))
 		} else {
-			s.WriteString(elements[i].svg())
+			s.WriteString(e.svg())
+		}
+		if e.Angle != 0 {
+			s.WriteString("</g>")
 		}
 		s.WriteByte('\n')
 	}
@@ -162,7 +203,7 @@ func (e *Element) svg() string {
 }
 
 // svgImage draws a picture stretched over the element's box, or a thin grey
-// frame when href is empty. Rotation and crop are not drawn.
+// frame when href is empty. Crop is not drawn.
 func (e *Element) svgImage(href string) string {
 	if href == "" {
 		return fmt.Sprintf(`<rect x="%s" y="%s" width="%s" height="%s" fill="none" stroke="#adb5bd" stroke-width="1"/>`,
