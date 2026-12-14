@@ -336,3 +336,28 @@ func TestDecodeKoboWholeFloats(t *testing.T) {
 		t.Errorf("note line deleted s4 = %d", got)
 	}
 }
+
+// TestMergeKeepsVersions checks that a merge never takes an element's
+// version back: the tablet's copy carries its own low version, while the
+// hub raised its copy's with every line of the stroke.
+func TestMergeKeepsVersions(t *testing.T) {
+	n := note.New("20261109-143012-k7x2", "v", 1)
+	el := excalidraw.Defaults(excalidraw.Rectangle)
+	el.ID, el.Width, el.Height, el.Updated, el.Version = "r1", 10, 10, 100, 40
+	n.Elements = []excalidraw.Element{el.Clone()}
+	snap := n.Clone()
+	snap.Elements[0].Version = 2
+	if _, err := n.Merge(snap); err != nil {
+		t.Fatal(err)
+	}
+	if v := n.Elements[0].Version; v != 40 {
+		t.Errorf("same copy: version %d, want 40", v)
+	}
+	snap.Elements[0].X, snap.Elements[0].Updated = 5, 200
+	if _, err := n.Merge(snap); err != nil {
+		t.Fatal(err)
+	}
+	if v := n.Elements[0].Version; v != 41 || n.Elements[0].X != 5 {
+		t.Errorf("changed copy: version %d x %g, want 41 and 5", v, n.Elements[0].X)
+	}
+}
