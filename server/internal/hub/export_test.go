@@ -185,6 +185,23 @@ func readFile(t *testing.T, ex *exporter, n *note.Note, path string) {
 	ex.read(c.id, path, st, els, metaHash(n), 0)
 }
 
+// take stands in for the hub when an exporter replaces the plain files of
+// notes held in memory: it takes no edits, and records the file as read,
+// as the hub does, when keep is set.
+func take(t *testing.T, ex *exporter, notes ...*note.Note) func(fileChange, bool) (*note.Note, bool) {
+	return func(c fileChange, keep bool) (*note.Note, bool) {
+		for _, n := range notes {
+			if n.ID() == c.id {
+				if keep {
+					readFile(t, ex, n, c.path)
+				}
+				return n, true
+			}
+		}
+		return nil, false
+	}
+}
+
 // export writes the note and fails the test on an error.
 func export(t *testing.T, ex *exporter, n *note.Note) string {
 	t.Helper()
@@ -436,7 +453,7 @@ func startObsidian(t *testing.T, dir string, files *fileStore, notes []*note.Not
 			}
 		}
 	}
-	ex.ReplacePlainFiles(notes)
+	ex.ReplacePlainFiles(notes, take(t, ex, notes...))
 	ex.RemoveUnshownPictures()
 	return ex
 }
@@ -562,7 +579,7 @@ func TestObsidianStartKeepsPlainFileWithoutPictures(t *testing.T) {
 		ex, _ := newExporter(dir, true, files)
 		ex.loadState(state)
 		ex.Reserve([]*note.Note{n})
-		ex.ReplacePlainFiles([]*note.Note{n})
+		ex.ReplacePlainFiles([]*note.Note{n}, take(t, ex, n))
 		if !exists(p) || !strings.Contains(readString(t, p), "data:image/png;base64,") {
 			t.Fatalf("start %d removed the plain file holding the picture, though the picture file was not written", start)
 		}
@@ -580,7 +597,7 @@ func TestObsidianStartKeepsPlainFileWhenWriteFails(t *testing.T) {
 	}
 	ob, _ := newExporter(dir, true, nil)
 	ob.Reserve([]*note.Note{n})
-	ob.ReplacePlainFiles([]*note.Note{n})
+	ob.ReplacePlainFiles([]*note.Note{n}, take(t, ob, n))
 	if !exists(p) {
 		t.Error("the plain file was removed though no Obsidian file was written")
 	}
@@ -594,7 +611,7 @@ func TestPlainStartNeverRemovesObsidianFiles(t *testing.T) {
 	before := readString(t, md)
 	plain, _ := newExporter(dir, false, nil)
 	plain.Reserve([]*note.Note{n})
-	plain.ReplacePlainFiles([]*note.Note{n})
+	plain.ReplacePlainFiles([]*note.Note{n}, take(t, plain, n))
 	export(t, plain, n)
 	if readString(t, md) != before {
 		t.Error("the plain mode changed or removed the Obsidian file")
@@ -689,5 +706,50 @@ func TestObsidianHubThatCannotStartKeepsPictures(t *testing.T) {
 	h3.Close()
 	if exists(pic) {
 		t.Error("a hub that started kept a picture file no note shows")
+	}
+}
+
+// hasElement reports whether the hub's copy of the test note holds the
+// element id.
+func hasElement(h *testHub, id string) bool {
+	n, ok := h.store.Get(testNote)
+	if !ok {
+		return false
+	}
+	_, ok = n.Element(id)
+	return ok
+}
+
+// TestObsidianStartReadsPlainFilesUnderOtherNames: a plain file of the
+// note under another of its names, which the hub never wrote or read,
+// holds an edit. The start with -obsidian replaces the plain files: it
+// must take the edit before it removes that file.
+func TestObsidianStartReadsPlainFilesUnderOtherNames(t *testing.T) {
+	data, exportDir := t.TempDir(), t.TempDir()
+	h := startHubWith(t, Config{DataDir: data, ExportDir: exportDir})
+	n := note.New(testNote, "Board", 1)
+	putAll(t, n, rectJSON("r1", 0, 100))
+	sendNote(t, dialDevice(t, h), n)
+	waitRecord(t, h, filepath.Join(exportDir, "Board.excalidraw"))
+	h.Close()
+
+	edited := n.Clone()
+	putAll(t, edited, rectJSON("u1", 7, time.Now().UnixMilli()))
+	b, err := edited.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(exportDir, "Board ("+testNote+").excalidraw")
+	writeString(t, other, string(b))
+
+	h = startHubWith(t, Config{DataDir: data, ExportDir: exportDir, Obsidian: true})
+	if !hasElement(h, "u1") {
+		t.Fatal("the edit in the plain file under the note's other name was lost")
+	}
+	if !strings.Contains(readString(t, filepath.Join(exportDir, "Board.excalidraw.md")), `"u1"`) {
+		t.Error("the Obsidian file lacks the edit")
+	}
+	if exists(other) || exists(filepath.Join(exportDir, "Board.excalidraw")) {
+		t.Errorf("plain files were kept: %v", listDir(t, exportDir))
 	}
 }

@@ -263,7 +263,7 @@ func TestReplacingAPlainFileKeepsItWhenItChanges(t *testing.T) {
 	ob.Reserve([]*note.Note{n})
 	gone := make(chan error, 1)
 	go func() {
-		ob.ReplacePlainFiles([]*note.Note{n})
+		ob.ReplacePlainFiles([]*note.Note{n}, take(t, ob, n))
 		gone <- errors.New("ReplacePlainFiles returned")
 	}()
 	feed := wait(gone)

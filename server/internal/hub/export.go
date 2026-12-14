@@ -231,19 +231,40 @@ func oldestFirst(notes []*note.Note) {
 // ReplacePlainFiles moves notes from .excalidraw files to the Obsidian
 // format, oldest first like Reserve: every note that has a .excalidraw
 // file of its own under one of its names (see variants) gets its Obsidian
-// file, written by Export as for any change, and then that .excalidraw
-// file is removed. The .excalidraw file stays when the Obsidian file
-// cannot be written or does not link every picture the hub stores for the
-// note, since the .excalidraw file holds them. Notes without such a file
-// are left alone: an export the user deleted does not come back until the
-// note changes. Obsidian only; call it once after Reserve.
-func (e *exporter) ReplacePlainFiles(notes []*note.Note) {
+// file, written by Export as for any change, and then those .excalidraw
+// files are removed.
+//
+// No file is removed or written over before the hub has read it as it
+// is. take reads a file into the note and returns the note then, false
+// when it could not; with keep the file becomes the note's own file. It
+// gets every .excalidraw file of the note the hub did not write or read
+// as it is now (one under another of the note's names, say), which stays
+// when it cannot be read.
+//
+// A .excalidraw file also stays when the Obsidian file cannot be written
+// or does not link every picture the hub stores for the note, since the
+// .excalidraw file holds them, and when it changes meanwhile. Notes
+// without such a file are left alone: an export the user deleted does not
+// come back until the note changes. Obsidian only; call it once after
+// Reserve.
+func (e *exporter) ReplacePlainFiles(notes []*note.Note, take func(c fileChange, keep bool) (*note.Note, bool)) {
 	if !e.obsidian {
 		return
 	}
 	oldestFirst(notes)
 	for _, n := range notes {
-		plain := e.plainFiles(n)
+		var plain []look
+		for _, p := range e.plainFiles(n) {
+			if !e.knowsFile(n.ID(), p) {
+				m, ok := take(fileChange{id: n.ID(), path: p.path, st: p.stamp}, false)
+				if !ok {
+					log.Printf("export: kept %s: the hub could not read it", p.path)
+					continue
+				}
+				n = m
+			}
+			plain = append(plain, p)
+		}
 		if len(plain) == 0 {
 			continue
 		}
@@ -293,6 +314,14 @@ func (e *exporter) linksPictures(n *note.Note, path string) bool {
 		}
 	}
 	return true
+}
+
+// knowsFile reports whether the file is as the hub last wrote or read it
+// for the note.
+func (e *exporter) knowsFile(id string, l look) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.knows(id, l.path, l.stamp)
 }
 
 // plainFiles returns the .excalidraw files of the note under its names.

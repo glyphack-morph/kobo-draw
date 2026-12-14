@@ -592,24 +592,36 @@ func (h *Hub) watchExports() {
 }
 
 // readExport takes what the user changed in a note's export file into the
-// note as Mac edits, after storing the pictures of new or changed image
-// elements. When the note still holds something the file does not (a
-// change on the tablet in the meantime), the note is exported again.
+// note and records the file as read (see takeEdits).
 func (h *Hub) readExport(c fileChange) {
 	h.exportMu.Lock()
 	defer h.exportMu.Unlock()
+	h.takeEdits(c, true)
+}
+
+// takeEdits takes what the user changed in a note's export file into the
+// note as Mac edits, after storing the pictures of new or changed image
+// elements, and saves the note. With keep the file is then recorded as
+// read, as the note's own file, and when the note still holds something
+// the file does not (a change on the tablet in the meantime), the note is
+// exported again. It reports whether it took the file as it is: false
+// when the file cannot be read, changed while it was read, or the note
+// could not be saved. The caller holds exportMu.
+func (h *Hub) takeEdits(c fileChange, keep bool) bool {
 	n, ok := h.store.Get(c.id)
 	if !ok {
-		return
+		return false
 	}
 	f, err := h.exporter.readBack(c)
 	if err != nil {
 		log.Printf("export: not reading %s: %v", c.path, err)
-		h.exporter.read(c.id, c.path, c.st, nil, 0, 0)
-		return
+		if keep {
+			h.exporter.read(c.id, c.path, c.st, nil, 0, 0)
+		}
+		return false
 	}
 	if f == nil {
-		return
+		return false
 	}
 	rec := h.exporter.known(c.id, c.path)
 	els, marked, left := f.elements(n, rec.els())
@@ -636,8 +648,11 @@ func (h *Hub) readExport(c fileChange) {
 		// reads the file again at its next start.
 		if _, err := h.store.Save(c.id); err != nil {
 			log.Printf("export: %s is read again: save %s: %v", c.path, c.id, err)
-			return
+			return false
 		}
+	}
+	if !keep {
+		return true
 	}
 	if els == nil {
 		els = []excalidraw.Element{} // a drawing of nothing
@@ -647,6 +662,7 @@ func (h *Hub) readExport(c fileChange) {
 	if h.exporter.stale(n) {
 		h.saver.Touch(c.id)
 	}
+	return true
 }
 
 // filePictures stores the pictures of the file's new or changed image

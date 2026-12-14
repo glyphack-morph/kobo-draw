@@ -277,10 +277,15 @@ func (h *Hub) Start() error {
 		for _, c := range h.exporter.changed(true) {
 			h.readExport(c)
 		}
-		notes := h.allNotes()
-		h.exporter.ReplacePlainFiles(notes)
+		h.exportMu.Lock()
+		h.exporter.ReplacePlainFiles(h.allNotes(), func(c fileChange, keep bool) (*note.Note, bool) {
+			ok := h.takeEdits(c, keep)
+			n, _ := h.store.Get(c.id)
+			return n, ok
+		})
+		h.exportMu.Unlock()
 		h.exporter.RemoveUnshownPictures()
-		for _, n := range notes {
+		for _, n := range h.allNotes() {
 			if h.exporter.fellBehind(n) {
 				h.saver.Touch(n.ID())
 			}
