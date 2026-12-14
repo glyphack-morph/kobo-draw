@@ -2755,7 +2755,11 @@ function Canvas:pen_up(now)
         self:lasso_end(HOLD_REACH)
         self:schedule_cleanup()
     elseif mode == "toolbar" then
-        UIManager:nextTick(self.handle_tap, self, pen.last_sx, pen.last_sy)
+        -- Like a button: it acts when the pen lifts on the bars; lifted on
+        -- the page it presses nothing.
+        if self:on_chrome(pen.last_sx, pen.last_sy) then
+            UIManager:nextTick(self.handle_tap, self, pen.last_sx, pen.last_sy)
+        end
     elseif mode == "menu" then
         -- Like a toolbar button: it acts when the pen lifts on it.
         self.taps:reset()

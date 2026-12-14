@@ -232,5 +232,42 @@ T.case("the open style panel shows the selected item's style after undo, redo an
     Env.check_errors()
 end)
 
+T.case("a pen pressed on a bar and lifted on the page presses nothing", function()
+    local c = new_canvas()
+    c:on_button("rectangle")
+    Env.stroke({ 200, 300, 300, 350, 400, 400 })
+    c:on_button("pen")
+    c:on_button("top")
+    Env.advance(1)
+    Env.hold_select(c, 200, 350)
+    local b
+    for _, button in ipairs(c.toolbar.buttons) do
+        if button.def.id == "select" then
+            b = button
+        end
+    end
+    local x = b.x + b.w / 2
+    -- From the Select button down onto the page, away from the frame.
+    Env.pen_down(x, 30, 1000)
+    Env.pen_move(x, 120, 1000)
+    Env.pen_move(x, 600, 1000)
+    Env.pen_up(x, 600)
+    Env.tick()
+    Env.advance(1)
+    T.eq(c.state.tool, "pen", "the tool stays")
+    T.truthy(c.selection, "the selection stays")
+    -- Lifted on the button it presses it, as always.
+    Env.pen_down(x, 30, 1000)
+    Env.pen_move(x + 5, 35, 1000)
+    Env.pen_up(x + 5, 35)
+    Env.tick()
+    T.eq(c.state.tool, "select", "a press on the button picks Select")
+    c:on_button("pen")
+    c:deselect()
+    Env.advance(2)
+    Env.shows_full_render(c, "after the presses")
+    Env.check_errors()
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)
