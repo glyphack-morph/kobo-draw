@@ -81,6 +81,20 @@ local function install_plugin(version)
     write(PLUGIN .. "/_meta.lua", FakeGithub.META)
     write(PLUGIN .. "/version.lua", version and ('return "' .. version .. '"\n') or "-- a checkout\nreturn nil\n")
     write(PLUGIN .. "/icons/pen.svg", "<svg installed/>")
+    os.execute("mkdir -p '" .. PLUGIN .. "/benchmark-pictures'")
+    write(PLUGIN .. "/benchmark-pictures/text-editor.png", "picture installed")
+end
+
+-- The text of each icon file the toolbar rendered, by file name, when it
+-- rendered it.
+local rendered = {}
+do
+    local RenderImage = require("ui/renderimage")
+    local render = RenderImage.renderSVGImageFile
+    RenderImage.renderSVGImageFile = function(self, path, ...)
+        rendered[path:match("[^/]+$")] = read(path)
+        return render(self, path, ...)
+    end
 end
 
 -- The files under a folder as sorted lines, path=data.
@@ -269,6 +283,15 @@ T.case("without a note: Checking, both versions, Update, Downloading, the plugin
     T.eq(ask.text, RESTART)
     press_top("Restart later")
     T.eq(Env.restarts, 0, "not restarted without asking")
+    -- The icons and the test pictures stay this version's too: the icons
+    -- were rendered and the pictures read before the swap.
+    local Toolbar = require("kobodraw.toolbar")
+    local tb = Toolbar.new{ width = 600, screen_height = 800, icon_dir = Toolbar.icons_dir() }
+    T.truthy(tb:icon("pen"), "the pen icon")
+    T.eq(rendered["pen.svg"], "<svg installed/>", "rendered from the installed version's file")
+    local PictureBench = require("kobodraw.picturebench")
+    T.eq(PictureBench.kept and PictureBench.kept["text-editor.png"], "picture installed",
+        "the installed version's test picture")
     -- Again: it is the latest now.
     tap_update()
     local same = Env.top()

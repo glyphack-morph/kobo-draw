@@ -864,7 +864,7 @@ function Canvas:make_buffers()
     self:pictures_resized()
     self.canvas_bb = Blitbuffer.new(self.sw, self.sh, Screen.bb:getType())
     self.toolbar = Toolbar.new{ width = self.sw, screen_height = self.sh, renderer = self.renderer,
-        icon_dir = require("kobodraw.plugin_dir") .. "/icons" }
+        icon_dir = Toolbar.icons_dir() }
     if self.diag.enabled then
         self.toolbar.extra_height = DIAG_HEIGHT
     end

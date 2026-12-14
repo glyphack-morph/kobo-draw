@@ -438,23 +438,50 @@ local function label_for(def, state)
     return def.label
 end
 
+-- The icon `name` of the folder `dir` rendered at ICON_SIZE, once, as
+-- { bb, straight_alpha }, or false when the file cannot be rendered.
+local function icon_of(dir, name)
+    local size = Toolbar.ICON_SIZE
+    local key = dir .. "/" .. name .. ".svg@" .. size
+    local cached = icon_cache[key]
+    if cached == nil then
+        local ok, icon_bb, straight = pcall(RenderImage.renderSVGImageFile, RenderImage,
+            dir .. "/" .. name .. ".svg", size, size)
+        cached = ok and icon_bb and { bb = icon_bb, straight_alpha = straight == true } or false
+        icon_cache[key] = cached
+    end
+    return cached
+end
+
 -- The rendered icon of a name as { bb, straight_alpha }, or nil when there
 -- is no icon folder or the file cannot be rendered.
 function Toolbar:icon(name)
     if not self.icon_dir then
         return nil
     end
-    local size = Toolbar.ICON_SIZE
-    local key = self.icon_dir .. "/" .. name .. ".svg@" .. size
-    local cached = icon_cache[key]
-    if cached ~= nil then
-        return cached or nil
+    return icon_of(self.icon_dir, name) or nil
+end
+
+-- The folder of the icons that come with the plugin.
+function Toolbar.icons_dir()
+    return require("kobodraw.plugin_dir") .. "/icons"
+end
+
+-- Renders every icon of the plugin's folder into the cache (about 230 KB),
+-- so the toolbar keeps showing this version's icons after an update
+-- replaced the folder, until KOReader restarts (update_ui.lua).
+function Toolbar.keep_icons()
+    local dir = Toolbar.icons_dir()
+    local ok, iter, dir_obj = pcall(require("libs/libkoreader-lfs").dir, dir)
+    if not ok then
+        return
     end
-    local ok, icon_bb, straight = pcall(RenderImage.renderSVGImageFile, RenderImage,
-        self.icon_dir .. "/" .. name .. ".svg", size, size)
-    cached = ok and icon_bb and { bb = icon_bb, straight_alpha = straight == true } or false
-    icon_cache[key] = cached
-    return cached or nil
+    for file in iter, dir_obj do
+        local name = file:match("^(.+)%.svg$")
+        if name then
+            icon_of(dir, name)
+        end
+    end
 end
 
 -- Draws an icon centred in a cell, lightened when disabled.
