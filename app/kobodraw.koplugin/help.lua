@@ -60,7 +60,7 @@ Select text in the book (hold a word, then drag). The window over the selection 
 
 To get back to a drawing: tap the highlight in the book and pick Open drawing (Highlight menu and Show note give KOReader's own choices). Draw note on the same text opens the same drawing. Or open the top menu, tools, Draw, Drawings in this book, which lists them all.
 
-All drawings of a book live in the book's note, side by side from y = 0 down, one column each. Opened as a whole (Note for this book), tap the top of a column with a finger: Open drawing shows it on its own, Go to turns the book to its page. On the drawing screen, tap the quote for Go to, Show the whole quote and Whole note. A highlight in a scanned PDF has no text, so its drawing shows only the chapter and page.]],
+All drawings of a book live in the book's note, side by side from y = 0 down, one column each. Opened as a whole (Note for this book), tap the top of a column with a finger: Open drawing shows it on its own, and Close or the back key goes back to the whole note; Go to turns the book to its page. On the drawing screen, tap the quote for Go to, Show the whole quote and Whole note. A highlight in a scanned PDF has no text, so its drawing shows only the chapter and page.]],
     },
     {
         "Picture of this page",

@@ -411,6 +411,30 @@ T.case("a tap on the header offers the whole note, then the card again", functio
     Env.check_errors()
 end)
 
+T.case("Close on a card opened from the whole note goes back to the whole note", function()
+    plugin:open_note(card_note_id, { book = plugin.book, from_book = true })
+    Env.tick()
+    local c = canvas()
+    T.falsy(c.card, "the whole note shows")
+    local card = Cards.list(c.note)[1]
+    c.view.x, c.view.y = card.x, -50
+    c:gesture_end()
+    local sx, sy = c.view:to_screen(card.x + card.w / 2, card.bottom / 2)
+    c:onTap(nil, { pos = { x = sx, y = sy } })
+    Env.tick()
+    Env.press_top("Open drawing")
+    T.truthy(c.card, "on the card screen")
+    c:on_button("close")
+    Env.tick()
+    T.eq(canvas(), c, "still open")
+    T.falsy(c.card, "the whole note shows again")
+    clean(c, "back on the whole note")
+    c:on_button("close")
+    Env.tick()
+    T.falsy(canvas(), "closed")
+    Env.check_errors()
+end)
+
 T.case("tapping the highlight offers its drawing", function()
     local hl = reader.highlight
     hl:showHighlightNoteOrDialog(1)

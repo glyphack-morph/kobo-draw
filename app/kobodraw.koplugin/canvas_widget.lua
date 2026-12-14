@@ -1383,12 +1383,18 @@ function Canvas:onNetworkDisconnected()
     end
 end
 
--- The back key: leaves write in box mode while it is on, otherwise closes
--- the note.
+-- The back key: leaves write in box mode while it is on, otherwise does
+-- what Close does.
 function Canvas:onClose()
     if self:leave_write_mode(true) then
         return true
     end
+    return self:close_or_back()
+end
+
+-- Close and the back key: on the card screen of a card opened from the
+-- whole note, back to the whole note; otherwise the note closes.
+function Canvas:close_or_back()
     if self.card and self.card.back_to_note then
         return self:leave_card(true)
     end
@@ -4199,7 +4205,7 @@ local ACTION_BUTTONS = {
     background_off = function(self) self:hide_background() end,
     rotate = function(self) self:rotate() end,
     paper = function(self) self:set_paper(Paper.next(Paper.of(self.note))) end,
-    close = function(self) self:close_note() end,
+    close = function(self) self:close_or_back() end,
     done = function(self) self:leave_write_mode(true) end,
     delete = function(self) self:delete_selection() end,
     menu = function(self)
