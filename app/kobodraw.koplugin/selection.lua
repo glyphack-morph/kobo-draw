@@ -160,6 +160,21 @@ function Selection:with_text()
     return BoundText.with_partners(self.note, self:elements())
 end
 
+-- True when every selected element still in the note is a picture
+-- (Selection.picture). Such a selection was made with Select, the only
+-- tool that picks pictures, and is dropped when another tool is picked:
+-- a picture often fills the view, and its frame would leave no outside to
+-- tap while every pen stroke inside it moved the picture.
+function Selection:pictures_only()
+    local elements = self:elements()
+    for __, el in ipairs(elements) do
+        if not Selection.picture(el) then
+            return false
+        end
+    end
+    return #elements > 0
+end
+
 -- Forgets ids that left the note. Returns how many are still selected.
 function Selection:prune()
     local kept = {}

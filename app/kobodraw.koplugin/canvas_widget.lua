@@ -4216,10 +4216,15 @@ local CHROME_BUTTONS = {
 }
 CHROME_BUTTONS.width = CHROME_BUTTONS.color
 CHROME_BUTTONS.style = CHROME_BUTTONS.color
+-- Picking a tool other than Select drops a selection of pictures only
+-- (Selection:pictures_only).
 for __, tool in ipairs({ "pen", "select", "eraser", "rectangle", "diamond", "ellipse", "line", "arrow", "text" }) do
     CHROME_BUTTONS[tool] = function(self, id)
         self.state.tool = id
         self.toolbar:close_popup()
+        if id ~= "select" and self.selection and self.selection:pictures_only() then
+            self:deselect()
+        end
     end
 end
 
