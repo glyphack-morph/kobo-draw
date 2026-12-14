@@ -624,6 +624,32 @@ T.case("in a PDF, Draw note on highlighted text selected again opens its card", 
     Env.check_errors()
 end)
 
+T.case("Draw note reads the book note from its file once before the card screen does", function()
+    local store = shared.store
+    local loads = 0
+    local load = store.load
+    store.load = function(...)
+        loads = loads + 1
+        return load(...)
+    end
+    local ok, err = pcall(function()
+        local hl = reader.highlight
+        hl.selected_text = { pos0 = { x = 30, y = 600, page = 12 }, pos1 = { x = 300, y = 615, page = 12 },
+            text = "A sentence of its own, read once.", pboxes = { { x = 30, y = 600, w = 270, h = 15 } } }
+        hl._highlight_buttons["12_draw_note"](hl, nil).callback()
+        Env.tick()
+    end)
+    store.load = load
+    assert(ok, err)
+    local c = canvas()
+    T.truthy(c and c.card, "the card opened")
+    T.eq(loads, 2, "once by Draw note, once by the canvas")
+    T.falsy(c.note:can_undo(), "making the card is no undo step on its screen")
+    c:on_button("close")
+    Env.tick()
+    Env.check_errors()
+end)
+
 -- The kind of the last update the panel model saw from index `from` on
 -- that went out by `via`.
 local function last_kind(m, from, via)

@@ -355,7 +355,8 @@ end
 -- "Draw note" on selected text: opens the drawing of that text, made
 -- first when it has none. The text is saved as a normal highlight, with a
 -- short note that says it has a drawing. `index` is the highlight the
--- selection belongs to, when KOReader passes one.
+-- selection belongs to, when KOReader passes one. The book note is read
+-- from its file once here (the card screen reads it again).
 function KoboDraw:draw_note_for_selection(hl, index)
     if hl.highlight_dialog then
         UIManager:close(hl.highlight_dialog)
@@ -363,6 +364,7 @@ function KoboDraw:draw_note_for_selection(hl, index)
     end
     local annotations = self.ui.annotation and self.ui.annotation.annotations or {}
     local item = index and annotations[index]
+    local note, cards
     if item then
         hl:clear()
     else
@@ -374,7 +376,7 @@ function KoboDraw:draw_note_for_selection(hl, index)
             hl:clear()
             return
         end
-        local note, cards = self:book_cards(false)
+        note, cards = self:book_cards(false)
         local card = note and BookUI.card_for_selection(self.ui, cards, sel)
         if card then
             hl:clear()
@@ -388,7 +390,9 @@ function KoboDraw:draw_note_for_selection(hl, index)
             return
         end
     end
-    local note, cards = self:book_cards(true)
+    if not note then
+        note, cards = self:book_cards(true)
+    end
     if not note then
         tell(_("The note of this book cannot be opened."))
         return
