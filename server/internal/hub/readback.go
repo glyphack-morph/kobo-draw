@@ -78,8 +78,20 @@ type written struct {
 	Copies map[string]map[uint64]int64 `json:"copies"`
 	// Files holds the file ids of the pictures the file shows, so the
 	// picture files it links are kept (see cleanPictures), also while the
-	// file is behind the note.
-	Files []string `json:"files,omitempty"`
+	// file is behind the note. Nil when the hub does not know what the
+	// file links: a record kept by 0.12.4, which had no list, or one of a
+	// file the hub could not read or has not read yet. Such a file may
+	// link any picture.
+	Files []string `json:"files"`
+}
+
+// fileList is ids as a record lists them: never nil, since nil says the
+// record does not know.
+func fileList(ids []string) []string {
+	if ids == nil {
+		return []string{}
+	}
+	return ids
 }
 
 // maxCopies is how many copies of an element a record keeps.
@@ -244,7 +256,7 @@ func (e *exporter) wrote(n *note.Note, path string) {
 		prev = &old
 	}
 	w := &written{Path: path, Size: st.size, Mod: st.mod, Meta: metaHash(n), Els: fingerprints(n.Elements), Gen: 1, First: 1,
-		Files: n.FileIDs()}
+		Files: fileList(n.FileIDs())}
 	if prev != nil {
 		w.Gen, w.First = prev.Gen+1, prev.First
 	}
@@ -257,9 +269,10 @@ func (e *exporter) wrote(n *note.Note, path string) {
 }
 
 // read records a file the hub read for the note: its stamp and, when it
-// held the note's drawing, its elements (nil otherwise). Copies the
-// record does not know came in at seen, the newest generation the file
-// showed (see fileEdits). A file the hub did not write takes meta.
+// held the note's drawing, its elements and pictures (nil otherwise: what
+// it links is not known). Copies the record does not know came in at
+// seen, the newest generation the file showed (see fileEdits). A file the
+// hub did not write takes meta.
 func (e *exporter) read(id, path string, st stamp, els []excalidraw.Element, meta uint64, seen int64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -269,13 +282,13 @@ func (e *exporter) read(id, path string, st stamp, els []excalidraw.Element, met
 		if old.Meta != 0 {
 			w.Meta = old.Meta
 		}
-		w.Gen, w.First, w.Files = old.Gen, old.First, old.Files
+		w.Gen, w.First = old.Gen, old.First
 	} else {
 		old = nil
 	}
 	w.Size, w.Mod = st.size, st.mod
 	if els != nil {
-		w.Els, w.Files = fingerprints(els), excalidraw.FileIDs(els)
+		w.Els, w.Files = fingerprints(els), fileList(excalidraw.FileIDs(els))
 	}
 	w.Copies = old.withCopies(w.Els, w.Els, seen, nil)
 	e.keep(id, &w)
