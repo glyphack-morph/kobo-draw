@@ -21,9 +21,12 @@ contacts, which the detector reports as a two finger gesture, not as a
 swipe: the canvas then does not open and KOReader does what it does with
 that gesture.
 
-The swipe zone covers the whole screen and runs before every other swipe
-zone of the reader and of the gestures plugin (OVERRIDES): a horizontal pen
-swipe opens the canvas, anything else goes on to them. The observer goes
+The swipe zones cover the whole screen and run before every other swipe
+zone of the reader and of the gestures plugin (OVERRIDES): a pen swipe that
+goes left or right overall opens the canvas, anything else goes on to them.
+A pen stroke that bends on the way (up, then left) is a multiswipe to the
+detector, reported like a swipe with its overall direction, so the same
+rule decides it. The observer goes
 in when the reader of a book with fixed pages is ready and out when it
 closes; while a canvas holds the pen, the observer goes under it (the
 canvas hands the pen back to what it found when it closes). The file
@@ -32,6 +35,7 @@ stylus callbacks gets neither the observer nor the zone.
 ]]
 
 local Device = require("device")
+local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
@@ -55,7 +59,9 @@ PageNotes.SLIDE = 1 / 3
 PageNotes.ZONE = "kobodraw_pen_swipe"
 -- Every other swipe zone of the reader: readerpaging, readerrolling,
 -- readerlink, readerconfig, readermenu, and the gestures plugin's edge and
--- diagonal swipes. An id no zone has is left alone.
+-- diagonal swipes and its multiswipe zone, whose id is the gesture's name
+-- (plugins/gestures.koplugin/main.lua, setupGesture). An id no zone has is
+-- left alone.
 PageNotes.OVERRIDES = {
     "paging_swipe", "rolling_swipe", "swipe_link",
     "readerconfigmenu_swipe", "readerconfigmenu_ext_swipe", "readermenu_swipe", "readermenu_ext_swipe",
@@ -63,7 +69,7 @@ PageNotes.OVERRIDES = {
     "one_finger_swipe_right_edge_down", "one_finger_swipe_right_edge_up",
     "one_finger_swipe_top_edge_right", "one_finger_swipe_top_edge_left",
     "one_finger_swipe_bottom_edge_right", "one_finger_swipe_bottom_edge_left",
-    "short_diagonal_swipe",
+    "short_diagonal_swipe", "multiswipe",
 }
 
 -- Where the canvas goes for a swipe: a swipe to the left pulls the page
@@ -177,17 +183,25 @@ end
 function PageNotes.on_swipe(plugin, ges)
     local side, why = PageNotes.pen_swipe(ges, watch.lift)
     if plugin.shared.settings:get("debug_log") then
-        logger.info("kobodraw: swipe", ges.direction, side and "opens the page canvas:" or "left to the reader:", why)
+        logger.info("kobodraw:", ges.ges, ges.direction, side and "opens the page canvas:" or "left to the reader:", why)
     end
     if not side then
         return false
     end
     watch.lift = nil
+    -- The detector sent the swipe's pans to the reader first, and in
+    -- continuous mode a pan that starts up or down scrolls the page and
+    -- leaves the reader waiting for the pan's end. Every module that keeps
+    -- a swipe tells the reader so, which puts the page back
+    -- (vendor/koreader/frontend/apps/reader/modules/readerpaging.lua,
+    -- onHandledAsSwipe at line 525; readermenu.lua line 478): before the
+    -- page canvas reads where the page is.
+    plugin.ui:handleEvent(Event:new("HandledAsSwipe"))
     PageNotes.open(plugin, side, ges.pos and ges.pos.y)
     return true
 end
 
--- Installs the observer and the swipe zone in the plugin's reader, when it
+-- Installs the observer and the swipe zones in the plugin's reader, when it
 -- shows a book with fixed pages and KOReader has stylus callbacks.
 function PageNotes.attach(plugin)
     local ui = plugin.ui
@@ -196,15 +210,17 @@ function PageNotes.attach(plugin)
     end
     watch.plugin = plugin
     install()
-    ui:registerTouchZones({
-        {
-            id = PageNotes.ZONE,
-            ges = "swipe",
+    local zones = {}
+    for _, kind in ipairs({ "swipe", "multiswipe" }) do
+        table.insert(zones, {
+            id = PageNotes.ZONE .. (kind == "swipe" and "" or "_multi"),
+            ges = kind,
             screen_zone = { ratio_x = 0, ratio_y = 0, ratio_w = 1, ratio_h = 1 },
             overrides = PageNotes.OVERRIDES,
             handler = function(ges) return PageNotes.on_swipe(plugin, ges) end,
-        },
-    })
+        })
+    end
+    ui:registerTouchZones(zones)
 end
 
 -- Takes the observer out when the plugin's reader closes its document.

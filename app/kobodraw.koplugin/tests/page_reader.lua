@@ -10,7 +10,10 @@ page_notes.lua reads of KoboDraw's reader:
     (ui/widget/container/inputcontainer.lua: a zone runs before the ids
     in its overrides) and onGesture walks them (line 266: the first
     handler that returns true keeps the gesture), with readerpaging's
-    "paging_swipe" zone (readerpaging.lua, line 131) turning the page.
+    "paging_swipe" zone (readerpaging.lua, line 131) turning the page
+    and the gestures plugin's "multiswipe" zone,
+  - pan_scroll(dy), a pan that scrolled the page, put back at
+    HandledAsSwipe.
 And the helpers both runs use.
 ]]
 
@@ -53,13 +56,34 @@ function PageReader.new_reader(Env, o)
             table.insert(self.zones, at, z)
         end
     end
-    -- readerpaging's swipe zone: a swipe to the left turns forward.
+    -- readerpaging.lua: in continuous mode a pan that starts up or down
+    -- scrolls the page (onPan, line 405) before the detector knows the
+    -- contact is a swipe; a module that keeps the swipe sends
+    -- HandledAsSwipe, which puts the page back (onHandledAsSwipe, line
+    -- 525). pan_scroll(dy) is such a pan.
+    function reader:pan_scroll(dy)
+        self.panned_from = self.panned_from or self.view.state.offset.y
+        self.view.state.offset.y = self.view.state.offset.y - dy
+    end
+    local handle = reader.handleEvent
+    function reader:handleEvent(ev)
+        if ev.name == "HandledAsSwipe" and self.panned_from then
+            self.view.state.offset.y, self.panned_from = self.panned_from, nil
+        end
+        return handle(self, ev)
+    end
+    -- readerpaging's swipe zone: a swipe to the left turns forward; the
+    -- gestures plugin's multiswipe zone (plugins/gestures.koplugin,
+    -- setupGesture) keeps every multiswipe.
     reader:registerTouchZones({ {
         id = "paging_swipe", ges = "swipe",
         handler = function(ges)
             reader:handleEvent(Event:new("GotoViewRel", ges.direction == "west" and 1 or -1))
             return true
         end,
+    }, {
+        id = "multiswipe", ges = "multiswipe",
+        handler = function() return true end,
     } })
     -- onGesture: the first zone whose handler returns true keeps it.
     function reader:gesture(ges)
