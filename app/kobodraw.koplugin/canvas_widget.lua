@@ -1313,13 +1313,16 @@ function Canvas:onCloseWidget()
     self:leave_card(false)
     self:deactivate()
     -- A note deleted with the Delete button is neither saved nor
-    -- remembered as the last note. Leaving write in box mode above may
-    -- have changed it and asked for a save, which is dropped here.
+    -- remembered as the last note, nor is a page note (its page reaches
+    -- it). Leaving write in box mode above may have changed it and asked
+    -- for a save, which is dropped here.
     if self.deleting then
         self.autosaver:discard()
     else
         self:save_now()
-        self.settings:set("last_note", self.note.id)
+        if not self.note.page then
+            self.settings:set("last_note", self.note.id)
+        end
     end
     if self.canvas_bb then
         self.canvas_bb:free()

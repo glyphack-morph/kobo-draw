@@ -814,7 +814,10 @@ function KoboDraw:open_note(id, opts)
         s.store:save(note)
     end
     s.sync:set_address(s.settings:get("hub_host"), s.settings:get("hub_port"))
-    s.settings:set("last_note", note.id)
+    -- A page note is reached from its page, never as "Open last note".
+    if not note.page then
+        s.settings:set("last_note", note.id)
+    end
     local from_book = opts.from_book == true
     UIManager:show(Canvas:new{
         note = note,

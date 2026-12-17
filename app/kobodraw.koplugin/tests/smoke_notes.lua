@@ -827,5 +827,36 @@ T.case("a note opened by a gesture over the Draw window: one Draw window after C
     Env.check_errors()
 end)
 
+T.case("page notes get no line in the list and are never the last note", function()
+    local ids = make_notes(1)
+    local book = { title = "Mechanics", authors = {}, file = "/b/m.pdf", id = "md5-m" }
+    local page = assert(store:new_page(os.time() + 5, book, { n = 41, w = 600, h = 800 }))
+    assert(store:save(page))
+    local broken = assert(store:new_page(os.time() + 6, book, { n = 42, w = 600, h = 800 }))
+    assert(store:save(broken))
+    store:list()
+    local f = assert(io.open(store:path(broken.id), "wb"))
+    f:write("{ cut")
+    f:close()
+    open_list()
+    T.same(texts(), { "+ New note", "Sync notes now", "Delete notes", "Note 1" })
+    close_list()
+    local notes = store:list()
+    T.eq(#notes, 2, "the store still lists it, so it syncs")
+    settings:set("last_note", ids[1])
+    plugin:open_note(page.id)
+    Env.tick()
+    T.eq(settings:get("last_note"), ids[1], "opening a page note keeps the last note")
+    Canvas.current():on_button("close")
+    Env.tick()
+    T.eq(settings:get("last_note"), ids[1], "closing it too")
+    while Env.top() do
+        Env.UIManager:close(Env.top())
+    end
+    Env.tick()
+    settings:set("last_note", nil)
+    Env.check_errors()
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)

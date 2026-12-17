@@ -37,6 +37,7 @@ local util = require("util")
 local T = require("ffi/util").template
 local _ = require("gettext")
 
+local Book = require("kobodraw.book")
 local Messages = require("kobodraw.messages")
 
 local NotesBrowser = {}
@@ -90,10 +91,12 @@ function NotesBrowser:unreadable_item(s)
 end
 
 -- Builds the item table from the store: the lines above the notes, the
--- notes that cannot be read, then the notes. In select mode it also drops
--- from the selection the ids of notes no longer in the list.
+-- notes that cannot be read, then the notes. Page notes get no line: their
+-- book reaches them. In select mode it also drops from the selection the
+-- ids of notes no longer in the list.
 function NotesBrowser:items()
     local notes, broken = self.store:list()
+    notes, broken = Book.without_pages(notes), Book.without_pages(broken)
     local items
     local selected = self.selected
     if selected then
