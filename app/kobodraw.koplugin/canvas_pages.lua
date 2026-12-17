@@ -17,6 +17,10 @@ The hub hears of a page note only once it is on disk or has ink: while
 the canvas shows a new, empty one the sync client is not attached
 (sync_page_note), as if no note were open.
 
+With the "All pages on one canvas" setting the page canvas shows every
+page in one column instead (canvas_column.lua): the page keys then move
+the view by one page.
+
 install(Canvas) adds the methods below to the canvas widget class.
 ]]
 
@@ -42,6 +46,9 @@ function CanvasPages.install(Canvas)
         if self.store:unwritten(self.note) then
             self.sync = nil
             self.state.sync = nil
+        end
+        if self.settings:get("page_notes") == "column" then
+            self:setup_column()
         end
     end
 
@@ -71,7 +78,11 @@ function CanvasPages.install(Canvas)
     -- page key every 80 ms, and a turn takes longer than that, so the
     -- repeats would pile up and go on turning after the key is let go.
     function Canvas:onTurnPage(step)
-        self:turn_page(step)
+        if self.column then
+            self:scroll_page(step)
+        else
+            self:turn_page(step)
+        end
         return true
     end
 
@@ -133,6 +144,17 @@ function CanvasPages.install(Canvas)
         self:sync_page_note()
         self:full_repaint("partial")
     end
+
+    -- The canvas closes: the reader goes to the page shown.
+    function Canvas:close_pages()
+        if self.column then
+            self:close_column()
+        else
+            self.pages:closed(self.note.page.n)
+        end
+    end
+
+    require("kobodraw.canvas_column").install(Canvas)
 end
 
 return CanvasPages

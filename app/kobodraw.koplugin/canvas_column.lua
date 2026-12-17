@@ -1,0 +1,483 @@
+--[[
+Canvas methods for a page canvas that shows all pages of the book in one
+column (the "All pages on one canvas" setting; canvas_pages.lua has the
+"One page at a time" turns and what both share).
+
+The column (page_column.lua) starts at the page the canvas opened on and
+grows up and down as pages come into view. Fingers pan and pinch across
+it as in any note; the page buttons move the view by one page.
+
+One active page. The canvas works on one note at a time (self.note, its
+view self.view, self.images, self.autosaver, the renderer's paper), so
+the pen, the eraser, selection, shapes, writing in a box, pictures and
+undo work as in any note. The other pages on screen are painted as
+passive layers. When the pen goes down on another page's band, that page
+becomes the active one first (column_pen_mode): its note is in memory
+already (held below), or it gets its new, empty note from Store:new_page
+then. The switch writes no file, renders nothing and reads no folder: the
+note left keeps its own autosaver, which saves it on its timer, when its
+page leaves the screen or when the canvas closes. So undo, selection and
+erasing act on the page they start on.
+
+What is held. A page whose band meets the screen is held: its note (when
+it has one), its document page (PageBackdrop), its pictures and its page
+pattern. When a pan, pinch or page button ends (column_moved), pages that
+came into view are loaded and pages that left are saved, if they changed,
+and let go of. The active page stays held, but its document page is
+freed while off screen. There is no margin of pages around the screen:
+one page held at fit width is 9 MB on the Libra Colour (18 MB once a
+rough frame needed its black and white copy); zoomed out to MIN_ZOOM a
+page is a sixteenth of that, and at most about five pages meet the
+screen.
+
+Painting a rect (render_column): white, each page's pattern in its band,
+each page's document page (or a thin outline where nothing is held yet),
+then the ink of every held note over all of it, each with its own view,
+since ink beside or below a page may reach into a neighbour's band. The
+document pages never render while painting (PageBackdrop's `later`): a
+clean draw paints what is held, stretched when of another zoom, and marks
+the page due. After a pan or pinch the due pages render one at a time,
+the one nearest the middle of the screen first, each shown with its own
+refresh as soon as it is done (render_next_page); a new gesture drops the
+ones still waiting, and none starts while the pen touches, so the pen
+waits for one render at most. Rough frames show the black and white
+copies and outlines.
+]]
+
+local Device = require("device")
+local InfoMessage = require("ui/widget/infomessage")
+local UIManager = require("ui/uimanager")
+local logger = require("logger")
+local _ = require("gettext")
+
+local Column = require("kobodraw.page_column")
+local Geometry = require("kobodraw.geometry")
+local Messages = require("kobodraw.messages")
+local PageBackdrop = require("kobodraw.page_backdrop")
+local Paper = require("kobodraw.paper")
+local Renderer = require("kobodraw.render")
+
+local Screen = Device.screen
+local abs, ceil, floor, max, min = math.abs, math.ceil, math.floor, math.max, math.min
+
+local CanvasColumn = {}
+
+-- The smallest zoom of the column: a page a quarter of its fit width
+-- size, so at most about five pages meet the screen and wait for a
+-- render after a pan.
+CanvasColumn.MIN_ZOOM = 0.25
+-- How long a page render waits, in seconds, while the pen touches.
+CanvasColumn.RENDER_WAIT = 0.3
+
+local function tell(text)
+    UIManager:show(InfoMessage:new{ text = text })
+end
+
+function CanvasColumn.install(Canvas)
+    -- Sets up the column for the page note the canvas opened with.
+    function Canvas:setup_column()
+        local pages, note = self.pages, self.note
+        local doc = pages.ui.document
+        local w = note.page.w
+        local n = note.page.n
+        self.column = {
+            layout = Column.new{ first = n, of = pages.of, w = w,
+                height = function(m) return PageBackdrop.height(doc, m, w) end },
+            held = {},
+            active = n,
+            render_fn = function() self:render_next_page() end,
+        }
+        -- The column paints every page itself.
+        if self.backdrop then
+            self.backdrop:free()
+        end
+        self.backdrop, self.renderer.backdrop = nil, nil
+        local first = self:page_entry(n, false)
+        first.note, first.k = note, w / note.page.w
+        self.column.held[n] = first
+        self:column_moved()
+    end
+
+    -- A held page: { n, backdrop, note, k (column units per note unit),
+    -- images, paper, autosaver (once it was active), unreadable }. The
+    -- note is read from disk when `load` is set and the page has one.
+    function Canvas:page_entry(n, load)
+        local col = self.column
+        local L = col.layout
+        local e = { n = n, k = 1, backdrop = PageBackdrop.new{ document = self.pages.ui.document, page = n,
+            w = L.w, h = L:height(n), later = true } }
+        local p = load and self.store:book_pages(self.pages.book)[n]
+        if p then
+            local note, err, kind = self.store:load(p.id)
+            if note and note.page then
+                self:page_note_in(e, note)
+            else
+                logger.warn("kobodraw: cannot read the note of page", n, p.id, err)
+                e.unreadable = { kind = kind or "invalid", err = err, path = self.store:path(p.id) }
+            end
+        end
+        return e
+    end
+
+    function Canvas:page_note_in(e, note)
+        note.measure_text = function(el) return self.renderer:measure_text(el) end
+        e.note, e.k = note, self.column.layout.w / note.page.w
+        e.images = self:new_images(note)
+        e.paper = Paper.new(self.renderer, Paper.of(note))
+    end
+
+    -- The column viewport of the active note's viewport v (self.view by
+    -- default).
+    function Canvas:column_view(v)
+        local col = self.column
+        return Column.column_view(v or self.view, col.layout:top(col.active), col.held[col.active].k)
+    end
+
+    -- The page in the middle of the screen.
+    function Canvas:middle_page()
+        local col = self.column
+        local cv = self:column_view()
+        return col.layout:page_at(cv.y + Screen:getHeight() / 2 / cv.scale, col.active)
+    end
+
+    -- After the view moved (a pan, pinch or page button ended): keeps the
+    -- zoom above MIN_ZOOM, holds the pages now on screen, lets go of the
+    -- others and starts the renders they wait for.
+    function Canvas:column_moved()
+        local col = self.column
+        local cv = self:column_view()
+        if cv.scale < CanvasColumn.MIN_ZOOM then
+            self.view:zoom_at(Screen:getWidth() / 2, Screen:getHeight() / 2, CanvasColumn.MIN_ZOOM / cv.scale)
+            cv = self:column_view()
+        end
+        local want = {}
+        for __, n in ipairs(col.layout:pages_in(cv.y, cv.y + Screen:getHeight() / cv.scale, col.active)) do
+            want[n] = true
+        end
+        for n, e in pairs(col.held) do
+            if want[n] then
+                want[n] = nil
+            elseif n == col.active then
+                e.backdrop:free()
+            else
+                self:release_page(e)
+            end
+        end
+        for n in pairs(want) do
+            col.held[n] = self:page_entry(n, true)
+        end
+        UIManager:unschedule(col.render_fn)
+        UIManager:scheduleIn(0, col.render_fn)
+    end
+
+    -- Lets go of a page that left the screen, once its note is saved; one
+    -- that fails to save stays held, and the owner is told.
+    function Canvas:release_page(e)
+        if e.autosaver and not e.autosaver:flush() then
+            logger.warn("kobodraw: saving the note of page", e.n, "failed")
+            tell(_("Saving the note failed."))
+            return
+        end
+        e.backdrop:free()
+        if e.images then
+            e.images:free()
+        end
+        self.column.held[e.n] = nil
+        if e.autosaver then
+            self.pages:left(e.n)
+        end
+    end
+
+    -- Saves every note but the active one that has unsaved changes.
+    -- Returns false when one failed.
+    function Canvas:flush_pages()
+        local col = self.column
+        local ok = true
+        for n, e in pairs(col.held) do
+            if n ~= col.active and e.autosaver and not e.autosaver:flush() then
+                logger.warn("kobodraw: saving the note of page", n, "failed")
+                ok = false
+            end
+        end
+        return ok
+    end
+
+    -- The note of a held page with this id, or nil.
+    function Canvas:page_note(id)
+        for __, e in pairs(self.column.held) do
+            if e.note and e.note.id == id then
+                return e.note, e
+            end
+        end
+        return nil
+    end
+
+    -- Pen down: the page whose band holds the pen becomes the active one,
+    -- unless the pen key pans, mouse mode or a selection or writing in a
+    -- box holds the pen to this page, or it lands on a bar. Returns "none"
+    -- when that page's note cannot be read or made (the owner is told):
+    -- the contact then draws nothing. Otherwise nil, and the pen does what
+    -- it does in any note.
+    function Canvas:column_pen_mode(sx, sy, wanted)
+        local col = self.column
+        if self.writing or self.selection or wanted == "pan" or self.state.mouse or self:on_chrome(sx, sy) then
+            return nil
+        end
+        local __, cy = self:column_view():to_canvas(sx, sy)
+        local e = col.held[col.layout:page_at(cy, col.active)]
+        if not e or e.n == col.active then
+            return nil
+        end
+        if e.unreadable then
+            local u = e.unreadable
+            tell(Messages.note_unreadable(u.kind, u.err, u.path))
+            return "none"
+        end
+        if not self:switch_page(e) then
+            return "none"
+        end
+        return nil
+    end
+
+    -- Makes a held page the active one. Nothing is written, rendered or
+    -- listed: the notes in memory change places.
+    function Canvas:switch_page(e)
+        local col = self.column
+        if not e.note then
+            local note = self.pages:note(e.n, true)
+            if not note then
+                return false
+            end
+            self:page_note_in(e, note)
+        end
+        local old = col.held[col.active]
+        old.images, old.paper, old.autosaver = self.images, self.renderer.paper, self.autosaver
+        local cv = self:column_view()
+        local note = e.note
+        note.view:set(Column.note_view(cv, col.layout:top(e.n), e.k))
+        col.active = e.n
+        self.note, self.view = note, note.view
+        self.images, self.renderer.images = e.images, e.images
+        self.renderer.paper = e.paper
+        self.autosaver = e.autosaver or self:new_autosaver()
+        e.autosaver = self.autosaver
+        self:sync_page_note()
+        return true
+    end
+
+    -- The page buttons: the next or previous page's top where this page's
+    -- top was (this page: the one in the middle of the screen), at the
+    -- same zoom and sideways place. Nothing past the first or last page.
+    function Canvas:scroll_page(step)
+        local col = self.column
+        local L = col.layout
+        local n = self:middle_page()
+        local m = n + step
+        if not self.active or m < 1 or m > L.of then
+            return
+        end
+        self:lift_pen()
+        self:leave_write_mode(false)
+        self:end_hover()
+        local g = self.gesture
+        g.pan_start, g.zoom_start = nil, nil
+        UIManager:unschedule(self.zoom_end_fn)
+        self:stop_gesture()
+        self.view.y = self.view.y + (L:top(m) - L:top(n)) / col.held[col.active].k
+        self:column_moved()
+        self:full_repaint("partial")
+        if self.sync then
+            self.sync:send_view(self.note, true)
+        end
+        self.autosaver:mark_dirty()
+    end
+
+    -- Paints the screen rect (x, y, w, h) of the column at the active
+    -- note's viewport `view`. Returns true when anything painted is not
+    -- black.
+    function Canvas:render_column(x, y, w, h, view)
+        local col, r, bb = self.column, self.renderer, self.canvas_bb
+        local L = col.layout
+        local cv = self:column_view(view)
+        local s = cv.scale
+        r:set_clip(x, y, w, h)
+        r:fill(bb, x, y, w, h, Renderer.WHITE)
+        local colored = false
+        local y1, y2 = cv.y + y / s, cv.y + (y + h) / s
+        for __, n in ipairs(L:pages_in(y1, y2, col.active)) do
+            local e = col.held[n]
+            local top = L:top(n)
+            local paper = n == col.active and r.paper or e and e.paper
+            if paper and (not r.rough or paper:plain()) then
+                local b1, b2 = L:band(n)
+                local py1 = max(y, floor((max(b1, y1) - cv.y) * s + 0.5))
+                local py2 = min(y + h, floor((min(b2, y2) - cv.y) * s + 0.5))
+                if py2 > py1 then
+                    r:set_clip(x, py1, w, py2 - py1)
+                    paper:draw(bb, Column.note_view(cv, top, e.k), x, py1, w, py2 - py1)
+                    r:set_clip(x, y, w, h)
+                end
+            end
+            if e and e.backdrop:draw(bb, Column.note_view(cv, top, 1), r) then
+                colored = true
+            end
+            if not (e and e.backdrop.held) then
+                self:outline_page(n, cv, x, y, w, h)
+            end
+        end
+        -- The ink, of the passive pages first, each with its own view.
+        local images, hidden, paper = r.images, r.hidden, r.paper
+        r.paper, r.hidden = nil, nil
+        local order = {}
+        for n, e in pairs(col.held) do
+            if n ~= col.active and e.note then
+                order[#order + 1] = n
+            end
+        end
+        table.sort(order)
+        for __, n in ipairs(order) do
+            local e = col.held[n]
+            r.images = e.images
+            if r:draw(bb, e.note, Column.note_view(cv, L:top(n), e.k), x, y, w, h, Renderer.KEEP) then
+                colored = true
+            end
+        end
+        r.images, r.hidden = images, hidden
+        if r:draw(bb, self.note, view, x, y, w, h, Renderer.KEEP) then
+            colored = true
+        end
+        r.paper = paper
+        return colored
+    end
+
+    -- A thin black outline at page n's rect, inside the rect being painted:
+    -- where a page is while nothing of it is held.
+    function Canvas:outline_page(n, cv, x, y, w, h)
+        local r, bb = self.renderer, self.canvas_bb
+        local px, py, pw, ph = self.column.layout:screen_rect(n, cv)
+        local black = r:color("#000000")
+        for __, l in ipairs({ { px, py, pw, 1 }, { px, py + ph - 1, pw, 1 }, { px, py, 1, ph }, { px + pw - 1, py, 1, ph } }) do
+            local lx, ly, lw, lh = Geometry.rect_clip(l[1], l[2], l[3], l[4], x, y, w, h)
+            if lx and lw > 0 and lh > 0 then
+                r:fill(bb, lx, ly, lw, lh, black)
+            end
+        end
+    end
+
+    -- Renders the document page nearest the middle of the screen that
+    -- waits for a render and shows it, then comes again for the next. A
+    -- gesture under way stops it (its end starts it again); while the pen
+    -- touches it waits.
+    function Canvas:render_next_page()
+        local col = self.column
+        if not (self.active and col and self.canvas_bb) then
+            return
+        end
+        local g = self.gesture
+        if g.pan_start or g.zoom_start or g.rough then
+            return
+        end
+        if self.pen.down then
+            UIManager:scheduleIn(CanvasColumn.RENDER_WAIT, col.render_fn)
+            return
+        end
+        local L = col.layout
+        local cv = self:column_view()
+        local middle = cv.y + self.sh / 2 / cv.scale
+        local best, gap
+        for n, e in pairs(col.held) do
+            if e.backdrop.due then
+                local d = abs(L:top(n) + L:height(n) / 2 - middle)
+                if not best or d < gap or (d == gap and n < best.n) then
+                    best, gap = e, d
+                end
+            end
+        end
+        if not best then
+            return
+        end
+        local view = Column.note_view(cv, L:top(best.n), 1)
+        if best.backdrop:prepare(self.canvas_bb, view) then
+            local rx, ry, rw, rh = self:redraw_rect(best.backdrop:screen_rect(view))
+            if rx then
+                self:refresh_chrome(rx, ry, rw, rh)
+            end
+        end
+        UIManager:scheduleIn(0, col.render_fn)
+    end
+
+    -- A change from the hub to the note of a passive page: applied to the
+    -- note in memory, which is saved later as the active one is. Returns
+    -- true when the message was for a passive page.
+    function Canvas:on_remote_page(msg)
+        local id = msg.note
+        if msg.t == "note" then
+            id = type(msg.note) == "table" and type(msg.note.kobodraw) == "table" and msg.note.kobodraw.id
+        end
+        if id == self.note.id then
+            return false
+        end
+        local note, e = self:page_note(id)
+        if not note then
+            return false
+        end
+        local changed
+        if msg.t == "note" then
+            changed = note:merge_document(msg.note)
+        elseif msg.t == "delete" then
+            local removed
+            removed, changed = note:delete_remote(msg.ids)
+        elseif type(msg.el) == "table" then
+            changed = note:put_remote(msg.el)
+        end
+        if changed then
+            e.autosaver = e.autosaver or self:new_autosaver(note)
+            e.autosaver:mark_dirty()
+            self:show_canvas(false, self:redraw_all(), "ui")
+        end
+        return true
+    end
+
+    -- A passive page's note was deleted (NotesBrowser.delete_notes): it is
+    -- forgotten unsaved, and the page shows without it.
+    function Canvas:drop_page_note(id)
+        local __, e = self:page_note(id)
+        if not e then
+            return
+        end
+        if e.autosaver then
+            e.autosaver:discard()
+        end
+        if e.images then
+            e.images:free()
+        end
+        e.note, e.images, e.paper, e.autosaver = nil, nil, nil, nil
+        self:show_canvas(false, self:redraw_all(), "ui")
+    end
+
+    -- The canvas closes: the notes of pages that changed are saved (a
+    -- deleted active note is not), the reader goes to the page in the
+    -- middle of the screen and hears of every page that may have
+    -- changed, and what is held is let go of.
+    function Canvas:close_column()
+        local col = self.column
+        UIManager:unschedule(col.render_fn)
+        if self.deleting then
+            self:flush_pages()
+        end
+        local middle = self:middle_page()
+        for n, e in pairs(col.held) do
+            if (e.autosaver or n == col.active) and n ~= middle then
+                self.pages:left(n)
+            end
+            e.backdrop:free()
+            if e.images and n ~= col.active then
+                e.images:free()
+            end
+        end
+        col.held = { [col.active] = col.held[col.active] }
+        self.pages:closed(middle)
+    end
+end
+
+return CanvasColumn

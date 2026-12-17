@@ -43,6 +43,11 @@ Settings.DEFAULTS = {
     -- Page pattern new notes get: "none", "lined", "grid" or "dotted".
     -- Each note keeps its own (paper.lua).
     paper = "none",
+    -- How a page canvas (notes beside a page of a book) shows the book:
+    -- "page", one page at a time, the page buttons turning to the next
+    -- (canvas_pages.lua), or "column", all pages in one column on one
+    -- canvas, the page buttons moving by one page (canvas_column.lua).
+    page_notes = "column",
     -- Device pixels drawn per unit of strokeWidth at zoom 1.
     width_multiplier = 2,
     -- The same for pen strokes. 4.25 is what Excalidraw draws them with, so

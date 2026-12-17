@@ -732,12 +732,12 @@ function Canvas:init()
     self:redraw_all()
 end
 
--- Saves the open note a moment after it changed.
-function Canvas:new_autosaver()
+-- Saves a note (the open one by default) a moment after it changed.
+function Canvas:new_autosaver(note)
     return Store.Autosaver.new{
         now = os.time,
         store = self.store,
-        note = self.note,
+        note = note or self.note,
         delay = 2,
         schedule = function(sec, fn) UIManager:scheduleIn(sec, fn) end,
         unschedule = function(fn) UIManager:unschedule(fn) end,
@@ -1068,7 +1068,7 @@ function Canvas:attach_sync(later)
         return
     end
     sync.on_status = function(status) self:on_sync_status(status) end
-    sync.live_note = function(id) return id == self.note.id and self.note or nil end
+    sync.live_note = function(id) return self:live_note(id) end
     sync.busy = function() return self:pen_near() end
     sync.on_background = function(msg) self:on_background(msg) end
     sync.on_clip = function(msg) self:on_clip_saved(msg) end
@@ -1088,6 +1088,15 @@ function Canvas:attach_sync(later)
     sync:set_screen(self.sw, self.sh)
     sync:start()
     UIManager:insertZMQ(sync)
+end
+
+-- The note in memory with this id: the open one, or in the column of
+-- pages one of the pages held (canvas_column.lua); nil otherwise.
+function Canvas:live_note(id)
+    if id == self.note.id then
+        return self.note
+    end
+    return self.column and self:page_note(id) or nil
 end
 
 function Canvas:detach_sync()
@@ -1311,7 +1320,7 @@ function Canvas:apply_settings(key)
 end
 
 function Canvas:save_now()
-    if self.autosaver:flush() then
+    if self.autosaver:flush() and (not self.column or self:flush_pages()) then
         return true
     end
     logger.warn("kobodraw: saving note failed", self.note.id)
@@ -1346,7 +1355,7 @@ function Canvas:onCloseWidget()
     end
     -- A page canvas puts the reader on the page it showed last.
     if self.pages then
-        self.pages:closed(self.note.page.n)
+        self:close_pages()
     end
     if self.canvas_bb then
         self.canvas_bb:free()
@@ -1368,6 +1377,9 @@ end
 function Canvas:onFlushSettings()
     self:lift_pen()
     self.autosaver:flush()
+    if self.column then
+        self:flush_pages()
+    end
     self:restore_powerdown_delay()
 end
 
@@ -1454,6 +1466,11 @@ end
 -- Closes the note; write in box mode, when on, is left first, as the
 -- widget closes.
 function Canvas:close_note()
+    -- With the pages in one column, a note that fails to save keeps the
+    -- canvas open (save_now says so).
+    if self.column and not self:save_now() then
+        return true
+    end
     UIManager:close(self, "full")
     if self.on_exit then
         self.on_exit()
@@ -1656,7 +1673,12 @@ function Canvas:render(x, y, w, h)
         return self:render_card(x, y, w, h)
     end
     local view = self:shown_view()
-    local colored = self.renderer:draw(self.canvas_bb, self.note, view, x, y, w, h)
+    local colored
+    if self.column then
+        colored = self:render_column(x, y, w, h, view)
+    else
+        colored = self.renderer:draw(self.canvas_bb, self.note, view, x, y, w, h)
+    end
     if self:paint_selection(self.canvas_bb, view) then
         colored = true
     end
@@ -2550,7 +2572,8 @@ function Canvas:pen_down(sx, sy, p, wanted, now)
     pen.down_at = now
     pen.start_sx, pen.start_sy = sx, sy
     pen.last_sx, pen.last_sy = sx, sy
-    pen.mode = self:pen_mode_at(sx, sy, wanted)
+    -- In the column of pages the pen's page becomes the active one first.
+    pen.mode = self.column and self:column_pen_mode(sx, sy, wanted) or self:pen_mode_at(sx, sy, wanted)
     -- Live ink and the lasso line go out with AUTO where they land on a
     -- picture (over_pictures): where the pictures are is taken here, for
     -- the view and the note of this contact.
@@ -4003,6 +4026,9 @@ end
 -- began.
 function Canvas:gesture_end()
     self:constrain_view()
+    if self.column then
+        self:column_moved()
+    end
     self:stop_gesture()
     local g = self.gesture
     local colored = self:redraw_all() or g.colour
@@ -4594,11 +4620,16 @@ function Canvas:delete_note()
     on_notes(rotation)
 end
 
--- Closes the canvas without saving: its note is being deleted from
--- elsewhere (NotesBrowser.delete_notes).
-function Canvas:close_deleted()
-    self.deleting = true
-    UIManager:close(self)
+-- A note is being deleted from elsewhere (NotesBrowser.delete_notes):
+-- the open one closes the canvas without saving; that of another page
+-- in the column of pages is forgotten without saving.
+function Canvas:note_deleted(id)
+    if id == self.note.id then
+        self.deleting = true
+        UIManager:close(self)
+    elseif self.column then
+        self:drop_page_note(id)
+    end
 end
 
 -- Removes every element as one undo step and flashes the screen clean.
@@ -4650,7 +4681,7 @@ end
 -- that was added or changed, ids that were deleted, or the hub's merged
 -- copy of the whole note. The change is saved and is not part of undo.
 function Canvas:on_remote(msg)
-    if not self.active then
+    if not self.active or (self.column and self:on_remote_page(msg)) then
         return
     end
     local note = self.note

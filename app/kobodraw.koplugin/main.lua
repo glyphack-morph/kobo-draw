@@ -1812,6 +1812,10 @@ function KoboDraw:settings_menu()
             { "dotted", _("Dots") },
             { "mm", _("Millimetre paper") },
         }),
+        self:choice_item(_("Notes beside a page"), "page_notes", {
+            { "page", _("One page at a time") },
+            { "column", _("All pages on one canvas") },
+        }),
         self:choice_item(_("Pen key that pans"), "pan_button", {
             { "btn331", _("Key 331 (BTN_STYLUS)") },
             { "btn332", _("Key 332 (BTN_STYLUS2)") },

@@ -504,15 +504,16 @@ end
 -- store writes its index once, at the next list(). A note still open in
 -- the canvas, which happens when Pages with notes in KOReader's menu over
 -- a page canvas deletes that page's note, closes first without saving, so
--- nothing writes it back.
+-- nothing writes it back; another page's note held by the column of pages
+-- is forgotten unsaved (Canvas:note_deleted).
 function NotesBrowser.delete_notes(store, settings, ids)
     local last = settings:get("last_note")
     local Canvas = package.loaded["kobodraw.canvas_widget"]
     local open = Canvas and Canvas.current()
     for i = 1, #ids do
         local id = ids[i]
-        if open and open.note.id == id then
-            open:close_deleted()
+        if open then
+            open:note_deleted(id)
         end
         store:delete(id)
         if id == last then
