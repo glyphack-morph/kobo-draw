@@ -1,0 +1,52 @@
+#!/bin/sh
+# Page notes against a real KOReader build, no fakes: the page render
+# against real MuPDF (render.lua), then the plugin in the real reader,
+# headless (reader.lua). Not part of tests/run.lua. Downloads nothing.
+#
+#   app/kobodraw.koplugin/tests/real/run.sh <KOReader build folder> [out folder]
+#
+# The build folder holds reader.lua, luajit and libs/: an official Linux
+# build of KOReader 2026.07 or newer for this machine's CPU
+# (koreader-linux-<arch>-*.tar.xz from github.com/koreader/koreader
+# releases, extracted; the folder is lib/koreader inside it). The test
+# PDFs come from vendor/koreader. Screenshots, renders and logs go to the
+# out folder (a new temporary folder by default). Prints one line per
+# check and PASS or FAIL at the end; exits non zero on any failure.
+set -u
+build=${1:?usage: run.sh <KOReader build folder> [out folder]}
+build=$(cd "$build" && pwd) || exit 2
+[ -x "$build/luajit" ] && [ -f "$build/reader.lua" ] || { echo "no KOReader build in $build"; exit 2; }
+plugin=$(cd "$(dirname "$0")/../.." && pwd)
+alice="$plugin/../../vendor/koreader/base/spec/unit/data/Alice.pdf"
+[ -f "$alice" ] || { echo "vendor/koreader is missing (the test PDFs are in it)"; exit 2; }
+out=${2:-$(mktemp -d)}
+mkdir -p "$out" && out=$(cd "$out" && pwd)
+
+# A KOReader home of its own: the plugin linked in, and a user patch that
+# loads the driver once the UI runs.
+home="$out/home"
+rm -rf "$home" && mkdir -p "$home/plugins" "$home/patches"
+ln -s "$plugin" "$home/plugins/kobodraw.koplugin"
+printf 'dofile(os.getenv("KOBODRAW_REAL") .. "/tests/real/reader.lua")\n' > "$home/patches/2-kobodraw-real.lua"
+cp "$alice" "$out/Alice.pdf"
+
+# The Libra Colour's screen: its size and dpi (the gesture thresholds scale with it).
+export KO_HOME="$home" SDL_VIDEO_DRIVER=dummy EMULATE_READER_W=1264 EMULATE_READER_H=1680 EMULATE_READER_DPI=300
+export KOBODRAW_REAL="$plugin" KOBODRAW_REAL_OUT="$out"
+cd "$build" || exit 2
+status=0
+show='^  (ok|FAIL)|^       |passed, |DRIVER ERROR'
+
+echo "== the page render against real MuPDF"
+timeout 600 ./luajit "$plugin/tests/real/render.lua" "$plugin" "$out" > "$out/render.log" 2>&1 || status=1
+grep -E "$show" "$out/render.log"
+grep -q 'passed, 0 failed' "$out/render.log" || sed -n '/passed, /,$p' "$out/render.log"
+
+echo "== the plugin in the real reader, headless"
+timeout 300 ./luajit reader.lua "$out/Alice.pdf" > "$out/reader.log" 2>&1 || status=1
+grep -E "$show" "$out/reader.log"
+grep -q 'passed, 0 failed' "$out/reader.log" || { status=1; sed -n '/passed, /,$p' "$out/reader.log"; }
+
+echo "logs and screenshots: $out"
+[ $status -eq 0 ] && echo PASS || echo FAIL
+exit $status
