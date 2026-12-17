@@ -93,9 +93,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          pre=()
+          # Empty or --prerelease, expanded unquoted on purpose.
+          pre=""
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            pre=(--prerelease)
+            pre="--prerelease"
           fi
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes "${pre[@]}" \
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes $pre \
             || gh release upload "$GITHUB_REF_NAME" dist/* --clobber
