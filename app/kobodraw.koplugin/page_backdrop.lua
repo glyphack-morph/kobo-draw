@@ -26,6 +26,8 @@ it happens once per zoom, never per stroke, strip or frame:
   nearest neighbour sampling (stretch.lua) while a pinch changes the
   zoom, as pictures are. Text stays readable while it moves. What the held
   part does not cover is left white in those frames.
+- The page's edge is a one pixel line over its outermost pixels (EDGE),
+  four clipped fills after the page's pixels.
 
 How the page is rendered mirrors Document.renderPage (KOReader's
 frontend/document/document.lua, the part from "We need a draw context"
@@ -71,6 +73,13 @@ PageBackdrop.HOLD_SCREENS = 2.25
 PageBackdrop.MARGIN = (sqrt(PageBackdrop.HOLD_SCREENS) - 1) / 2
 -- Grey level under which a page pixel is black in rough frames.
 PageBackdrop.BLACK_BELOW = 0xA0
+-- The page's edge, a one pixel line over its outermost pixels, so a page
+-- with white margins stands apart from the white canvas: light grey in
+-- clean renders, black in rough frames. Their fast update shows only
+-- black and white, so a grey line would be lost there, and while the page
+-- moves its edge is what shows where the page ends.
+PageBackdrop.EDGE = Blitbuffer.ColorRGB32(0xAA, 0xAA, 0xAA, 0xFF)
+PageBackdrop.EDGE_ROUGH = Blitbuffer.ColorRGB32(0, 0, 0, 0xFF)
 
 local uint8pt = ffi.typeof("uint8_t *")
 local uint32pt = ffi.typeof("uint32_t *")
@@ -243,13 +252,27 @@ function PageBackdrop.threshold(src)
     return dst
 end
 
--- Paints the page into the renderer's clip rect of bb for `view`. Returns
--- true when page pixels were painted.
+-- Paints the page and its edge into the renderer's clip rect of bb for
+-- `view`. Returns true when page pixels were painted; the edge is painted
+-- only then, so it changes no update kind.
 function PageBackdrop:draw(bb, view, r)
+    local sx, sy, W, H = self:screen_rect(view)
+    if not self:draw_page(bb, view, r, sx, sy, W, H) then
+        return false
+    end
+    local c = r.rough and PageBackdrop.EDGE_ROUGH or PageBackdrop.EDGE
+    r:fill(bb, sx, sy, W, 1, c)
+    r:fill(bb, sx, sy + H - 1, W, 1, c)
+    r:fill(bb, sx, sy + 1, 1, H - 2, c)
+    r:fill(bb, sx + W - 1, sy + 1, 1, H - 2, c)
+    return true
+end
+
+-- The page's pixels for draw, the page at the screen rect (sx, sy, W, H).
+function PageBackdrop:draw_page(bb, view, r, sx, sy, W, H)
     if self.broken then
         return false
     end
-    local sx, sy, W, H = self:screen_rect(view)
     local x1, y1 = max(sx, r.cx), max(sy, r.cy)
     local x2, y2 = min(sx + W, r.cx + r.cw), min(sy + H, r.cy + r.ch)
     if x2 <= x1 or y2 <= y1 then

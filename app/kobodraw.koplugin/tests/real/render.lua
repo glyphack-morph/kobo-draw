@@ -43,6 +43,7 @@ local ffi = require("ffi")
 local time = require("ui/time")
 local PageBackdrop = require("kobodraw.page_backdrop")
 local Geometry = require("kobodraw.geometry")
+local Renderer = require("kobodraw.render")
 
 local floor, abs, max = math.floor, math.abs, math.max
 local SW, SH = 1264, 1680
@@ -184,19 +185,15 @@ for _, d in ipairs({ { "test.pdf", doc, 1 }, { "test.pdf", doc, 3 }, { "Alice.pd
 end
 
 -- A screen of the canvas: the page at a view, drawn by PageBackdrop:draw.
-local function screen_draw(D, n, scale, vx, vy, bbtype, rough)
+local function screen_draw(D, n, scale, vx, vy, bbtype)
     local w = SW
     local b = PageBackdrop.new{ document = D, page = n, w = w, h = PageBackdrop.height(D, n, w) }
     local bb = Blitbuffer.new(SW, SH, bbtype)
     bb:fill(Blitbuffer.COLOR_WHITE)
     local view = Geometry.Viewport.new(vx, vy, scale)
-    local r = { cx = 0, cy = 0, cw = SW, ch = SH }
+    local r = Renderer.new{}
+    r:set_clip(0, 0, SW, SH)
     local painted = b:draw(bb, view, r)
-    if rough then
-        r.rough = true
-        bb:fill(Blitbuffer.COLOR_WHITE)
-        b:draw(bb, view, r)
-    end
     return b, bb, painted, view
 end
 
@@ -211,15 +208,28 @@ for _, ty in ipairs(TYPES) do
             local zoom = zc[2] * SW / D:getNativePageDimensions(n).w
             local ref = reference(D, n, zoom, 1.0, ty[2])
             local sx, sy, W, H = b:screen_rect(view)
-            -- The page's part on screen.
-            local x1, y1 = max(0, sx), max(0, sy)
-            local x2, y2 = math.min(SW, sx + W, sx + ref:getWidth()), math.min(SH, sy + H, sy + ref:getHeight())
+            -- The page's part on screen, inside its edge line.
+            local x1, y1 = max(0, sx + 1), max(0, sy + 1)
+            local x2, y2 = math.min(SW, sx + W - 1, sx + ref:getWidth()), math.min(SH, sy + H - 1, sy + ref:getHeight())
             local worst, share = diff(bb, x1, y1, ref, x1 - sx, y1 - sy, x2 - x1, y2 - y1)
             note(string.format("page %dx%d at screen (%d, %d), held %d,%d %dx%d of %dx%d (renderPage %dx%d): max diff %d, %.4f%% off",
                 W, H, sx, sy, b.held.x, b.held.y, b.held.w, b.held.h, b.held.W, b.held.H,
                 ref:getWidth(), ref:getHeight(), worst, share * 100))
             T.truthy(share < 0.001, "the screen does not show the page as the reader renders it")
             T.truthy(abs(ref:getWidth() - W) <= 1 and abs(ref:getHeight() - H) <= 1, "page size on screen differs from the reader's")
+            -- The edge line where a side of the page is on screen.
+            local mx, my = floor((x1 + x2) / 2), floor((y1 + y2) / 2)
+            local edge = PageBackdrop.EDGE
+            for _, pt in ipairs({ { sx, my }, { sx + W - 1, my }, { mx, sy }, { mx, sy + H - 1 } }) do
+                if pt[1] >= 0 and pt[1] < SW and pt[2] >= 0 and pt[2] < SH then
+                    local r, g, bl = rgb(bb, pt[1], pt[2])
+                    if ty[1] == "BB8" then
+                        T.truthy(abs(r - edge.r) <= 2, "no grey edge at " .. pt[1] .. "," .. pt[2] .. ": " .. r)
+                    else
+                        T.truthy(r == edge.r and g == edge.g and bl == edge.b, "no grey edge at " .. pt[1] .. "," .. pt[2])
+                    end
+                end
+            end
             if zc[2] == 2.5 then
                 T.truthy(b.held.w < W or b.held.h < H, "a high zoom should hold a part only")
             end

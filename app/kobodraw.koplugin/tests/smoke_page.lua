@@ -11,7 +11,8 @@ own zoom; a pan that renders nothing, black and white frames and the page
 again at its end; a pinch that stretches the page and ends in exactly one
 render at the new zoom; a high zoom that holds only part of the page and
 renders again only when a pan ends outside it; an erased stroke giving the
-page pixels back without a render; the page pattern off the page; live
+page pixels back without a render; the page pattern off the page; the
+page's edge, light grey in clean renders and black in rough frames; live
 ink over the page going out as AUTO and its clean refresh in colour;
 free() and the canvas freeing the page when it closes; the pure parts
 (part, threshold) on 32 and 8 bit buffers. Run on its own:
@@ -307,6 +308,53 @@ T.case("the page pattern shows beside the page, not on it", function()
     end
     T.eq(on, 0, "no pattern on the page")
     T.truthy(beside > 0, "the pattern beside the page")
+    close(c)
+end)
+
+-- The colour of the page's edge at the middle of each side of its screen
+-- rect in bb, and of the pixels just outside and just inside the top.
+local function edge_of(bb, px, py, pw, ph)
+    local mx, my = px + floor(pw / 2), py + floor(ph / 2)
+    return { rgb(bb, mx, py), rgb(bb, mx, py + ph - 1), rgb(bb, px, my), rgb(bb, px + pw - 1, my) },
+        rgb(bb, mx, py - 1), rgb(bb, mx, py + 1)
+end
+
+T.case("the page's edge: light grey in clean renders, black in rough frames, over the page's outermost pixels", function()
+    local doc = FakeDocument.new()
+    local c = open(doc)
+    c:zoom_by(0.5)
+    Env.advance(2)
+    local px, py, pw, ph = c.backdrop:screen_rect(c.view)
+    local grey = PageBackdrop.EDGE
+    local sides, above, below = edge_of(c.canvas_bb, px, py, pw, ph)
+    for i, p in ipairs(sides) do
+        T.truthy(same(p, { grey.r, grey.g, grey.b }), "side " .. i .. ": " .. table.concat(p, ","))
+    end
+    T.truthy(same(above, { 0xFF, 0xFF, 0xFF }), "white above the page")
+    T.truthy(same(below, { 0xFF, 0xFF, 0xFF }), "the page's white margin under the edge")
+    T.eq(#doc.draws, 2, "the edge renders nothing")
+    -- Every rough frame of a pan shows the edge black where it moved to.
+    local seen = {}
+    local real = c.send_rough_frame
+    c.send_rough_frame = function(self, ...)
+        local x, y, w, h = self.backdrop:screen_rect(self:shown_view())
+        local list = edge_of(self.canvas_bb, x, y, w, h)
+        for _, p in ipairs(list) do
+            seen[#seen + 1] = p
+        end
+        return real(self, ...)
+    end
+    pan(c, 40, 60, 4)
+    c.send_rough_frame = nil
+    T.truthy(#seen >= 4, "rough frames: " .. #seen / 4)
+    for i, p in ipairs(seen) do
+        T.truthy(same(p, { 0, 0, 0 }), "rough frame side " .. i .. ": " .. table.concat(p, ","))
+    end
+    Env.advance(2)
+    px, py, pw, ph = c.backdrop:screen_rect(c.view)
+    sides = edge_of(c.canvas_bb, px, py, pw, ph)
+    T.truthy(same(sides[1], { grey.r, grey.g, grey.b }), "grey again after the pan")
+    Env.shows_full_render(c, "after the pan")
     close(c)
 end)
 
