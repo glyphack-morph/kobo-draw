@@ -7,6 +7,13 @@ A book note's kobodraw block has
            on the tablet, id = KOReader's partial MD5 of the file }
 Only title is required; the others are left out when unknown.
 
+A page note (the note beside one page of a book with fixed pages) has the
+same book block and
+  page = { n = page number from 1, w, h = size of the page in note units
+           (the page lies at x 0..w, y 0..h), of = the book's page count
+           when the note was made (optional) }
+A page note is never the book's note: there is one of each page at most.
+
 A reference to a place in the book (customData.kobodraw_ref of a stamp or
 a card header) is
   { file, id, title, page, label, xp, chapter }
@@ -132,30 +139,81 @@ function Book.same(a, b)
     return a.file ~= nil and a.file == b.file
 end
 
--- The id of the note of a book among note summaries ({ id, book }), found
--- by the book's id first and then by its file, so a moved or renamed file
--- still finds its note. nil when none.
-function Book.find_note(summaries, book)
-    if book.id then
-        for _, s in ipairs(summaries) do
-            if type(s.book) == "table" and s.book.id == book.id then
-                return s.id
-            end
-        end
+-- How the book block `b` of a note (or the { id, file } of a summary)
+-- names `book`: 1 by the book's id, 2 by its file (so a moved or renamed
+-- file still finds its note), nil when it does not.
+function Book.match(b, book)
+    if type(b) ~= "table" then
+        return nil
     end
-    if book.file then
-        for _, s in ipairs(summaries) do
-            if type(s.book) == "table" and s.book.file == book.file then
-                return s.id
-            end
-        end
+    if book.id and b.id == book.id then
+        return 1
+    end
+    if book.file and b.file == book.file then
+        return 2
     end
     return nil
+end
+
+-- The id of the note of a book among note summaries ({ id, book, page }),
+-- found by the book's id first and then by its file, or nil. Without `n`
+-- the book's own note, which is no page note; with `n` the note of page n.
+function Book.find_note(summaries, book, n)
+    local by_file
+    for _, s in ipairs(summaries) do
+        local how = s.page == n and Book.match(s.book, book)
+        if how == 1 then
+            return s.id
+        elseif how == 2 then
+            by_file = by_file or s.id
+        end
+    end
+    return by_file
 end
 
 -- The name a new note of a book gets.
 function Book.note_name(book)
     return Book.short(book.title, Book.TITLE_CHARS)
+end
+
+-- The name a new note of page n of a book gets.
+function Book.page_name(book, n)
+    return Book.note_name(book) .. " p. " .. n
+end
+
+-- v when it is a page number (a whole number from 1), else nil.
+function Book.page_number(v)
+    return type(v) == "number" and v >= 1 and v < math.huge and v == math.floor(v) and v or nil
+end
+
+local function size(v)
+    return type(v) == "number" and v > 0 and v < math.huge
+end
+
+-- The page block of a decoded kobodraw block as a plain table, or nil
+-- unless n is a whole number from 1 and w and h are sizes above 0. of is
+-- left out unless it is a whole number from 1; unknown fields are dropped.
+function Book.page(t)
+    if type(t) ~= "table" or not Book.page_number(t.n) or not size(t.w) or not size(t.h) then
+        return nil
+    end
+    return { n = t.n, w = t.w, h = t.h, of = Book.page_number(t.of) }
+end
+
+-- The summaries of `list` (Store:list) that are no page notes, in order.
+function Book.without_pages(list)
+    local out = {}
+    for _, s in ipairs(list) do
+        if not s.page then
+            out[#out + 1] = s
+        end
+    end
+    return out
+end
+
+-- The page block ready to encode.
+function Book.encode_page(p)
+    return codec.object({ n = p.n, w = p.w, h = p.h, of = p.of })
 end
 
 -- References to a place in the book.

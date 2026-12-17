@@ -345,6 +345,8 @@ function Ink.new_note(fields)
         files = fields.files or {},
         -- The book this note belongs to (book.lua), or nil for a free note.
         book = fields.book,
+        -- The page of the book a page note is beside (Book.page), or nil.
+        page = fields.page,
         clock = fields.clock or function() return os.time() * 1000 end,
         by_id = {},
         -- Bounding boxes by element (elements are never changed in place,
@@ -466,6 +468,7 @@ function Ink.note_from_table(t, clock)
         app_state = app,
         files = Ink.file_metas(t.files),
         book = Book.block(meta.book),
+        page = Book.page(meta.page),
         clock = clock,
     }
     return note, dropped
@@ -520,6 +523,9 @@ function Note:to_table()
     }
     if self.book then
         meta.book = Book.encode(self.book)
+    end
+    if self.page then
+        meta.page = Book.encode_page(self.page)
     end
     self:forget_old_deleted()
     if next(self.deleted) then
@@ -629,11 +635,12 @@ end
 
 -- Short summary used for listings and the welcome comparison. files lists
 -- the file ids the note's pictures show; book is { id, file } of the book
--- of a book note.
+-- of a book note or page note, page the page number of a page note, empty
+-- true when the note has no elements at all (also none it cannot read).
 function Note:summary()
     local book = self.book and { id = self.book.id, file = self.book.file } or nil
     return { id = self.id, name = self.name, created = self.created, updated = self.updated, files = self:file_ids(),
-        book = book }
+        book = book, page = self.page and self.page.n, empty = #self.elements == 0 and #self.unread == 0 }
 end
 
 local function weak_keys()
@@ -1158,9 +1165,13 @@ function Note:merge_document(t)
         self.deleted[id] = math.max(self.deleted[id] or 0, at)
     end
     -- The tablet knows the book best; a copy from elsewhere only fills in a
-    -- book block this note lacks.
+    -- book block this note lacks, and the page with it, so a book's own
+    -- note never turns into a page note.
     if not self.book then
         self.book = Book.block(meta.book)
+        if self.book and not self.page then
+            self.page = Book.page(meta.page)
+        end
     end
     -- A picture's bytes never change, so the files maps simply join.
     for id, f in pairs(Ink.file_metas(t.files)) do
