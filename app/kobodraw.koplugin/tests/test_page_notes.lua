@@ -1,0 +1,294 @@
+-- Page notes (the note beside one page of a book): the page block, the
+-- note's metadata and the store's index of them.
+local T = require("helper")
+local Book = require("kobodraw.book")
+local Ink = require("kobodraw.ink")
+local Store = require("kobodraw.store")
+local X = require("kobodraw.excalidraw")
+local codec = require("kobodraw.jsoncodec")
+
+local BOOK = { title = "Classical Mechanics", authors = { "Goldstein" }, file = "/mnt/onboard/cm.pdf", id = "md5-cm" }
+local OTHER = { title = "Optics", authors = {}, file = "/mnt/onboard/optics.pdf", id = "md5-op" }
+local PAGE = { n = 41, w = 1264, h = 1788, of = 312 }
+
+local function clock() return 1762700500123 end
+
+local function roundtrip(note)
+    return assert(Ink.note_from_table(codec.decode(codec.encode(note:to_table())), clock))
+end
+
+local function box(id)
+    return X.box(id, "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 1)
+end
+
+local function list_dir(d)
+    local out = {}
+    local p = io.popen('ls -a "' .. d .. '" 2>/dev/null')
+    for name in p:lines() do out[#out + 1] = name end
+    p:close()
+    return out
+end
+
+local function make_dir(d) os.execute('mkdir -p "' .. d .. '"') end
+
+local base = os.tmpname()
+os.remove(base)
+
+local function fresh(name)
+    local dir = base .. "-kobodraw-pages-" .. name
+    os.execute('rm -rf "' .. dir .. '"')
+    return dir
+end
+
+local function new_store(dir)
+    return Store.new{ dir = dir, list_dir = list_dir, make_dir = make_dir, clock = function() return 1 end }
+end
+
+local function write(path, data)
+    local f = assert(io.open(path, "wb"))
+    f:write(data)
+    f:close()
+end
+
+local function read(path)
+    local f = assert(io.open(path, "rb"))
+    local data = f:read("*a")
+    f:close()
+    return data
+end
+
+-- Random letters for note ids: a counter, so every id differs.
+local function letters()
+    local n = 0
+    return function(_, top)
+        n = n + 1
+        return n % top + 1
+    end
+end
+
+T.case("a page block is checked and copied", function()
+    T.same(Book.page(PAGE), PAGE)
+    T.same(Book.page({ n = 3, w = 10.5, h = 20, of = "x", extra = 1 }), { n = 3, w = 10.5, h = 20 })
+    T.eq(Book.page({ n = 0, w = 1, h = 1 }), nil)
+    T.eq(Book.page({ n = 1.5, w = 1, h = 1 }), nil)
+    T.eq(Book.page({ n = 1, w = 0, h = 1 }), nil)
+    T.eq(Book.page({ n = 1, w = 1, h = 0 / 0 }), nil)
+    T.eq(Book.page({ n = 1, w = 1, h = math.huge }), nil)
+    T.eq(Book.page("41"), nil)
+    T.eq(Book.page_name(BOOK, 41), "Classical Mechanics p. 41")
+end)
+
+T.case("the page block survives save and load; a note without it is as before", function()
+    local note = Ink.new_note{ id = "p", name = "P", created = 1, updated = 2, clock = clock, book = BOOK, page = PAGE }
+    local back = roundtrip(note)
+    T.same(back.page, PAGE)
+    T.same(back.book, BOOK)
+    T.same(codec.decode(codec.encode(note:to_table())).kobodraw.page, PAGE)
+    local plain = Ink.new_note{ id = "b", name = "B", created = 1, updated = 2, clock = clock, book = BOOK }
+    local meta = codec.decode(codec.encode(plain:to_table())).kobodraw
+    T.same(meta, { format = Ink.FORMAT, id = "b", created = 1, updated = 2, device = Ink.DEVICE,
+        book = { title = BOOK.title, authors = BOOK.authors, file = BOOK.file, id = BOOK.id } },
+        "no page key, nothing else changed")
+    T.eq(roundtrip(plain).page, nil)
+    -- A broken page block is dropped, the note still loads.
+    local t = codec.decode(codec.encode(note:to_table()))
+    t.kobodraw.page = { n = "x" }
+    T.eq(assert(Ink.note_from_table(t, clock)).page, nil)
+end)
+
+T.case("the summary has the page number and whether the note is empty", function()
+    local note = Ink.new_note{ id = "p", clock = clock, book = BOOK, page = PAGE }
+    local s = note:summary()
+    T.eq(s.page, 41)
+    T.eq(s.empty, true)
+    note:apply(Ink.change({}, { box("r1") }))
+    T.eq(note:summary().empty, false)
+    T.eq(Ink.new_note{ id = "f", clock = clock }:summary().page, nil)
+end)
+
+T.case("a hub copy fills in book and page only together, never turning a book note into a page note", function()
+    local page_note = Ink.new_note{ id = "p", clock = clock, book = BOOK, page = PAGE }
+    local doc = codec.decode(codec.encode(page_note:to_table()))
+    local bare = Ink.new_note{ id = "p", clock = clock }
+    bare:merge_document(doc)
+    T.same(bare.book, BOOK)
+    T.same(bare.page, PAGE)
+    local book_note = Ink.new_note{ id = "p", clock = clock, book = BOOK }
+    book_note:merge_document(doc)
+    T.eq(book_note.page, nil, "a book note stays a book note")
+    -- A copy without them leaves a page note as it is.
+    page_note:merge_document(codec.decode(codec.encode(Ink.new_note{ id = "p", clock = clock }:to_table())))
+    T.same(page_note.page, PAGE)
+end)
+
+T.case("find_note keeps book notes and page notes apart", function()
+    local list = {
+        { id = "page41", book = { id = "md5" }, page = 41 },
+        { id = "page41-file", book = { file = "/b.pdf" }, page = 41 },
+        { id = "book", book = { id = "md5" } },
+        { id = "page7", book = { file = "/b.pdf" }, page = 7 },
+    }
+    T.eq(Book.find_note(list, { id = "md5", file = "/b.pdf" }), "book")
+    T.eq(Book.find_note(list, { id = "md5", file = "/b.pdf" }, 41), "page41")
+    T.eq(Book.find_note(list, { id = "new", file = "/b.pdf" }, 41), "page41-file")
+    T.eq(Book.find_note(list, { id = "md5", file = "/b.pdf" }, 7), "page7")
+    T.eq(Book.find_note(list, { id = "md5" }, 8), nil)
+    T.same(Book.without_pages(list), { list[3] })
+end)
+
+T.case("new_page is not on disk until its first save, then it is found", function()
+    local dir = fresh("new")
+    local s = new_store(dir)
+    local note = assert(s:new_page(1762700000, BOOK, PAGE, letters()))
+    T.eq(note.name, "Classical Mechanics p. 41")
+    T.same(note.page, PAGE)
+    T.same(note.book, BOOK)
+    T.falsy(s:exists(note.id), "nothing written yet")
+    T.eq(s:find_page(BOOK, 41), nil)
+    T.same(s:book_pages(BOOK), {})
+    T.eq(s:new_page(1762700000, BOOK, { n = 0, w = 1, h = 1 }), nil, "a bad page block is refused")
+    -- Another new note never takes the id meanwhile.
+    local same = function() return 1 end
+    local held = assert(s:new_page(1762700000, BOOK, { n = 1, w = 1, h = 1 }, same))
+    local n = 0
+    local other = assert(s:create(1762700000, function() n = n + 1; return n <= 4 and 1 or 2 end))
+    T.truthy(other.id ~= held.id, "create skips a held id")
+    assert(s:save(note))
+    T.eq(s:find_page(BOOK, 41), note.id)
+    T.same(s:book_pages(BOOK), { [41] = { id = note.id, empty = true } })
+    T.eq(s:find_book(BOOK), nil, "a page note is not the book's note")
+    os.execute('rm -rf "' .. dir .. '"')
+end)
+
+T.case("the first save of a new page note never writes over a file that took its id", function()
+    local dir = fresh("taken")
+    local s = new_store(dir)
+    local note = assert(s:new_page(1762700000, BOOK, PAGE, letters()))
+    make_dir(dir)
+    write(s:path(note.id), "someone else's")
+    local ok, err = s:save(note)
+    T.falsy(ok)
+    T.eq(type(err), "string")
+    local f = assert(io.open(s:path(note.id), "rb"))
+    T.eq(f:read("*a"), "someone else's")
+    f:close()
+    os.execute('rm -rf "' .. dir .. '"')
+end)
+
+T.case("book_pages follows saves, erasing and deletes without decoding notes", function()
+    local dir = fresh("pages")
+    local s = new_store(dir)
+    local random = letters()
+    local book_note = assert(s:create_book(1762700000, BOOK, random))
+    local p41 = assert(s:new_page(1762700001, BOOK, PAGE, random))
+    p41:apply(Ink.change({}, { box("r1") }))
+    assert(s:save(p41))
+    local p7 = assert(s:new_page(1762700002, BOOK, { n = 7, w = 1264, h = 1788 }, random))
+    assert(s:save(p7))
+    local op = assert(s:new_page(1762700003, OTHER, PAGE, random))
+    assert(s:save(op))
+    T.same(s:book_pages(BOOK), { [41] = { id = p41.id, empty = false }, [7] = { id = p7.id, empty = true } })
+    T.same(s:book_pages(OTHER), { [41] = { id = op.id, empty = true } })
+    T.eq(s:find_book(BOOK), book_note.id, "the book's note is still its own")
+    -- After the first call no note is decoded and the folder is not listed.
+    local loads, lists = 0, 0
+    local load, ls = s.load, s.list_dir
+    s.load = function(self, id) loads = loads + 1; return load(self, id) end
+    s.list_dir = function(d)
+        if d == dir then lists = lists + 1 end
+        return ls(d)
+    end
+    s:book_pages(BOOK)
+    -- The last element erased.
+    p41:apply(Ink.change({ p41.elements[1] }, {}))
+    assert(s:save(p41))
+    T.same(s:book_pages(BOOK)[41], { id = p41.id, empty = true })
+    -- Deleted.
+    s:delete(p7.id)
+    T.eq(s:book_pages(BOOK)[7], nil)
+    T.eq(loads, 0, "no note decoded")
+    T.eq(lists, 0, "the folder not listed again")
+    s.load, s.list_dir = nil, ls
+    -- A fresh store, as after a restart, reads the same from the index,
+    -- which goes to disk at the next listing.
+    s:list()
+    local again = new_store(dir)
+    local l2 = 0
+    again.load = function(self, id) l2 = l2 + 1; return load(self, id) end
+    T.same(again:book_pages(BOOK), { [41] = { id = p41.id, empty = true } })
+    T.eq(l2, 0, "the index is enough")
+    os.execute('rm -rf "' .. dir .. '"')
+end)
+
+T.case("find_page with two books and notes that cannot be read", function()
+    local dir = fresh("broken")
+    local s = new_store(dir)
+    local random = letters()
+    local mine = assert(s:new_page(1762700001, BOOK, PAGE, random))
+    assert(s:save(mine))
+    local theirs = assert(s:new_page(1762700002, OTHER, PAGE, random))
+    assert(s:save(theirs))
+    local p9 = assert(s:new_page(1762700003, BOOK, { n = 9, w = 1, h = 1 }, random))
+    assert(s:save(p9))
+    s:list()
+    write(s:path(mine.id), "{ broken")
+    s = new_store(dir)
+    T.eq(s:find_page(BOOK, 41), mine.id, "a page note that cannot be read still counts")
+    T.eq(s:find_page(OTHER, 41), theirs.id)
+    T.eq(s:find_page(BOOK, 9), p9.id)
+    T.eq(s:find_page({ file = OTHER.file }, 41), theirs.id, "by file")
+    T.eq(s:find_page(BOOK, 10), nil)
+    T.same(s:book_pages(BOOK)[41], { id = mine.id, empty = false }, "an unreadable page is not empty")
+    -- A page note that loads wins over one that does not.
+    local good = Ink.new_note{ id = "20261101-000000-good", name = "copy", created = 1, updated = 1, clock = clock,
+        book = BOOK, page = PAGE }
+    assert(s:save(good))
+    T.eq(s:find_page(BOOK, 41), good.id)
+    os.execute('rm -rf "' .. dir .. '"')
+end)
+
+T.case("an index entry from before page notes is read again once", function()
+    local dir = fresh("upgrade")
+    local s = new_store(dir)
+    local note = assert(s:new_page(1762700000, BOOK, PAGE, letters()))
+    assert(s:save(note))
+    local plain = assert(s:create(1762700001, letters()))
+    s:list()
+    -- Written by an older Draw: no page, no empty.
+    local idx = codec.decode(read(dir .. "/" .. Store.INDEX))
+    for _, e in pairs(idx) do
+        e.page, e.empty = nil, nil
+    end
+    write(dir .. "/" .. Store.INDEX, codec.encode(idx))
+    s = new_store(dir)
+    local loads, load = 0, s.load
+    s.load = function(self, id) loads = loads + 1; return load(self, id) end
+    T.eq(s:find_page(BOOK, 41), note.id)
+    T.eq(loads, 2, "each old entry read once")
+    s:list()
+    T.eq(loads, 2, "then the index is enough")
+    T.eq(s:find_book(BOOK), nil)
+    T.truthy(plain.id)
+    -- The new index keeps the old fields an older Draw reads.
+    local entry = codec.decode(read(dir .. "/" .. Store.INDEX))[note.id]
+    T.eq(type(entry.files), "table")
+    T.eq(entry.page, 41)
+    T.eq(entry.empty, true)
+    os.execute('rm -rf "' .. dir .. '"')
+end)
+
+T.case("an old entry of a note that cannot be read keeps its name and book", function()
+    local dir = fresh("old-broken")
+    local s = new_store(dir)
+    local note = assert(s:create_book(1762700000, BOOK, letters()))
+    s:list()
+    write(dir .. "/" .. Store.INDEX, codec.encode({ [note.id] = { name = "Old", size = 1, updated = 5,
+        book = { id = BOOK.id } } }))
+    write(s:path(note.id), "{ broken")
+    s = new_store(dir)
+    local _, broken = s:list()
+    T.eq(#broken, 1)
+    T.eq(broken[1].name, "Old")
+    T.eq(s:find_book(BOOK), note.id, "so no second book note is made")
+    os.execute('rm -rf "' .. dir .. '"')
+end)

@@ -56,6 +56,11 @@ function Store.new(opts)
         -- kind }, so listing again does not decode them again while they
         -- stay as they were (unchanged).
         bad_files = {},
+        -- Ids handed to notes not written yet (new_page), so no other new
+        -- note takes them; an id leaves once its note is on disk.
+        reserved = {},
+        -- True once list() ran in this session (book_pages).
+        listed = false,
     }, Store)
     if self.make_dir then
         self.make_dir(self.dir)
@@ -373,12 +378,22 @@ function Store:encode(note)
     return DocJson.encode(note:to_table())
 end
 
+-- Writes the note and its index entry. The first save of a note made by
+-- new_page never writes over a file that took its id meanwhile from
+-- outside Draw.
 function Store:save(note)
+    if self.reserved[note.id] and self:exists(note.id) then
+        return false, "note id taken"
+    end
     if self.make_dir then
         self.make_dir(self.dir)
     end
     local data = self:encode(note)
     local ok, err = Store.write_atomic(self:path(note.id), data)
+    if ok then
+        self.reserved[note.id] = nil
+    end
+    -- Before the index is read the first listing finds the note on disk.
     if ok and self.summaries then
         local s = note:summary()
         s.size = #data
@@ -439,13 +454,20 @@ function Store:_load_index()
         return
     end
     for id, s in pairs(t) do
-        -- An entry from before pictures has no files list; the note is
-        -- read again once to fill it.
-        if type(s) == "table" and type(id) == "string" and type(s.files) == "table" then
+        if type(s) == "table" and type(id) == "string" then
             s.id = id
+            -- An entry from before pictures has no files list, one from
+            -- before page notes no empty: such an entry keeps the last
+            -- known name and book of a note that does not load, but the
+            -- note is read again once (stale) to fill in what it lacks.
+            if type(s.files) ~= "table" or type(s.empty) ~= "boolean" then
+                s.files = type(s.files) == "table" and s.files or {}
+                s.stale = true
+            end
             if type(s.book) ~= "table" then
                 s.book = nil
             end
+            s.page = Book.page_number(s.page)
             if type(s.modified) ~= "number" then
                 s.modified = nil
             end
@@ -459,7 +481,8 @@ function Store:_save_index()
     for id, s in pairs(self.summaries) do
         t[id] = { name = s.name, created = s.created, updated = s.updated, size = s.size, modified = s.modified,
             files = codec.array(s.files or {}),
-            book = s.book and codec.object({ id = s.book.id, file = s.book.file }) or nil }
+            book = s.book and codec.object({ id = s.book.id, file = s.book.file }) or nil,
+            page = s.page, empty = s.empty }
     end
     if Store.write_atomic(self.dir .. "/" .. Store.INDEX, codec.encode(codec.object(t))) then
         self.index_dirty = false
@@ -489,7 +512,7 @@ end
 function Store:_summary(id)
     local size, modified = self:_stamp(id)
     local s = self.summaries[id]
-    if s and unchanged(s, size, modified) then
+    if s and not s.stale and unchanged(s, size, modified) then
         return s
     end
     local bad = self.bad_files[id]
@@ -518,15 +541,24 @@ function Store:loads(id)
     return self:_summary(id) ~= nil
 end
 
--- Summaries {id, name, created, updated, files, book} of every note that
--- loads, newest first; files lists the file ids its pictures show, book is
--- { id, file } for the note of a book. A note file is only decoded when the
+-- Order of the lists: the latest updated first, then the larger id.
+local function newest_first(a, b)
+    if (a.updated or 0) ~= (b.updated or 0) then
+        return (a.updated or 0) > (b.updated or 0)
+    end
+    return a.id > b.id
+end
+
+-- Summaries {id, name, created, updated, files, book, page} of every note
+-- that loads, newest first; files lists the file ids its pictures show,
+-- book is { id, file } for the note of a book or of one of its pages, page
+-- the page number of a page note. A note file is only decoded when the
 -- index has no entry for it or its size or modification time changed, so
 -- listing many notes stays quick.
 -- Second: the note files that do not load, newest first, as { id, name,
--- updated, book, error, kind, unreadable = true }, with the name, time and
--- book the index last knew (the id for a name when it knew none) and kind
--- as for load. Everything that sends, merges or finds pictures uses only
+-- updated, book, page, error, kind, unreadable = true }, with the name,
+-- time, book and page the index last knew (the id for a name when it knew
+-- none) and kind as for load. Everything that sends, merges or finds pictures uses only
 -- the first list, so it never touches them.
 function Store:list()
     self:_load_index()
@@ -538,11 +570,11 @@ function Store:list()
             local s, bad = self:_summary(id)
             if s then
                 out[#out + 1] = { id = id, name = s.name, created = s.created, updated = s.updated,
-                    files = s.files or {}, book = s.book }
+                    files = s.files or {}, book = s.book, page = s.page }
             elseif bad.kind ~= "missing" then
                 local old = self.summaries[id] or {}
                 broken[#broken + 1] = { id = id, name = old.name or id, updated = old.updated, book = old.book,
-                    error = bad.error, kind = bad.kind, unreadable = true }
+                    page = old.page, error = bad.error, kind = bad.kind, unreadable = true }
             end
         end
     end
@@ -560,12 +592,7 @@ function Store:list()
     if self.index_dirty then
         self:_save_index()
     end
-    local function newest_first(a, b)
-        if (a.updated or 0) ~= (b.updated or 0) then
-            return (a.updated or 0) > (b.updated or 0)
-        end
-        return a.id > b.id
-    end
+    self.listed = true
     table.sort(out, newest_first)
     table.sort(broken, newest_first)
     return out, broken
@@ -574,18 +601,23 @@ end
 -- How many ids a new note tries before it gives up.
 Store.CREATE_TRIES = 100
 
--- Creates, saves and returns an empty note named after `now`, under an id
--- no file has, readable or not. nil and why not when no free id was found
--- or the note could not be saved.
-function Store:create(now, random)
-    local id
+-- An id for a new note made at `now` that no file has, readable or not,
+-- and no note made by new_page holds; nil when none was found.
+function Store:_free_id(now, random)
     for _ = 1, Store.CREATE_TRIES do
         local try = Ink.new_note_id(now, random)
-        if not self:exists(try) then
-            id = try
-            break
+        if not self:exists(try) and not self.reserved[try] then
+            return try
         end
     end
+    return nil
+end
+
+-- Creates, saves and returns an empty note named after `now`, under a
+-- free id (_free_id). nil and why not when no free id was found or the
+-- note could not be saved.
+function Store:create(now, random)
+    local id = self:_free_id(now, random)
     if not id then
         return nil, "no free note id"
     end
@@ -607,9 +639,76 @@ end
 -- and then by its file, or nil. A note that loads comes first; else one
 -- that does not load but whose book the index knew, so a note of the book
 -- that cannot be read is never replaced by a second one.
+-- Page notes never count.
 function Store:find_book(book)
     local notes, broken = self:list()
     return Book.find_note(notes, book) or Book.find_note(broken, book)
+end
+
+-- The page notes of a book, from the index without decoding a note:
+-- { [n] = { id = note id, empty = true when it has no elements } }. The
+-- reader asks at every page turn, so only the first call of a session
+-- lists the notes folder (list(): notes changed, added or removed while
+-- Draw did not watch); from then on save, merge_document and delete keep
+-- the index right and this only walks it. Of two notes of one page the
+-- one find_page gives (as Book.find_note: a note that loads first, by the
+-- book's id, then by its file); a page note that does not load counts as
+-- not empty.
+function Store:book_pages(book)
+    if not self.listed then
+        self:list()
+    end
+    local best = {}
+    for id, s in pairs(self.summaries) do
+        local how = s.page and Book.match(s.book, book)
+        if how then
+            local bad = self.bad_files[id] ~= nil
+            local rank = how + (bad and 2 or 0)
+            local b = best[s.page]
+            if not b or rank < b.rank or (rank == b.rank and newest_first(s, b.s)) then
+                best[s.page] = { rank = rank, s = s, bad = bad }
+            end
+        end
+    end
+    local out = {}
+    for n, b in pairs(best) do
+        out[n] = { id = b.s.id, empty = not b.bad and b.s.empty == true }
+    end
+    return out
+end
+
+-- The id of the note of page n of a book, or nil; like find_book it lists
+-- the folder first, and a page note that cannot be read still counts, so
+-- it is never replaced by a second one.
+function Store:find_page(book, n)
+    self:list()
+    local p = self:book_pages(book)[n]
+    return p and p.id
+end
+
+-- A new, empty note of page `page` (Book.page) of `book`, named after the
+-- book and the page, under a free id it keeps until its first save, which
+-- writes it: a page the owner only looked at leaves no file. nil and why
+-- not for a bad page block or when no free id was found.
+function Store:new_page(now, book, page, random)
+    page = Book.page(page)
+    if not page then
+        return nil, "bad page"
+    end
+    local id = self:_free_id(now, random)
+    if not id then
+        return nil, "no free note id"
+    end
+    self.reserved[id] = true
+    return Ink.new_note{
+        id = id,
+        name = Book.page_name(book, page.n),
+        created = now,
+        updated = now,
+        clock = self.clock,
+        book = book,
+        page = page,
+    }
 end
 
 -- Creates, saves and returns the note of a book, named after its title;
