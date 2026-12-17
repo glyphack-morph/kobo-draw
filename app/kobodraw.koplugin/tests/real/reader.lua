@@ -49,6 +49,9 @@ local function main(ui)
     if not plugin then
         return
     end
+    -- One page at a time: the setting's other way, in the same build as
+    -- column.lua.
+    plugin.shared.settings:set("page_notes", "page")
     shot("01-reader")
 
     T.case("the Draw menu builds with Notes beside this page and Pages with notes", function()

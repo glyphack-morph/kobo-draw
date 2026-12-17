@@ -1,7 +1,9 @@
 #!/bin/sh
 # Page notes against a real KOReader build, no fakes: the page render
 # against real MuPDF (render.lua), then the plugin in the real reader,
-# headless (reader.lua, with drive.lua). Not part of tests/run.lua. Downloads nothing.
+# headless (reader.lua, with drive.lua), then with all pages in one
+# column (column.lua) on the test PDF render.lua writes and on Alice.pdf.
+# Not part of tests/run.lua. Downloads nothing.
 #
 #   app/kobodraw.koplugin/tests/real/run.sh <KOReader build folder> [out folder]
 #
@@ -49,7 +51,9 @@ reader() {
     grep -E "$show" "$out/$3.log"
     grep -q 'passed, 0 failed' "$out/$3.log" || { status=1; sed -n '/passed, /,$p' "$out/$3.log"; }
 }
-reader reader.lua Alice.pdf reader "the plugin in the real reader, headless"
+reader reader.lua Alice.pdf reader "the plugin in the real reader, headless, one page at a time"
+reader column.lua test.pdf column-mixed "all pages in one column, the mixed-size test PDF"
+reader column.lua Alice.pdf column-alice "all pages in one column, Alice.pdf"
 
 echo "logs and screenshots: $out"
 [ $status -eq 0 ] && echo PASS || echo FAIL
