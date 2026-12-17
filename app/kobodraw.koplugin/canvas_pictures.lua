@@ -117,13 +117,23 @@ function CanvasPictures.install(Canvas, helpers)
         if self.store and self.store.list_dir then
             self.store:prune_files(self.note)
         end
+        self.images = self:new_images(self.note)
+        self.renderer.images = self.images
+        -- Stored copies to make, in order: { note, file }, and their keys.
+        self.copy_queue = { list = {}, keys = {} }
+        self.copies_fn = self.copies_fn or function() self:make_copies() end
+    end
+
+    -- The painter of a note's pictures, with its stored copies.
+    function Canvas:new_images(note)
+        local id = note.id
         local copies = self.store and self.store.copy_path
-        self.images = Images.new{
+        return Images.new{
             file_path = function(file_id)
-                return self.store and self.store:file_path(self.note.id, file_id)
+                return self.store and self.store:file_path(id, file_id)
             end,
-            copy_path = copies and function(file_id) return self.store:copy_path(self.note.id, file_id) end or nil,
-            want_copy = function(file_id) self:want_copy(self.note.id, file_id) end,
+            copy_path = copies and function(file_id) return self.store:copy_path(id, file_id) end or nil,
+            want_copy = function(file_id) self:want_copy(id, file_id) end,
             write_file = Store.write_atomic,
             order = CanvasPictures.pixel_order(),
             enlarge = true,
@@ -131,14 +141,10 @@ function CanvasPictures.install(Canvas, helpers)
             screen_h = self.sh,
             on_missing = function(file_id)
                 if self.sync then
-                    self.sync.files:download(self.note.id, file_id)
+                    self.sync.files:download(id, file_id)
                 end
             end,
         }
-        self.renderer.images = self.images
-        -- Stored copies to make, in order: { note, file }, and their keys.
-        self.copy_queue = { list = {}, keys = {} }
-        self.copies_fn = self.copies_fn or function() self:make_copies() end
     end
 
     -- The screen size changed.

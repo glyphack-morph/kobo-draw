@@ -86,6 +86,11 @@ function PageBackdrop.new(o)
         renders = 0,
         -- True once a render failed: the page is left out from then on.
         broken = false,
+        -- With `later` set (the column of pages, canvas_pages.lua) a clean
+        -- draw never renders: it paints what is held, stretched when of
+        -- another zoom, and sets `due`; prepare() renders.
+        later = o.later or false,
+        due = false,
     }, PageBackdrop)
 end
 
@@ -262,14 +267,43 @@ function PageBackdrop:draw(bb, view, r)
         end
         return self:draw_rough(bb, view.scale, sx, sy, W, H, x1, y1, x2, y2)
     end
-    if not (held and held.scale == view.scale and held.x <= x1 - sx and held.y <= y1 - sy
-            and held.x + held.w >= x2 - sx and held.y + held.h >= y2 - sy) then
+    if not self:holds(view.scale, sx, sy, x1, y1, x2, y2) then
+        if self.later then
+            self.due = true
+            return held ~= nil and self:draw_scaled(bb, held.bb, view.scale, sx, sy, W, H, x1, y1, x2, y2)
+        end
         held = self:hold(bb, view.scale, W, H, sx, sy)
         if not held then
             return false
         end
     end
     return self:blit(bb, held.bb, sx, sy, x1, y1, x2, y2)
+end
+
+-- True when the held part is of `scale` and covers the screen rect
+-- x1 <= x < x2, y1 <= y < y2 of the page placed at screen (sx, sy).
+function PageBackdrop:holds(scale, sx, sy, x1, y1, x2, y2)
+    local held = self.held
+    return held ~= nil and held.scale == scale and held.x <= x1 - sx and held.y <= y1 - sy
+        and held.x + held.w >= x2 - sx and held.y + held.h >= y2 - sy
+end
+
+-- Renders now what a clean draw at `view` on a screen the size of bb
+-- needs, unless it is held already or none of the page is on screen.
+-- Returns true when it rendered.
+function PageBackdrop:prepare(bb, view)
+    self.due = false
+    if self.broken then
+        return false
+    end
+    local sx, sy, W, H = self:screen_rect(view)
+    local x1, y1 = max(sx, 0), max(sy, 0)
+    local x2, y2 = min(sx + W, bb:getWidth()), min(sy + H, bb:getHeight())
+    if x2 <= x1 or y2 <= y1 or self:holds(view.scale, sx, sy, x1, y1, x2, y2) then
+        return false
+    end
+    self:hold(bb, view.scale, W, H, sx, sy)
+    return true
 end
 
 -- Blits the part of the held page, or of its copy `src`, that lies in the
@@ -289,12 +323,17 @@ end
 -- A rough frame: the black and white copy, stretched when the held part
 -- is of another zoom (a pinch). Nothing is rendered.
 function PageBackdrop:draw_rough(bb, scale, sx, sy, W, H, x1, y1, x2, y2)
+    return self:draw_scaled(bb, self:rough_copy(), scale, sx, sy, W, H, x1, y1, x2, y2)
+end
+
+-- Paints `src`, the held part or its black and white copy, at `scale`:
+-- one blit at the held zoom, else stretched.
+function PageBackdrop:draw_scaled(bb, src, scale, sx, sy, W, H, x1, y1, x2, y2)
     local held = self.held
-    local rough = self:rough_copy()
     if held.scale == scale then
-        return self:blit(bb, rough, sx, sy, x1, y1, x2, y2)
+        return self:blit(bb, src, sx, sy, x1, y1, x2, y2)
     end
-    if not Stretch.can(bb, rough) then
+    if not Stretch.can(bb, src) then
         return false
     end
     -- Where the held part lands at the new zoom: its pixels are kx by ky
@@ -306,7 +345,7 @@ function PageBackdrop:draw_rough(bb, scale, sx, sy, W, H, x1, y1, x2, y2)
     if x2 <= x1 or y2 <= y1 then
         return false
     end
-    Stretch.blit(bb, x1, y1, x2, y2, rough, fx, fy, kx, ky)
+    Stretch.blit(bb, x1, y1, x2, y2, src, fx, fy, kx, ky)
     return true
 end
 
