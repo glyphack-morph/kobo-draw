@@ -44,6 +44,7 @@ local ImageFiles = require("kobodraw.image_files")
 local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
 local NotesBrowser = require("kobodraw.notes_browser")
+local PageOverlay = require("kobodraw.page_overlay")
 local Pairing = require("kobodraw.pairing")
 local Paper = require("kobodraw.paper")
 local Protocol = require("kobodraw.protocol")
@@ -193,6 +194,13 @@ function KoboDraw:init()
         self:hook_highlights(self.ui.highlight)
         self:hook_picture_hold(self.ui.highlight)
     end
+    PageOverlay.attach(self:page_notes_opts())
+end
+
+-- What the page notes of the reader (page_overlay.lua) work with.
+function KoboDraw:page_notes_opts()
+    return { ui = self.ui, store = self.shared.store, settings = self.shared.settings,
+        book = function() return self:open_book() end }
 end
 
 function KoboDraw:onDispatcherRegisterActions()
@@ -1158,6 +1166,7 @@ function KoboDraw:book_menu_items()
             text = _("Drawings in this book"),
             sub_item_table_func = function() return self:cards_menu() end,
         },
+        PageOverlay.menu_item(self:page_notes_opts()),
         {
             text = _("Picture of this page"),
             callback = function() self:picture_of_page() end,

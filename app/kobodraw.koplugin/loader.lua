@@ -54,6 +54,7 @@ Loader.MODULES = {
     "pacing",
     "paired_macs",
     "pairing",
+    "page_overlay",
     "paper",
     "perf",
     "picturebench",

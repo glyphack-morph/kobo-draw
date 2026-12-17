@@ -49,6 +49,8 @@ Renderer.PEN_MULTIPLIER = 4.25
 Renderer.WHITE = Blitbuffer.ColorRGB32(0xFF, 0xFF, 0xFF, 0xFF)
 Renderer.BLACK = Blitbuffer.ColorRGB32(0x00, 0x00, 0x00, 0xFF)
 local WHITE_PIXEL = pack(Renderer.WHITE)
+-- The `background` of draw() that leaves the rect as it is.
+Renderer.KEEP = "keep"
 
 -- opts: width_multiplier (device pixels per strokeWidth unit at zoom 1 for
 -- shapes, lines and arrows) and pen_multiplier (the same for pen strokes).
@@ -854,13 +856,16 @@ end
 
 -- Clears the screen rect (x, y, w, h) and paints every element of the note
 -- that meets it. The rect is cleared to white, or copied from `background`
--- (a screen sized BlitBuffer) when one is given. Returns true when any
+-- (a screen sized BlitBuffer) when one is given, or left as it is when
+-- `background` is Renderer.KEEP (ink over a book page). Returns true when any
 -- painted element is not black: coloured ink or fills, or a picture
 -- painted inside the rect (a picture is colour; its outline is not, nor
 -- is a picture that only lies near the rect).
 function Renderer:draw(bb, note, view, x, y, w, h, background)
     self:set_clip(x, y, w, h)
-    if background then
+    if background == Renderer.KEEP then
+        -- Nothing to clear.
+    elseif background then
         bb:blitFrom(background, x, y, x, y, w, h)
     else
         raster_fill(self:target_for(bb), x, y, w, h, WHITE_PIXEL, Renderer.WHITE)

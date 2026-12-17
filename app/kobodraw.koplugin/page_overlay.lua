@@ -1,0 +1,368 @@
+--[[
+Page notes in KOReader's reader (book.lua says what a page note is): the
+ink of a page's note painted over the page, a small flag at the edge of the
+page when the note has ink beside it, and the "Pages with notes" list of
+the Draw book menu.
+
+attach() registers a view module with the reader's ReaderView, whose
+paintTo calls it after the page, the highlights and the footer are drawn
+(vendor/koreader/frontend/apps/reader/modules/readerview.lua:
+registerViewModule at line 167, the loop at line 258). It only paints into
+the buffer it is given and never asks for a screen update: the reader
+updates the screen as it does for the page.
+
+Where a page is on screen: a point (px, py) of the native page (in the
+document's own units) shows at
+    x + offset.x - visible_area.x + px * zoom,
+    y + offset.y - visible_area.y + py * zoom
+for a paint at (x, y), inside the screen rect (x + offset.x, y + offset.y,
+visible_area.w, visible_area.h): drawSinglePage (456) and getSinglePageRect
+(481) with view.state and view.visible_area. In continuous mode every
+entry of view.page_states is placed the same way with its own state, each
+below the ones before it (their visible_area.h plus page_gap.height), as
+drawScrollPages (379) draws them. A cropped zoom mode only moves
+visible_area, so it needs nothing more. KOReader no longer turns documents
+(document.lua, line 493); a page whose state is turned is left alone.
+
+A page note's page lies at x 0..page.w, y 0..page.h in note units, so the
+note shows with the scale zoom * native page width / page.w, its origin on
+the page's top left corner, clipped to the page's rect on screen: ink
+beside the page is not painted, a flag at that edge says it is there.
+
+Cost: a paint asks Store:book_pages once; a page without a note costs
+nothing more. The note of a page shown is loaded the first time the page
+is painted and kept only while that page shows; changed() drops it when
+the page canvas wrote to it. Ink is painted straight into the reader's
+buffer at every paint (the renderer the canvas uses, without clearing):
+a note of 300 strokes takes about 0.5 ms to paint and 9 ms to load on the
+simulator (tests/smoke_page_overlay.lua), so some 6 to 8 ms per paint and
+110 to 150 ms once per page on the device, cheap enough not to keep a
+picture of the ink.
+
+Colour: ReaderView:paintTo sets the dialog's dithered flag (which picks
+the Kaleido colour waveform) from its own highlights after the view
+modules ran, so a view module cannot ask for it: coloured ink shows with
+the page's own update and may look grey until an update that asks for
+colour (a coloured highlight on the page, KOReader's hardware dithering,
+or a full refresh).
+]]
+
+local Device = require("device")
+local logger = require("logger")
+local T = require("ffi/util").template
+local _ = require("gettext")
+
+local Book = require("kobodraw.book")
+local BookUI = require("kobodraw.book_ui")
+local CanvasPictures = require("kobodraw.canvas_pictures")
+local Geometry = require("kobodraw.geometry")
+local Images = require("kobodraw.images")
+local Ink = require("kobodraw.ink")
+local NotesBrowser = require("kobodraw.notes_browser")
+local Renderer = require("kobodraw.render")
+
+local floor, max = math.floor, math.max
+
+local PageOverlay = {}
+
+PageOverlay.NAME = "kobodraw_page_notes"
+-- The flag: a blue bar this many millimetres wide and high, this far
+-- below the top of the page.
+PageOverlay.FLAG_COLOR = Ink.PALETTE[4]
+PageOverlay.FLAG_W_MM = 2
+PageOverlay.FLAG_H_MM = 6
+PageOverlay.FLAG_TOP_MM = 4
+
+local function round(v)
+    return floor(v + 0.5)
+end
+
+-- The pages the reader view shows, for a paint at (x0, y0), as a list of
+-- { page, zoom, ox, oy, x, y, w, h }: (ox, oy) is the screen point of the
+-- native page's top left corner and (x, y, w, h) the screen rect the page
+-- is drawn into.
+function PageOverlay.places(view, x0, y0)
+    local out = {}
+    local function add(state, area, top)
+        if (state.rotation or 0) ~= 0 then
+            return
+        end
+        local x, y = x0 + state.offset.x, y0 + top + state.offset.y
+        out[#out + 1] = { page = state.page, zoom = state.zoom, ox = x - area.x, oy = y - area.y,
+            x = x, y = y, w = area.w, h = area.h }
+    end
+    if view.page_scroll then
+        local top = 0
+        for __, state in ipairs(view.page_states or {}) do
+            add(state, state.visible_area, top)
+            top = top + state.visible_area.h + view.page_gap.height
+        end
+    else
+        add(view.state, view.visible_area, 0)
+    end
+    return out
+end
+
+-- The viewport that shows a page note at `place` (places), whose page is
+-- native_w wide in the document and page.w in the note, and the rect of
+-- the page shown on screen in whole pixels (x, y, w, h); nil when none of
+-- the page shows.
+function PageOverlay.layout(place, native_w, page)
+    local s = place.zoom * native_w / page.w
+    local x, y, w, h = Geometry.rect_clip(place.ox, place.oy, page.w * s, page.h * s,
+        place.x, place.y, place.w, place.h)
+    if not x then
+        return nil
+    end
+    local x1, y1 = round(x), round(y)
+    w, h = round(x + w) - x1, round(y + h) - y1
+    if w <= 0 or h <= 0 then
+        return nil
+    end
+    return Geometry.Viewport.new(-place.ox / s, -place.oy / s, s), x1, y1, w, h
+end
+
+-- Whether a note has ink beside its page: left when an element's box
+-- reaches left of x 0, right when one reaches right of page.w.
+function PageOverlay.sides(note, page)
+    local left, right = false, false
+    for __, el in ipairs(note.elements) do
+        local box = note:bbox(el)
+        left = left or box[1] < 0
+        right = right or box[3] > page.w
+    end
+    return left, right
+end
+
+-- The flag of `side` ("left" or "right") on the page shown at the screen
+-- rect (x, y, w, h), whose top is at screen y `top` (above y when the top
+-- is scrolled away), with `mm` pixels per millimetre: x, y, w, h.
+function PageOverlay.flag_rect(side, x, y, w, top, mm)
+    local fw, fh = round(PageOverlay.FLAG_W_MM * mm), round(PageOverlay.FLAG_H_MM * mm)
+    local fy = max(y, round(top)) + round(PageOverlay.FLAG_TOP_MM * mm)
+    return side == "left" and x or x + w - fw, fy, fw, fh
+end
+
+local function px_per_mm()
+    local screen = Device.screen
+    local dpi = screen.getDPI and screen:getDPI() or 300
+    return dpi / 25.4
+end
+
+local function free(entry)
+    if entry.images then
+        entry.images:free()
+    end
+end
+
+-- The overlay of one reader.
+local Overlay = {}
+Overlay.__index = Overlay
+
+-- The overlays of the open readers, for changed(); weak, so the overlay
+-- of a closed reader goes with it.
+local attached = setmetatable({}, { __mode = "k" })
+
+--[[
+Shows the page notes of the book in a reader with fixed pages; does
+nothing for a reflowable book. opts:
+  ui        the ReaderUI
+  store     the notes store
+  settings  the plugin's settings (pen and shape widths)
+  book()    the book block of the open book, or nil
+Returns the overlay, or nil.
+]]
+function PageOverlay.attach(opts)
+    local ui = opts.ui
+    if not (ui and ui.paging and ui.view and ui.view.registerViewModule) then
+        return nil
+    end
+    local self = setmetatable({
+        store = opts.store,
+        settings = opts.settings,
+        book = opts.book,
+        renderer = Renderer.new{},
+        -- What is held of the pages last painted, by page number:
+        -- { id, note (nil when it does not load), left, right, images }.
+        shown = {},
+        failed = false,
+    }, Overlay)
+    ui.view:registerViewModule(PageOverlay.NAME, self)
+    attached[self] = true
+    return self
+end
+
+-- Drops what the open readers hold of page n of `book` (of all its pages
+-- without n), so the next paint loads the note again. The page canvas
+-- calls it when it closes, before the reader shows again.
+function PageOverlay.changed(book, n)
+    for o in pairs(attached) do
+        local shown = o:book_now()
+        if shown and Book.match(shown, book) then
+            for page, entry in pairs(o.shown) do
+                if n == nil or page == n then
+                    free(entry)
+                    o.shown[page] = nil
+                end
+            end
+        end
+    end
+end
+
+function Overlay:book_now()
+    local ok, book = pcall(self.book)
+    return ok and book or nil
+end
+
+-- ReaderView calls this at the end of every paint. A failure is logged
+-- once and the overlay paints nothing more in this reader, so the reader
+-- itself never breaks.
+function Overlay:paintTo(bb, x, y)
+    if self.failed then
+        return
+    end
+    local ok, err = pcall(self.paint, self, bb, x, y)
+    if not ok then
+        self.failed = true
+        for __, entry in pairs(self.shown) do
+            pcall(free, entry)
+        end
+        self.shown = {}
+        logger.warn("kobodraw: page notes are not shown in this book:", err)
+    end
+end
+
+function Overlay:paint(bb, x, y)
+    local book = self.book()
+    local pages = book and self.store:book_pages(book)
+    local keep = {}
+    if pages and next(pages) then
+        for __, place in ipairs(PageOverlay.places(self.view, x, y)) do
+            local p = pages[place.page]
+            if p and not p.empty then
+                local entry = self.shown[place.page]
+                if not (entry and entry.id == p.id) then
+                    entry = self:load(p.id)
+                end
+                keep[place.page] = entry
+                self:paint_page(bb, place, entry)
+            end
+        end
+    end
+    for n, entry in pairs(self.shown) do
+        if keep[n] ~= entry then
+            free(entry)
+        end
+    end
+    self.shown = keep
+end
+
+-- What a page shows of the note `id`. A note that does not load (or is no
+-- page note) shows no ink but both flags: there is something.
+function Overlay:load(id)
+    local note = self.store:load(id)
+    if not (note and note.page) then
+        return { id = id, left = true, right = true }
+    end
+    local renderer, store = self.renderer, self.store
+    renderer:set_multipliers(self.settings:get("width_multiplier"), self.settings:get("pen_multiplier"))
+    note.measure_text = function(el) return renderer:measure_text(el) end
+    local left, right = PageOverlay.sides(note, note.page)
+    local screen = Device.screen
+    -- The pictures as the canvas paints them, with its stored copies;
+    -- without want_copy no copy is made here.
+    return { id = id, note = note, left = left, right = right,
+        images = Images.new(CanvasPictures.copy_options(store, id, screen:getWidth(), screen:getHeight())) }
+end
+
+function Overlay:paint_page(bb, place, entry)
+    local native = self.ui.document:getNativePageDimensions(place.page)
+    local note = entry.note
+    local page = note and note.page or native
+    local view, x, y, w, h = PageOverlay.layout(place, native.w, page)
+    if not view then
+        return
+    end
+    local r = self.renderer
+    if note then
+        r.images = entry.images
+        r:draw(bb, note, view, x, y, w, h, Renderer.KEEP)
+        r.images = nil
+    else
+        r:set_clip(x, y, w, h)
+    end
+    local mm = px_per_mm()
+    local __, top = view:to_screen(0, 0)
+    local color = r:color(PageOverlay.FLAG_COLOR)
+    if entry.left then
+        local fx, fy, fw, fh = PageOverlay.flag_rect("left", x, y, w, top, mm)
+        r:fill(bb, fx, fy, fw, fh, color)
+    end
+    if entry.right then
+        local fx, fy, fw, fh = PageOverlay.flag_rect("right", x, y, w, top, mm)
+        r:fill(bb, fx, fy, fw, fh, color)
+    end
+end
+
+-- The "Pages with notes" list.
+
+-- The lines of the list: the pages of the open book that have a page
+-- note, in page order. A tap goes to the page; a hold deletes the page's
+-- note after one question, as the notes list does (NotesBrowser).
+-- opts as for menu_item.
+function PageOverlay.menu_items(opts)
+    local ui = opts.ui
+    if not (ui and ui.paging) then
+        return { { text = _("Only books with fixed pages (PDF, DjVu, comics) have notes beside their pages."),
+            enabled = false } }
+    end
+    local book = opts.book()
+    local pages = book and opts.store:book_pages(book) or {}
+    local numbers = {}
+    for n in pairs(pages) do
+        numbers[#numbers + 1] = n
+    end
+    table.sort(numbers)
+    local items = {}
+    for __, n in ipairs(numbers) do
+        local p = pages[n]
+        local item
+        item = {
+            text = p.empty and T(_("p. %1 (empty)"), n) or T(_("p. %1"), n),
+            callback = function()
+                BookUI.go_to({ page = n, file = book.file, id = book.id, title = book.title }, book)
+            end,
+            hold_callback = function(touchmenu)
+                NotesBrowser.confirm_delete(Book.page_name(book, n), function()
+                    NotesBrowser.delete_notes(opts.store, opts.settings, { p.id })
+                    PageOverlay.changed(book, n)
+                    local list = touchmenu and touchmenu.item_table
+                    for i = #(list or {}), 1, -1 do
+                        if list[i] == item then
+                            table.remove(list, i)
+                        end
+                    end
+                    if touchmenu and touchmenu.updateItems then
+                        touchmenu:updateItems()
+                    end
+                end)
+            end,
+        }
+        items[#items + 1] = item
+    end
+    if #items == 0 then
+        items[1] = { text = _("No page has notes yet."), enabled = false }
+    end
+    return items
+end
+
+-- The "Pages with notes" entry of the Draw book menu. opts: ui, store,
+-- settings, book() as for attach.
+function PageOverlay.menu_item(opts)
+    return {
+        text = _("Pages with notes"),
+        sub_item_table_func = function() return PageOverlay.menu_items(opts) end,
+    }
+end
+
+return PageOverlay
