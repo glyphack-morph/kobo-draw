@@ -7,7 +7,8 @@ SHA-256 is KOReader's own ffi/sha2; the zips are the stand-in format of
 tests/fake_fs.lua, unpacked here instead of with libarchive.
 
 Covers nothing at plugin start, the menu entry, the flow without a note
-and with one (Wi-Fi off first), that every dialog shows above the note
+and with one (Wi-Fi off first), Other versions and a test version
+installed from it with a note open, that every dialog shows above the note
 and only the top widget is ever pressed, "Checking..." and
 "Downloading..." painted before the network, the note saved and closed
 before KOReader's restart question, a development build and a newer
@@ -216,15 +217,30 @@ local koreader_wifi = Env.koreader_wifi
 
 local OFFER = "A new version of Draw is out.\n\nInstalled: v0.9.0\nLatest: v0.10.0 (1 KB)\n\n"
     .. "Update downloads it from GitHub, checks it and replaces the plugin. KOReader then needs a restart."
-local RESTART = "Draw v0.10.0 is installed. Restart KOReader to use it.\n\n"
-    .. "Until the restart the old version keeps running, so restart before you go on drawing."
+local function restart_text(tag)
+    return "Draw " .. tag .. " is installed. Restart KOReader to use it.\n\n"
+        .. "Until the restart the old version keeps running, so restart before you go on drawing."
+end
+local RESTART = restart_text("v0.10.0")
 
--- The plugin folder holds release v0.10.0 and nothing is left over.
-local function updated(label)
-    T.eq(read(PLUGIN .. "/main.lua"), "-- main v0.10.0", label)
-    T.eq(read(PLUGIN .. "/version.lua"), '-- Stamped by the release workflow.\nreturn "v0.10.0"\n', label)
-    T.eq(read(PLUGIN .. "/icons/pen.svg"), "<svg v0.10.0/>", label)
+-- The plugin folder holds `version` (v0.10.0) and nothing is left over.
+local function updated(label, version)
+    version = version or "v0.10.0"
+    T.eq(read(PLUGIN .. "/main.lua"), "-- main " .. version, label)
+    T.eq(read(PLUGIN .. "/version.lua"), '-- Stamped by the release workflow.\nreturn "' .. version .. '"\n', label)
+    T.eq(read(PLUGIN .. "/icons/pen.svg"), "<svg " .. version .. "/>", label)
     T.eq(lfs.attributes(WORK, "mode"), nil, label .. ": the work folder stayed")
+end
+
+-- The labels of the buttons of a widget, row by row.
+local function labels(w)
+    local out = {}
+    for _, row in ipairs(w.buttons or {}) do
+        for _, b in ipairs(row) do
+            out[#out + 1] = b.text
+        end
+    end
+    return out
 end
 
 T.case("nothing runs at plugin start: no request, no work folder, the update code not loaded", function()
@@ -346,6 +362,69 @@ T.case("with a note open and Wi-Fi off: every dialog above the note, the note sa
     Env.check_errors()
 end)
 
+T.case("Other versions with a note open: the list above the note, a test version installed from it, then its line offered", function()
+    install_plugin("v0.13.0")
+    Env.NetworkMgr.wifi = true
+    local web = new_github({ releases = { { tag = "v0.14.0-pdf.2" }, { tag = "v0.13.0" }, { tag = "v0.14.0-pdf.1" } } })
+    plugin:new_note()
+    Env.tick()
+    local c = Canvas.current()
+    Env.stroke({ 150, 300, 190, 320, 230, 340 })
+    local id = c.note.id
+    tap_update()
+    local q = Env.top()
+    T.eq(q.text, "You have the latest version of Draw.\n\nInstalled: v0.13.0\nLatest: v0.13.0\n\n"
+        .. "Install again only to repair a damaged installation.", "a release, never a test version, by default")
+    T.eq(q.other_buttons[1][1].text, "Other versions")
+    above_canvas(c, "the question")
+    press_top("Other versions")
+    local list = Env.top()
+    T.eq(list.kind, "buttons")
+    T.truthy(list.modal)
+    above_canvas(c, "the list")
+    T.eq(list.title, "Install a version of Draw\nInstalled: v0.13.0")
+    T.same(labels(list), { "v0.14.0-pdf.2, test version, 1 KB", "v0.13.0, 1 KB (installed)",
+        "v0.14.0-pdf.1, test version, 1 KB", "Close" })
+    T.eq(#web.requests, 1, "the list comes from the check")
+    press_top("v0.14.0-pdf.2, test version, 1 KB")
+    T.eq(web.seen[2].text, "Getting the checksum of Draw v0.14.0-pdf.2 from GitHub…")
+    T.eq(web.seen[2].note, c, "the note stays open while it downloads")
+    T.eq(web.seen[5].text, "Downloading Draw v0.14.0-pdf.2 (1 KB) from GitHub…")
+    updated("test version", "v0.14.0-pdf.2")
+    T.eq(Canvas.current(), nil, "the note closed")
+    T.eq(#shared.store:load(id).elements, 1, "the stroke was saved")
+    T.eq(Env.top().text, restart_text("v0.14.0-pdf.2"))
+    press_top("Restart later")
+
+    -- On the test version: the same is offered and said to be one; Close
+    -- on the list installs nothing.
+    tap_update()
+    T.eq(Env.top().text, "You have the latest test version of Draw.\n\nInstalled: v0.14.0-pdf.2\nLatest: v0.14.0-pdf.2\n\n"
+        .. "Install again only to repair a damaged installation.\n\nTest versions are offered because a test version is installed.")
+    press_top("Other versions")
+    T.eq(labels(Env.top())[1], "v0.14.0-pdf.2, test version, 1 KB (installed)")
+    local count = #web.requests
+    press_top("Close")
+    T.eq(Env.top(), nil)
+    T.eq(#web.requests, count, "nothing downloaded")
+
+    -- The next test version of its line is offered, and then its release.
+    new_github({ releases = { { tag = "v0.14.0-ink.1" }, { tag = "v0.14.0-pdf.3" }, { tag = "v0.14.0-pdf.2" } } })
+    tap_update()
+    T.eq(Env.top().text, "A new test version of Draw is out.\n\nInstalled: v0.14.0-pdf.2\nLatest: v0.14.0-pdf.3 (1 KB)\n\n"
+        .. "Update downloads it from GitHub, checks it and replaces the plugin. KOReader then needs a restart.\n\n"
+        .. "Test versions are offered because a test version is installed.")
+    press_top("Cancel")
+    new_github({ releases = { { tag = "v0.14.0" }, { tag = "v0.14.0-pdf.3" } } })
+    tap_update()
+    T.eq(Env.top().text, "A new version of Draw is out.\n\nInstalled: v0.14.0-pdf.2\nLatest: v0.14.0 (1 KB)\n\n"
+        .. "Update downloads it from GitHub, checks it and replaces the plugin. KOReader then needs a restart.")
+    press_top("Update")
+    updated("its release", "v0.14.0")
+    press_top("Restart later")
+    Env.check_errors()
+end)
+
 T.case("a development build or a newer one: said plainly, installed only when confirmed", function()
     install_plugin(nil)
     Env.NetworkMgr.wifi = true
@@ -464,10 +543,12 @@ T.case("every failure kind has its own text, without an em dash", function()
     T.truthy(lost:find(WORK .. "/old", 1, true), "it says where the installed plugin is")
     for _, check in ipairs({ { relation = "older", installed = "v1" }, { relation = "same", installed = "v2" },
         { relation = "newer", installed = "v3" }, { relation = "unknown" }, { relation = "unknown", installed = "x" } }) do
-        check.release = { tag = "v2", zip = { size = 2000000 } }
-        local text, button = UpdateUI.offer_text(check)
-        T.falsy(text:find("\226\128\148", 1, true))
-        T.truthy(button ~= "")
+        for _, tag in ipairs({ "v2", "v2.0.0-pdf.1" }) do
+            check.release = { tag = tag, zip = { size = 2000000 } }
+            local text, button = UpdateUI.offer_text(check)
+            T.falsy(text:find("\226\128\148", 1, true))
+            T.truthy(button ~= "")
+        end
     end
     local function too_large(limit)
         return UpdateUI.failure_text({ kind = "too_large", stage = "download", limit = limit }, "v1.0.0")
