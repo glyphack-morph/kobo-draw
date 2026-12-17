@@ -793,7 +793,9 @@ end
 -- date with, for a moved file), stamp_ref (the reader's place, for the
 -- page stamp), from_book (closing shows the reader again), card (the id
 -- of a card whose card screen opens), rotation (the rotation to put back
--- when the note closes, handed over by the notes list). The canvas keeps
+-- when the note closes, handed over by the notes list), backdrop (a
+-- PageBackdrop: the document page drawn under the ink, which the canvas
+-- frees when it closes). The canvas keeps
 -- opts as open_opts, so a speed test can open the note again the same way
 -- (test_opts).
 function KoboDraw:open_note(id, opts)
@@ -840,6 +842,7 @@ function KoboDraw:open_note(id, opts)
         pick_mac = function(after) return self:sync_now_runner():pick_mac(_("Sync with which Mac?"), after) end,
         stamp_ref = opts.stamp_ref,
         card_id = opts.card,
+        backdrop = opts.backdrop,
         on_goto = function(ref) BookUI.go_to(ref, note.book) end,
         open_opts = opts,
     }, "full")

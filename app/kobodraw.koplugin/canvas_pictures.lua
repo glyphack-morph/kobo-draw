@@ -36,7 +36,9 @@ such as the clean refresh after live ink, with one query of the note's
 spatial index. A note whose pictures lie off screen refreshes like one
 without pictures. Live ink and the lasso line go out with AUTO where they
 cross a picture (canvas_widget.lua, send_fast_refresh): picture_rects
-lists where the pictures are on the screen once at the pen down.
+lists where the pictures are on the screen once at the pen down. The
+document page under a page note (page_backdrop.lua) is grey or colour
+too, so all three count it as a picture.
 ]]
 
 local InfoMessage = require("ui/widget/infomessage")
@@ -242,9 +244,24 @@ function CanvasPictures.install(Canvas, helpers)
     -- left.
     local found = {}
 
-    -- True when a picture lies in the screen rect (x, y, w, h) of `view`.
-    local function pictures_in(note, view, x, y, w, h)
-        local list = note:elements_in_box(view:screen_rect_to_box(x, y, w, h), found)
+    -- The screen rect of the canvas's document page at `view` clipped to
+    -- the screen rect (x, y, w, h), or nil when it has none there.
+    local function page_in(c, view, x, y, w, h)
+        local b = c.backdrop
+        if not b then
+            return nil
+        end
+        local px, py, pw, ph = b:screen_rect(view)
+        return Geometry.rect_clip(px, py, pw, ph, x, y, w, h)
+    end
+
+    -- True when a picture or the document page lies in the screen rect
+    -- (x, y, w, h) of `view`.
+    local function pictures_in(c, view, x, y, w, h)
+        if page_in(c, view, x, y, w, h) then
+            return true
+        end
+        local list = c.note:elements_in_box(view:screen_rect_to_box(x, y, w, h), found)
         for i = 1, #list do
             if list[i].type == "image" then
                 return true
@@ -264,15 +281,15 @@ function CanvasPictures.install(Canvas, helpers)
         end
         local c = self.card
         if not c then
-            return pictures_in(self.note, self:shown_view(), x, y, w, h)
+            return pictures_in(self, self:shown_view(), x, y, w, h)
         end
         local top = c.layout.pane[2]
         local hx, hy, hw, hh = Geometry.rect_clip(x, y, w, h, 0, 0, self.sw, top)
-        if hx and pictures_in(self.note, c.hview, hx, hy, hw, hh) then
+        if hx and pictures_in(self, c.hview, hx, hy, hw, hh) then
             return true
         end
         local px, py, pw, ph = Geometry.rect_clip(x, y, w, h, 0, top, self.sw, self.sh - top)
-        return px ~= nil and pictures_in(self.note, self:shown_view(), px, py, pw, ph)
+        return px ~= nil and pictures_in(self, self:shown_view(), px, py, pw, ph)
     end
 
     -- Adds the screen rects of the pictures `view` shows in the screen rect
@@ -280,8 +297,14 @@ function CanvasPictures.install(Canvas, helpers)
     -- first n numbers, and returns the new count of numbers. A picture's
     -- rect is its box in the note's index (Note:bbox), which holds what
     -- the painter draws: for a turned picture the box round it turned
-    -- (Images:draw).
-    local function add_picture_rects(note, view, x, y, w, h, out, n)
+    -- (Images:draw). The document page counts as a picture.
+    local function add_picture_rects(c, view, x, y, w, h, out, n)
+        local px, py, pw, ph = page_in(c, view, x, y, w, h)
+        if px then
+            out[n + 1], out[n + 2], out[n + 3], out[n + 4] = px, py, pw, ph
+            n = n + 4
+        end
+        local note = c.note
         local list = note:elements_in_box(view:screen_rect_to_box(x, y, w, h), found)
         for i = 1, #list do
             local el = list[i]
@@ -310,11 +333,11 @@ function CanvasPictures.install(Canvas, helpers)
         local n
         local c = self.card
         if not c then
-            n = add_picture_rects(self.note, self:shown_view(), 0, 0, self.sw, self.sh, out, 0)
+            n = add_picture_rects(self, self:shown_view(), 0, 0, self.sw, self.sh, out, 0)
         else
             local top = c.layout.pane[2]
-            n = add_picture_rects(self.note, c.hview, 0, 0, self.sw, top, out, 0)
-            n = add_picture_rects(self.note, self:shown_view(), 0, top, self.sw, self.sh - top, out, n)
+            n = add_picture_rects(self, c.hview, 0, 0, self.sw, top, out, 0)
+            n = add_picture_rects(self, self:shown_view(), 0, top, self.sw, self.sh - top, out, n)
         end
         for i = n + 1, #out do
             out[i] = nil

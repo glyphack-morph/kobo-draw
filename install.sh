@@ -4,16 +4,34 @@
 #   - the Hammerspoon Spoon, when ~/.hammerspoon exists
 #   - the KOReader plugin, when a Kobo is connected over USB
 # Run it again to update. Nothing here needs sudo.
+# KOBODRAW_VERSION=v0.14.0-pdf.1 installs that version (a release or a
+# test version) instead of the latest release.
 set -euo pipefail
 
 repo="${KOBODRAW_REPO:-glyphack-morph/kobo-draw}"
-base="https://github.com/$repo/releases/latest/download"
+version="${KOBODRAW_VERSION:-}"
+if [ -z "$version" ]; then
+  base="https://github.com/$repo/releases/latest/download"
+else
+  tag_pattern='^v[0-9A-Za-z.+_-]+$'
+  if [[ ! "$version" =~ $tag_pattern ]]; then
+    echo "KOBODRAW_VERSION=$version is not a version tag like v0.13.0 or v0.14.0-pdf.1." >&2
+    exit 1
+  fi
+  base="https://github.com/$repo/releases/download/$version"
+fi
 bin_dir="${KOBODRAW_BIN_DIR:-$HOME/.local/bin}"
 kobo="${KOBODRAW_KOBO:-/Volumes/KOBOeReader}"
 
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "This installer is for macOS. On other systems build the hub from source, see README.md." >&2
   exit 1
+fi
+
+if [ -z "$version" ]; then
+  echo "Installing the latest kobo-draw release"
+else
+  echo "Installing kobo-draw $version"
 fi
 
 tmp="$(mktemp -d)"

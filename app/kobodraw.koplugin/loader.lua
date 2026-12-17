@@ -52,6 +52,7 @@ Loader.MODULES = {
     "messages",
     "notes_browser",
     "pacing",
+    "page_backdrop",
     "paired_macs",
     "pairing",
     "page_overlay",

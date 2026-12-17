@@ -8,8 +8,9 @@ the element's colour.
 
 With `rough` set the picture is pure black and white for the fast drag
 frames: every stroke and text is black, fills and the page pattern are
-left out. With `boxes` set, picture elements are drawn as black and
-white boxes (images.lua).
+left out, and the document page under a page note is its black and
+white copy (page_backdrop.lua). With `boxes` set, picture elements are
+drawn as black and white boxes (images.lua).
 
 An element turned on the computer (Excalidraw's angle) is painted turned
 around its pivot (Ink.pivot): its screen points are turned before they
@@ -71,6 +72,11 @@ function Renderer.new(opts)
         -- Optional page pattern painter: paper:draw(bb, view, x, y, w, h)
         -- paints lines, a grid or dots into the cleared rect.
         paper = nil,
+        -- Optional painter of a document page under the ink:
+        -- backdrop:draw(bb, view, renderer) paints it into the clip rect
+        -- over the page pattern and returns true when it painted
+        -- (page_backdrop.lua). It counts as a picture.
+        backdrop = nil,
         -- Optional image painter: images:draw(bb, el, view, renderer)
         -- paints one image element inside the renderer's clip rect and
         -- returns true when it painted the picture itself there.
@@ -857,10 +863,12 @@ end
 -- Clears the screen rect (x, y, w, h) and paints every element of the note
 -- that meets it. The rect is cleared to white, or copied from `background`
 -- (a screen sized BlitBuffer) when one is given, or left as it is when
--- `background` is Renderer.KEEP (ink over a book page). Returns true when any
--- painted element is not black: coloured ink or fills, or a picture
--- painted inside the rect (a picture is colour; its outline is not, nor
--- is a picture that only lies near the rect).
+-- `background` is Renderer.KEEP (ink over a page in the reader). The page
+-- pattern and the document page (backdrop) go under the elements, the
+-- page over the pattern. Returns true when anything painted is not black:
+-- coloured ink or fills, or a picture or the page painted inside the rect
+-- (a picture is colour; its outline is not, nor is a picture that only
+-- lies near the rect).
 function Renderer:draw(bb, note, view, x, y, w, h, background)
     self:set_clip(x, y, w, h)
     if background == Renderer.KEEP then
@@ -875,10 +883,10 @@ function Renderer:draw(bb, note, view, x, y, w, h, background)
     if self.paper and (not self.rough or self.paper:plain()) then
         self.paper:draw(bb, view, x, y, w, h)
     end
+    local colored = self.backdrop ~= nil and self.backdrop:draw(bb, view, self)
     -- Grow the visible box by the widest pen so thick ink at the edge shows.
     local pad = self:widest(1) / view.scale + Ink.ARROW_HEAD
     local box = Geometry.box_expand(view:screen_rect_to_box(x, y, w, h), pad)
-    local colored = false
     local hidden = self.hidden
     local found = note:elements_in_box(box, self.found)
     for i = 1, #found do
