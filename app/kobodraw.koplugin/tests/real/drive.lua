@@ -167,11 +167,18 @@ end
 local next_id = 100
 -- Contacts that touch together: each { tool, slot, path } (path a list
 -- of { x, y }, all of the same length), one frame 15 ms apart per point,
--- then one frame that lifts them all. Returns the gestures.
-function D.contacts(list)
+-- then one frame that lifts them all. With `pause` the UI runs for that
+-- many seconds after each frame and the frames carry the real time, so
+-- what a widget paces by the clock (drag frames) happens as on a device.
+-- Returns the gestures.
+function D.contacts(list, pause)
     local gestures = {}
     local function frame(events)
         clock = clock + 15000
+        if pause then
+            D.wait(pause)
+            clock = math.max(clock, time.now())
+        end
         events[#events + 1] = ev(C.EV_SYN, C.SYN_REPORT, 0)
         for _, g in ipairs(feed(events)) do
             gestures[#gestures + 1] = g
@@ -206,8 +213,8 @@ function D.contacts(list)
 end
 
 -- One contact of the tool type given in slot `slot` along `path`.
-function D.stroke_path(tool, slot, path)
-    return D.contacts({ { tool, slot, path } })
+function D.stroke_path(tool, slot, path, pause)
+    return D.contacts({ { tool, slot, path } }, pause)
 end
 
 -- The points of a straight line from (x1, y1) to (x2, y2) in `steps` steps.
@@ -220,16 +227,16 @@ local function line(x1, y1, x2, y2, steps)
 end
 
 -- A straight contact from (x1, y1) to (x2, y2) in `steps` frames.
-function D.contact(tool, slot, x1, y1, x2, y2, steps)
-    return D.stroke_path(tool, slot, line(x1, y1, x2, y2, steps or 8))
+function D.contact(tool, slot, x1, y1, x2, y2, steps, pause)
+    return D.stroke_path(tool, slot, line(x1, y1, x2, y2, steps or 8), pause)
 end
 
 -- Two fingers in the detector's two main slots (0 and 1), from a1 and b1
 -- to a2 and b2 (points { x, y }), in `steps` frames.
-function D.two(a1, b1, a2, b2, steps)
+function D.two(a1, b1, a2, b2, steps, pause)
     steps = steps or 10
     return D.contacts({ { 0, 0, line(a1[1], a1[2], a2[1], a2[2], steps) },
-        { 0, 1, line(b1[1], b1[2], b2[1], b2[2], steps) } })
+        { 0, 1, line(b1[1], b1[2], b2[1], b2[2], steps) } }, pause)
 end
 
 -- A page key as the Kobo reports it (frontend/device/kobo/device.lua:
