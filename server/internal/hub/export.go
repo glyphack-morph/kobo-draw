@@ -164,6 +164,10 @@ type exporter struct {
 	// warned holds what was last logged about each file the hub passed
 	// over, so it is logged once.
 	warned map[string]string
+	// books holds the ids of the book canvases the exporter knows
+	// (bookcanvas.go); allPages makes them show every page of the book.
+	books    map[string]bool
+	allPages bool
 }
 
 // picturesDir is the subfolder of the export folder that holds the image
@@ -184,7 +188,7 @@ func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error)
 		return nil, fmt.Errorf("create export dir: %w", err)
 	}
 	e := &exporter{dir: dir, obsidian: obsidian, dailyLink: true, files: files, names: newNamer(), written: map[string]*written{},
-		seen: map[string]stamp{}, shown: map[string][]string{}, warned: map[string]string{}}
+		seen: map[string]stamp{}, shown: map[string][]string{}, warned: map[string]string{}, books: map[string]bool{}}
 	if obsidian {
 		e.pictures = loadManifest(filepath.Join(dir, picturesDir))
 	}
@@ -192,14 +196,27 @@ func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error)
 }
 
 // Reserve assigns file names to existing notes, oldest first, so names stay
-// stable across restarts, and learns which pictures the notes show.
+// stable across restarts, and learns which pictures the notes show. Page
+// notes have no file of their own; the canvas of each of their books
+// gets its name after the notes' (see bookcanvas.go).
 func (e *exporter) Reserve(notes []*note.Note) {
 	oldestFirst(notes)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, n := range notes {
-		e.names.Assign(n.ID(), n.Name())
-		e.shown[n.ID()] = n.FileIDs()
+		if n.PageOf() == nil {
+			e.names.Assign(n.ID(), n.Name())
+			e.shown[n.ID()] = n.FileIDs()
+		}
+	}
+	for _, n := range notes {
+		if n.PageOf() == nil {
+			continue
+		}
+		if id := canvasID(n); !e.books[id] {
+			e.books[id] = true
+			e.names.Assign(id, canvasName(n.Kobodraw.Book))
+		}
 	}
 }
 
@@ -255,6 +272,9 @@ func (e *exporter) ReplacePlainFiles(notes []*note.Note, take func(c fileChange,
 	}
 	oldestFirst(notes)
 	for _, n := range notes {
+		if n.PageOf() != nil {
+			continue
+		}
 		var plain []look
 		for _, p := range e.plainFiles(n) {
 			if !e.knowsFile(n.ID(), p) {

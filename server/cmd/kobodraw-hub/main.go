@@ -80,6 +80,7 @@ func parseServeFlags(args []string) (hub.Config, bool) {
 	fs.StringVar(&cfg.ClipsDir, "clips", "", "folder for clips sent from the tablet (an SVG and an .excalidraw.md file each, .excalidraw with -obsidian=false); default Clips in the export folder, or ~/Downloads/Kobo clips without -export")
 	fs.BoolVar(&cfg.Obsidian, "obsidian", true, "write notes and clips as name.excalidraw.md for the Obsidian Excalidraw plugin (the default; at start the hub replaces its own .excalidraw exports); -obsidian=false writes plain .excalidraw files")
 	fs.BoolVar(&cfg.NoDailyLink, "no-daily-link", false, "with -obsidian, do not link a new note's file to the daily note of its creation day")
+	fs.StringVar(&cfg.BookPages, "book-pages", hub.BookPagesNoted, "pages a book canvas shows: noted (the pages with notes) or all (every page of the book; slow in Obsidian for a long book)")
 	fs.BoolVar(&cfg.NoDiscovery, "no-discovery", false, "do not answer the tablet's search for hubs on the network (UDP on the -tcp port number); the tablet then needs the address typed")
 	open := fs.Bool("open", false, "open the live page in the default browser")
 	fs.Parse(args)
@@ -164,7 +165,7 @@ func serve(args []string) {
 		format, clips = "Obsidian format, .excalidraw.md", "SVG and .excalidraw.md"
 	}
 	if cfg.ExportDir != "" {
-		log.Printf("export: %s (%s)", cfg.ExportDir, format)
+		log.Printf("export: %s (%s, book canvases show %s pages)", cfg.ExportDir, format, cfg.BookPages)
 	}
 	log.Printf("clips: %s (%s)", h.ClipsDir(), clips)
 	if open {

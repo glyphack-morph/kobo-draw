@@ -47,6 +47,9 @@ type Config struct {
 	// NoDailyLink leaves out the link to the daily note that a new
 	// Obsidian file gets as the first line of its back of the note.
 	NoDailyLink bool
+	// BookPages says which pages a book canvas shows: BookPagesNoted (the
+	// default when empty), the pages with notes, or BookPagesAll.
+	BookPages string
 	// Quiet is how long a note must stay unchanged before it is saved and
 	// exported. Zero means one second.
 	Quiet time.Duration
@@ -133,6 +136,13 @@ func New(cfg Config) (*Hub, error) {
 	if cfg.MaxWait == 0 {
 		cfg.MaxWait = 10 * time.Second
 	}
+	switch cfg.BookPages {
+	case "":
+		cfg.BookPages = BookPagesNoted
+	case BookPagesNoted, BookPagesAll:
+	default:
+		return nil, fmt.Errorf("-book-pages %q: use %s or %s", cfg.BookPages, BookPagesNoted, BookPagesAll)
+	}
 	if err := privateDir(cfg.DataDir); err != nil {
 		return nil, err
 	}
@@ -185,6 +195,7 @@ func open(cfg Config, lock *os.File) (*Hub, error) {
 		return nil, err
 	}
 	h.exporter.dailyLink = !cfg.NoDailyLink
+	h.exporter.allPages = cfg.BookPages == BookPagesAll
 	if err := h.exporter.loadState(filepath.Join(cfg.DataDir, "exported")); err != nil {
 		log.Printf("export: %v", err)
 	}
@@ -308,7 +319,11 @@ func (h *Hub) Start() error {
 		h.exportMu.Unlock()
 		h.exporter.RemoveUnshownPictures()
 		for _, n := range h.allNotes() {
-			if h.exporter.fellBehind(n) {
+			switch {
+			case n.PageOf() != nil:
+				// Rebuilt at every start; written only when it changed.
+				h.saver.Touch(canvasID(n))
+			case h.exporter.fellBehind(n):
 				h.saver.Touch(n.ID())
 			}
 		}
@@ -524,6 +539,9 @@ func (h *Hub) persist(id string) {
 func (h *Hub) save(id string) error {
 	h.exportMu.Lock()
 	defer h.exportMu.Unlock()
+	if !h.store.Has(id) && strings.HasPrefix(id, canvasPrefix) && h.exporter != nil {
+		return h.saveCanvas(id)
+	}
 	if _, err := h.store.Save(id); err != nil {
 		return fmt.Errorf("save %s: %w", id, err)
 	}
@@ -532,6 +550,12 @@ func (h *Hub) save(id string) error {
 	defer h.pruneFiles(id)
 	n, ok := h.store.Get(id)
 	if !ok || h.exporter == nil {
+		return nil
+	}
+	if n.PageOf() != nil {
+		// A page note shows in its book's canvas only, after the quiet
+		// time, so a burst of changes on many pages costs one write.
+		h.saver.Touch(canvasID(n))
 		return nil
 	}
 	path, err := h.exporter.Export(n)
