@@ -73,11 +73,15 @@ The page shows with a bar at the bottom. Drag over the part to keep, with the pe
 Cancel drags again. The drawing is kept in the book's note and listed under Drawings in this book.]],
     },
     {
-        "Notes beside this page",
+        "Notes beside this page, Notes beside a page",
         [[
 In a PDF, DjVu or comic, every page can have a note of its own, with the page under the ink. Swipe sideways over the page with the pen: a swipe to the left opens the note with the empty space on the right, a swipe to the right with the space on the left. The page keeps the size and height it had in the book. A swipe with a finger still turns the page, and every other pen gesture does what it does in KOReader. Notes beside this page in the Draw menu, or "Draw: notes beside this page" on a tap or gesture, opens it with the space on the right.
 
-The page buttons go to the next or previous page with its own note, at the same place and zoom. The note of the page you leave is saved first; when that fails a message says so and you stay on the page. Close goes back to the book at the last page shown. A page you only looked at leaves nothing behind. Pages with notes in the Draw menu lists the pages that have one. Books that flow their text (EPUB and the like) have no notes beside their pages.]],
+Notes beside a page, in the Draw settings, picks how the book shows there:
+- All pages on one canvas (the default): the pages lie one under the other in one column, with free space left and right of every page. Drag and pinch with your fingers across the whole book. The pen writes anywhere; what you draw belongs to the page it starts beside (from half the gap above that page to half the gap below it), and undo, selection and the eraser act on the page they start on. The page buttons move the view by one page. A page that is still being drawn shows as a thin outline for a moment after a pan or zoom. Close goes back to the book at the page in the middle of the screen.
+- One page at a time: one page shows, and the page buttons go to the next or previous page with its own note, at the same place and zoom. Close goes back to the book at the last page shown.
+
+The note of a page you leave is saved; when that fails a message says so and the note stays open. A page you only looked at leaves nothing behind. Pages with notes in the Draw menu lists the pages that have one. Books that flow their text (EPUB and the like) have no notes beside their pages.]],
     },
     {
         "Draw buttons on pictures in books",

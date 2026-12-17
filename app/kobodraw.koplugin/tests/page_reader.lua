@@ -1,0 +1,113 @@
+--[[
+The fake reader of the page canvas runs (smoke_page_canvas.lua,
+smoke_page_column.lua): the fake reader of smoke_env.lua given what
+page_notes.lua reads of KoboDraw's reader:
+  - a ReaderView stand-in with state, visible_area and page_scroll
+    (vendor/koreader/frontend/apps/reader/modules/readerview.lua, as
+    smoke_page_overlay.lua has it),
+  - the document of tests/fake_document.lua with getPageCount,
+  - touch zones as InputContainer:registerTouchZones orders them
+    (ui/widget/container/inputcontainer.lua: a zone runs before the ids
+    in its overrides) and onGesture walks them (line 266: the first
+    handler that returns true keeps the gesture), with readerpaging's
+    "paging_swipe" zone (readerpaging.lua, line 131) turning the page.
+And the helpers both runs use.
+]]
+
+local tests_dir = debug.getinfo(1, "S").source:sub(2):match("^(.*)/[^/]+$")
+local Event = require("ui/event")
+local FakeDocument = dofile(tests_dir .. "/fake_document.lua")
+
+local PageReader = {}
+
+function PageReader.new_reader(Env, o)
+    PageReader.Env = Env
+    local reader = Env.new_reader(o)
+    if reader.paging then
+        local doc = FakeDocument.new{ pages = 10 }
+        for k, v in pairs(doc) do
+            reader.document[k] = v
+        end
+        function reader.document:getPageCount() return self.pages end
+        reader.document.getNativePageDimensions = doc.getNativePageDimensions
+    end
+    -- The page at zoom 1.5: 450 by 630 pixels, 75 from the left and 20
+    -- from the top (ReaderView's state and visible_area).
+    reader.view = {
+        page_scroll = false, page_gap = { height = 8 }, page_states = {},
+        state = { page = o.page or 3, zoom = 1.5, offset = { x = 75, y = 20 }, rotation = 0 },
+        visible_area = { x = 0, y = 0, w = 450, h = 630 },
+    }
+    -- registerTouchZones: a zone runs before the zones it overrides.
+    reader.zones = {}
+    function reader:registerTouchZones(list)
+        for _, z in ipairs(list) do
+            local at = #self.zones + 1
+            for i, other in ipairs(self.zones) do
+                for _, id in ipairs(z.overrides or {}) do
+                    if other.id == id and i < at then
+                        at = i
+                    end
+                end
+            end
+            table.insert(self.zones, at, z)
+        end
+    end
+    -- readerpaging's swipe zone: a swipe to the left turns forward.
+    reader:registerTouchZones({ {
+        id = "paging_swipe", ges = "swipe",
+        handler = function(ges)
+            reader:handleEvent(Event:new("GotoViewRel", ges.direction == "west" and 1 or -1))
+            return true
+        end,
+    } })
+    -- onGesture: the first zone whose handler returns true keeps it.
+    function reader:gesture(ges)
+        for _, z in ipairs(self.zones) do
+            if z.ges == ges.ges and z.handler(ges) then
+                return z.id
+            end
+        end
+    end
+    return reader
+end
+
+function PageReader.close(c)
+    c:onClose()
+    PageReader.Env.tick()
+    PageReader.Env.check_errors()
+end
+
+-- A press of a key (or its repeat while held) as KOReader sends it to
+-- the topmost widget.
+function PageReader.key(name, repeated)
+    local Env = PageReader.Env
+    Env.UIManager:sendEvent(Event:new(repeated and "KeyRepeat" or "KeyPress", Env.key(name)))
+    Env.tick()
+    Env.check_errors()
+end
+
+-- True when an InfoMessage with this text was shown.
+function PageReader.has_text(text)
+    for _, w in ipairs(PageReader.Env.widgets_of("info")) do
+        if w.text == text then
+            return true
+        end
+    end
+    return false
+end
+
+-- Black pixels in the canvas buffer around a screen point.
+function PageReader.ink_at(c, x, y)
+    for dy = -2, 2 do
+        for dx = -2, 2 do
+            local p = c.canvas_bb:getPixel(x + dx, y + dy):getColorRGB32()
+            if p.r < 80 and p.g < 80 and p.b < 80 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+return PageReader

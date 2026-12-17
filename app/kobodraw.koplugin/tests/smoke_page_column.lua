@@ -1,0 +1,461 @@
+--[[
+Smoke test of the page canvas with all pages in one column (the setting
+"Notes beside a page" on "All pages on one canvas", canvas_column.lua and
+page_column.lua): the real main.lua and canvas_widget.lua over the
+stand-ins of tests/smoke_env.lua, with the fake reader of
+tests/page_reader.lua. Page 6 of the book lies on its side (420 by 300
+points), the others stand (300 by 420).
+
+The canvas opens on page 3 at the reader's zoom, canvas on the right: the
+note's page is 600 units wide at scale 0.75 (450 pixels), its left edge
+at x -250 and its top at y 20. Pages are 840 units tall with a gap of
+18.75 (14 pixels), so page 4's top is at y 664 and pages 2 (a few rows at
+the top), 3 and 4 meet the screen.
+Run on its own:
+
+  luajit tests/smoke_page_column.lua
+]]
+
+local script = debug.getinfo(1, "S").source:sub(2)
+if script:sub(1, 1) ~= "/" then
+    script = io.popen("pwd"):read("*l") .. "/" .. script
+end
+local tests_dir = script:match("^(.*)/[^/]+$")
+local Env = dofile(tests_dir .. "/smoke_env.lua").setup{ w = 600, h = 800 }
+
+local T = require("helper")
+T.file("smoke_page_column.lua")
+
+local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
+local Canvas = require("kobodraw.canvas_widget")
+local CanvasColumn = require("kobodraw.canvas_column")
+local Event = require("ui/event")
+local FakeDocument = dofile(tests_dir .. "/fake_document.lua")
+local PageReader = dofile(tests_dir .. "/page_reader.lua")
+
+local close, key = PageReader.close, PageReader.key
+
+local book_file = Env.data_dir .. "/Mechanics.pdf"
+io.open(book_file, "wb"):close()
+local reader = PageReader.new_reader(Env, { file = book_file, page = 3, title = "Mechanics" })
+Env.ReaderUI.instance = reader
+local doc = reader.document
+local native = doc.getNativePageDimensions
+function doc:getNativePageDimensions(n)
+    if n == 6 then
+        return { w = FakeDocument.H, h = FakeDocument.W }
+    end
+    return native(self, n)
+end
+local plugin = KoboDraw:new{ ui = reader }
+local store, settings = plugin.shared.store, plugin.shared.settings
+local sync = plugin.shared.sync
+local book = plugin:open_book()
+plugin:onReaderReady()
+
+-- Counts of what the canvas does: files written, folder listings, page
+-- renders (doc.draws) and what the hub is sent.
+local counts = { save = 0, list = 0, sent = 0 }
+local real_save, real_list = store.save, store.list
+function store:save(...)
+    counts.save = counts.save + 1
+    return real_save(self, ...)
+end
+function store:list(...)
+    counts.list = counts.list + 1
+    return real_list(self, ...)
+end
+for _, name in ipairs({ "send", "note_opened", "send_view", "stroke_begin" }) do
+    local real = sync[name]
+    sync[name] = function(self, ...)
+        counts.sent = counts.sent + 1
+        return real(self, ...)
+    end
+end
+
+local lefts = {}
+local real_page_left = plugin.page_left
+function plugin:page_left(b, n)
+    lefts[#lefts + 1] = n
+    return real_page_left(self, b, n)
+end
+
+-- Opens the canvas beside the reader's page n, canvas on the right, and
+-- lets the page renders run.
+local function open(n)
+    reader:handleEvent(Event:new("GotoPage", n))
+    reader.view.state.page = n
+    plugin:onKoboDrawPageNotes()
+    Env.tick()
+    return Canvas.current()
+end
+
+local function pan(c, dx, dy, steps)
+    c:onTouch()
+    for i = 1, steps do
+        Env.advance(0.06)
+        c:onPan(nil, { relative = { x = dx * i / steps, y = dy * i / steps } })
+    end
+    c:onPanRelease()
+    Env.advance(1)
+end
+
+-- The pages rendered since draw number `from`, in order.
+local function rendered(from)
+    local out = {}
+    for i = from + 1, #doc.draws do
+        out[#out + 1] = doc.draws[i].page
+    end
+    return out
+end
+
+local function held_pages(c)
+    local out = {}
+    for n in pairs(c.column.held) do
+        out[#out + 1] = n
+    end
+    table.sort(out)
+    return out
+end
+
+-- A page note's first point, in the note's own units.
+local function first_point(el)
+    return el.x + el.points[1][1], el.y + el.points[1][2]
+end
+
+local function rgb(bb, x, y)
+    local p = bb:getPixel(x, y):getColorRGB32()
+    return p.r, p.g, p.b
+end
+
+local function is_black(bb, x, y)
+    local r, g, b = rgb(bb, x, y)
+    return r < 80 and g < 80 and b < 80
+end
+
+local function page_files()
+    local n = 0
+    for _ in pairs(store:book_pages(book)) do
+        n = n + 1
+    end
+    return n
+end
+
+T.case("the setting starts on one canvas", function()
+    T.eq(settings:get("page_notes"), "column")
+end)
+
+T.case("a page only scrolled past leaves no file and sends nothing", function()
+    local sent = counts.sent
+    local c = open(3)
+    T.truthy(c and c.column, "a column of pages")
+    pan(c, 0, -1500, 6)
+    pan(c, -100, 900, 4)
+    key("RPgFwd")
+    key("RPgBack")
+    T.eq(c.sync, nil, "the hub is not attached")
+    close(c)
+    T.eq(page_files(), 0, "no page note on disk")
+    T.eq(counts.sent, sent, "nothing sent to the hub")
+end)
+
+T.case("it opens on the page at the reader's place, the middle rendered first, each page once", function()
+    local draws = #doc.draws
+    local c = open(3)
+    T.eq(c.note.page.n, 3)
+    T.near(c.view.scale, 0.75, 1e-12)
+    T.near((c.view:to_screen(600, 0)), 200, 1e-9, "the page's right edge at a third of the screen")
+    T.near(select(2, c.view:to_screen(0, 0)), 20, 1e-9)
+    T.same(held_pages(c), { 2, 3, 4 })
+    T.same(rendered(draws), { 3, 4, 2 }, "nearest the middle first")
+    local __, y4 = c.column.layout:screen_rect(4, c:column_view())
+    T.eq(y4, 664, "page 4 below with the gap")
+    Env.shows_full_render(c, "opened")
+    close(c)
+end)
+
+T.case("a stroke on the second page lands in its note in its own units; the first page's ink is kept and saved", function()
+    local c = open(3)
+    local saves, lists, draws = counts.save, counts.list, #doc.draws
+    Env.stroke({ 300, 300, 380, 320, 460, 300 }, { after = 0.1 })
+    local id3 = c.note.id
+    T.eq(c.note.page.n, 3)
+    T.eq(counts.save, saves, "page 3 not saved yet")
+    -- The pen goes down on page 4's band, to the right of the page.
+    Env.pen_down(300, 700)
+    T.eq(counts.save, saves, "the switch writes nothing")
+    T.eq(counts.list, lists, "and lists no folder")
+    T.eq(#doc.draws, draws, "and renders nothing")
+    T.eq(c.note.page.n, 4, "page 4 is the active page")
+    Env.pen_move(380, 720)
+    Env.pen_move(460, 700)
+    Env.pen_up(460, 700)
+    Env.advance(3)
+    local n4 = c.note
+    T.eq(#n4.elements, 1)
+    local x, y = first_point(n4.elements[1])
+    T.near(x, 1000 / 3 + 300 / 0.75, 3, "x in page 4's units")
+    T.near(y, -80 / 3 + 700 / 0.75 - 858.75, 3, "y from page 4's top")
+    local saved3 = store:load(id3)
+    T.eq(saved3 and #saved3.elements, 1, "page 3's stroke saved by its own autosaver")
+    T.eq(#store:load(n4.id).elements, 1, "page 4's note on disk")
+    T.eq(store:find_page(book, 4), n4.id)
+    T.eq(c.sync, sync, "the hub hears of page 4 once it has ink")
+    -- Both strokes show, each at its page.
+    T.truthy(PageReader.ink_at(c, 380, 320), "page 3's ink")
+    T.truthy(PageReader.ink_at(c, 380, 720), "page 4's ink")
+    Env.shows_full_render(c, "two pages with ink")
+    close(c)
+end)
+
+T.case("eraser and undo act on the page they start on", function()
+    local c = open(3)
+    T.eq(#c.note.elements, 1, "page 3 has its stroke")
+    -- Active page 3; an eraser that starts on page 4 and moves up over
+    -- page 3's stroke erases on page 4 only.
+    Env.pen_tool = 2
+    Env.pen_down(380, 690)
+    Env.pen_move(380, 500)
+    Env.pen_move(380, 318)
+    Env.pen_move(380, 300)
+    Env.pen_up(380, 300)
+    Env.pen_tool = 1
+    Env.advance(3)
+    T.eq(c.note.page.n, 4, "the eraser made page 4 active")
+    T.eq(#c.note.elements, 1, "page 4's stroke is not under the eraser")
+    T.eq(#c.column.held[3].note.elements, 1, "page 3's stroke stays")
+    -- On page 4 now: it erases page 4's stroke.
+    Env.pen_tool = 2
+    Env.pen_down(380, 690)
+    Env.pen_move(380, 720)
+    Env.pen_move(380, 740)
+    Env.pen_up(380, 740)
+    Env.pen_tool = 1
+    Env.advance(3)
+    T.eq(#c.note.elements, 0, "erased on page 4")
+    -- A stroke on page 3, then undo: page 3's stroke goes, page 4 stays
+    -- as it is.
+    Env.stroke({ 300, 400, 400, 420 })
+    T.eq(c.note.page.n, 3)
+    T.eq(#c.note.elements, 2)
+    c:undo()
+    T.eq(#c.note.elements, 1, "undo on page 3")
+    T.eq(#c.column.held[4].note.elements, 0, "page 4 unchanged")
+    Env.advance(3)
+    close(c)
+    T.eq(#store:load(store:find_page(book, 4)).elements, 0, "page 4's erase saved")
+    T.eq(#store:load(store:find_page(book, 3)).elements, 1)
+end)
+
+T.case("rough frames stay black and white, with outlines where nothing is held", function()
+    local c = open(3)
+    local frames = {}
+    local outlined = 0
+    local real = c.send_rough_frame
+    c.send_rough_frame = function(self, ...)
+        local top, band = self:drag_band()
+        local grey = 0
+        for y = top, top + band - 1, 3 do
+            for x = 0, self.sw - 1, 3 do
+                local r, g, b = rgb(Env.Screen.bb, x, y)
+                if not ((r == 0 and g == 0 and b == 0) or (r == 255 and g == 255 and b == 255)) then
+                    grey = grey + 1
+                end
+            end
+        end
+        frames[#frames + 1] = grey
+        local e = self.column.held[5]
+        local px, py, pw = self.column.layout:screen_rect(5, self:column_view())
+        if not (e and e.backdrop.held) and py > top and py < top + band and px + pw > 100 then
+            -- The frame's view moves by whole pixels: the line may be a
+            -- row away.
+            local line = is_black(Env.Screen.bb, 100, py - 1) or is_black(Env.Screen.bb, 100, py)
+                or is_black(Env.Screen.bb, 100, py + 1)
+            T.truthy(line, "page 5's outline at its top")
+            T.truthy(not is_black(Env.Screen.bb, 100, py + 20), "white inside it")
+            outlined = outlined + 1
+        end
+        return real(self, ...)
+    end
+    pan(c, 0, -700, 6)
+    c.send_rough_frame = nil
+    T.truthy(#frames > 1, "frames were sent")
+    for i, grey in ipairs(frames) do
+        T.eq(grey, 0, "no grey or colour in frame " .. i)
+    end
+    T.truthy(outlined > 0, "page 5 outlined while not held")
+    T.truthy(c.column.held[5].backdrop.held, "page 5 rendered once the pan ended")
+    Env.shows_full_render(c, "after the pan")
+    close(c)
+end)
+
+T.case("a pan across three pages renders each page once and lets go of what left the screen", function()
+    local c = open(3)
+    local draws = #doc.draws
+    local first = {}
+    for n, e in pairs(c.column.held) do
+        first[n] = e
+    end
+    local step = 858.75 * 0.75
+    pan(c, 0, -step, 4)
+    pan(c, 0, -step, 4)
+    pan(c, 0, -step, 4)
+    local seen = {}
+    for _, n in ipairs(rendered(draws)) do
+        T.eq(seen[n], nil, "page " .. n .. " rendered once")
+        seen[n] = true
+    end
+    T.truthy(seen[5] and seen[6], "the pages that came into view were rendered")
+    T.eq(c.column.held[2], nil, "page 2 let go of")
+    T.eq(first[2].backdrop.held, nil, "its page render freed")
+    T.eq(c.column.held[4], nil, "page 4 let go of")
+    T.eq(first[4].backdrop.held, nil)
+    T.truthy(c.column.held[3], "the active page stays held")
+    T.eq(first[3].backdrop.held, nil, "but its page render is freed off screen")
+    local cv = c:column_view()
+    for n, e in pairs(c.column.held) do
+        if n ~= 3 then
+            local __, y, __, h = c.column.layout:screen_rect(n, cv)
+            T.truthy(y < 800 + 10 and y + h > -10, "held page " .. n .. " is on screen")
+            T.truthy(e.backdrop.held, "and rendered")
+        end
+    end
+    T.eq(c.column.held[5].note, nil, "page 5, without a note, has none in memory")
+    close(c)
+end)
+
+T.case("pages of different sizes stack without overlap; a stroke on the wide page lands in its note", function()
+    local c = open(5)
+    local L = c.column.layout
+    pan(c, 0, -600, 4)
+    T.near(L:height(6), 600 * 300 / 420, 1e-9, "page 6 lies on its side")
+    for n = 4, 7 do
+        T.near(L:top(n + 1) - (L:top(n) + L:height(n)), L.gap, 1e-9, "the gap below page " .. n)
+    end
+    T.truthy(c.column.held[6], "page 6 on screen")
+    local cv = c:column_view()
+    local __, y6, __, h6 = L:screen_rect(6, cv)
+    local draw6
+    for _, d in ipairs(doc.draws) do
+        if d.page == 6 then
+            draw6 = d
+        end
+    end
+    T.truthy(draw6, "page 6 rendered")
+    T.near(draw6.zoom, cv.scale * 600 / 420, 1e-9, "at the zoom that makes it the column's width")
+    local ym = y6 + math.floor(h6 / 2)
+    Env.stroke({ 300, ym, 400, ym + 10 })
+    T.eq(c.note.page.n, 6)
+    T.near(c.note.page.h, 600 * 300 / 420, 1e-9, "its note's page is as tall as its shape")
+    local __, y = first_point(c.note.elements[1])
+    T.near(y, c.note.page.h / 2, 3, "in the middle of the page")
+    Env.shows_full_render(c, "pages of different sizes")
+    close(c)
+end)
+
+T.case("pending renders are dropped by a new gesture, and none starts while the pen touches", function()
+    local c = open(3)
+    pan(c, 0, -1500, 4)
+    -- The first render of the next pan starts a pan: the others wait.
+    local real = doc._document.openPage
+    local started = false
+    doc._document.openPage = function(...)
+        if not started then
+            started = true
+            c:onTouch()
+            c:onPan(nil, { relative = { x = 0, y = -10 } })
+        end
+        return real(...)
+    end
+    local draws = #doc.draws
+    c:onTouch()
+    c:onPan(nil, { relative = { x = 0, y = -1500 } })
+    c:onPanRelease()
+    Env.tick()
+    doc._document.openPage = real
+    T.eq(#rendered(draws), 1, "one render, then the pan dropped the rest")
+    T.truthy(c.gesture.pan_start, "the new pan is under way")
+    -- The pen touches as the pan ends: nothing renders until it lifts.
+    Env.pen_down(560, 400)
+    c:onPanRelease()
+    Env.tick()
+    Env.advance(CanvasColumn.RENDER_WAIT * 2)
+    T.eq(#rendered(draws), 1, "no render while the pen touches")
+    Env.pen_up(560, 400)
+    Env.advance(1)
+    T.truthy(#rendered(draws) > 1, "the renders after the pen lifted")
+    T.truthy(not Env.scheduled(c.column.render_fn), "and none left waiting")
+    close(c)
+end)
+
+T.case("the page buttons move by one page; closing sends the reader to the page in the middle", function()
+    lefts = {}
+    local c = open(3)
+    local x, scale = c:column_view().x, c.view.scale
+    key("RPgFwd")
+    local cv = c:column_view()
+    local __, y4 = c.column.layout:screen_rect(4, cv)
+    T.eq(y4, 20, "page 4's top where page 3's was")
+    T.near(cv.x, x, 1e-9, "the same sideways place")
+    T.near(c.view.scale, scale, 1e-12, "the same zoom")
+    T.eq(c:middle_page(), 4)
+    key("RPgFwd")
+    key("RPgFwd", true)
+    T.eq(c:middle_page(), 5, "a held key does not repeat")
+    key("RPgBack")
+    key("RPgFwd")
+    T.eq(reader:getCurrentPage(), 3, "the reader stays while the canvas moves")
+    close(c)
+    T.eq(reader:getCurrentPage(), 5, "the reader on the page in the middle")
+    T.eq(lefts[#lefts], 5, "and told it was left")
+end)
+
+T.case("zoomed out no further than the column's smallest zoom", function()
+    local c = open(3)
+    local centre = { x = 300, y = 400 }
+    c:onTouch()
+    c:onZoomMoveOut(nil, { span = 10, start_span = 100, start_pos = centre, pos = centre })
+    c:onSpread(nil, { span = 10, start_span = 100, start_pos = centre, pos = centre })
+    Env.advance(1)
+    T.near(c:column_view().scale, CanvasColumn.MIN_ZOOM, 1e-9)
+    Env.shows_full_render(c, "zoomed out")
+    close(c)
+end)
+
+T.case("a save that fails keeps the canvas open and says so", function()
+    local c = open(3)
+    Env.stroke({ 300, 500, 400, 520 }, { after = 0.1 })
+    Env.stroke({ 300, 700, 400, 720 }, { after = 0.1 })
+    T.eq(c.note.page.n, 4)
+    local real = store.save
+    store.save = function() return false, "disk full" end
+    c:close_note()
+    Env.tick()
+    T.eq(Canvas.current(), c, "still open")
+    T.truthy(PageReader.has_text("Saving the note failed."))
+    Env.dismiss("info")
+    store.save = real
+    close(c)
+    T.eq(#store:load(store:find_page(book, 3)).elements, 2, "page 3 saved once it can be")
+    T.eq(#store:load(store:find_page(book, 4)).elements, 1)
+end)
+
+T.case("the setting switches between the two ways", function()
+    Env.choose_setting(plugin, "Notes beside a page", "One page at a time")
+    T.eq(settings:get("page_notes"), "page")
+    local c = open(3)
+    T.eq(c.column, nil, "one page at a time")
+    key("RPgFwd")
+    T.eq(c.note.page.n, 4, "the page key turns to the next page's note")
+    close(c)
+    Env.choose_setting(plugin, "Notes beside a page", "All pages on one canvas")
+    c = open(3)
+    T.truthy(c.column, "one canvas")
+    key("RPgFwd")
+    T.eq(c:middle_page(), 4)
+    close(c)
+end)
+
+Env.check_errors()
+Env.done = true
+os.exit(T.report() and 0 or 1)

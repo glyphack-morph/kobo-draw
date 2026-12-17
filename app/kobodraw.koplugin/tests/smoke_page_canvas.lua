@@ -2,17 +2,8 @@
 Smoke test of notes beside a page opened from the reader (page_notes.lua)
 and of turning pages in the page canvas (canvas_pages.lua): the real
 main.lua and canvas_widget.lua over the stand-ins of tests/smoke_env.lua,
-with the fake reader of smoke_book.lua given what page_notes.lua reads of
-KoboDraw's reader:
-  - a ReaderView stand-in with state, visible_area and page_scroll
-    (vendor/koreader/frontend/apps/reader/modules/readerview.lua, as
-    smoke_page_overlay.lua has it),
-  - the document of tests/fake_document.lua with getPageCount,
-  - touch zones as InputContainer:registerTouchZones orders them
-    (ui/widget/container/inputcontainer.lua: a zone runs before the ids
-    in its overrides) and onGesture walks them (line 266: the first
-    handler that returns true keeps the gesture), with readerpaging's
-    "paging_swipe" zone (readerpaging.lua, line 131) turning the page.
+with the fake reader of tests/page_reader.lua (the setting "Notes beside a
+page" on "One page at a time"; smoke_page_column.lua runs the other).
 A pen swipe is the pen's samples through the stylus callback, as
 input.lua's routeStylusEvents passes them, then the swipe the gesture
 detector reports for it: its time is the time of the frame the contact
@@ -41,7 +32,6 @@ local Event = require("ui/event")
 local Messages = require("kobodraw.messages")
 local NotesBrowser = require("kobodraw.notes_browser")
 local PageNotes = require("kobodraw.page_notes")
-local FakeDocument = dofile(tests_dir .. "/fake_document.lua")
 
 local SW = 600
 
@@ -96,55 +86,9 @@ end)
 local book_file = Env.data_dir .. "/Mechanics.pdf"
 io.open(book_file, "wb"):close()
 
+local PageReader = dofile(tests_dir .. "/page_reader.lua")
 local function new_reader(o)
-    local reader = Env.new_reader(o)
-    if reader.paging then
-        local doc = FakeDocument.new{ pages = 10 }
-        for k, v in pairs(doc) do
-            reader.document[k] = v
-        end
-        function reader.document:getPageCount() return self.pages end
-        reader.document.getNativePageDimensions = doc.getNativePageDimensions
-    end
-    -- The page at zoom 1.5: 450 by 630 pixels, 75 from the left and 20
-    -- from the top (ReaderView's state and visible_area).
-    reader.view = {
-        page_scroll = false, page_gap = { height = 8 }, page_states = {},
-        state = { page = o.page or 3, zoom = 1.5, offset = { x = 75, y = 20 }, rotation = 0 },
-        visible_area = { x = 0, y = 0, w = 450, h = 630 },
-    }
-    -- registerTouchZones: a zone runs before the zones it overrides.
-    reader.zones = {}
-    function reader:registerTouchZones(list)
-        for _, z in ipairs(list) do
-            local at = #self.zones + 1
-            for i, other in ipairs(self.zones) do
-                for _, id in ipairs(z.overrides or {}) do
-                    if other.id == id and i < at then
-                        at = i
-                    end
-                end
-            end
-            table.insert(self.zones, at, z)
-        end
-    end
-    -- readerpaging's swipe zone: a swipe to the left turns forward.
-    reader:registerTouchZones({ {
-        id = "paging_swipe", ges = "swipe",
-        handler = function(ges)
-            reader:handleEvent(Event:new("GotoViewRel", ges.direction == "west" and 1 or -1))
-            return true
-        end,
-    } })
-    -- onGesture: the first zone whose handler returns true keeps it.
-    function reader:gesture(ges)
-        for _, z in ipairs(self.zones) do
-            if z.ges == ges.ges and z.handler(ges) then
-                return z.id
-            end
-        end
-    end
-    return reader
+    return PageReader.new_reader(Env, o)
 end
 
 local reader = new_reader{ file = book_file, page = 3, title = "Mechanics" }
@@ -152,6 +96,9 @@ Env.ReaderUI.instance = reader
 local doc = reader.document
 local plugin = KoboDraw:new{ ui = reader }
 local store, settings = plugin.shared.store, plugin.shared.settings
+-- These runs are of one page at a time; smoke_page_column.lua has the
+-- column of pages.
+settings:set("page_notes", "page")
 local book = plugin:open_book()
 plugin:onReaderReady()
 local observer = Env.input.stylus_callback
@@ -186,47 +133,7 @@ local function finger_swipe(x1, x2, y, direction)
     return kept
 end
 
-local function close(c)
-    c:onClose()
-    Env.tick()
-    Env.check_errors()
-end
-
-local function key(name, repeated)
-    Env.UIManager:sendEvent(Event:new(repeated and "KeyRepeat" or "KeyPress", Env.key(name)))
-    Env.tick()
-    Env.check_errors()
-end
-
-local function info_texts()
-    local out = {}
-    for _, w in ipairs(Env.widgets_of("info")) do
-        out[#out + 1] = w.text
-    end
-    return out
-end
-
-local function has_text(text)
-    for _, t in ipairs(info_texts()) do
-        if t == text then
-            return true
-        end
-    end
-    return false
-end
-
--- Black pixels in the canvas buffer around a screen point.
-local function ink_at(c, x, y)
-    for dy = -2, 2 do
-        for dx = -2, 2 do
-            local p = c.canvas_bb:getPixel(x + dx, y + dy):getColorRGB32()
-            if p.r < 80 and p.g < 80 and p.b < 80 then
-                return true
-            end
-        end
-    end
-    return false
-end
+local close, key, has_text, ink_at = PageReader.close, PageReader.key, PageReader.has_text, PageReader.ink_at
 
 local function page_files()
     local n = 0
