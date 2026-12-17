@@ -664,6 +664,11 @@ class Viewer {
       picker.textContent = "No notes yet";
       return;
     }
+    // Page notes of books are many: they come last, folded, so they do
+    // not bury the other notes.
+    const pages = document.createElement("details");
+    const summary = document.createElement("summary");
+    pages.append(summary);
     for (const n of this.notes) {
       const b = document.createElement("button");
       b.className = n.id === this.scene.id ? "current" : "";
@@ -674,7 +679,12 @@ class Viewer {
       date.textContent = n.updated ? new Date(n.updated * 1000).toLocaleString() : "";
       b.append(name, date);
       b.onclick = () => this.open(n.id);
-      picker.append(b);
+      (n.page ? pages : picker).append(b);
+      if (n.page && b.className) pages.open = true;
+    }
+    if (pages.children.length > 1) {
+      summary.textContent = `Book pages (${pages.children.length - 1})`;
+      picker.append(pages);
     }
   }
 }

@@ -29,6 +29,7 @@ local DEFAULTS = {
     export = nil,
     clips = nil,
     obsidian = true,
+    book_pages = nil,
     http = nil,
     tcp = nil,
     no_discovery = false,
@@ -119,6 +120,7 @@ local function startCommand(cfg)
     if cfg.export then parts[#parts + 1] = "-export " .. shellQuote(cfg.export) end
     if cfg.clips then parts[#parts + 1] = "-clips " .. shellQuote(cfg.clips) end
     if cfg.obsidian == false then parts[#parts + 1] = "-obsidian=false" end
+    if cfg.book_pages then parts[#parts + 1] = "-book-pages " .. shellQuote(cfg.book_pages) end
     if cfg.http then parts[#parts + 1] = "-http " .. shellQuote(cfg.http) end
     if cfg.tcp then parts[#parts + 1] = "-tcp " .. shellQuote(cfg.tcp) end
     if cfg.no_discovery then parts[#parts + 1] = "-no-discovery" end
@@ -228,9 +230,11 @@ end
 -- Starts the hub detached unless one is already running. opts: bin, data
 -- (the hub's data folder, which holds the local token; nil is the hub's
 -- default), export (folder, nil turns export off), clips (folder for the
--- selections the tablet sends; nil is the hub's default), obsidian (bool), http
--- and tcp (listen addresses), no_discovery (bool, the hub does not answer the
--- tablet's search of the network), log (file). A running hub older than
+-- selections the tablet sends; nil is the hub's default), obsidian (bool),
+-- book_pages ("noted" or "all": the pages a book canvas shows; nil is the
+-- hub's default, noted), http and tcp (listen addresses), no_discovery
+-- (bool, the hub does not answer the tablet's search of the network), log
+-- (file). A running hub older than
 -- the binary is restarted, and one that a Restart hub before a config
 -- reload still waits for is followed by a new one once it has exited. A
 -- hub from another path that has the ports is restarted the same way.

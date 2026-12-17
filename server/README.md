@@ -65,6 +65,7 @@ Flags:
 - -clips: folder for selections sent from the tablet with Send to computer (see Clips below). Default: Clips inside the export folder when -export is given, otherwise ~/Downloads/Kobo clips. The folder is made the first time a clip arrives. With -obsidian, keep it inside the vault, or the pictures of a clip do not show in Obsidian
 - -obsidian: write notes and clips as name.excalidraw.md for the Obsidian Excalidraw plugin. On by default; -obsidian=false writes plain name.excalidraw files instead. Only this flag sets the format; the hub never guesses it from the folder. The log says at start which format is in use, on the export line ("export: PATH (Obsidian format, .excalidraw.md)" or "(plain .excalidraw files)") and on the clips line ("clips: PATH (SVG and .excalidraw.md)" or "(SVG and .excalidraw)")
 - -no-daily-link: with -obsidian, do not put a link to the daily note into new files (see Obsidian)
+- -book-pages: which pages the canvas of a book shows (see Book canvases). noted, the default, shows only the pages you wrote notes on; all shows every page of the book
 - -no-discovery: do not answer the tablet's search of the network (see Finding the hub). The tablet then needs the address typed
 - -open: open the live page in your default browser
 
@@ -330,6 +331,20 @@ The hub lists the picture files it wrote in kobodraw-files/.kobodraw-files.json,
 
 A picture you paste into the drawing in Obsidian stays where Obsidian saves it (its attachments folder). The hub reads it from there (see Edits made on the Mac) and, when it writes the file again, keeps that picture's Embedded Files line as it is instead of copying the picture into kobodraw-files.
 
+### Book canvases
+
+On the tablet, the notes you write on a page of a PDF go into a page note, one per page. The hub does not export page notes as files of their own. Instead it keeps one file per book, the book canvas, named after the book: "Classical Mechanics pages.excalidraw.md". It holds the pages one below the other in page order, and on and beside each page the notes you wrote there, where you wrote them. A small grey label "p. 41" sits above each page.
+
+- In Obsidian each page is the page of the PDF itself, shown by a link like [[Classical Mechanics.pdf#page=41]]. Copy the PDF into your vault under the same file name it has on the tablet; any folder of the vault works. The hub does not copy the PDF, does not look for it and does not make pictures of pages. Without the PDF in the vault, the plugin says it cannot find the file and the page stays empty.
+- The pages are locked, so they do not move while you look around. Unlock one in the plugin if you need to.
+- With -obsidian=false, and for books that are not PDF files (DjVu, comics), each page is a grey outline instead.
+- By default the canvas shows only the pages you wrote notes on. With -book-pages all it shows every page of the book; a page without notes takes the size of the nearest page with notes. Every page shown is a PDF page Obsidian has to draw, so a long book with all its pages makes the canvas slow or unusable. A short paper is fine with all.
+- The canvas is written again a second after a page note changes, from all the page notes the hub holds, so it is always complete. For a big book this takes a while: on a test machine 30 pages of 50 strokes took about a tenth of a second, 200 pages of 300 strokes (a 57 MB file) about 4 seconds, during which other exports wait.
+- Edits you make in the canvas on the Mac are not sent to the tablet. The hub never reads the canvas. When it writes the canvas again and finds that you changed the drawing, it first keeps your file as "Classical Mechanics pages (Mac edits 2026-12-17 15.04.05).excalidraw.md", which it never touches again. A file the plugin only saved again as it was is simply written over.
+- When the last note of a book becomes empty, the canvas stays and is written again without it. The hub never removes a canvas, except the one under the old name when the book's title changes, and only when the file is still as the hub wrote it.
+- The canvas follows the same naming rules as every export: it never takes the file of a note or another file, and moves to "Classical Mechanics pages (book-ID)" when the name is taken. Its kobodraw-id property starts with book-.
+- On the live page, page notes are listed last, folded under "Book pages".
+
 ### From the API
 
 GET /api/notes/NOTE-ID.excalidraw.md with the local key gives the Obsidian file for any note, as a new file would be written: with the daily link unless -no-daily-link is set, and without picture files.
@@ -489,4 +504,6 @@ A note the tablet wrote in a book names it in its kobodraw block:
 - title is a string, authors a list of strings, file the path of the book on the tablet, id an optional stable id of the book file. The hub writes authors as [] when there are none and leaves out file and id when they are empty.
 - The book is read leniently, so a note is never refused for it: a book that is not an object, or that has neither a title nor a file, is no book; fields of the wrong type are left out; authors may be a single string, and {} (an empty Lua table) counts as no authors. Strings are trimmed and cut to 300 characters for the title, 200 for an author, 1024 for file and 256 for id; at most 16 authors are kept.
 - The book is part of the block like the rest: a snapshot that is newer than the hub's copy sets it, also to no book; an older one does not. It is stored, in the .excalidraw export and in the Obsidian file's scene, and gives the Obsidian file its book and author properties and book link.
+- A page note, the notes of one page of a book with fixed pages (a PDF, say), also has a page block next to book: "page": {"n": 41, "w": 1264, "h": 1788, "of": 312}. n is the page number from 1, w and h the size of the page in note units (the page lies at x 0..w, y 0..h of the note), of the number of pages of the book (optional). Numbers may come as 41.0. A block without a page number from 1 or without a positive size is no page block, and the note is an ordinary note; a broken of is left out. The block is stored and written back as it is.
+- The page notes of one book are those with the same book id, or the same file when they have no id. They make up the book's canvas (see Book canvases). In it the ids of a note's elements get the page number and the note's place among that page's notes in front (41_0_f12), so they stay unique; page elements are page_41, labels label_41.
 - Elements may point into the book through customData, for example customData.kobodraw_ref. The hub keeps customData as the tablet sent it, in every element type, through snapshots, merges, storage and exports. Only spaces may change.
