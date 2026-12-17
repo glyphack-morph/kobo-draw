@@ -32,6 +32,7 @@ end
 
 FakeGithub.META = 'local _ = require("gettext")\nreturn {\n    name = "kobodraw",\n    fullname = _("Draw"),\n}\n'
 FakeGithub.API_PATH = "/repos/glyphack-morph/kobo-draw/releases?per_page=20"
+FakeGithub.LATEST_PATH = "/repos/glyphack-morph/kobo-draw/releases/latest"
 FakeGithub.ASSETS = "/github-production-release-asset/1/"
 local META, API_PATH, ASSETS = FakeGithub.META, FakeGithub.API_PATH, FakeGithub.ASSETS
 
@@ -53,9 +54,11 @@ GitHub's order (newest first) }. A release's opts: tag (v0.10.0), zip
 (bytes; a zip of release_files(tag)), sum (the checksum file, by default
 the right one; false: none in the release), no_zip, zip_resp (the
 response for the zip), release (changes to its JSON). Besides: api (the
-API's response). Returns the fake web, with the zip of the first release
-as web.zip. The assets of the first release are served under ASSETS, of
-the second under /github-production-release-asset/2/ and so on.
+API's response), latest (the opts of the release GitHub's releases/latest
+answers with, which the list need not hold; without it that answers 404).
+Returns the fake web, with the zip of the first release as web.zip. The
+assets of the first release are served under ASSETS, of the second under
+/github-production-release-asset/2/ and so on, the latest one's last.
 ]]
 function FakeGithub.new(opts)
     opts = opts or {}
@@ -63,7 +66,9 @@ function FakeGithub.new(opts)
     local redirects = {}
     local served = {}
     local first_zip
-    for i, o in ipairs(opts.releases or { opts }) do
+    local all = { unpack(opts.releases or { opts }) }
+    all[#all + 1] = opts.latest
+    for i, o in ipairs(all) do
         local tag = o.tag or "v0.10.0"
         local zip = o.zip or FakeFs.zip(FakeGithub.release_files(tag))
         first_zip = first_zip or zip
@@ -94,10 +99,13 @@ function FakeGithub.new(opts)
         end
         list[#list + 1] = release
     end
+    local routes = {}
+    if opts.latest then
+        routes[FakeGithub.LATEST_PATH] = { body = codec.encode(table.remove(list)), headers = { ["Content-Type"] = "application/json" } }
+    end
+    routes[API_PATH] = opts.api or { body = codec.encode(list), headers = { ["Content-Type"] = "application/json" } }
     local web = FakeHttps.new{ hosts = {
-        ["api.github.com"] = { routes = {
-            [API_PATH] = opts.api or { body = codec.encode(list), headers = { ["Content-Type"] = "application/json" } },
-        } },
+        ["api.github.com"] = { routes = routes },
         ["github.com"] = { handler = function(req)
             local location = redirects[req.path]
             if location then

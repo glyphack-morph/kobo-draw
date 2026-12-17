@@ -3,11 +3,14 @@ Self-update from GitHub, the logic without the dialogs (update_ui.lua has
 those). Runs only when the owner taps Draw > Update: nothing here runs at
 plugin start or in the background.
 
-check(): asks GitHub's API for the releases of the repository (one
-request, the newest 20, JSON with tag_name and the assets of each), keeps
-those that can be installed (the plugin zip and its checksum file among
-the assets), reads the installed version from version.lua in the plugin
-folder and picks the version offered (offered()) to compare with it.
+check(): asks GitHub's API for the releases of the repository (the
+newest 20, JSON with tag_name and the assets of each), keeps those that
+can be installed (the plugin zip and its checksum file among the assets),
+reads the installed version from version.lua in the plugin folder and
+picks the version offered (offered()) to compare with it. When those 20
+hold no release, only test versions, it also asks for GitHub's latest
+release (releases/latest), so a release can always be offered and
+installed.
 
 A tag with a pre-release part (v0.14.0-pdf.2) is a test version, built
 from a feature branch; a tag without one (v0.13.0) a release. The tag
@@ -57,6 +60,7 @@ local Updater = {}
 
 Updater.REPO = "glyphack-morph/kobo-draw"
 Updater.API_URL = "https://api.github.com/repos/" .. Updater.REPO .. "/releases?per_page=20"
+Updater.LATEST_URL = "https://api.github.com/repos/" .. Updater.REPO .. "/releases/latest"
 -- The plugin's folder in the zip and on the tablet, the zip and its
 -- checksum file among the release assets.
 Updater.FOLDER = "kobodraw.koplugin"
@@ -72,7 +76,8 @@ Updater.MAX_SUM_BYTES = 4096
 Updater.MAX_ZIP_BYTES = 30 * 1024 * 1024
 Updater.MAX_UNPACKED_BYTES = 100 * 1024 * 1024
 Updater.MAX_ENTRIES = 5000
--- Seconds the check may take in all, and the download of the zip.
+-- Seconds each request of the check may take, and the download of the
+-- zip.
 Updater.CHECK_DEADLINE = 60
 Updater.DOWNLOAD_DEADLINE = 600
 
@@ -282,9 +287,10 @@ end
 --[[
 Reads GitHub's list of releases: the ones that can be installed (see
 parse_release), in GitHub's order (newest first); the others are left
-out. nil, a kind and details when the answer is not a list (bad_json),
-lists none (no_release), or none in it can be installed (the failure of
-the first one, so the message names it).
+out. When none can be installed the list is empty and comes with a
+failure kind, details and tag that say why: no_release when it lists
+none, else the failure of the first one, so the message names it. nil,
+bad_json and details when the answer is not a list.
 ]]
 function Updater.parse_releases(text)
     local doc = codec.decode(text or "")
@@ -309,9 +315,9 @@ function Updater.parse_releases(text)
         return releases
     end
     if first then
-        return nil, first[1], first[2], first[3]
+        return releases, first[1], first[2], first[3]
     end
-    return nil, "no_release", "GitHub lists no release"
+    return releases, "no_release", "GitHub lists no release"
 end
 
 -- The version a tablet with `installed` is offered (nil: none): the
@@ -499,7 +505,8 @@ end
 
 --[[
 Asks GitHub for the releases and compares the one offered with the
-installed version. Returns { ok = true, releases (every one that can be
+installed version. When the list holds no release (only test versions),
+GitHub's latest release is asked for too and comes last in the list. Returns { ok = true, releases (every one that can be
 installed, see parse_releases), release (the one offered, see offered()),
 installed (nil for a development build), relation } where relation is
 "older" (an update is there), "same", "newer" (the installed one is newer,
@@ -514,17 +521,40 @@ function Updater.check(ctx)
     if not paths then
         return failure("not_plugins", { error = why })
     end
-    local r = get(ctx, {
-        url = Updater.API_URL,
-        accept = "application/vnd.github+json",
-        max_bytes = Updater.MAX_JSON_BYTES,
-        deadline = Updater.CHECK_DEADLINE,
-    })
+    local function ask(url)
+        return get(ctx, {
+            url = url,
+            accept = "application/vnd.github+json",
+            max_bytes = Updater.MAX_JSON_BYTES,
+            deadline = Updater.CHECK_DEADLINE,
+        })
+    end
+    local r = ask(Updater.API_URL)
     if not r.ok then
         return net_failure(r, "check")
     end
     local releases, kind, err, tag = Updater.parse_releases(r.body)
     if not releases then
+        return failure(kind, { stage = "check", error = err, tag = tag })
+    end
+    -- Test versions can fill the whole list; the latest release is older
+    -- than all of them. A 404 means there is no release.
+    local has_release = false
+    for _, rel in ipairs(releases) do
+        has_release = has_release or not Updater.is_test(rel.tag)
+    end
+    if not has_release then
+        local latest = ask(Updater.LATEST_URL)
+        if latest.ok then
+            local release = Updater.parse_release(codec.decode(latest.body or ""))
+            if release and not Updater.is_test(release.tag) then
+                releases[#releases + 1] = release
+            end
+        elseif not (latest.kind == "status" and latest.status == 404) then
+            return net_failure(latest, "check")
+        end
+    end
+    if #releases == 0 then
         return failure(kind, { stage = "check", error = err, tag = tag })
     end
     local installed = stamp_of(ctx.fs, paths.plugin)

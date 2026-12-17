@@ -425,6 +425,23 @@ T.case("Other versions with a note open: the list above the note, a test version
     Env.check_errors()
 end)
 
+T.case("only test versions in the list: the latest release is offered and listed last", function()
+    install_plugin("v0.12.0")
+    Env.NetworkMgr.wifi = true
+    local web = new_github({ releases = { { tag = "v0.14.0-pdf.2" }, { tag = "v0.14.0-pdf.1" } }, latest = { tag = "v0.13.0" } })
+    tap_update()
+    T.eq(web.seen[2].path, FakeGithub.LATEST_PATH)
+    T.eq(Env.top().text, "A new version of Draw is out.\n\nInstalled: v0.12.0\nLatest: v0.13.0 (1 KB)\n\n"
+        .. "Update downloads it from GitHub, checks it and replaces the plugin. KOReader then needs a restart.")
+    press_top("Other versions")
+    T.same(labels(Env.top()), { "v0.14.0-pdf.2, test version, 1 KB", "v0.14.0-pdf.1, test version, 1 KB",
+        "v0.13.0, 1 KB", "Close" })
+    press_top("v0.13.0, 1 KB")
+    updated("the latest release", "v0.13.0")
+    press_top("Restart later")
+    Env.check_errors()
+end)
+
 T.case("a development build or a newer one: said plainly, installed only when confirmed", function()
     install_plugin(nil)
     Env.NetworkMgr.wifi = true

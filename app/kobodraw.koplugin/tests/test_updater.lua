@@ -9,6 +9,7 @@ local sha2 = FakeGithub.sha2
 local github = FakeGithub.new
 local release_files = FakeGithub.release_files
 local META, API_PATH, ASSETS = FakeGithub.META, FakeGithub.API_PATH, FakeGithub.ASSETS
+local LATEST_PATH = FakeGithub.LATEST_PATH
 
 local ROOT = "/mnt/onboard/.adds/koreader"
 local PLUGIN = ROOT .. "/plugins/kobodraw.koplugin"
@@ -363,9 +364,11 @@ T.case("check failures: rate limit, no release, an answer that is not JSON, a re
     r = Updater.check(context(fs, github({ api = { body = "[]" } })))
     T.eq(r.kind, "no_release")
     -- Only a test version on GitHub: a tablet on a release is offered none.
-    r = Updater.check(context(fs, github({ tag = "v0.14.0-pdf.1" })))
+    web = github({ tag = "v0.14.0-pdf.1" })
+    r = Updater.check(context(fs, web))
     T.eq(r.kind, "no_release")
     T.eq(r.stage, "check")
+    T.eq(web.requests[2].path, LATEST_PATH, "the latest release was asked for")
     r = Updater.check(context(fs, github({ sum = false })))
     T.eq(r.kind, "no_checksum")
     T.eq(r.tag, "v0.10.0")
@@ -411,6 +414,64 @@ T.case("check: the list of every installable version and the one offered, by the
         T.same(tags, { "v0.14.0-pdf.2", "v0.13.0", "v0.14.0-pdf.1" })
         T.eq(#web.requests, 1, "one request")
     end
+end)
+
+-- Twenty test versions can push every release out of the list.
+local ONLY_TESTS = { releases = { { tag = "v0.14.0-pdf.3" }, { tag = "v0.14.0-pdf.2" }, { tag = "v0.14.0-pdf.1" } } }
+
+T.case("check: a list of only test versions gets GitHub's latest release added last", function()
+    local with_latest = { releases = ONLY_TESTS.releases, latest = { tag = "v0.13.0" } }
+    for _, c in ipairs({
+        { "v0.12.0", "v0.13.0", "older" },
+        { nil, "v0.13.0", "unknown" },
+        { "v0.14.0-pdf.1", "v0.14.0-pdf.3", "older" },
+    }) do
+        local web = github(with_latest)
+        local r = Updater.check(context(installed(c[1]), web))
+        T.truthy(r.ok, tostring(r.kind))
+        T.eq(r.release.tag, c[2], tostring(c[1]))
+        T.eq(r.relation, c[3], tostring(c[1]))
+        T.eq(#r.releases, 4)
+        T.eq(r.releases[4].tag, "v0.13.0", "the release comes last")
+        T.eq(#web.requests, 2)
+        T.eq(web.requests[1].path, API_PATH)
+        T.eq(web.requests[2].path, LATEST_PATH)
+        T.eq(web.requests[2].headers.accept, "application/vnd.github+json")
+    end
+    -- And it installs.
+    local fs = installed("v0.12.0")
+    local r = update(fs, github(with_latest))
+    T.truthy(r.ok, tostring(r.kind))
+    T.eq(fs.read(PLUGIN .. "/main.lua"), "-- main v0.13.0")
+    -- A latest release that is a test version, or cannot be installed, is
+    -- not added.
+    r = Updater.check(context(installed("v0.12.0"), github({ releases = ONLY_TESTS.releases, latest = { tag = "v0.14.0-pdf.9" } })))
+    T.eq(r.kind, "no_release")
+    r = Updater.check(context(installed("v0.12.0"), github({ releases = ONLY_TESTS.releases, latest = { tag = "v0.13.0", no_zip = true } })))
+    T.eq(r.kind, "no_release")
+end)
+
+T.case("check: only test versions and no latest release (404)", function()
+    -- A tablet on their line: offered the newest, no failure.
+    local web = github(ONLY_TESTS)
+    local r = Updater.check(context(installed("v0.14.0-pdf.1"), web))
+    T.truthy(r.ok, tostring(r.kind))
+    T.eq(r.release.tag, "v0.14.0-pdf.3")
+    T.eq(#r.releases, 3)
+    T.eq(#web.requests, 2)
+    -- A tablet on a release or a development build: none to offer.
+    T.eq(Updater.check(context(installed("v0.13.0"), github(ONLY_TESTS))).kind, "no_release")
+    T.eq(Updater.check(context(installed(nil), github(ONLY_TESTS))).kind, "no_release")
+    -- Another failure of the second request is the check's failure.
+    web = github(ONLY_TESTS)
+    web.hosts["api.github.com"].routes[LATEST_PATH] = { status = 403, headers = { ["X-RateLimit-Remaining"] = "0", ["Retry-After"] = "60" } }
+    r = Updater.check(context(installed("v0.14.0-pdf.1"), web))
+    T.eq(r.kind, "rate_limited")
+    T.eq(r.stage, "check")
+    -- Nothing installable in the list and no latest: the list's reason.
+    r = Updater.check(context(installed("v0.13.0"), github({ no_zip = true })))
+    T.eq(r.kind, "no_zip")
+    T.eq(r.tag, "v0.10.0")
 end)
 
 T.case("install: a test version from the list, end to end", function()
