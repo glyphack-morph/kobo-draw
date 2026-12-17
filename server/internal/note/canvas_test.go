@@ -1,0 +1,193 @@
+package note_test
+
+import (
+	"bytes"
+	"fmt"
+	"strings"
+	"testing"
+
+	"kobodraw/internal/excalidraw"
+	"kobodraw/internal/note"
+)
+
+// pageDoc is a page note as the tablet sends it, with the page block
+// given as page (raw JSON, "" for none).
+func pageDoc(page string) string {
+	block := ""
+	if page != "" {
+		block = `,"page":` + page
+	}
+	return `{"type":"excalidraw","version":2,"source":"kobo-draw","elements":[],
+"appState":{"name":"Mechanics p. 41","viewBackgroundColor":"#ffffff","gridSize":null,"scrollX":0,"scrollY":0,"zoom":{"value":1}},"files":{},
+"kobodraw":{"format":2,"id":"` + noteID + `","created":1765185240,"updated":1765188120,"device":"kobo",
+ "book":{"title":"Mechanics","authors":[],"file":"/mnt/onboard/Books/Mechanics.pdf","id":"b-42"}` + block + `}}`
+}
+
+func TestPageBlockRoundTrip(t *testing.T) {
+	// KOReader on the 32-bit tablet may write whole numbers as 41.0.
+	n, err := note.Decode([]byte(pageDoc(`{"n":41.0,"w":1264,"h":1788.5,"of":312.0}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := note.Page{N: 41, W: 1264, H: 1788.5, Of: 312}
+	if p := n.PageOf(); p == nil || *p != want {
+		t.Fatalf("page %+v", n.PageOf())
+	}
+	b, _ := n.Encode()
+	if !bytes.Contains(b, []byte(`"page":{"n":41,"w":1264,"h":1788.5,"of":312}`)) {
+		t.Errorf("encoded without the page: %s", b)
+	}
+	back, err := note.Decode(b)
+	if err != nil || !back.Kobodraw.Equal(n.Kobodraw) || back.Summary().Page != 41 {
+		t.Fatalf("read back: %v %+v", err, back.Kobodraw.Page)
+	}
+	c := n.Clone()
+	c.Kobodraw.Page.N = 42
+	if n.Kobodraw.Page.N != 41 || c.Kobodraw.Equal(n.Kobodraw) {
+		t.Error("the clone shares the page, or Equal ignores it")
+	}
+
+	// A note without a page block encodes as before.
+	plain, err := note.Decode([]byte(pageDoc("")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := plain.Encode(); bytes.Contains(b, []byte(`"page"`)) || plain.PageOf() != nil || plain.Summary().Page != 0 {
+		t.Errorf("a note without a page: %s", b)
+	}
+
+	// A broken block makes an ordinary note, never an error.
+	for _, broken := range []string{`{"w":1264,"h":1788}`, `{"n":0,"w":1264,"h":1788}`, `{"n":1.5,"w":1264,"h":1788}`,
+		`{"n":3,"w":0,"h":1788}`, `{"n":3,"w":1264,"h":-1}`, `{"n":3,"w":"wide","h":1788}`, `"p. 3"`, `[]`, `null`} {
+		n, err := note.Decode([]byte(pageDoc(broken)))
+		if err != nil || n.PageOf() != nil {
+			t.Errorf("page %s: %v %+v", broken, err, n.Kobodraw.Page)
+		}
+	}
+	if n, _ := note.Decode([]byte(pageDoc(`{"n":3,"w":10,"h":20,"of":-4}`))); n.PageOf() == nil || n.PageOf().Of != 0 {
+		t.Errorf("a broken of: %+v", n.Kobodraw.Page)
+	}
+}
+
+// pageNote is a page note of the book "Mechanics" for page n of size w by
+// h, holding els.
+func pageNote(id string, n int, w, h float64, created int64, els ...excalidraw.Element) *note.Note {
+	pn := note.New(id, fmt.Sprintf("Mechanics p. %d", n), created)
+	pn.Kobodraw.Book = &note.Book{Title: "Mechanics", File: "/mnt/onboard/Books/Mechanics.pdf", ID: "b-42"}
+	pn.Kobodraw.Page = &note.Page{N: n, W: w, H: h, Of: 9}
+	pn.Elements = els
+	return pn
+}
+
+func rect(id string, x, y float64) excalidraw.Element {
+	el := excalidraw.Defaults(excalidraw.Rectangle)
+	el.ID, el.X, el.Y, el.Width, el.Height = id, x, y, 10, 10
+	return el
+}
+
+func byID(els []excalidraw.Element) map[string]excalidraw.Element {
+	m := map[string]excalidraw.Element{}
+	for _, el := range els {
+		m[el.ID] = el
+	}
+	return m
+}
+
+func TestBookCanvasLayout(t *testing.T) {
+	const w, h = 100.0, 200.0
+	// Page 1: ink left of, right of and far below the page.
+	p1 := pageNote("n1", 1, w, h, 1, rect("a", -300, 10), rect("b", w+50, 20), rect("c", 10, h+500))
+	empty := pageNote("n2", 2, w, h, 2)
+	p3 := pageNote("n3", 3, w, h, 3, rect("a", 5, 5))
+	pages := note.BookPages([]*note.Note{p3, empty, p1}, false)
+	if len(pages) != 2 || pages[0].N != 1 || pages[1].N != 3 {
+		t.Fatalf("pages %+v", pages)
+	}
+	c := note.BookCanvas("book-1", "Mechanics pages", p1.Kobodraw.Book, pages, true)
+	got := byID(c.Elements)
+	if c.Elements[0].ID != "page_1" || c.Elements[1].ID != "page_3" || c.Elements[2].ID != "label_1" || c.Elements[3].ID != "label_3" {
+		t.Fatalf("order %v", c.Elements[:4])
+	}
+	page1, page3, label3 := got["page_1"], got["page_3"], got["label_3"]
+	if page1.Y != 0 || page1.X != 0 || page1.Width != w || page1.Height != h || !page1.Locked || page1.Type != excalidraw.Image {
+		t.Errorf("page 1 %+v", page1)
+	}
+	if got["1_0_a"].X != -300 || got["1_0_b"].X != w+50 || got["1_0_a"].Y != 10 || got["1_0_c"].Y != h+500 {
+		t.Errorf("page 1 ink moved: %+v", got)
+	}
+	// Page 3's block starts PageGap below the stroke far below page 1.
+	far := got["1_0_c"]
+	_, _, _, inkBottom := far.Bounds()
+	if top := label3.Y; top != inkBottom+note.PageGap {
+		t.Errorf("page 3 block starts at %g, want %g", top, inkBottom+note.PageGap)
+	}
+	if got["3_0_a"].X != 5 || got["3_0_a"].Y != page3.Y+5 {
+		t.Errorf("page 3 ink %+v, page at %g", got["3_0_a"], page3.Y)
+	}
+	if label3.Text != "p. 3" || label3.StrokeColor != "#868e96" || label3.FontSize != 16 || label3.Y+label3.Height+6 != page3.Y {
+		t.Errorf("label %+v", label3)
+	}
+	if c.Kobodraw.Created != 1 || c.Kobodraw.Page != nil || c.ID() != "book-1" || c.Name() != "Mechanics pages" {
+		t.Errorf("canvas meta %+v", c.Kobodraw)
+	}
+
+	// Without a link, pages are grey outlines.
+	plain := note.BookCanvas("book-1", "Mechanics pages", p1.Kobodraw.Book, pages, false)
+	if el := plain.Elements[0]; el.Type != excalidraw.Rectangle || !el.Locked || el.Width != w {
+		t.Errorf("outline %+v", el)
+	}
+	if err := plain.Validate(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestBookCanvasIDsAreUnique(t *testing.T) {
+	text := excalidraw.Defaults(excalidraw.Text)
+	text.ID, text.Text, text.ContainerID = "t1", "hi", new("r1")
+	text.Normalize()
+	box := rect("r1", 0, 0)
+	box.GroupIDs = []string{"g1"}
+	box.BoundElements = []byte(`[{"id":"t1","type":"text"}]`)
+	a := pageNote("n1", 4, 100, 100, 1, box, text)
+	b := pageNote("n2", 4, 100, 100, 2, rect("r1", 0, 0))
+	c := pageNote("n3", 5, 100, 100, 3, rect("r1", 0, 0))
+	canvas := note.BookCanvas("book-1", "x", a.Kobodraw.Book, note.BookPages([]*note.Note{a, b, c}, false), true)
+	if err := canvas.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	got := byID(canvas.Elements)
+	if len(got) != len(canvas.Elements) || got["4_1_r1"].ID == "" || got["5_0_r1"].ID == "" {
+		t.Fatalf("ids %v", got)
+	}
+	if r := got["4_0_r1"]; r.GroupIDs[0] != "4_0_g1" || !strings.Contains(string(r.BoundElements), `"4_0_t1"`) {
+		t.Errorf("references %+v %s", r.GroupIDs, r.BoundElements)
+	}
+	if *got["4_0_t1"].ContainerID != "4_0_r1" || a.Elements[0].GroupIDs[0] != "g1" {
+		t.Error("the container did not follow, or the page note changed")
+	}
+}
+
+func TestBookPagesNotedAndAll(t *testing.T) {
+	p2 := pageNote("n2", 2, 100, 200, 1, rect("a", 0, 0))
+	p5 := pageNote("n5", 5, 100, 300, 2, rect("a", 0, 0))
+	p7 := pageNote("n7", 7, 100, 700, 3) // no ink
+	notes := []*note.Note{p7, p5, p2}
+	noted := note.BookPages(notes, false)
+	if len(noted) != 2 || noted[0].N != 2 || noted[1].N != 5 {
+		t.Fatalf("noted %+v", noted)
+	}
+	all := note.BookPages(notes, true)
+	var got []string
+	for _, p := range all {
+		got = append(got, fmt.Sprintf("%d:%g:%d", p.N, p.H, len(p.Notes)))
+	}
+	// Of is 9; pages without a note take the nearest page's size, the
+	// lower one on a tie.
+	want := "1:200:0 2:200:1 3:200:0 4:300:0 5:300:1 6:300:0 7:700:0 8:700:0 9:700:0"
+	if strings.Join(got, " ") != want {
+		t.Errorf("all:\n got %s\nwant %s", strings.Join(got, " "), want)
+	}
+	if note.BookPages([]*note.Note{p7}, false) != nil {
+		t.Error("a book without ink shows pages")
+	}
+}

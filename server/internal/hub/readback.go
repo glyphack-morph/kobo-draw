@@ -400,6 +400,9 @@ func (e *exporter) changed(all bool) []fileChange {
 	defer e.mu.Unlock()
 	var out []fileChange
 	for id := range e.names.byID {
+		if e.isCanvas(id) {
+			continue // never read back
+		}
 		c, ok := e.unread(id)
 		if !ok {
 			delete(e.seen, id)

@@ -57,6 +57,13 @@ func pointBox(pts [][2]float64) box {
 	return b
 }
 
+// Bounds returns the box the element covers, turned with it: its least
+// and greatest x and y.
+func (e *Element) Bounds() (minX, minY, maxX, maxY float64) {
+	b := e.bounds()
+	return b.minX, b.minY, b.maxX, b.maxY
+}
+
 // bounds is the box the element covers on the page, turned with it.
 func (e *Element) bounds() box {
 	pad := e.drawWidth() / 2

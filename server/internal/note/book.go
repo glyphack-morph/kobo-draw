@@ -88,6 +88,41 @@ func cut(s string, limit int) string {
 	return string([]rune(s)[:limit])
 }
 
+// Page is the page block of a page note: the note holds the notes of page
+// N of its book (1-based, as KOReader counts), and the page lies at the
+// note rect x 0..W, y 0..H in note units. Of is the number of pages of the
+// book when the note was made, 0 when not known.
+type Page struct {
+	N  int     `json:"n"`
+	W  float64 `json:"w"`
+	H  float64 `json:"h"`
+	Of int     `json:"of,omitempty"`
+}
+
+// decodePage reads the page block leniently: a block without a whole page
+// number from 1 or without a positive size is no page block, so the note
+// is an ordinary note, by the tablet's rule (Book.page in book.lua). Whole
+// numbers may come as 41.0 (see wholeNumber). A broken of is left out.
+func decodePage(raw json.RawMessage) *Page {
+	var f struct {
+		N, W, H, Of json.Number
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &f) != nil {
+		return nil
+	}
+	n, err := wholeNumber("page", f.N)
+	w, errW := f.W.Float64()
+	h, errH := f.H.Float64()
+	if err != nil || errW != nil || errH != nil || n < 1 || !(w > 0) || !(h > 0) {
+		return nil
+	}
+	p := &Page{N: int(n), W: w, H: h}
+	if of, err := wholeNumber("of", f.Of); err == nil && of > 0 {
+		p.Of = int(of)
+	}
+	return p
+}
+
 // equalBooks reports whether two books hold the same values.
 func equalBooks(a, b *Book) bool {
 	if a == nil || b == nil {

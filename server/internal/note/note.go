@@ -39,7 +39,8 @@ type AppState struct {
 // Meta is the kobodraw block. Created and Updated are unix seconds. Deleted
 // maps the id of each deleted element to the time it was deleted, in unix
 // milliseconds, so a copy of the note that still holds the element can tell
-// it was removed. Book is the book the note was written in, if any.
+// it was removed. Book is the book the note was written in, if any. Page
+// makes the note a page note: the notes of one page of Book.
 type Meta struct {
 	Format  int              `json:"format"`
 	ID      string           `json:"id"`
@@ -48,12 +49,13 @@ type Meta struct {
 	Device  string           `json:"device"`
 	Deleted map[string]int64 `json:"deleted,omitempty"`
 	Book    *Book            `json:"book,omitempty"`
+	Page    *Page            `json:"page,omitempty"`
 }
 
 // UnmarshalJSON also reads whole numbers written with a zero fraction, like
 // 1794390000123.0, which KOReader's JSON encoder writes for numbers above
 // 2^31 on 32-bit devices. A number with a real fraction is an error. The
-// book is read leniently; see decodeBook.
+// book and the page are read leniently; see decodeBook and decodePage.
 func (m *Meta) UnmarshalJSON(b []byte) error {
 	var raw struct {
 		Format  json.Number            `json:"format"`
@@ -63,11 +65,12 @@ func (m *Meta) UnmarshalJSON(b []byte) error {
 		Device  string                 `json:"device"`
 		Deleted map[string]json.Number `json:"deleted"`
 		Book    json.RawMessage        `json:"book"`
+		Page    json.RawMessage        `json:"page"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	out := Meta{ID: raw.ID, Device: raw.Device, Book: decodeBook(raw.Book)}
+	out := Meta{ID: raw.ID, Device: raw.Device, Book: decodeBook(raw.Book), Page: decodePage(raw.Page)}
 	format, err := wholeNumber("format", raw.Format)
 	if err != nil {
 		return err
@@ -109,7 +112,17 @@ func wholeNumber(field string, n json.Number) (int64, error) {
 // Equal reports whether two kobodraw blocks hold the same values.
 func (m Meta) Equal(o Meta) bool {
 	return m.Format == o.Format && m.ID == o.ID && m.Created == o.Created && m.Updated == o.Updated &&
-		m.Device == o.Device && maps.Equal(m.Deleted, o.Deleted) && equalBooks(m.Book, o.Book)
+		m.Device == o.Device && maps.Equal(m.Deleted, o.Deleted) && equalBooks(m.Book, o.Book) &&
+		(m.Page == nil) == (o.Page == nil) && (m.Page == nil || *m.Page == *o.Page)
+}
+
+// PageOf returns the note's page block when it is a page note: one with a
+// book and a page. Otherwise nil.
+func (n *Note) PageOf() *Page {
+	if n.Kobodraw.Book == nil {
+		return nil
+	}
+	return n.Kobodraw.Page
 }
 
 // Merged says what Merge did. Diverged: the note now holds something the
@@ -199,11 +212,13 @@ type Note struct {
 	Kobodraw Meta                 `json:"kobodraw"`
 }
 
-// Summary is the short form of a note used in listings.
+// Summary is the short form of a note used in listings. Page is the page
+// number of a page note, 0 for other notes.
 type Summary struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Updated int64  `json:"updated"`
+	Page    int    `json:"page,omitempty"`
 }
 
 // ErrUnknownElement is returned when an event names an element the note does not have.
@@ -321,7 +336,11 @@ func (n *Note) Validate() error {
 
 // Summary returns the listing form of the note.
 func (n *Note) Summary() Summary {
-	return Summary{ID: n.ID(), Name: n.Name(), Updated: n.Kobodraw.Updated}
+	s := Summary{ID: n.ID(), Name: n.Name(), Updated: n.Kobodraw.Updated}
+	if p := n.PageOf(); p != nil {
+		s.Page = p.N
+	}
+	return s
 }
 
 // Clone returns a deep copy of the note.
@@ -337,6 +356,10 @@ func (n *Note) Clone() *Note {
 	}
 	c.Kobodraw.Deleted = maps.Clone(n.Kobodraw.Deleted)
 	c.Kobodraw.Book = n.Kobodraw.Book.clone()
+	if p := n.Kobodraw.Page; p != nil {
+		page := *p
+		c.Kobodraw.Page = &page
+	}
 	c.Files = maps.Clone(n.Files)
 	return &c
 }
@@ -672,6 +695,9 @@ type ObsidianOptions struct {
 	// Erased are elements to write marked deleted after the note's, in
 	// the file's ids.
 	Erased []excalidraw.Element
+	// Compact writes the scene JSON without indentation, which a big
+	// drawing (a book canvas) needs to stay quick to write and read.
+	Compact bool
 }
 
 // obsidianTime is the format of the created and updated properties, which
@@ -687,7 +713,11 @@ const obsidianTime = "2006-01-02T15:04"
 func (n *Note) Obsidian(prev *excalidraw.ObsidianFile, o ObsidianOptions) ([]byte, error) {
 	c, blocks := n.obsidianCopy()
 	c.Elements = append(c.Elements, o.Erased...)
-	scene, err := json.MarshalIndent(c, "", "\t")
+	marshal := func(v any) ([]byte, error) { return json.MarshalIndent(v, "", "\t") }
+	if o.Compact {
+		marshal = json.Marshal
+	}
+	scene, err := marshal(c)
 	if err != nil {
 		return nil, err
 	}
