@@ -40,7 +40,46 @@ jobs:
       - name: Spoon tests
         run: luajit hammerspoon/tests/test_frame.lua && luajit hammerspoon/tests/test_hub.lua
 
-  build:
+  # The tablet's files and the installer need no Mac, so they are published
+  # from here as soon as the tests pass: a tablet can update while the hub
+  # build still waits for a macOS machine.
+  plugin:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Zip the KOReader plugin without its tests, stamped with the tag, and its checksum
+        run: |
+          mkdir -p stage dist
+          rsync -a --exclude tests --exclude .DS_Store app/kobodraw.koplugin stage/
+          # A tag build says which release it is, in the zip made below. Any
+          # other build keeps the source's version.lua (return nil), a
+          # development build.
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9A-Za-z.+_-]+$ ]]; then
+              echo "The tag $GITHUB_REF_NAME has characters the plugin's version cannot hold" >&2
+              exit 1
+            fi
+            printf -- '-- The release this plugin comes from, stamped by the release workflow.\nreturn "%s"\n' \
+              "$GITHUB_REF_NAME" > stage/kobodraw.koplugin/version.lua
+          fi
+          (cd stage && zip -qr ../dist/kobodraw.koplugin.zip kobodraw.koplugin)
+          (cd dist && sha256sum kobodraw.koplugin.zip > kobodraw.koplugin.zip.sha256)
+      - name: Zip the Hammerspoon Spoon
+        run: (cd hammerspoon && zip -qr ../dist/KoboDraw.spoon.zip KoboDraw.spoon -x '*.DS_Store')
+      - name: Add the installer
+        run: cp install.sh dist/install.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kobo-draw-plugin
+          path: dist/
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/publish-release.sh
+
+  hub:
     needs: test
     runs-on: macos-latest
     steps:
@@ -63,40 +102,12 @@ jobs:
           zip -q kobodraw-hub-macos.zip kobodraw-hub
           rm kobodraw-hub
           echo "built $version"
-      - name: Zip the KOReader plugin without its tests, stamped with the tag, and its checksum
-        run: |
-          mkdir -p stage
-          rsync -a --exclude tests --exclude .DS_Store app/kobodraw.koplugin stage/
-          # A tag build says which release it is, in the zip made below. Any
-          # other build keeps the source's version.lua (return nil), a
-          # development build.
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9A-Za-z.+_-]+$ ]]; then
-              echo "The tag $GITHUB_REF_NAME has characters the plugin's version cannot hold" >&2
-              exit 1
-            fi
-            printf -- '-- The release this plugin comes from, stamped by the release workflow.\nreturn "%s"\n' \
-              "$GITHUB_REF_NAME" > stage/kobodraw.koplugin/version.lua
-          fi
-          (cd stage && zip -qr ../dist/kobodraw.koplugin.zip kobodraw.koplugin)
-          (cd dist && shasum -a 256 kobodraw.koplugin.zip > kobodraw.koplugin.zip.sha256)
-      - name: Zip the Hammerspoon Spoon
-        run: (cd hammerspoon && zip -qr ../dist/KoboDraw.spoon.zip KoboDraw.spoon -x '*.DS_Store')
-      - name: Add the installer
-        run: cp install.sh dist/install.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: kobo-draw
+          name: kobo-draw-hub
           path: dist/
       - name: Publish the release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          # Empty or --prerelease, expanded unquoted on purpose.
-          pre=""
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            pre="--prerelease"
-          fi
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes $pre \
-            || gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+        run: bash .github/publish-release.sh
