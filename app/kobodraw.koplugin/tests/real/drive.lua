@@ -307,6 +307,86 @@ function D.screen_shows_page(ui, n, sx, sy, W, H, cx, cy, cw, ch)
     return share, nonwhite
 end
 
+-- The reader painted without and with the page overlay: the pixels the
+-- ink changed must lie where the ink of `notes` (page notes, each on its
+-- page) belongs at the reader's current view (PageOverlay.layout), plus
+-- the flags of their pages, and nowhere else. Every note's page must be
+-- shown, with ink over it where its ink is on screen. Returns the
+-- overlay's places.
+function D.check_overlay(ui, label, file, notes)
+    local PageOverlay = require("kobodraw.page_overlay")
+    local o = ui.view.view_modules[PageOverlay.NAME]
+    T.falsy(o.failed, "the overlay failed: " .. table.concat(D.logged, "\n"))
+    o.failed = true
+    UIManager:setDirty(ui, "full")
+    local without = D.grab()
+    o.failed = false
+    UIManager:setDirty(ui, "full")
+    local with = D.grab()
+    D.shot(file)
+    local places = PageOverlay.places(ui.view, 0, 0)
+    local list, by_page = {}, {}
+    for _, pl in ipairs(places) do
+        list[#list + 1] = string.format("p%d z%.3f o(%.0f,%.0f) r(%d,%d,%d,%d)", pl.page, pl.zoom, pl.ox, pl.oy, pl.x, pl.y, pl.w, pl.h)
+        by_page[pl.page] = pl
+    end
+    D.note(label, "scroll", tostring(ui.view.page_scroll), "places:", table.concat(list, "; "))
+    -- Expected: the boxes of each note's elements on its page, on screen,
+    -- grown by 4 pixels (owned by the note), and the flags.
+    local boxes, ink, seen = {}, {}, {}
+    local SW, SH = Screen:getWidth(), Screen:getHeight()
+    local mm = Screen:getDPI() / 25.4
+    for i, nt in ipairs(notes) do
+        ink[i] = 0
+        local place = by_page[nt.page.n]
+        T.truthy(place, "page " .. nt.page.n .. " with ink is not shown")
+        if place then
+            local native = ui.document:getNativePageDimensions(place.page)
+            local view, px, py, pw = PageOverlay.layout(place, native.w, nt.page)
+            for _, el in ipairs(nt.elements) do
+                local b = nt:bbox(el)
+                if b[3] > 0 and b[1] < nt.page.w then
+                    local x1, y1 = view:to_screen(b[1], b[2])
+                    local x2, y2 = view:to_screen(b[3], b[4])
+                    boxes[#boxes + 1] = { x1 - 4, y1 - 4, x2 + 4, y2 + 4, i }
+                    seen[i] = seen[i] or (x2 > 0 and x1 < SW and y2 > 0 and y1 < SH)
+                end
+            end
+            local __, top = view:to_screen(0, 0)
+            for _, side in ipairs({ "left", "right" }) do
+                local fx, fy, fw, fh = PageOverlay.flag_rect(side, px, py, pw, top, mm)
+                boxes[#boxes + 1] = { fx, fy, fx + fw, fy + fh }
+            end
+        end
+    end
+    local outside = 0
+    for y = 0, SH - 1 do
+        for x = 0, SW - 1 do
+            local p = with:getPixel(x, y):getColorRGB32()
+            local q = without:getPixel(x, y):getColorRGB32()
+            if p.r ~= q.r or p.g ~= q.g or p.b ~= q.b then
+                local hit
+                for _, b in ipairs(boxes) do
+                    if x >= b[1] and x < b[3] and y >= b[2] and y < b[4] then hit = hit or b end
+                end
+                if not hit then
+                    outside = outside + 1
+                elseif hit[5] then
+                    ink[hit[5]] = ink[hit[5]] + 1
+                end
+            end
+        end
+    end
+    D.note(label, string.format("ink pixels where each note's ink belongs: %s; elsewhere: %d", table.concat(ink, ", "), outside))
+    for i, n in ipairs(ink) do
+        T.truthy(n > 50 or not seen[i], "no ink over page " .. notes[i].page.n)
+    end
+    T.eq(outside, 0, "ink painted where no note has any")
+    with:free()
+    without:free()
+    return places
+end
+
 -- Runs body, then cleanup even when body failed, so one failed case does
 -- not leave the reader in a mode the next cases do not expect.
 function D.guarded(body, cleanup)
