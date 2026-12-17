@@ -19,6 +19,10 @@ const (
 	stampGap   = 6
 )
 
+// maxAllPages bounds the pages a canvas with every page shows, so a
+// broken page count cannot make it endless.
+const maxAllPages = 100000
+
 // PageGap is the room between the bottom of one page's block in a book
 // canvas and the top of the next.
 const PageGap = 200
@@ -62,7 +66,7 @@ func BookPages(notes []*Note, all bool) []CanvasPage {
 	for _, n := range notes {
 		if p := n.PageOf(); p != nil {
 			byPage[p.N] = append(byPage[p.N], n)
-			last = max(last, p.N, p.Of)
+			last = max(last, min(max(p.N, p.Of), maxAllPages))
 		}
 	}
 	known := slices.Sorted(func(yield func(int) bool) {
