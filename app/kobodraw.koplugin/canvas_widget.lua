@@ -4234,6 +4234,9 @@ function Canvas:zoom_to(ges)
         g.anchor_x, g.anchor_y = start_pt.x, start_pt.y
     end
     self.view:pinch_from(g.zoom_start, g.anchor_x, g.anchor_y, cur_pt.x, cur_pt.y, ges.span / ges.start_span)
+    if self.column then
+        self:column_min_zoom(cur_pt.x, cur_pt.y)
+    end
     self:request_frame()
     UIManager:unschedule(self.zoom_end_fn)
     UIManager:scheduleIn(0.5, self.zoom_end_fn)

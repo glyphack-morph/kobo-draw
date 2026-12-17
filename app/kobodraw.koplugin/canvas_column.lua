@@ -140,16 +140,23 @@ function CanvasColumn.install(Canvas)
         return col.layout:page_at(cv.y + Screen:getHeight() / 2 / cv.scale, col.active)
     end
 
+    -- Keeps the zoom at MIN_ZOOM or above, the screen point (sx, sy) in
+    -- place: a pinch keeps it while the fingers move (Canvas:zoom_to), so
+    -- one at the limit leaves the column where it is.
+    function Canvas:column_min_zoom(sx, sy)
+        local cv = self:column_view()
+        if cv.scale < CanvasColumn.MIN_ZOOM then
+            self.view:zoom_at(sx, sy, CanvasColumn.MIN_ZOOM / cv.scale)
+        end
+    end
+
     -- After the view moved (a pan, pinch or page button ended): keeps the
     -- zoom above MIN_ZOOM, holds the pages now on screen, lets go of the
     -- others and starts the renders they wait for.
     function Canvas:column_moved()
         local col = self.column
+        self:column_min_zoom(Screen:getWidth() / 2, Screen:getHeight() / 2)
         local cv = self:column_view()
-        if cv.scale < CanvasColumn.MIN_ZOOM then
-            self.view:zoom_at(Screen:getWidth() / 2, Screen:getHeight() / 2, CanvasColumn.MIN_ZOOM / cv.scale)
-            cv = self:column_view()
-        end
         local want = {}
         for __, n in ipairs(col.layout:pages_in(cv.y, cv.y + Screen:getHeight() / cv.scale, col.active)) do
             want[n] = true

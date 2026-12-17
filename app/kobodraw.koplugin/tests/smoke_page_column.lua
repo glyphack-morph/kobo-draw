@@ -419,6 +419,21 @@ T.case("zoomed out no further than the column's smallest zoom", function()
     Env.advance(1)
     T.near(c:column_view().scale, CanvasColumn.MIN_ZOOM, 1e-9)
     Env.shows_full_render(c, "zoomed out")
+    -- A pinch at the limit: the point under the fingers stays there, in
+    -- every frame and at the end (not zoomed back about the screen's
+    -- middle, which would throw the column aside).
+    local at = { x = 500, y = 700 }
+    local cx, cy = c:column_view():to_canvas(at.x, at.y)
+    c:onTouch()
+    for _, span in ipairs({ 80, 40 }) do
+        c:onZoomMoveOut(nil, { span = span, start_span = 100, start_pos = at, pos = at })
+        T.near(c:column_view().scale, CanvasColumn.MIN_ZOOM, 1e-9, "no further while the fingers move")
+    end
+    c:onSpread(nil, { span = 40, start_span = 100, start_pos = at, pos = at })
+    Env.advance(1)
+    local sx, sy = c:column_view():to_screen(cx, cy)
+    T.near(sx, at.x, 1e-6, "the point under the fingers stays")
+    T.near(sy, at.y, 1e-6)
     close(c)
 end)
 
