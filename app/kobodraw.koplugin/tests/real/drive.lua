@@ -287,16 +287,17 @@ end
 
 -- The screen shows page n of the reader's document placed at the screen
 -- rect (sx, sy, W, H), in the part of it inside (cx, cy, cw, ch), as the
--- reader's own document:drawPage renders it at that zoom. Returns the
--- share of differing pixels and the share of the part that is not white,
--- or nil when none of the page is in it.
-function D.screen_shows_page(ui, n, sx, sy, W, H, cx, cy, cw, ch)
+-- reader's own document:drawPage renders it at that zoom (or at `zoom`,
+-- when W is rounded from it). Returns the share of differing pixels and
+-- the share of the part that is not white, or nil when none of the page
+-- is in it.
+function D.screen_shows_page(ui, n, sx, sy, W, H, cx, cy, cw, ch, zoom)
     local x1, y1 = math.max(sx, cx), math.max(sy, cy)
     local x2, y2 = math.min(sx + W, cx + cw), math.min(sy + H, cy + ch)
     if x2 <= x1 or y2 <= y1 then
         return nil
     end
-    local zoom = W / ui.document:getNativePageDimensions(n).w
+    zoom = zoom or W / ui.document:getNativePageDimensions(n).w
     local screen = D.grab()
     local ref = Blitbuffer.new(x2 - x1, y2 - y1, screen:getType())
     ui.document:drawPage(ref, 0, 0, Geom:new{ x = x1 - sx, y = y1 - sy, w = x2 - x1, h = y2 - y1 }, n, zoom, 0,
