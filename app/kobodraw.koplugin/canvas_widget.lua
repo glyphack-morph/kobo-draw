@@ -432,6 +432,10 @@ local Canvas = InputContainer:extend{
     -- The id of a card (cards.lua) to show on the card screen at once, or
     -- nil for the whole note.
     card_id = nil,
+    -- For a page note opened beside its page in the reader: the pages of
+    -- the book (page_notes.lua, canvas_pages.lua), which the page keys
+    -- turn. nil for every other note.
+    pages = nil,
 }
 
 -- Writes a line to KOReader's log only when the debug logging setting is on.
@@ -712,18 +716,9 @@ function Canvas:init()
     self.ink_canvas = Raster.target()
     self.ink_fb = Raster.target()
     self:bind_tasks()
-    self.autosaver = Store.Autosaver.new{
-        now = os.time,
-        store = self.store,
-        note = self.note,
-        delay = 2,
-        schedule = function(sec, fn) UIManager:scheduleIn(sec, fn) end,
-        unschedule = function(fn) UIManager:unschedule(fn) end,
-        busy = function() return self:pen_near() end,
-        down = function() return self.pen.down end,
-        max_age = STALE_SAVE,
-    }
+    self.autosaver = self:new_autosaver()
     self:setup_input()
+    self:setup_pages()
     self:turn_to_saved()
     -- The picture painter first, so the first render shows the pictures.
     self:setup_pictures()
@@ -735,6 +730,21 @@ function Canvas:init()
         self:enter_card(self.card_id, { quiet = true })
     end
     self:redraw_all()
+end
+
+-- Saves the open note a moment after it changed.
+function Canvas:new_autosaver()
+    return Store.Autosaver.new{
+        now = os.time,
+        store = self.store,
+        note = self.note,
+        delay = 2,
+        schedule = function(sec, fn) UIManager:scheduleIn(sec, fn) end,
+        unschedule = function(fn) UIManager:unschedule(fn) end,
+        busy = function() return self:pen_near() end,
+        down = function() return self.pen.down end,
+        max_age = STALE_SAVE,
+    }
 end
 
 -- Screen rotation. Even modes are upright, odd modes lie on their side.
@@ -779,10 +789,11 @@ end
 -- The setting follows every turn of an open note (rotate,
 -- onSetRotationMode), so a note opened from the notes list, which shows
 -- the screen as the last note left it, is never turned here: an upright
--- list means the setting is off, and a sideways one needs no turn.
+-- list means the setting is off, and a sideways one needs no turn. A page
+-- canvas keeps the reader's rotation, which its view was placed for.
 function Canvas:turn_to_saved()
     local mode = Screen:getRotationMode()
-    if self.settings:get("landscape") and not is_wide(mode) then
+    if self.settings:get("landscape") and not is_wide(mode) and not self.pages then
         self:set_rotation(bit.band(mode + 1, 3))
     end
 end
@@ -1047,8 +1058,11 @@ function Canvas:boost_cpu(on)
     end
 end
 
--- Points the shared sync client at this canvas and starts it.
-function Canvas:attach_sync()
+-- Points the shared sync client at this canvas and starts it. With
+-- `later`, an unknown hub address is looked up once the pen is away
+-- (run_lookup) instead of now, since a name lookup blocks: for a page note
+-- told to the hub at its first stroke, while the pen may go on writing.
+function Canvas:attach_sync(later)
     local sync = self.sync
     if not sync then
         return
@@ -1064,7 +1078,9 @@ function Canvas:attach_sync()
         local g = self.gesture
         return g ~= nil and (g.pan_start ~= nil or g.zoom_start ~= nil)
     end
-    if not sync:resolve_host() then
+    if later and not sync.ip then
+        self:schedule_lookup(0)
+    elseif not sync:resolve_host() then
         self:schedule_lookup(LOOKUP_BACKOFF[1])
     end
     sync:note_opened(self.note)
@@ -1327,6 +1343,10 @@ function Canvas:onCloseWidget()
         if not self.note.page then
             self.settings:set("last_note", self.note.id)
         end
+    end
+    -- A page canvas puts the reader on the page it showed last.
+    if self.pages then
+        self.pages:closed(self.note.page.n)
     end
     if self.canvas_bb then
         self.canvas_bb:free()
@@ -2917,6 +2937,8 @@ function Canvas:after_change()
     self.autosaver:mark_dirty()
     if self.sync then
         self.sync:note_changed()
+    elseif self.pages then
+        self:sync_page_note()
     end
     local can_undo, can_redo = self.note:can_undo(), self.note:can_redo()
     if can_undo ~= self.state.can_undo or can_redo ~= self.state.can_redo then
@@ -3981,6 +4003,22 @@ end
 -- began.
 function Canvas:gesture_end()
     self:constrain_view()
+    self:stop_gesture()
+    local g = self.gesture
+    local colored = self:redraw_all() or g.colour
+    g.colour = false
+    local partial = self.refresh.gesture_end_mode == "partial"
+    self.pacer:reset()
+    self:show_canvas(not partial, colored, partial and "partial" or "full")
+    if self.sync then
+        self.sync:send_view(self.note, true)
+    end
+    self.autosaver:mark_dirty()
+end
+
+-- Forgets the fast frames of a drag or zoom: what gesture_end does before
+-- it draws the note again.
+function Canvas:stop_gesture()
     UIManager:unschedule(self.settle_fn)
     UIManager:unschedule(self.frame_fn)
     local g = self.gesture
@@ -3994,15 +4032,6 @@ function Canvas:gesture_end()
     if self.images then
         self.images:end_gesture()
     end
-    local colored = self:redraw_all() or g.colour
-    g.colour = false
-    local partial = self.refresh.gesture_end_mode == "partial"
-    self.pacer:reset()
-    self:show_canvas(not partial, colored, partial and "partial" or "full")
-    if self.sync then
-        self.sync:send_view(self.note, true)
-    end
-    self.autosaver:mark_dirty()
 end
 
 -- Finger gestures are judged once per gesture: a contact that starts while
@@ -4565,6 +4594,13 @@ function Canvas:delete_note()
     on_notes(rotation)
 end
 
+-- Closes the canvas without saving: its note is being deleted from
+-- elsewhere (NotesBrowser.delete_notes).
+function Canvas:close_deleted()
+    self.deleting = true
+    UIManager:close(self)
+end
+
 -- Removes every element as one undo step and flashes the screen clean.
 function Canvas:clear_note()
     local change = self.note:clear()
@@ -4801,5 +4837,6 @@ end
 
 require("kobodraw.canvas_tools").install(Canvas)
 require("kobodraw.canvas_book").install(Canvas)
+require("kobodraw.canvas_pages").install(Canvas)
 
 return Canvas

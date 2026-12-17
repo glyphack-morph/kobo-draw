@@ -501,11 +501,19 @@ end
 -- Deletes the notes `ids` from this device (the hub keeps its copies) and
 -- forgets the last opened note when it is one of them, since a stale id
 -- is wrong data. The canvas and the list both delete through here. The
--- store writes its index once, at the next list().
+-- store writes its index once, at the next list(). A note still open in
+-- the canvas, which happens when Pages with notes in KOReader's menu over
+-- a page canvas deletes that page's note, closes first without saving, so
+-- nothing writes it back.
 function NotesBrowser.delete_notes(store, settings, ids)
     local last = settings:get("last_note")
+    local Canvas = package.loaded["kobodraw.canvas_widget"]
+    local open = Canvas and Canvas.current()
     for i = 1, #ids do
         local id = ids[i]
+        if open and open.note.id == id then
+            open:close_deleted()
+        end
         store:delete(id)
         if id == last then
             settings:set("last_note", nil)

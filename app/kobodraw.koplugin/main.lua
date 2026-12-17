@@ -44,6 +44,7 @@ local ImageFiles = require("kobodraw.image_files")
 local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
 local NotesBrowser = require("kobodraw.notes_browser")
+local PageNotes = require("kobodraw.page_notes")
 local PageOverlay = require("kobodraw.page_overlay")
 local Pairing = require("kobodraw.pairing")
 local Paper = require("kobodraw.paper")
@@ -216,6 +217,12 @@ function KoboDraw:onDispatcherRegisterActions()
         title = _("Draw: note for this book"),
         reader = true,
     })
+    Dispatcher:registerAction("kobodraw_page_notes", {
+        category = "none",
+        event = "KoboDrawPageNotes",
+        title = _("Draw: notes beside this page"),
+        reader = true,
+    })
     Dispatcher:registerAction("kobodraw_page_picture", {
         category = "none",
         event = "KoboDrawPagePicture",
@@ -230,6 +237,33 @@ function KoboDraw:onKoboDrawPagePicture()
     end
     self:picture_of_page()
     return true
+end
+
+function KoboDraw:onKoboDrawPageNotes()
+    if not self:open_book() then
+        return false
+    end
+    PageNotes.open(self, "right")
+    return true
+end
+
+-- The pen swipe that opens notes beside a page (page_notes.lua): only in
+-- the reader, and only while it has a document.
+function KoboDraw:onReaderReady()
+    PageNotes.attach(self)
+end
+
+function KoboDraw:onCloseDocument()
+    PageNotes.detach(self)
+end
+
+KoboDraw.onCloseWidget = KoboDraw.onCloseDocument
+
+-- The page canvas left page n of `book` (a page turn or closing), whose
+-- note may have changed: the reader loads that note again at its next
+-- paint.
+function KoboDraw:page_left(book, n)
+    PageOverlay.changed(book, n)
 end
 
 function KoboDraw:onKoboDrawOpen()
@@ -795,7 +829,9 @@ end
 -- of a card whose card screen opens), rotation (the rotation to put back
 -- when the note closes, handed over by the notes list), backdrop (a
 -- PageBackdrop: the document page drawn under the ink, which the canvas
--- frees when it closes). The canvas keeps
+-- frees when it closes), note (the note `id` already in memory, such as a
+-- page note not on disk yet: it is not loaded again), pages (the pages a
+-- page canvas turns, page_notes.lua). The canvas keeps
 -- opts as open_opts, so a speed test can open the note again the same way
 -- (test_opts).
 function KoboDraw:open_note(id, opts)
@@ -810,7 +846,10 @@ function KoboDraw:open_note(id, opts)
     -- The Draw window of a note closed before, when a gesture opens a note
     -- while it shows: closing this note shows a new one.
     self:close_home()
-    local note, err, kind = s.store:load(id)
+    local note, err, kind = opts.note, nil, nil
+    if not note then
+        note, err, kind = s.store:load(id)
+    end
     if not note then
         -- The list shows the note marked as one that cannot be read; the
         -- file stays as it is.
@@ -843,6 +882,7 @@ function KoboDraw:open_note(id, opts)
         stamp_ref = opts.stamp_ref,
         card_id = opts.card,
         backdrop = opts.backdrop,
+        pages = opts.pages,
         on_goto = function(ref) BookUI.go_to(ref, note.book) end,
         open_opts = opts,
     }, "full")
@@ -1168,6 +1208,10 @@ function KoboDraw:book_menu_items()
         {
             text = _("Drawings in this book"),
             sub_item_table_func = function() return self:cards_menu() end,
+        },
+        {
+            text = _("Notes beside this page"),
+            callback = function() PageNotes.open(self, "right") end,
         },
         PageOverlay.menu_item(self:page_notes_opts()),
         {
