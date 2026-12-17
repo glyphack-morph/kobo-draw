@@ -355,62 +355,7 @@ local function main(ui)
     -- flags. The note is the one written above.
     local written = c and c.note
     local function check_overlay(label, file)
-        local o = ui.view.view_modules[PageOverlay.NAME]
-        T.falsy(o.failed, "the overlay failed: " .. table.concat(logged, "\n"))
-        o.failed = true
-        UIManager:setDirty(ui, "full")
-        local without = grab()
-        o.failed = false
-        UIManager:setDirty(ui, "full")
-        local with = grab()
-        shot(file)
-        local places = PageOverlay.places(ui.view, 0, 0)
-        local list, place = {}, nil
-        for _, pl in ipairs(places) do
-            list[#list + 1] = string.format("p%d z%.3f o(%.0f,%.0f) r(%d,%d,%d,%d)", pl.page, pl.zoom, pl.ox, pl.oy, pl.x, pl.y, pl.w, pl.h)
-            if pl.page == stroke_page then place = pl end
-        end
-        note(label, "scroll", tostring(ui.view.page_scroll), "places:", table.concat(list, "; "))
-        T.truthy(place, "the page with ink is not shown")
-        local native = ui.document:getNativePageDimensions(place.page)
-        local view, px, py, pw, ph = PageOverlay.layout(place, native.w, written.page)
-        -- Expected: the boxes of the elements on the page, on screen,
-        -- grown by 4 pixels, and the flags.
-        local boxes = {}
-        for _, el in ipairs(written.elements) do
-            local b = written:bbox(el)
-            if b[3] > 0 and b[1] < written.page.w then
-                local x1, y1 = view:to_screen(b[1], b[2])
-                local x2, y2 = view:to_screen(b[3], b[4])
-                boxes[#boxes + 1] = { x1 - 4, y1 - 4, x2 + 4, y2 + 4 }
-            end
-        end
-        local mm = Screen:getDPI() / 25.4
-        local __, top = view:to_screen(0, 0)
-        for _, side in ipairs({ "left", "right" }) do
-            local fx, fy, fw, fh = PageOverlay.flag_rect(side, px, py, pw, top, mm)
-            boxes[#boxes + 1] = { fx, fy, fx + fw, fy + fh }
-        end
-        local inside, outside = 0, 0
-        for y = 0, Screen:getHeight() - 1 do
-            for x = 0, Screen:getWidth() - 1 do
-                local p = with:getPixel(x, y):getColorRGB32()
-                local q = without:getPixel(x, y):getColorRGB32()
-                if p.r ~= q.r or p.g ~= q.g or p.b ~= q.b then
-                    local hit = false
-                    for _, b in ipairs(boxes) do
-                        if x >= b[1] and x < b[3] and y >= b[2] and y < b[4] then hit = true end
-                    end
-                    if hit then inside = inside + 1 else outside = outside + 1 end
-                end
-            end
-        end
-        note(label, string.format("ink pixels where the note's ink belongs: %d, elsewhere: %d", inside, outside))
-        T.truthy(inside > 50, "no ink over the page")
-        T.eq(outside, 0, "ink painted where the note has none")
-        with:free()
-        without:free()
-        return places
+        return D.check_overlay(ui, label, file, { written })
     end
 
     T.case("single page mode at page width: the ink lands where it belongs", function()
