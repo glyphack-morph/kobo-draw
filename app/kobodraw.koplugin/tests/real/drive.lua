@@ -1,0 +1,320 @@
+--[[
+What the drivers of the real reader (reader.lua and the like) share: run
+inside a real KOReader build started headless on a PDF (run.sh installs
+the plugin and a user patch that loads the driver). Logging capture,
+screenshots, waiting on the real UIManager, and input through the real
+Input path: evdev-style events through the adjust hooks, handleTouchEv
+(whose SYN_REPORT runs routeStylusEvents and the gesture detector) and
+UIManager:handleInputEvent.
+
+Environment: KOBODRAW_REAL (the plugin folder), KOBODRAW_REAL_OUT (where
+screenshots go).
+]]
+
+local plugin_dir = assert(os.getenv("KOBODRAW_REAL"), "KOBODRAW_REAL not set")
+local out = assert(os.getenv("KOBODRAW_REAL_OUT"), "KOBODRAW_REAL_OUT not set")
+package.path = plugin_dir .. "/tests/?.lua;" .. package.path
+
+local Blitbuffer = require("ffi/blitbuffer")
+local Device = require("device")
+local Event = require("ui/event")
+local Geom = require("ui/geometry")
+local UIManager = require("ui/uimanager")
+local ffi = require("ffi")
+local logger = require("logger")
+local time = require("ui/time")
+require("ffi/linux_input_h")
+local C = ffi.C
+
+local T = require("helper")
+local Screen = Device.screen
+local input = Device.input
+
+local D = { T = T, input = input, TOOL_FINGER = 0, TOOL_PEN = 1 }
+
+-- Every error and warning logged, so a plugin failure KOReader catches
+-- (plugin init, a view module, a callback) still shows.
+D.logged = {}
+for _, level in ipairs({ "err", "warn" }) do
+    local real = logger[level]
+    logger[level] = function(...)
+        local parts = {}
+        for i = 1, select("#", ...) do
+            parts[#parts + 1] = tostring((select(i, ...)))
+        end
+        D.logged[#D.logged + 1] = level .. ": " .. table.concat(parts, " ")
+        return real(...)
+    end
+end
+
+-- The lines logged that name the plugin or a traceback, but for the
+-- warning about the _meta.lua name.
+function D.plugin_errors()
+    local bad = {}
+    for _, l in ipairs(D.logged) do
+        if (l:find("kobodraw") or l:find("traceback")) and not l:find("_meta.lua") then bad[#bad + 1] = l end
+    end
+    return bad
+end
+
+function D.note(...)
+    local parts = {}
+    for i = 1, select("#", ...) do
+        parts[#parts + 1] = tostring((select(i, ...)))
+    end
+    io.write("       ", table.concat(parts, " "), "\n")
+end
+
+function D.shot(name)
+    UIManager:forceRePaint()
+    local path = out .. "/" .. name .. ".png"
+    Screen.bb:writePNG(path, Device:hasBGRFrameBuffer())
+    D.note("screenshot", path)
+    return path
+end
+
+-- A copy of the screen buffer.
+function D.grab()
+    UIManager:forceRePaint()
+    local bb = Screen.bb
+    local copy = Blitbuffer.new(bb:getWidth(), bb:getHeight(), bb:getType())
+    copy:blitFrom(bb)
+    return copy
+end
+
+-- Closes what a first start shows over the reader (info messages about
+-- colour rendering, the book info cache), which would take the gestures.
+function D.clear_popups(ui)
+    for i = #UIManager._window_stack, 1, -1 do
+        local w = UIManager._window_stack[i].widget
+        if w ~= ui then
+            UIManager:close(w)
+        end
+    end
+end
+
+local co
+local function resume()
+    local ok, err = coroutine.resume(co)
+    if not ok then
+        io.write("DRIVER ERROR ", tostring(err), "\n", debug.traceback(co), "\n")
+        os.exit(2)
+    end
+end
+function D.wait(s)
+    UIManager:scheduleIn(s, resume)
+    coroutine.yield()
+end
+
+-- Runs main(ui) once the reader is ready on `page`, with popups closed,
+-- then last(ui), then quits with status 0 when every check passed.
+function D.run(name, page, main, last)
+    co = coroutine.create(function()
+        local ReaderUI = require("apps/reader/readerui")
+        for _ = 1, 100 do
+            local ui = ReaderUI.instance
+            if ui and ui.postReaderReadyCallback == nil then break end
+            D.wait(0.2)
+        end
+        local ui = ReaderUI.instance
+        if ui and ui.document then
+            ui:handleEvent(Event:new("GotoPage", page))
+        end
+        D.wait(1)
+        D.clear_popups(ui)
+        D.wait(0.5)
+        T.file(string.format("real/%s (KOReader %s, screen %dx%d)", name,
+            require("version"):getCurrentRevision(), Screen:getWidth(), Screen:getHeight()))
+        main(ui)
+        if last then
+            -- The reader may be gone after it: nothing waits from here on.
+            last(require("apps/reader/readerui").instance)
+        end
+        local ok = T.report()
+        io.flush()
+        os.exit(ok and 0 or 1)
+    end)
+    UIManager:scheduleIn(1, resume)
+end
+
+-- Input: evdev frames through the real path, as Input:waitEvent hands
+-- them on, the gestures to UIManager:handleInputEvent.
+local clock = time.now()
+local function ev(type_, code, value)
+    local sec = math.floor(clock / 1000000)
+    return { type = type_, code = code, value = value, time = { sec = sec, usec = clock - sec * 1000000 } }
+end
+local function feed(events)
+    local gestures = {}
+    for _, e in ipairs(events) do
+        input:eventAdjustHook(e)
+        local handled
+        if e.type == C.EV_KEY then
+            handled = { input:handleKeyBoardEv(e) }
+        else
+            handled = input:handleTouchEv(e)
+        end
+        for _, h in ipairs(handled or {}) do
+            if h.args and h.args[1] and h.args[1].ges then
+                gestures[#gestures + 1] = h.args[1]
+            end
+            UIManager:handleInputEvent(h)
+        end
+    end
+    return gestures
+end
+
+local next_id = 100
+-- Contacts that touch together: each { tool, slot, path } (path a list
+-- of { x, y }, all of the same length), one frame 15 ms apart per point,
+-- then one frame that lifts them all. Returns the gestures.
+function D.contacts(list)
+    local gestures = {}
+    local function frame(events)
+        clock = clock + 15000
+        events[#events + 1] = ev(C.EV_SYN, C.SYN_REPORT, 0)
+        for _, g in ipairs(feed(events)) do
+            gestures[#gestures + 1] = g
+        end
+    end
+    for _, c in ipairs(list) do
+        next_id = next_id + 1
+        c.id = next_id
+    end
+    for i = 1, #list[1][3] do
+        local events = {}
+        for _, c in ipairs(list) do
+            local pt = c[3][i]
+            events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_SLOT, c[2])
+            if i == 1 then
+                events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_TRACKING_ID, c.id)
+                events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_TOOL_TYPE, c[1])
+            end
+            events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_PRESSURE, 2000)
+            events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_POSITION_X, math.floor(pt[1]))
+            events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_POSITION_Y, math.floor(pt[2]))
+        end
+        frame(events)
+    end
+    local events = {}
+    for _, c in ipairs(list) do
+        events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_SLOT, c[2])
+        events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_TRACKING_ID, -1)
+    end
+    frame(events)
+    return gestures
+end
+
+-- One contact of the tool type given in slot `slot` along `path`.
+function D.stroke_path(tool, slot, path)
+    return D.contacts({ { tool, slot, path } })
+end
+
+-- The points of a straight line from (x1, y1) to (x2, y2) in `steps` steps.
+local function line(x1, y1, x2, y2, steps)
+    local path = {}
+    for i = 0, steps do
+        path[#path + 1] = { x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps }
+    end
+    return path
+end
+
+-- A straight contact from (x1, y1) to (x2, y2) in `steps` frames.
+function D.contact(tool, slot, x1, y1, x2, y2, steps)
+    return D.stroke_path(tool, slot, line(x1, y1, x2, y2, steps or 8))
+end
+
+-- Two fingers in the detector's two main slots (0 and 1), from a1 and b1
+-- to a2 and b2 (points { x, y }), in `steps` frames.
+function D.two(a1, b1, a2, b2, steps)
+    steps = steps or 10
+    return D.contacts({ { 0, 0, line(a1[1], a1[2], a2[1], a2[2], steps) },
+        { 0, 1, line(b1[1], b1[2], b2[1], b2[2], steps) } })
+end
+
+-- A page key as the Kobo reports it (frontend/device/kobo/device.lua:
+-- event_map 193 RPgBack, 194 RPgFwd), press and release.
+input.event_map[193] = input.event_map[193] or "RPgBack"
+input.event_map[194] = input.event_map[194] or "RPgFwd"
+function D.key(name)
+    local code = name == "RPgFwd" and 194 or 193
+    clock = clock + 50000
+    feed({ ev(C.EV_KEY, code, 1) })
+    clock = clock + 50000
+    feed({ ev(C.EV_KEY, code, 0) })
+end
+
+-- The gestures as "name/direction" words.
+function D.names(gs)
+    local t = {}
+    for _, g in ipairs(gs) do t[#t + 1] = g.ges .. (g.direction and ("/" .. g.direction) or "") end
+    return table.concat(t, " ")
+end
+
+-- Pixels darker than 0x80 in a rect of a buffer.
+function D.dark(bb, x, y, w, h)
+    local n = 0
+    for py = math.max(0, y), math.min(bb:getHeight(), y + h) - 1 do
+        for px = math.max(0, x), math.min(bb:getWidth(), x + w) - 1 do
+            if bb:getPixel(px, py):getColor8().a < 0x80 then n = n + 1 end
+        end
+    end
+    return n
+end
+
+-- Share of pixels that differ (any channel by more than 8) between a
+-- rect of a at (ax, ay) and of b at (bx, by).
+function D.differ(a, ax, ay, b, bx, by, w, h)
+    local n = 0
+    for y = 0, h - 1 do
+        for x = 0, w - 1 do
+            local p = a:getPixel(ax + x, ay + y):getColorRGB32()
+            local q = b:getPixel(bx + x, by + y):getColorRGB32()
+            if math.abs(p.r - q.r) > 8 or math.abs(p.g - q.g) > 8 or math.abs(p.b - q.b) > 8 then n = n + 1 end
+        end
+    end
+    return n / (w * h)
+end
+
+-- The screen shows page n of the reader's document placed at the screen
+-- rect (sx, sy, W, H), in the part of it inside (cx, cy, cw, ch), as the
+-- reader's own document:drawPage renders it at that zoom. Returns the
+-- share of differing pixels and the share of the part that is not white,
+-- or nil when none of the page is in it.
+function D.screen_shows_page(ui, n, sx, sy, W, H, cx, cy, cw, ch)
+    local x1, y1 = math.max(sx, cx), math.max(sy, cy)
+    local x2, y2 = math.min(sx + W, cx + cw), math.min(sy + H, cy + ch)
+    if x2 <= x1 or y2 <= y1 then
+        return nil
+    end
+    local zoom = W / ui.document:getNativePageDimensions(n).w
+    local screen = D.grab()
+    local ref = Blitbuffer.new(x2 - x1, y2 - y1, screen:getType())
+    ui.document:drawPage(ref, 0, 0, Geom:new{ x = x1 - sx, y = y1 - sy, w = x2 - x1, h = y2 - y1 }, n, zoom, 0,
+        ui.view.state.gamma, ui.view.state.saturation)
+    local share = D.differ(screen, x1, y1, ref, 0, 0, x2 - x1, y2 - y1)
+    local nonwhite = 0
+    for y = 0, y2 - y1 - 1, 2 do
+        for x = 0, x2 - x1 - 1, 2 do
+            if ref:getPixel(x, y):getColor8().a < 0xF0 then nonwhite = nonwhite + 1 end
+        end
+    end
+    nonwhite = nonwhite / (math.ceil((x2 - x1) / 2) * math.ceil((y2 - y1) / 2))
+    D.note(string.format("screen shows page %d part (%d, %d) %dx%d at zoom %.3f: %.3f%% differ from drawPage; %.2f%% of it is not white",
+        n, x1 - sx, y1 - sy, x2 - x1, y2 - y1, zoom, share * 100, nonwhite * 100))
+    screen:free()
+    ref:free()
+    return share, nonwhite
+end
+
+-- Runs body, then cleanup even when body failed, so one failed case does
+-- not leave the reader in a mode the next cases do not expect.
+function D.guarded(body, cleanup)
+    return function()
+        local ok, err = pcall(body)
+        cleanup()
+        if not ok then error(err, 0) end
+    end
+end
+
+return D

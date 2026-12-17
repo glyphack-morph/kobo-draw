@@ -2,292 +2,32 @@
 Page notes in the real KOReader reader: run inside a real KOReader build
 started headless on a PDF (tests/real/run.sh installs the plugin and a
 user patch that loads this file). It drives the real ReaderUI, the real
-Input path (evdev-style events through the adjust hooks, handleTouchEv,
-routeStylusEvents and the gesture detector) and the plugin, then quits
-with status 0 when every check passed. Screenshots of the screen buffer go
-to $KOBODRAW_REAL_OUT.
-
-Environment: KOBODRAW_REAL (the plugin folder), KOBODRAW_REAL_OUT.
+Input path and the plugin (drive.lua), then quits with status 0 when every
+check passed. Screenshots of the screen buffer go to $KOBODRAW_REAL_OUT.
 ]]
 
-local plugin_dir = assert(os.getenv("KOBODRAW_REAL"), "KOBODRAW_REAL not set")
-local out = assert(os.getenv("KOBODRAW_REAL_OUT"), "KOBODRAW_REAL_OUT not set")
-package.path = plugin_dir .. "/tests/?.lua;" .. package.path
-
+local D = dofile(os.getenv("KOBODRAW_REAL") .. "/tests/real/drive.lua")
 local Device = require("device")
 local Event = require("ui/event")
-local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
-local ffi = require("ffi")
-local logger = require("logger")
-local time = require("ui/time")
-require("ffi/linux_input_h")
-local C = ffi.C
 
-local T = require("helper")
+local T = D.T
 local Screen = Device.screen
-local input = Device.input
+local input = D.input
+local logged, note, shot, grab, clear_popups, wait = D.logged, D.note, D.shot, D.grab, D.clear_popups, D.wait
+local stroke_path, contact, two, key, names = D.stroke_path, D.contact, D.two, D.key, D.names
+local dark, differ, guarded = D.dark, D.differ, D.guarded
+local TOOL_FINGER, TOOL_PEN = D.TOOL_FINGER, D.TOOL_PEN
 
--- Every error and warning logged, so a plugin failure KOReader catches
--- (plugin init, a view module, a callback) still shows.
-local logged = {}
-for _, level in ipairs({ "err", "warn" }) do
-    local real = logger[level]
-    logger[level] = function(...)
-        local parts = {}
-        for i = 1, select("#", ...) do
-            parts[#parts + 1] = tostring((select(i, ...)))
-        end
-        logged[#logged + 1] = level .. ": " .. table.concat(parts, " ")
-        return real(...)
-    end
-end
-
-local function note(...)
-    local parts = {}
-    for i = 1, select("#", ...) do
-        parts[#parts + 1] = tostring((select(i, ...)))
-    end
-    io.write("       ", table.concat(parts, " "), "\n")
-end
-
-local function shot(name)
-    UIManager:forceRePaint()
-    local path = out .. "/" .. name .. ".png"
-    Screen.bb:writePNG(path, Device:hasBGRFrameBuffer())
-    note("screenshot", path)
-    return path
-end
-
--- A copy of the screen buffer.
-local function grab()
-    UIManager:forceRePaint()
-    local bb = Screen.bb
-    local copy = require("ffi/blitbuffer").new(bb:getWidth(), bb:getHeight(), bb:getType())
-    copy:blitFrom(bb)
-    return copy
-end
-
--- Closes what a first start shows over the reader (info messages about
--- colour rendering, the book info cache), which would take the gestures.
-local function clear_popups(ui)
-    for i = #UIManager._window_stack, 1, -1 do
-        local w = UIManager._window_stack[i].widget
-        if w ~= ui then
-            UIManager:close(w)
-        end
-    end
-end
-
-local co
-local function resume()
-    local ok, err = coroutine.resume(co)
-    if not ok then
-        io.write("DRIVER ERROR ", tostring(err), "\n", debug.traceback(co), "\n")
-        os.exit(2)
-    end
-end
-local function wait(s)
-    UIManager:scheduleIn(s, resume)
-    coroutine.yield()
-end
-
--- Input: evdev frames through the real path, as Input:waitEvent hands
--- them on (input.lua: eventAdjustHook, then handleTouchEv, whose
--- SYN_REPORT runs routeStylusEvents and the gesture detector), the
--- gestures to UIManager:handleInputEvent.
-local clock = time.now()
-local function ev(type_, code, value)
-    local sec = math.floor(clock / 1000000)
-    return { type = type_, code = code, value = value, time = { sec = sec, usec = clock - sec * 1000000 } }
-end
-local function feed(events)
-    local gestures = {}
-    for _, e in ipairs(events) do
-        input:eventAdjustHook(e)
-        local handled
-        if e.type == C.EV_KEY then
-            handled = { input:handleKeyBoardEv(e) }
-        else
-            handled = input:handleTouchEv(e)
-        end
-        for _, h in ipairs(handled or {}) do
-            if h.args and h.args[1] and h.args[1].ges then
-                gestures[#gestures + 1] = h.args[1]
-            end
-            UIManager:handleInputEvent(h)
-        end
-    end
-    return gestures
-end
-
-local TOOL_FINGER, TOOL_PEN = 0, 1
-local next_id = 100
--- One contact of the tool type given in slot `slot` along the points of
--- `path` ({ x, y } each), one frame 15 ms apart each, then the lift.
--- Returns the gestures.
-local function stroke_path(tool, slot, path)
-    next_id = next_id + 1
-    local gestures = {}
-    local function frame(list)
-        clock = clock + 15000
-        list[#list + 1] = ev(C.EV_SYN, C.SYN_REPORT, 0)
-        for _, g in ipairs(feed(list)) do
-            gestures[#gestures + 1] = g
-        end
-    end
-    for i, pt in ipairs(path) do
-        local list = { ev(C.EV_ABS, C.ABS_MT_SLOT, slot) }
-        if i == 1 then
-            list[#list + 1] = ev(C.EV_ABS, C.ABS_MT_TRACKING_ID, next_id)
-            list[#list + 1] = ev(C.EV_ABS, C.ABS_MT_TOOL_TYPE, tool)
-        end
-        list[#list + 1] = ev(C.EV_ABS, C.ABS_MT_PRESSURE, 2000)
-        list[#list + 1] = ev(C.EV_ABS, C.ABS_MT_POSITION_X, math.floor(pt[1]))
-        list[#list + 1] = ev(C.EV_ABS, C.ABS_MT_POSITION_Y, math.floor(pt[2]))
-        frame(list)
-    end
-    frame({ ev(C.EV_ABS, C.ABS_MT_SLOT, slot), ev(C.EV_ABS, C.ABS_MT_TRACKING_ID, -1) })
-    return gestures
-end
-
--- A straight contact from (x1, y1) to (x2, y2) in `steps` frames.
-local function contact(tool, slot, x1, y1, x2, y2, steps)
-    steps = steps or 8
-    local path = {}
-    for i = 0, steps do
-        path[#path + 1] = { x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps }
-    end
-    return stroke_path(tool, slot, path)
-end
-
--- Two fingers in the detector's two main slots (0 and 1), from a1 and b1 to a2 and b2 (points
--- { x, y }), in `steps` frames. Returns the gestures.
-local function two(a1, b1, a2, b2, steps)
-    steps = steps or 10
-    local gestures = {}
-    local function frame(list)
-        clock = clock + 15000
-        list[#list + 1] = ev(C.EV_SYN, C.SYN_REPORT, 0)
-        for _, g in ipairs(feed(list)) do gestures[#gestures + 1] = g end
-    end
-    local ids = { next_id + 1, next_id + 2 }
-    next_id = next_id + 2
-    for i = 0, steps do
-        local list = {}
-        for k, pts in ipairs({ { a1, a2 }, { b1, b2 } }) do
-            local x = math.floor(pts[1][1] + (pts[2][1] - pts[1][1]) * i / steps)
-            local y = math.floor(pts[1][2] + (pts[2][2] - pts[1][2]) * i / steps)
-            list[#list + 1] = ev(C.EV_ABS, C.ABS_MT_SLOT, k - 1)
-            if i == 0 then
-                list[#list + 1] = ev(C.EV_ABS, C.ABS_MT_TRACKING_ID, ids[k])
-                list[#list + 1] = ev(C.EV_ABS, C.ABS_MT_TOOL_TYPE, 0)
-            end
-            list[#list + 1] = ev(C.EV_ABS, C.ABS_MT_POSITION_X, x)
-            list[#list + 1] = ev(C.EV_ABS, C.ABS_MT_POSITION_Y, y)
-        end
-        frame(list)
-    end
-    frame({ ev(C.EV_ABS, C.ABS_MT_SLOT, 0), ev(C.EV_ABS, C.ABS_MT_TRACKING_ID, -1),
-        ev(C.EV_ABS, C.ABS_MT_SLOT, 1), ev(C.EV_ABS, C.ABS_MT_TRACKING_ID, -1) })
-    return gestures
-end
-
--- A page key as the Kobo reports it (frontend/device/kobo/device.lua:
--- event_map 193 RPgBack, 194 RPgFwd), press and release.
-input.event_map[193] = input.event_map[193] or "RPgBack"
-input.event_map[194] = input.event_map[194] or "RPgFwd"
-local function key(name)
-    local code = name == "RPgFwd" and 194 or 193
-    clock = clock + 50000
-    feed({ ev(C.EV_KEY, code, 1) })
-    clock = clock + 50000
-    feed({ ev(C.EV_KEY, code, 0) })
-end
-
--- Pixels darker than 0x80 in a rect of a buffer.
-local function dark(bb, x, y, w, h)
-    local n = 0
-    for py = math.max(0, y), math.min(bb:getHeight(), y + h) - 1 do
-        for px = math.max(0, x), math.min(bb:getWidth(), x + w) - 1 do
-            if bb:getPixel(px, py):getColor8().a < 0x80 then n = n + 1 end
-        end
-    end
-    return n
-end
-
--- Share of pixels that differ (any channel by more than 8) between a
--- rect of a at (ax, ay) and of b at (bx, by).
-local function differ(a, ax, ay, b, bx, by, w, h)
-    local n = 0
-    for y = 0, h - 1 do
-        for x = 0, w - 1 do
-            local p = a:getPixel(ax + x, ay + y):getColorRGB32()
-            local q = b:getPixel(bx + x, by + y):getColorRGB32()
-            if math.abs(p.r - q.r) > 8 or math.abs(p.g - q.g) > 8 or math.abs(p.b - q.b) > 8 then n = n + 1 end
-        end
-    end
-    return n / (w * h)
-end
-
--- The page part a page canvas shows (below its toolbar) equals the same
--- part of the page as the reader's own document:drawPage renders it at
--- the canvas's zoom. Returns the share of differing pixels and the share
--- of the part that is not white.
-local function canvas_shows_page(ui, c, SW, SH)
-    local sx, sy, W, H = c.backdrop:screen_rect(c:shown_view())
-    local x1, y1 = math.max(sx, 0), math.max(sy, 0, 160)
-    local x2, y2 = math.min(sx + W, SW), math.min(sy + H, SH)
-    if x2 <= x1 or y2 <= y1 then
-        return nil
-    end
-    local n = c.note.page.n
-    local zoom = W / ui.document:getNativePageDimensions(n).w
-    local screen = grab()
-    local ref = require("ffi/blitbuffer").new(x2 - x1, y2 - y1, screen:getType())
-    ui.document:drawPage(ref, 0, 0, Geom:new{ x = x1 - sx, y = y1 - sy, w = x2 - x1, h = y2 - y1 }, n, zoom, 0,
-        ui.view.state.gamma, ui.view.state.saturation)
-    local share = differ(screen, x1, y1, ref, 0, 0, x2 - x1, y2 - y1)
-    local nonwhite = 0
-    for y = 0, y2 - y1 - 1, 2 do
-        for x = 0, x2 - x1 - 1, 2 do
-            if ref:getPixel(x, y):getColor8().a < 0xF0 then nonwhite = nonwhite + 1 end
-        end
-    end
-    nonwhite = nonwhite / (math.ceil((x2 - x1) / 2) * math.ceil((y2 - y1) / 2))
-    note(string.format("canvas shows page %d part (%d, %d) %dx%d at zoom %.3f: %.3f%% differ from drawPage; %.2f%% of it is not white",
-        n, x1 - sx, y1 - sy, x2 - x1, y2 - y1, zoom, share * 100, nonwhite * 100))
-    screen:free()
-    ref:free()
-    return share, nonwhite
-end
-
--- Runs body, then cleanup even when body failed, so one failed case does
--- not leave the reader in a mode the next cases do not expect.
-local function guarded(body, cleanup)
-    return function()
-        local ok, err = pcall(body)
-        cleanup()
-        if not ok then error(err, 0) end
-    end
-end
-
-local function main()
-    local ReaderUI = require("apps/reader/readerui")
-    for _ = 1, 100 do
-        local ui = ReaderUI.instance
-        if ui and ui.postReaderReadyCallback == nil then break end
-        wait(0.2)
-    end
-    local ui = ReaderUI.instance
-    if ui and ui.document then
-        ui:handleEvent(Event:new("GotoPage", 2))
-    end
-    wait(1)
-    clear_popups(ui)
-    wait(0.5)
+local function main(ui)
     local SW, SH = Screen:getWidth(), Screen:getHeight()
-    T.file("real/reader.lua (KOReader " .. require("version"):getCurrentRevision() .. ", screen " .. SW .. "x" .. SH .. ")")
+
+    -- The page part a page canvas shows (below its toolbar) equals the
+    -- same part of the page as the reader renders it.
+    local function canvas_shows_page(c, w, h)
+        local sx, sy, W, H = c.backdrop:screen_rect(c:shown_view())
+        return D.screen_shows_page(ui, c.note.page.n, sx, sy, W, H, 0, 160, w or SW, (h or SH) - 160)
+    end
 
     local plugin = ui and ui.kobodraw
     local Canvas, PageNotes, PageOverlay
@@ -406,11 +146,6 @@ local function main()
             return r
         end
     end
-    local function names(gs)
-        local t = {}
-        for _, g in ipairs(gs) do t[#t + 1] = g.ges .. (g.direction and ("/" .. g.direction) or "") end
-        return table.concat(t, " ")
-    end
 
     -- Zoom to page width, where a page fits the screen and a swipe turns it.
     ui:handleEvent(Event:new("SetZoomMode", "pagewidth"))
@@ -462,7 +197,7 @@ local function main()
         T.truthy(math.abs(W - page_w) <= 1, "page width differs from the reader's")
         T.truthy(math.abs(sy - place.oy) <= 1, "page top differs from the reader's")
         T.truthy(math.abs(sx + W - SW / 3) <= 1, "the page's right edge is not at a third of the screen")
-        local share = canvas_shows_page(ui, c, SW, SH)
+        local share = canvas_shows_page(c)
         T.truthy(share and share < 0.01, "the canvas does not show the page as the reader renders it")
         -- The strip of the page still on screen equals the reader's
         -- pixels of the same part of the page (away from the toolbar).
@@ -713,7 +448,7 @@ local function main()
         note(string.format("zoomed canvas: page at (%d, %d), %d wide; reader zoom %.3f", sx, sy, W, places[1].zoom))
         T.truthy(math.abs(sx - SW * 2 / 3) <= 1, "canvas on the left: the page's left edge is not at two thirds")
         T.truthy(math.abs(sy - places[1].oy) <= 1, "the page's top is not where the reader showed it")
-        local share = canvas_shows_page(ui, c, SW, SH)
+        local share = canvas_shows_page(c)
         T.truthy(share and share < 0.01, "the canvas does not show the page as the reader renders it")
     end, back_to_page_mode))
 
@@ -745,7 +480,7 @@ local function main()
         T.truthy(math.abs(W - page_w) <= 1, "the page is not at the reader's size")
         T.truthy(math.abs(sy - place.oy) <= 1, "the page is not at the reader's height")
         T.truthy(math.abs(sx + W - LW / 3) <= 1, "the page's right edge is not at a third")
-        local share = canvas_shows_page(ui, c, LW, LH)
+        local share = canvas_shows_page(c, LW, LH)
         T.truthy(share and share < 0.01, "the canvas does not show the page as the reader renders it")
     end, back_to_page_mode))
 
@@ -789,7 +524,7 @@ local function main()
         wait(1.5)
         local sx, sy = c.backdrop:screen_rect(c:shown_view())
         note("pan:", #gs, "gestures, page now at", sx, sy, "renders", renders, "->", c.backdrop.renders)
-        local share = canvas_shows_page(ui, c, SW, SH)
+        local share = canvas_shows_page(c)
         T.truthy(share and share < 0.01, "after the pan the canvas does not show the page")
         local scale = c:shown_view().scale
         -- Spread 2 times around the page's text near the screen's bottom right.
@@ -799,7 +534,7 @@ local function main()
             "; renders", c.backdrop.renders, "; held scale", c.backdrop.held and c.backdrop.held.scale)
         T.truthy(c:shown_view().scale > scale * 1.5, "the spread did not zoom in")
         shot("05b-canvas-after-spread")
-        share = canvas_shows_page(ui, c, SW, SH)
+        share = canvas_shows_page(c)
         T.truthy(share and share < 0.01, "after the spread the canvas does not show the page at its zoom")
     end)
 
@@ -811,27 +546,18 @@ local function main()
     end)
 
     T.case("nothing was logged as an error by the plugin", function()
-        local bad = {}
-        for _, l in ipairs(logged) do
-            if (l:find("kobodraw") or l:find("traceback")) and not l:find("_meta.lua") then bad[#bad + 1] = l end
-        end
+        local bad = D.plugin_errors()
         T.eq(#bad, 0, table.concat(bad, "\n"))
     end)
 end
 
-co = coroutine.create(function()
-    main()
-    -- Closing the reader takes the observer out (synchronously: once the
-    -- reader is gone KOReader may quit before this resumes).
-    local ui = require("apps/reader/readerui").instance
+-- Closing the reader takes the observer out (synchronously: once the
+-- reader is gone KOReader may quit).
+D.run("reader.lua", 2, main, function(ui)
     if ui then
         T.case("closing the book takes the pen observer out", function()
             ui:onClose()
             T.eq(input.stylus_callback, nil, "the stylus callback is still installed")
         end)
     end
-    local ok = T.report()
-    io.flush()
-    os.exit(ok and 0 or 1)
 end)
-UIManager:scheduleIn(1, resume)

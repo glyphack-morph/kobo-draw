@@ -1,7 +1,7 @@
 #!/bin/sh
 # Page notes against a real KOReader build, no fakes: the page render
 # against real MuPDF (render.lua), then the plugin in the real reader,
-# headless (reader.lua). Not part of tests/run.lua. Downloads nothing.
+# headless (reader.lua, with drive.lua). Not part of tests/run.lua. Downloads nothing.
 #
 #   app/kobodraw.koplugin/tests/real/run.sh <KOReader build folder> [out folder]
 #
@@ -23,11 +23,11 @@ out=${2:-$(mktemp -d)}
 mkdir -p "$out" && out=$(cd "$out" && pwd)
 
 # A KOReader home of its own: the plugin linked in, and a user patch that
-# loads the driver once the UI runs.
+# loads the driver ($KOBODRAW_REAL_DRIVER) once the UI runs.
 home="$out/home"
 rm -rf "$home" && mkdir -p "$home/plugins" "$home/patches"
 ln -s "$plugin" "$home/plugins/kobodraw.koplugin"
-printf 'dofile(os.getenv("KOBODRAW_REAL") .. "/tests/real/reader.lua")\n' > "$home/patches/2-kobodraw-real.lua"
+printf 'dofile(os.getenv("KOBODRAW_REAL_DRIVER"))\n' > "$home/patches/2-kobodraw-real.lua"
 cp "$alice" "$out/Alice.pdf"
 
 # The Libra Colour's screen: its size and dpi (the gesture thresholds scale with it).
@@ -42,10 +42,14 @@ timeout 600 ./luajit "$plugin/tests/real/render.lua" "$plugin" "$out" > "$out/re
 grep -E "$show" "$out/render.log"
 grep -q 'passed, 0 failed' "$out/render.log" || sed -n '/passed, /,$p' "$out/render.log"
 
-echo "== the plugin in the real reader, headless"
-timeout 300 ./luajit reader.lua "$out/Alice.pdf" > "$out/reader.log" 2>&1 || status=1
-grep -E "$show" "$out/reader.log"
-grep -q 'passed, 0 failed' "$out/reader.log" || { status=1; sed -n '/passed, /,$p' "$out/reader.log"; }
+# The real reader on a book with a driver: reader <driver> <book> <log name> <title>.
+reader() {
+    echo "== $4"
+    KOBODRAW_REAL_DRIVER="$plugin/tests/real/$1" timeout 300 ./luajit reader.lua "$out/$2" > "$out/$3.log" 2>&1 || status=1
+    grep -E "$show" "$out/$3.log"
+    grep -q 'passed, 0 failed' "$out/$3.log" || { status=1; sed -n '/passed, /,$p' "$out/$3.log"; }
+}
+reader reader.lua Alice.pdf reader "the plugin in the real reader, headless"
 
 echo "logs and screenshots: $out"
 [ $status -eq 0 ] && echo PASS || echo FAIL
