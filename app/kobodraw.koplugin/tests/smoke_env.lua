@@ -1400,9 +1400,9 @@ function Env.hold_select(c, x, y, after)
     require("helper").truthy(c.selection, "the hold selected")
 end
 
--- Presses the button labelled `text` on the top widget, or OK or Cancel
--- of a confirm box on top, and repaints at once after a button's callback
--- the way KOReader's Button does. Returns the widget.
+-- Presses the button labelled `text` on the top widget, or OK, Cancel or
+-- another button of a confirm box on top, and repaints at once after a
+-- button's callback the way KOReader's Button does. Returns the widget.
 function Env.press_top(text)
     local top = Env.top()
     assert(top, "nothing is shown")
@@ -1417,6 +1417,17 @@ function Env.press_top(text)
             UIManager:close(top)
             Env.tick()
             return top
+        end
+        -- Its other buttons close it after their callback too.
+        for _, row in ipairs(top.other_buttons or {}) do
+            for _, b in ipairs(row) do
+                if b.text == text then
+                    if b.callback then b.callback() end
+                    UIManager:close(top)
+                    Env.tick()
+                    return top
+                end
+            end
         end
     end
     local texts = {}

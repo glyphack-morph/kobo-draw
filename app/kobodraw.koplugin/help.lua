@@ -141,7 +141,9 @@ The throwaway notes are kept apart from yours and deleted at the end; no setting
     {
         "Update",
         [[
-The last entry of the Draw menu. Asks GitHub for the latest release of Draw and shows the installed version and the latest one. Nothing is checked at any other time. When Wi-Fi is off it is turned on first. A newer release is installed only when you tap Update. With the latest version already installed you can Install again, to repair a damaged installation; when the installed version is newer, or is a development build without a version number, the question says so and installs the release only when you tap Install.
+The last entry of the Draw menu. Asks GitHub for the releases of Draw and shows the installed version and the newest release. Nothing is checked at any other time. When Wi-Fi is off it is turned on first. A newer release is installed only when you tap Update. With the latest version already installed you can Install again, to repair a damaged installation; when the installed version is newer, or is a development build without a version number, the question says so and installs the release only when you tap Install.
+
+Other versions lists every version on GitHub that can be installed, newest first, with its size; tap one to install it. Test versions (a version with a dash, like v0.14.0-pdf.1) are early builds of a feature, listed there too. When a test version is installed, Update also offers newer test versions of the same kind (pdf), and then the release that follows.
 
 The download goes over a secure connection to GitHub only, with GitHub's certificate checked, and the files are checked before the plugin is replaced: the checksum the release publishes, the files in the zip, and the version inside it. The screen waits meanwhile with a message and the progress. When anything fails a message says what, and the installed Draw stays as it was. When GitHub's limit of 60 checks an hour from one network is used up, the message says when to try again.
 

@@ -4,7 +4,13 @@ name: release
 # attaches them to a GitHub release for that tag. The plugin in the zip is
 # stamped with the tag (version.lua) and the zip's SHA-256 goes along as
 # kobodraw.koplugin.zip.sha256: Draw > Update on the tablet compares the
-# stamp with the latest release and checks the download against it.
+# stamp with the versions on GitHub and checks the download against it.
+#
+# A tag with a pre-release part, like v0.14.0-pdf.1 from a feature branch,
+# is a test version: built the same way, but published as a pre-release,
+# so GitHub's latest release (install.sh, the README's link, older
+# tablets) stays on the newest normal release. The tablet tells test
+# versions by the tag alone.
 on:
   push:
     tags: ["v*"]
@@ -87,5 +93,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes \
+          # Empty or --prerelease, expanded unquoted on purpose.
+          pre=""
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            pre="--prerelease"
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes $pre \
             || gh release upload "$GITHUB_REF_NAME" dist/* --clobber
