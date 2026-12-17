@@ -32,6 +32,7 @@ stylus callbacks gets neither the observer nor the zone.
 ]]
 
 local Device = require("device")
+local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
@@ -183,6 +184,14 @@ function PageNotes.on_swipe(plugin, ges)
         return false
     end
     watch.lift = nil
+    -- The detector sent the swipe's pans to the reader first, and in
+    -- continuous mode a pan that starts up or down scrolls the page and
+    -- leaves the reader waiting for the pan's end. Every module that keeps
+    -- a swipe tells the reader so, which puts the page back
+    -- (vendor/koreader/frontend/apps/reader/modules/readerpaging.lua,
+    -- onHandledAsSwipe at line 525; readermenu.lua line 478): before the
+    -- page canvas reads where the page is.
+    plugin.ui:handleEvent(Event:new("HandledAsSwipe"))
     PageNotes.open(plugin, side, ges.pos and ges.pos.y)
     return true
 end

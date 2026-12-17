@@ -128,6 +128,22 @@ local function new_reader(o)
             table.insert(self.zones, at, z)
         end
     end
+    -- readerpaging.lua: in continuous mode a pan that starts up or down
+    -- scrolls the page (onPan, line 405) before the detector knows the
+    -- contact is a swipe; a module that keeps the swipe sends
+    -- HandledAsSwipe, which puts the page back (onHandledAsSwipe, line
+    -- 525). pan_scroll(dy) is such a pan.
+    function reader:pan_scroll(dy)
+        self.panned_from = self.panned_from or self.view.state.offset.y
+        self.view.state.offset.y = self.view.state.offset.y - dy
+    end
+    local handle = reader.handleEvent
+    function reader:handleEvent(ev)
+        if ev.name == "HandledAsSwipe" and self.panned_from then
+            self.view.state.offset.y, self.panned_from = self.panned_from, nil
+        end
+        return handle(self, ev)
+    end
     -- readerpaging's swipe zone: a swipe to the left turns forward.
     reader:registerTouchZones({ {
         id = "paging_swipe", ges = "swipe",
@@ -266,6 +282,16 @@ T.case("a pen swipe to the left opens the canvas on the right at the reader's sc
     close(c)
     T.eq(Env.input.stylus_callback, observer, "the observer is back")
     T.eq(page_files(), 0, "a page only looked at leaves no file")
+end)
+
+T.case("a pen swipe whose first pans scrolled the reader: the page is put back before the canvas reads it", function()
+    reader:pan_scroll(70)
+    T.eq(pen_swipe(500, 100, 400, "west"), PageNotes.ZONE)
+    local c = Canvas.current()
+    T.truthy(c and c.pages, "a page canvas")
+    T.eq(reader.panned_from, nil, "the reader heard that the swipe was kept")
+    T.near(select(2, c.view:to_screen(0, 0)), 20, 1e-9, "the page's top where the reader showed it before the pen")
+    close(c)
 end)
 
 T.case("a pen swipe to the right opens the canvas on the left", function()
