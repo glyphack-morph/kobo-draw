@@ -173,6 +173,8 @@ local next_id = 100
 -- Returns the gestures.
 function D.contacts(list, pause)
     local gestures = {}
+    -- From now on: the detector's timers (hold) count from these times.
+    clock = math.max(clock, time.now())
     local function frame(events)
         clock = clock + 15000
         if pause then
