@@ -26,6 +26,7 @@ Loader.MODULES = {
     "book_ui",
     "boundtext",
     "canvas_book",
+    "canvas_pages",
     "canvas_clip",
     "cards",
     "crop",

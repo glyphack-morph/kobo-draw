@@ -711,6 +711,13 @@ function Store:new_page(now, book, page, random)
     }
 end
 
+-- True for a note made by new_page that was never saved and holds
+-- nothing: there is nothing to write, and the hub is not told of it, so a
+-- page only looked at leaves no file and sends nothing.
+function Store:unwritten(note)
+    return self.reserved[note.id] == true and #note.elements == 0
+end
+
 -- Creates, saves and returns the note of a book, named after its title;
 -- nil and why not as for create.
 function Store:create_book(now, book, random)
@@ -784,9 +791,13 @@ function Autosaver:overdue()
     return self.dirty and self.max_age ~= nil and self.now() - self.last_save > self.max_age and not self.down()
 end
 
--- Saves now if anything changed. Returns true when the note is on disk.
+-- Saves now if anything changed. Returns true when the note is on disk,
+-- or has nothing to write (Store:unwritten).
 function Autosaver:flush()
     self.unschedule(self.task)
+    if self.dirty and self.store.unwritten and self.store:unwritten(self.note) then
+        self.dirty = false
+    end
     if not self.dirty then
         return true
     end
