@@ -3,8 +3,9 @@ Texts the user sees about the hub connection: why the tablet stopped
 connecting, how a pairing ended, what Test connection found, why a Mac
 screen picture did not load, and how Sync notes now went. Also the texts
 of Share by email: the subject and body of the email, and what came of
-sending it. And those for a stored note that cannot be read or made, and
-for a number a setting does not take.
+sending it. And those for a stored note that cannot be read or made, for
+notes beside a page in a book without fixed pages, and for a number a
+setting does not take.
 ]]
 
 local _ = require("gettext")
@@ -314,6 +315,11 @@ end
 -- A new note that could not be made, with why.
 function Messages.note_not_made(err)
     return T(_("The new note could not be saved: %1"), tostring(err))
+end
+
+-- Notes beside a page, asked for in a book without fixed pages.
+function Messages.fixed_pages_only()
+    return _("Only books with fixed pages (PDF, DjVu, comics) have notes beside their pages.")
 end
 
 -- Share by email.

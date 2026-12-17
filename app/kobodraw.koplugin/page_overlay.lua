@@ -58,6 +58,7 @@ local CanvasPictures = require("kobodraw.canvas_pictures")
 local Geometry = require("kobodraw.geometry")
 local Images = require("kobodraw.images")
 local Ink = require("kobodraw.ink")
+local Messages = require("kobodraw.messages")
 local NotesBrowser = require("kobodraw.notes_browser")
 local Renderer = require("kobodraw.render")
 
@@ -313,8 +314,7 @@ end
 function PageOverlay.menu_items(opts)
     local ui = opts.ui
     if not (ui and ui.paging) then
-        return { { text = _("Only books with fixed pages (PDF, DjVu, comics) have notes beside their pages."),
-            enabled = false } }
+        return { { text = Messages.fixed_pages_only(), enabled = false } }
     end
     local book = opts.book()
     local pages = book and opts.store:book_pages(book) or {}
