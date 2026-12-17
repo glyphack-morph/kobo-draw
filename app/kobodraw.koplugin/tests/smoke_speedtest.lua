@@ -245,7 +245,14 @@ T.case("the speed test runs with a note open, reports, saves and opens the note 
     Env.stroke({ 150, 300, 190, 320, 230, 340 })
     local before = settings_snapshot()
     local refreshes = #Env.Screen.refreshes
-    local viewer, asked = run_test()
+    -- A book open in the reader: its page render is timed too.
+    local readerui = package.loaded["apps/reader/readerui"]
+    local doc = dofile(Env.tests_dir .. "/fake_document.lua").new()
+    package.loaded["apps/reader/readerui"] = { instance = { paging = {}, document = doc,
+        getCurrentPage = function() return 2 end } }
+    local ok, viewer, asked = pcall(run_test)
+    package.loaded["apps/reader/readerui"] = readerui
+    assert(ok, viewer)
     Env.check_errors()
     local text = viewer.text
     T.truthy(text:find("Saved on the tablet: " .. Env.data_dir .. "/kobodraw/reports/speed-", 1, true), text)
@@ -263,11 +270,12 @@ T.case("the speed test runs with a note open, reports, saves and opens the note 
         "scribble a2: did ink appear under the pen? answer: yes, sharp; no driver log",
         "drag fast: did the page follow your finger? answer: yes, and it looked right",
         "drag fast: frames per second", "drag fast: input reports: ",
-        "drag du: frames per second" }) do
+        "drag du: frames per second", "book page render at fit width: median" }) do
         T.truthy(text:find(line, 1, true), "missing line " .. line .. "\n" .. text)
     end
     -- Without the driver: two scribbles and two drags, a question each.
     T.eq(asked, 4)
+    T.truthy(#doc.draws >= 3 and doc.draws[1].page == 2, "the reader's page was rendered")
     T.falsy(text:find("error:", 1, true), text)
     T.falsy(text:find("setting hub_host", 1, true))
     T.falsy(text:find("email", 1, true), "email settings in the report")

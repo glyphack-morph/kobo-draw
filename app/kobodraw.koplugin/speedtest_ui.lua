@@ -45,6 +45,7 @@ local Canvas = require("kobodraw.canvas_widget")
 local Geometry = require("kobodraw.geometry")
 local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
+local PageBackdrop = require("kobodraw.page_backdrop")
 local Paper = require("kobodraw.paper")
 local Raster = require("kobodraw.raster")
 local Renderer = require("kobodraw.render")
@@ -366,6 +367,27 @@ local function cpu_tests(ctx)
                 free_scratch()
             end,
             what_fn = function() return open and (#open.elements .. " elements") end,
+        }
+    end
+    -- The current page of the book open in the reader rendered as the
+    -- canvas of a page note renders it at a new zoom, at fit width.
+    local reader = package.loaded["apps/reader/readerui"]
+    reader = reader and reader.instance
+    if reader and reader.paging and reader.document then
+        add{
+            label = "book page render at fit width", n = 3, unit = "ms per render",
+            what = "the reader's current page, as under a page note (page_backdrop.lua)",
+            setup = new_scratch,
+            run = function()
+                local doc, n, w = reader.document, reader:getCurrentPage(), math.min(sw, sh)
+                local b = PageBackdrop.new{ document = doc, page = n, w = w, h = PageBackdrop.height(doc, n, w) }
+                local held = b:hold(scratch, 1, w, math.floor(b.h + 0.5), 0, 0)
+                b:free()
+                if not held then
+                    error("the page could not be drawn")
+                end
+            end,
+            teardown = free_scratch,
         }
     end
     add{

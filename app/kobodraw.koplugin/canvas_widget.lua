@@ -646,6 +646,10 @@ function Canvas:init()
     self.note.measure_text = function(el) return self.renderer:measure_text(el) end
     -- The note's page pattern, painted under the ink by the renderer.
     self.renderer.paper = Paper.new(self.renderer, Paper.of(self.note))
+    -- The document page under a page note's ink, when the canvas was
+    -- given one (page_backdrop.lua): the canvas holds it and frees it
+    -- when it closes.
+    self.renderer.backdrop = self.backdrop
     self.pan_button = settings:get("pan_button")
     self.eraser_radius = settings:get("eraser_radius")
     self.use_slot_id = settings:get("pen_no_pressure") or Device:isEmulator()
@@ -1329,6 +1333,9 @@ function Canvas:onCloseWidget()
         self.canvas_bb = nil
     end
     self:free_pictures()
+    if self.backdrop then
+        self.backdrop:free()
+    end
     if not self.keep_rotation then
         self:restore_rotation()
     end

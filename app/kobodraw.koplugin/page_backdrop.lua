@@ -1,0 +1,313 @@
+--[[
+One page of the open KOReader document drawn under the ink of a canvas, at
+the note rect (0, 0, w, h): the page of a page note. The renderer calls
+backdrop:draw(bb, view, renderer) right after it cleared a rect and
+painted the page pattern, so the page covers the pattern and every
+element is painted over it (render.lua). The page is never an element
+and nothing of it is stored: it is rendered from the document, held in
+memory while the canvas shows it and freed with free().
+
+Rendering is the expensive step (MuPDF, hundreds of ms on the device), so
+it happens once per zoom, never per stroke, strip or frame:
+
+- A clean render needs the page at the view's zoom. When the part it
+  needs is not held at that zoom, the page is rendered once at that zoom
+  into a buffer of the canvas buffer's type (part()): the whole page
+  while it has at most HOLD_SCREENS screens of pixels, else the part on
+  screen and MARGIN of a screen around it, as KOReader renders only part
+  of a page too large for its cache. Every later render at that zoom (the
+  strips under a finished or erased stroke, a pan that ends inside the
+  held part) is one blit from it.
+- Rough frames (pans, pinches, drags) are black and white fast updates,
+  which leave grey and coloured pixels where they were. They draw a black
+  and white copy of the held page instead (threshold at BLACK_BELOW),
+  made with one pass over the held page the first time a rough frame
+  needs it after a render, then blitted like the page, or stretched with
+  nearest neighbour sampling (stretch.lua) while a pinch changes the
+  zoom, as pictures are. Text stays readable while it moves. What the held
+  part does not cover is left white in those frames.
+
+How the page is rendered mirrors Document.renderPage (KOReader's
+frontend/document/document.lua, the part from "We need a draw context"
+to page:close()): a DrawContext with the zoom, the reader's contrast
+(configurable.contrast, the gamma ReaderKoptListener gives the reader's
+view), saturation and background cleanup, then page:draw of the
+document's own page into the buffer at an offset. It does not go through
+the DocCache: the page part is held here anyway, so a cached tile would
+be a second copy that pushes the reader's own pages out of the cache, and
+a tile in the cache can be freed by it at any time. It skips the reflow
+and page optimisation of koptinterface.lua, which would move the page's
+content away from the note rect. Colour follows the document: MuPDF
+renders in colour when the reader does (document.render_color).
+
+Memory: the held part is at most HOLD_SCREENS screens of pixels of the
+canvas buffer's type, its black and white copy as much again once a
+gesture needed it. On the Libra Colour (32 bpp) at fit width (the page
+1264 pixels wide, 1264 x 1788 for an A4 page) that is 9 MB, 18 MB with
+the copy; at any higher zoom at most 2.25 screens, 19 MB, 38 MB with the
+copy.
+
+The document goes through this object only: document:getNativePageDimensions
+(page) and document._document:openPage(page) with :draw(dc, bb, x, y,
+render_mode) and :close(), so tests pass a fake document.
+]]
+
+local Blitbuffer = require("ffi/blitbuffer")
+local ffi = require("ffi")
+local logger = require("logger")
+
+local Raster = require("kobodraw.raster")
+local Stretch = require("kobodraw.stretch")
+
+local ceil, floor, max, min, sqrt = math.ceil, math.floor, math.max, math.min, math.sqrt
+
+local PageBackdrop = {}
+PageBackdrop.__index = PageBackdrop
+
+-- The whole page is held while it has at most this many screens of
+-- pixels; a larger one holds the part on screen and MARGIN of the
+-- screen's width and height around it on each side, as many pixels.
+PageBackdrop.HOLD_SCREENS = 2.25
+PageBackdrop.MARGIN = (sqrt(PageBackdrop.HOLD_SCREENS) - 1) / 2
+-- Grey level under which a page pixel is black in rough frames.
+PageBackdrop.BLACK_BELOW = 0xA0
+
+local uint8pt = ffi.typeof("uint8_t *")
+local uint32pt = ffi.typeof("uint32_t *")
+
+-- o: document, page (1 based), w, h (the page rect in note units).
+function PageBackdrop.new(o)
+    return setmetatable({
+        document = o.document, page = o.page, w = o.w, h = o.h,
+        -- The held part: { bb, rough, scale, x, y, w, h }, the part's rect
+        -- in page pixels at scale, rough its black and white copy or nil.
+        held = nil,
+        -- Page renders done, for tests and the log.
+        renders = 0,
+        -- True once a render failed: the page is left out from then on.
+        broken = false,
+    }, PageBackdrop)
+end
+
+-- The height in note units of page `page` of a document that is `w` note
+-- units wide, from its native size.
+function PageBackdrop.height(document, page, w)
+    local size = document:getNativePageDimensions(page)
+    return w * size.h / size.w
+end
+
+-- The page's screen rect at `view`: x, y, w, h in whole pixels.
+function PageBackdrop:screen_rect(view)
+    local s = view.scale
+    local x, y = view:to_screen(0, 0)
+    return floor(x + 0.5), floor(y + 0.5), floor(self.w * s + 0.5), floor(self.h * s + 0.5)
+end
+
+-- The part of a page of W by H pixels placed at screen (sx, sy) to hold
+-- for a screen of sw by sh: x, y, w, h in page pixels. The whole page
+-- when small enough (HOLD_SCREENS), else the screen grown by MARGIN on
+-- each side, inside the page. Pure.
+function PageBackdrop.part(W, H, sx, sy, sw, sh)
+    if W * H <= PageBackdrop.HOLD_SCREENS * sw * sh then
+        return 0, 0, W, H
+    end
+    local mx, my = floor(sw * PageBackdrop.MARGIN), floor(sh * PageBackdrop.MARGIN)
+    local x1, y1 = max(0, -sx - mx), max(0, -sy - my)
+    local x2, y2 = min(W, -sx + sw + mx), min(H, -sy + sh + my)
+    if x2 <= x1 or y2 <= y1 then
+        return 0, 0, 0, 0
+    end
+    return x1, y1, x2 - x1, y2 - y1
+end
+
+-- Renders the part (x, y) of the page at `zoom` into bb, its size, the
+-- way Document.renderPage does (see the top of this file).
+function PageBackdrop.render_part(document, page, zoom, x, y, bb)
+    local DrawContext = require("ffi/drawcontext")
+    local dc = DrawContext.new()
+    dc:setZoom(zoom)
+    local c = document.configurable or {}
+    local gamma = c.contrast or 1.0
+    if gamma ~= 1.0 then
+        dc:setGamma(gamma)
+    end
+    local saturation = c.saturation or 1.0
+    if saturation ~= 1.0 and dc.setSaturation then
+        dc:setSaturation(saturation)
+    end
+    dc:setBackgroundCleanup((c.background_cleanup or 0) ~= 0)
+    local p = document._document:openPage(page)
+    local ok, err = pcall(p.draw, p, dc, bb, x, y, document.render_mode)
+    p:close()
+    if not ok then
+        error(err, 0)
+    end
+end
+
+-- Frees what is held. The next draw renders again.
+function PageBackdrop:free()
+    local held = self.held
+    if held then
+        held.bb:free()
+        if held.rough then
+            held.rough:free()
+        end
+        self.held = nil
+    end
+end
+
+-- Renders and holds the part of the page for a screen the size of bb at
+-- `scale`, the page W by H pixels at screen (sx, sy). Returns the held
+-- part, or nil when there is nothing to hold or the render failed.
+function PageBackdrop:hold(bb, scale, W, H, sx, sy)
+    self:free()
+    local x, y, w, h = PageBackdrop.part(W, H, sx, sy, bb:getWidth(), bb:getHeight())
+    if w < 1 or h < 1 then
+        return nil
+    end
+    -- MuPDF clears what it draws into to white (run_page) and page:draw
+    -- writes every pixel of the buffer.
+    local part = Blitbuffer.new(w, h, bb:getType())
+    local ok, err = pcall(function()
+        PageBackdrop.render_part(self.document, self.page, scale * self.w / self:native_w(), x, y, part)
+    end)
+    self.renders = self.renders + 1
+    if not ok then
+        part:free()
+        self.broken = true
+        logger.warn("kobodraw: page", self.page, "could not be drawn:", err)
+        return nil
+    end
+    self.held = { bb = part, scale = scale, x = x, y = y, w = w, h = h, W = W, H = H }
+    return self.held
+end
+
+-- The page's native width, asked once.
+function PageBackdrop:native_w()
+    if not self.nw then
+        self.nw = self.document:getNativePageDimensions(self.page).w
+    end
+    return self.nw
+end
+
+-- The black and white copy of the held part, made on first use.
+function PageBackdrop:rough_copy()
+    local held = self.held
+    if not held.rough then
+        held.rough = PageBackdrop.threshold(held.bb)
+    end
+    return held.rough
+end
+
+-- A new buffer of src's size and type with each pixel black where src is
+-- darker than BLACK_BELOW and white elsewhere: one pass over the memory
+-- of an unrotated 8 or 32 bit buffer, each pixel's own calls otherwise
+-- (and with Safe painting).
+function PageBackdrop.threshold(src)
+    local w, h = src:getWidth(), src:getHeight()
+    local dst = Blitbuffer.new(w, h, src:getType())
+    local limit = PageBackdrop.BLACK_BELOW
+    local bpp = src:getBpp()
+    if Raster.safe or src:getRotation() ~= 0 or src:getInverse() ~= 0 or (bpp ~= 8 and bpp ~= 32) then
+        for y = 0, h - 1 do
+            for x = 0, w - 1 do
+                local v = src:getPixel(x, y):getColor8().a
+                dst:setPixel(x, y, v < limit and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE)
+            end
+        end
+        return dst
+    end
+    local sstride, dstride = tonumber(src.stride), tonumber(dst.stride)
+    local s, d = ffi.cast(uint8pt, src.data), ffi.cast(uint8pt, dst.data)
+    if bpp == 8 then
+        for y = 0, h - 1 do
+            local si, di = y * sstride, y * dstride
+            for x = 0, w - 1 do
+                d[di + x] = s[si + x] < limit and 0 or 0xFF
+            end
+        end
+        return dst
+    end
+    -- 32 bit: red and blue weigh the same, so the pixel order does not
+    -- matter; black and white keep the alpha byte, the last in memory.
+    local d32 = ffi.cast(uint32pt, dst.data)
+    local black, white = 0xFF000000, 0xFFFFFFFF
+    local limit4 = 4 * limit
+    for y = 0, h - 1 do
+        local si, di = y * sstride, y * dstride / 4
+        for x = 0, w - 1 do
+            local i = si + 4 * x
+            d32[di + x] = s[i] + 2 * s[i + 1] + s[i + 2] < limit4 and black or white
+        end
+    end
+    return dst
+end
+
+-- Paints the page into the renderer's clip rect of bb for `view`. Returns
+-- true when page pixels were painted.
+function PageBackdrop:draw(bb, view, r)
+    if self.broken then
+        return false
+    end
+    local sx, sy, W, H = self:screen_rect(view)
+    local x1, y1 = max(sx, r.cx), max(sy, r.cy)
+    local x2, y2 = min(sx + W, r.cx + r.cw), min(sy + H, r.cy + r.ch)
+    if x2 <= x1 or y2 <= y1 then
+        return false
+    end
+    local held = self.held
+    if r.rough then
+        if not held then
+            return false
+        end
+        return self:draw_rough(bb, view.scale, sx, sy, W, H, x1, y1, x2, y2)
+    end
+    if not (held and held.scale == view.scale and held.x <= x1 - sx and held.y <= y1 - sy
+            and held.x + held.w >= x2 - sx and held.y + held.h >= y2 - sy) then
+        held = self:hold(bb, view.scale, W, H, sx, sy)
+        if not held then
+            return false
+        end
+    end
+    return self:blit(bb, held.bb, sx, sy, x1, y1, x2, y2)
+end
+
+-- Blits the part of the held page, or of its copy `src`, that lies in the
+-- screen rect x1 <= x < x2, y1 <= y < y2, the page at screen (sx, sy).
+function PageBackdrop:blit(bb, src, sx, sy, x1, y1, x2, y2)
+    local held = self.held
+    local hx, hy = sx + held.x, sy + held.y
+    x1, y1 = max(x1, hx), max(y1, hy)
+    x2, y2 = min(x2, hx + held.w), min(y2, hy + held.h)
+    if x2 <= x1 or y2 <= y1 then
+        return false
+    end
+    bb:blitFrom(src, x1, y1, x1 - hx, y1 - hy, x2 - x1, y2 - y1)
+    return true
+end
+
+-- A rough frame: the black and white copy, stretched when the held part
+-- is of another zoom (a pinch). Nothing is rendered.
+function PageBackdrop:draw_rough(bb, scale, sx, sy, W, H, x1, y1, x2, y2)
+    local held = self.held
+    local rough = self:rough_copy()
+    if held.scale == scale then
+        return self:blit(bb, rough, sx, sy, x1, y1, x2, y2)
+    end
+    if not Stretch.can(bb, rough) then
+        return false
+    end
+    -- Where the held part lands at the new zoom: its pixels are kx by ky
+    -- of a new pixel.
+    local kx, ky = held.W / W, held.H / H
+    local fx, fy = sx + held.x / kx, sy + held.y / ky
+    x1, y1 = max(x1, ceil(fx - 0.5)), max(y1, ceil(fy - 0.5))
+    x2, y2 = min(x2, ceil(fx + held.w / kx - 0.5)), min(y2, ceil(fy + held.h / ky - 0.5))
+    if x2 <= x1 or y2 <= y1 then
+        return false
+    end
+    Stretch.blit(bb, x1, y1, x2, y2, rough, fx, fy, kx, ky)
+    return true
+end
+
+return PageBackdrop
