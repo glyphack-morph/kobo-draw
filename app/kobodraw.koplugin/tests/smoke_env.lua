@@ -466,7 +466,9 @@ end
 
 local function new_input()
     local input = {
-        cur_slot = 0, ev_slots = {}, group = { Back = { "Back" } },
+        cur_slot = 0, ev_slots = {},
+        -- The key groups the plugin uses (device/input.lua, line 119).
+        group = { Back = { "Back" }, PgFwd = { "RPgFwd", "LPgFwd" }, PgBack = { "RPgBack", "LPgBack" } },
         stylus_callback = nil, hooks = {},
         stylus_eraser_active = false, stylus_highlighter_active = false,
     }
@@ -480,6 +482,29 @@ local function new_input()
         end
     end
     return input
+end
+
+-- A key as device/key.lua makes it: a table with the key's name set, and
+-- match (line 60) for a sequence of names or of groups of names.
+function Env.key(name)
+    local key = { [name] = true, modifiers = {} }
+    function key:match(sequence)
+        for _, k in ipairs(sequence) do
+            if type(k) == "table" then
+                local found = false
+                for _, variant in ipairs(k) do
+                    found = found or self[variant] == true
+                end
+                if not found then
+                    return false
+                end
+            elseif not self[k] then
+                return false
+            end
+        end
+        return true
+    end
+    return key
 end
 
 -- Pen helpers: raw events through the adjust hooks, then the slot through
@@ -614,7 +639,21 @@ local function setup_modules(opts)
     package.loaded["ffi/linux_input_h"] = nil
 
     preload("ui/gesturerange", { new = function(_, o) return o end })
-    preload("ui/widget/container/inputcontainer", Widget:extend{})
+    -- Key presses and repeats go to key_events as in KOReader
+    -- (ui/widget/container/inputcontainer.lua, onKeyPress at line 238 and
+    -- onKeyRepeat at line 253).
+    local InputContainer = Widget:extend{}
+    function InputContainer:onKeyPress(key)
+        for name, seq in pairs(self.key_events or {}) do
+            for _, oneseq in ipairs(seq) do
+                if key:match(oneseq) then
+                    return self:handleEvent(Event:new(seq.event or name, seq.args, key))
+                end
+            end
+        end
+    end
+    InputContainer.onKeyRepeat = InputContainer.onKeyPress
+    preload("ui/widget/container/inputcontainer", InputContainer)
     preload("ui/widget/container/widgetcontainer", Widget:extend{})
     preload("ui/widget/widget", Widget)
     preload("ui/uimanager", UIManager)
