@@ -3,12 +3,15 @@ Draw > Update: the dialogs around updater.lua. Runs only when the owner
 taps it; nothing checks at plugin start or in the background.
 
 The steps: make sure Wi-Fi is on (the same waiting window with Cancel as
-Share by email), show "Checking GitHub..." and ask GitHub for the latest
-release, then a question with both version numbers: Update when the
-release is newer; Install again when it is the same (to repair a damaged
-installation); and when the installed one is newer or has no version (a
-development build) it says so, and installs only when that button is
-tapped. Then "Downloading..." with the size and how far it got, then
+Share by email), show "Checking GitHub..." and ask GitHub for its
+releases, then a question with the installed version and the one offered
+(updater.lua's offered(): the newest release, or on a tablet with a test
+version the newest of its line too): Update when that one is newer;
+Install again when it is the same (to repair a damaged installation); and
+when the installed one is newer or has no version (a development build)
+it says so, and installs only when that button is tapped. Other versions
+lists every version from the check, test versions too; a tap installs
+that one. Then "Downloading..." with the size and how far it got, then
 "Checking and installing...", and at the end KOReader's own question to
 restart (Restart now or Restart later). An open note is saved and closed
 before that question. Before the plugin folder is replaced, every module
@@ -23,6 +26,7 @@ The network steps block the screen, every one with a timeout, as Share by
 email does.
 ]]
 
+local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
@@ -135,15 +139,15 @@ local REASONS = {
         return _("GitHub answers at most 60 update checks an hour from one network without a GitHub account, and they are used up. Try again within the hour.")
     end,
     no_release = _("there is no release on GitHub yet."),
-    bad_json = _("GitHub's answer about the latest release could not be read (%1)."),
+    bad_json = _("GitHub's answer about the releases could not be read (%1)."),
     no_zip = function(r)
-        return T(_("the latest release, %1, has no %2."), r.tag, Updater.ZIP)
+        return T(_("no release on GitHub can be installed: the newest, %1, has no %2."), r.tag, Updater.ZIP)
     end,
     no_checksum = function(r)
-        return T(_("the latest release, %1, has no checksum file (%2), so its download could not be checked."), r.tag, Updater.SUM)
+        return T(_("no release on GitHub can be installed: the newest, %1, has no checksum file (%2), so its download could not be checked."), r.tag, Updater.SUM)
     end,
     bad_url = function(r)
-        return T(_("a file of the latest release, %1, is not on GitHub (%2), so Draw stopped."), r.tag, r.error)
+        return T(_("no release on GitHub can be installed: a file of the newest, %1, is not on GitHub (%2)."), r.tag, r.error)
     end,
     not_plugins = _("Draw cannot update itself here: %1."),
     plugin_missing = function(r)
@@ -200,15 +204,18 @@ end
 
 -- The question after a check, with both version numbers: the text and
 -- the label of the button that installs.
-function UpdateUI.offer_text(check)
+local function offer(check)
     local release = check.release
     local tag = release.tag
     local size = UpdateUI.size_text(release.zip.size)
+    local test = Updater.is_test(tag)
     if check.relation == "older" then
-        return T(_("A new version of Draw is out.\n\nInstalled: %1\nLatest: %2 (%3)\n\nUpdate downloads it from GitHub, checks it and replaces the plugin. KOReader then needs a restart."),
+        return (test and _("A new test version of Draw is out.") or _("A new version of Draw is out.")) .. "\n\n"
+            .. T(_("Installed: %1\nLatest: %2 (%3)\n\nUpdate downloads it from GitHub, checks it and replaces the plugin. KOReader then needs a restart."),
             check.installed, tag, size), _("Update")
     elseif check.relation == "same" then
-        return T(_("You have the latest version of Draw.\n\nInstalled: %1\nLatest: %2\n\nInstall again only to repair a damaged installation."),
+        return (test and _("You have the latest test version of Draw.") or _("You have the latest version of Draw.")) .. "\n\n"
+            .. T(_("Installed: %1\nLatest: %2\n\nInstall again only to repair a damaged installation."),
             check.installed, tag), _("Install again")
     elseif check.relation == "newer" then
         return T(_("The installed Draw is newer than the latest release.\n\nInstalled: %1\nLatest: %2\n\nInstall %2 only to go back to it."),
@@ -219,6 +226,54 @@ function UpdateUI.offer_text(check)
     end
     return T(_("These versions cannot be compared.\n\nInstalled: %1\nLatest: %2 (%3)\n\nInstall %2 only to replace the installed one with it."),
         check.installed, tag, size), T(_("Install %1"), tag)
+end
+
+-- The same, with a line that says why when a test version is offered.
+function UpdateUI.offer_text(check)
+    local text, button = offer(check)
+    if Updater.is_test(check.release.tag) then
+        text = text .. "\n\n" .. _("Test versions are offered because a test version is installed.")
+    end
+    return text, button
+end
+
+-- A line of the list of versions: the tag, test version when it is one,
+-- the size, and installed on the installed one.
+function UpdateUI.version_text(release, installed)
+    local text = release.tag
+    if Updater.is_test(release.tag) then
+        text = T(_("%1, test version"), text)
+    end
+    text = T(_("%1, %2"), text, UpdateUI.size_text(release.zip.size))
+    if release.tag == installed then
+        text = T(_("%1 (installed)"), text)
+    end
+    return text
+end
+
+-- Other versions: every version from the check, in GitHub's order (newest
+-- first); a tap installs that one. Modal, like every dialog here, so it
+-- shows above an open note.
+function UpdateUI.choose(ctx, check)
+    local dialog
+    local buttons = {}
+    for _, release in ipairs(check.releases) do
+        buttons[#buttons + 1] = { {
+            text = UpdateUI.version_text(release, check.installed),
+            callback = function()
+                UIManager:close(dialog)
+                UIManager:nextTick(function() UpdateUI.install(ctx, release) end)
+            end,
+        } }
+    end
+    buttons[#buttons + 1] = { { text = _("Close"), callback = function() UIManager:close(dialog) end } }
+    dialog = ButtonDialog:new{
+        title = T(_("Install a version of Draw\nInstalled: %1"), check.installed or _("development build")),
+        title_align = "center",
+        modal = true,
+        buttons = buttons,
+    }
+    UIManager:show(dialog)
 end
 
 -- The question to restart, after an update went in.
@@ -288,7 +343,7 @@ function UpdateUI.install(ctx, release)
     UpdateUI.ask_restart(tag)
 end
 
--- Checks for the latest release and asks what to do.
+-- Checks GitHub's releases and asks what to do.
 function UpdateUI.check(ctx)
     local msg = status()
     msg.show(_("Checking GitHub for the latest version of Draw…"))
@@ -308,6 +363,12 @@ function UpdateUI.check(ctx)
             -- After the question has closed.
             UIManager:nextTick(function() UpdateUI.install(ctx, result.release) end)
         end,
+        other_buttons = { { {
+            text = _("Other versions"),
+            callback = function()
+                UIManager:nextTick(function() UpdateUI.choose(ctx, result) end)
+            end,
+        } } },
     })
 end
 
