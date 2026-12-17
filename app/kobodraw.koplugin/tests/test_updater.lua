@@ -117,12 +117,13 @@ end)
 
 T.case("parse_release finds the zip and its checksum, and says what is missing", function()
     local link = "https://github.com/glyphack-morph/kobo-draw/releases/download/v0.10.0/"
+    -- A release as GitHub's list holds it, through JSON and back.
     local function doc(assets, extra)
         local d = { tag_name = "v0.10.0", assets = assets }
         for k, v in pairs(extra or {}) do
             d[k] = v
         end
-        return codec.encode(d)
+        return codec.decode(codec.encode(d))
     end
     local zip = { name = "kobodraw.koplugin.zip", size = 282119, browser_download_url = link .. "kobodraw.koplugin.zip" }
     local sum = { name = "kobodraw.koplugin.zip.sha256", size = 89, browser_download_url = link .. "kobodraw.koplugin.zip.sha256" }
@@ -148,12 +149,112 @@ T.case("parse_release finds the zip and its checksum, and says what is missing",
     local huge = { name = "kobodraw.koplugin.zip", size = Updater.MAX_ZIP_BYTES + 1, browser_download_url = zip.browser_download_url }
     _, kind = Updater.parse_release(doc({ huge, sum }))
     T.eq(kind, "too_large")
-    _, kind = Updater.parse_release("<html>rate limited</html>")
-    T.eq(kind, "bad_json")
-    _, kind = Updater.parse_release("[1, 2]")
+    _, kind, detail, tag = Updater.parse_release(doc({ zip, sum }, { draft = true }))
+    T.eq(kind, "no_release")
+    T.eq(tag, "v0.10.0")
+    _, kind = Updater.parse_release("v0.10.0")
     T.eq(kind, "bad_json")
     _, kind = Updater.parse_release(nil)
     T.eq(kind, "bad_json")
+    -- A test version is a release like any other here.
+    r = Updater.parse_release(doc({ zip, sum }, { tag_name = "v0.14.0-pdf.1", prerelease = true }))
+    T.eq(r.tag, "v0.14.0-pdf.1")
+end)
+
+T.case("parse_releases keeps the installable ones in GitHub's order and leaves out the others", function()
+    local function rel(tag, o)
+        o = o or {}
+        local link = "https://github.com/glyphack-morph/kobo-draw/releases/download/" .. tag .. "/"
+        local assets = {}
+        if not o.no_zip then
+            assets[#assets + 1] = { name = "kobodraw.koplugin.zip", size = o.size or 1000,
+                browser_download_url = o.zip_url or (link .. "kobodraw.koplugin.zip") }
+        end
+        if not o.no_sum then
+            assets[#assets + 1] = { name = "kobodraw.koplugin.zip.sha256", size = 89, browser_download_url = link .. "kobodraw.koplugin.zip.sha256" }
+        end
+        return { tag_name = tag, draft = o.draft or false, assets = assets }
+    end
+    local function tags(list)
+        local out = {}
+        for i, r in ipairs(list) do
+            out[i] = r.tag
+        end
+        return out
+    end
+    local list = Updater.parse_releases(codec.encode({
+        rel("v0.14.0-pdf.2"),
+        rel("v0.15.0", { draft = true }),
+        rel("v0.13.1", { no_zip = true }),
+        rel("v0.13.0"),
+        rel("v0.14.0-pdf.1"),
+        rel("v0.12.9", { no_sum = true }),
+        rel("v0.12.8", { zip_url = "https://evil.test/kobodraw.koplugin.zip" }),
+        rel("v0.12.7", { size = Updater.MAX_ZIP_BYTES + 1 }),
+        rel("v1; rm -rf"),
+        "not a release",
+        rel("v0.12.0"),
+    }))
+    T.same(tags(list), { "v0.14.0-pdf.2", "v0.13.0", "v0.14.0-pdf.1", "v0.12.0" })
+    T.eq(list[2].zip.url, "https://github.com/glyphack-morph/kobo-draw/releases/download/v0.13.0/kobodraw.koplugin.zip")
+    -- Not a list, an empty list, nothing installable: the first one's
+    -- failure names it.
+    local _, kind, detail, tag = Updater.parse_releases(codec.encode({ message = "Not Found" }))
+    T.eq(kind, "bad_json")
+    T.eq(detail, "the answer is not a list of releases")
+    _, kind = Updater.parse_releases("<html>rate limited</html>")
+    T.eq(kind, "bad_json")
+    _, kind = Updater.parse_releases(nil)
+    T.eq(kind, "bad_json")
+    _, kind = Updater.parse_releases("[]")
+    T.eq(kind, "no_release")
+    _, kind, detail, tag = Updater.parse_releases(codec.encode({ rel("v0.13.1", { no_zip = true }), rel("v0.13.0", { no_sum = true }) }))
+    T.eq(kind, "no_zip")
+    T.eq(tag, "v0.13.1")
+    _, kind = Updater.parse_releases(codec.encode({ rel("v0.15.0", { draft = true }) }))
+    T.eq(kind, "no_release")
+end)
+
+T.case("test versions: the tag's pre-release part, its line without the counter", function()
+    T.eq(Updater.is_test("v0.14.0-pdf.1"), true)
+    T.eq(Updater.is_test("v0.14.0"), false)
+    T.eq(Updater.is_test(nil), false)
+    T.eq(Updater.is_test("nightly"), false)
+    T.eq(Updater.line("v0.14.0-pdf.2"), "pdf")
+    T.eq(Updater.line("v0.14.0-pdf.12"), "pdf")
+    T.eq(Updater.line("v0.14.0-pdf-tools.3"), "pdf-tools")
+    T.eq(Updater.line("v1.0.0-rc1"), "rc1")
+    T.eq(Updater.line("v0.14.0"), nil)
+    T.eq(Updater.compare("v0.14.0-pdf.10", "v0.14.0-pdf.9"), 1)
+    T.eq(Updater.compare("v0.14.0-pdf.2", "v0.14.0"), -1)
+    T.eq(Updater.compare("v0.14.0-pdf.2", "v0.13.0"), 1)
+    T.eq(Updater.read_stamp('-- Stamped.\nreturn "v0.14.0-pdf.1"\n'), "v0.14.0-pdf.1")
+end)
+
+T.case("offered: the newest release, and the newest of its line on a tablet with a test version", function()
+    local function list(...)
+        local out = {}
+        for i, tag in ipairs({ ... }) do
+            out[i] = { tag = tag }
+        end
+        return out
+    end
+    local function offered(releases, installed)
+        local r = Updater.offered(releases, installed)
+        return r and r.tag
+    end
+    -- GitHub's order is not trusted: v0.13.0 is newer than v0.12.1.
+    local mixed = list("v0.12.1", "v0.14.0-pdf.2", "v0.14.0-ink.1", "v0.13.0", "v0.14.0-pdf.1", "nightly")
+    T.eq(offered(mixed, "v0.12.0"), "v0.13.0", "a release: never a test version")
+    T.eq(offered(mixed, "v0.13.0"), "v0.13.0")
+    T.eq(offered(mixed, nil), "v0.13.0", "a development build")
+    T.eq(offered(mixed, "v0.14.0-pdf.1"), "v0.14.0-pdf.2", "the next one of its line, not ink")
+    T.eq(offered(mixed, "v0.14.0-ink.1"), "v0.14.0-ink.1", "its own line")
+    T.eq(offered(mixed, "v0.14.0-other.1"), "v0.13.0", "no test version of its line")
+    local released = list("v0.14.0", "v0.14.0-pdf.2", "v0.14.0-pdf.1", "v0.13.0")
+    T.eq(offered(released, "v0.14.0-pdf.1"), "v0.14.0", "the release of its line came out")
+    T.eq(offered(list("v0.14.0-pdf.1"), "v0.13.0"), nil, "only test versions: none for a release")
+    T.eq(offered({}, "v0.13.0"), nil)
 end)
 
 T.case("parse_checksum: sha256sum and shasum lines, or the hex alone", function()
@@ -231,6 +332,8 @@ T.case("check: the installed and the latest version and how they relate", functi
         T.eq(r.installed, c[1], tostring(c[1]))
         T.eq(r.relation, c[2], tostring(c[1]))
         T.eq(r.release.tag, "v0.10.0")
+        T.eq(#r.releases, 1)
+        T.eq(r.releases[1], r.release)
         T.eq(#web.requests, 1, "only the API was asked")
         T.eq(web.requests[1].path, API_PATH)
         T.eq(web.requests[1].headers["user-agent"], "kobo-draw-updater")
@@ -257,6 +360,12 @@ T.case("check failures: rate limit, no release, an answer that is not JSON, a re
     T.eq(r.kind, "no_release")
     r = Updater.check(context(fs, github({ api = { body = "<html></html>" } })))
     T.eq(r.kind, "bad_json")
+    r = Updater.check(context(fs, github({ api = { body = "[]" } })))
+    T.eq(r.kind, "no_release")
+    -- Only a test version on GitHub: a tablet on a release is offered none.
+    r = Updater.check(context(fs, github({ tag = "v0.14.0-pdf.1" })))
+    T.eq(r.kind, "no_release")
+    T.eq(r.stage, "check")
     r = Updater.check(context(fs, github({ sum = false })))
     T.eq(r.kind, "no_checksum")
     T.eq(r.tag, "v0.10.0")
@@ -271,6 +380,73 @@ T.case("check failures: rate limit, no release, an answer that is not JSON, a re
     ctx.plugin_dir = "/home/me/kobo-draw/app/kobodraw.koplugin"
     r = Updater.check(ctx)
     T.eq(r.kind, "not_plugins")
+end)
+
+-- GitHub with a test version newest, a release, a release without its
+-- zip and an older test version of the same line.
+local MIXED = { releases = {
+    { tag = "v0.14.0-pdf.2" },
+    { tag = "v0.13.0" },
+    { tag = "v0.13.1-broken", no_zip = true },
+    { tag = "v0.14.0-pdf.1" },
+} }
+
+T.case("check: the list of every installable version and the one offered, by the installed version", function()
+    for _, c in ipairs({
+        { "v0.12.0", "v0.13.0", "older" },
+        { nil, "v0.13.0", "unknown" },
+        { "v0.14.0-pdf.1", "v0.14.0-pdf.2", "older" },
+        { "v0.14.0-pdf.2", "v0.14.0-pdf.2", "same" },
+        { "v0.14.0-ink.1", "v0.13.0", "newer" },
+    }) do
+        local web = github(MIXED)
+        local r = Updater.check(context(installed(c[1]), web))
+        T.truthy(r.ok, tostring(r.kind))
+        T.eq(r.release.tag, c[2], tostring(c[1]))
+        T.eq(r.relation, c[3], tostring(c[1]))
+        local tags = {}
+        for i, rel in ipairs(r.releases) do
+            tags[i] = rel.tag
+        end
+        T.same(tags, { "v0.14.0-pdf.2", "v0.13.0", "v0.14.0-pdf.1" })
+        T.eq(#web.requests, 1, "one request")
+    end
+end)
+
+T.case("install: a test version from the list, end to end", function()
+    local fs = installed("v0.13.0")
+    local web = github(MIXED)
+    local ctx = context(fs, web)
+    local check = Updater.check(ctx)
+    T.eq(check.release.tag, "v0.13.0", "a release is offered")
+    local r = Updater.install(ctx, check.releases[1])
+    T.truthy(r.ok, tostring(r.kind) .. " " .. tostring(r.error))
+    T.eq(r.tag, "v0.14.0-pdf.2")
+    T.eq(web.requests[#web.requests].path, "/github-production-release-asset/1/kobodraw.koplugin.zip?sp=r&sig=abc")
+    T.eq(fs.read(PLUGIN .. "/main.lua"), "-- main v0.14.0-pdf.2")
+    T.eq(fs.read(PLUGIN .. "/version.lua"), '-- Stamped by the release workflow.\nreturn "v0.14.0-pdf.2"\n')
+    T.eq(fs.mode(WORK), nil)
+    -- On it now, the same is offered; then the release of its line.
+    check = Updater.check(context(fs, github(MIXED)))
+    T.eq(check.relation, "same")
+    T.eq(check.release.tag, "v0.14.0-pdf.2")
+    check = Updater.check(context(fs, github({ releases = { { tag = "v0.14.0" }, { tag = "v0.14.0-pdf.2" } } })))
+    T.eq(check.release.tag, "v0.14.0")
+    T.eq(check.relation, "older")
+    -- Back to an older test version of the line, from the list.
+    local older = github(MIXED)
+    ctx = context(fs, older)
+    r = Updater.install(ctx, Updater.check(ctx).releases[3])
+    T.truthy(r.ok, tostring(r.kind))
+    T.eq(fs.read(PLUGIN .. "/main.lua"), "-- main v0.14.0-pdf.1")
+    T.eq(older.requests[#older.requests].path, "/github-production-release-asset/4/kobodraw.koplugin.zip?sp=r&sig=abc")
+    -- A zip stamped with another version than the test version's tag.
+    fs = installed("v0.13.0")
+    remember(fs)
+    r = update(fs, github({ releases = { { tag = "v0.13.0-x.1" }, { tag = "v0.13.0", zip = FakeFs.zip(release_files("v0.13.0-x.1")) } } }))
+    T.eq(r.kind, "version")
+    T.eq(r.found, "v0.13.0-x.1")
+    unchanged(fs, "a test version's zip as the release")
 end)
 
 T.case("install: checksum, then the zip through the redirect, checked, unpacked, swapped, cleaned up", function()
@@ -363,7 +539,7 @@ T.case("the size cap: a zip larger than 30 MB is stopped; the plugin stays", fun
     local check = Updater.check(context(fs, web))
     T.truthy(check.ok)
     local doc = codec.decode(web.hosts["api.github.com"].routes[API_PATH].body)
-    for _, a in ipairs(doc.assets) do
+    for _, a in ipairs(doc[1].assets) do
         if a.name == "kobodraw.koplugin.zip" then
             a.size = Updater.MAX_ZIP_BYTES + 1
         end
