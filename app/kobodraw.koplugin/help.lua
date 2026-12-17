@@ -75,7 +75,7 @@ Cancel drags again. The drawing is kept in the book's note and listed under Draw
     {
         "Notes beside this page",
         [[
-In a PDF, DjVu or comic, every page can have a note of its own, with the page under the ink. Swipe sideways over the page with the pen: a swipe to the left opens the note with the empty space on the right, a swipe to the right with the space on the left. The page keeps the size and height it had in the book. A swipe with a finger still turns the page, and every other pen gesture does what it does in KOReader. Notes beside this page in the Draw menu, or "Draw: notes beside this page" on a tap or gesture, opens it with the space on the right.
+In a PDF, DjVu or comic, every page can have a note of its own, with the page under the ink. Swipe sideways over the page with the pen: a swipe to the left opens the note with the empty space on the right, a swipe to the right with the space on the left. A stroke that bends on the way counts by where it went overall. The page keeps the size and height it had in the book. A swipe with a finger still turns the page, and every other pen gesture does what it does in KOReader. Notes beside this page in the Draw menu, or "Draw: notes beside this page" on a tap or gesture, opens it with the space on the right.
 
 The page buttons go to the next or previous page with its own note, at the same place and zoom. The note of the page you leave is saved first; when that fails a message says so and you stay on the page. Close goes back to the book at the last page shown. A page you only looked at leaves nothing behind. Pages with notes in the Draw menu lists the pages that have one. Books that flow their text (EPUB and the like) have no notes beside their pages.]],
     },

@@ -144,13 +144,18 @@ local function new_reader(o)
         end
         return handle(self, ev)
     end
-    -- readerpaging's swipe zone: a swipe to the left turns forward.
+    -- readerpaging's swipe zone: a swipe to the left turns forward; the
+    -- gestures plugin's multiswipe zone (plugins/gestures.koplugin,
+    -- setupGesture) keeps every multiswipe.
     reader:registerTouchZones({ {
         id = "paging_swipe", ges = "swipe",
         handler = function(ges)
             reader:handleEvent(Event:new("GotoViewRel", ges.direction == "west" and 1 or -1))
             return true
         end,
+    }, {
+        id = "multiswipe", ges = "multiswipe",
+        handler = function() return true end,
     } })
     -- onGesture: the first zone whose handler returns true keeps it.
     function reader:gesture(ges)
@@ -182,21 +187,22 @@ function plugin:page_left(b, n)
 end
 
 -- A swipe made with the pen from (x1, y) to (x2, y): the pen's samples,
--- then the gesture with the time of the frame the pen lifted in.
-local function pen_swipe(x1, x2, y, direction)
+-- then the gesture with the time of the frame the pen lifted in. kind is
+-- "swipe" or "multiswipe" (a stroke that bent on the way).
+local function pen_swipe(x1, x2, y, direction, kind)
     Env.pen_down(x1, y)
     Env.pen_move((x1 + x2) / 2, y)
     Env.pen_up(x2, y)
     local lifted = Env.clock
-    local kept = reader:gesture{ ges = "swipe", direction = direction, time = lifted,
+    local kept = reader:gesture{ ges = kind or "swipe", direction = direction, time = lifted,
         pos = { x = x1, y = y }, end_pos = { x = x2, y = y } }
     Env.tick()
     return kept
 end
 
-local function finger_swipe(x1, x2, y, direction)
+local function finger_swipe(x1, x2, y, direction, kind)
     Env.advance(0.2)
-    local kept = reader:gesture{ ges = "swipe", direction = direction, time = Env.clock,
+    local kept = reader:gesture{ ges = kind or "swipe", direction = direction, time = Env.clock,
         pos = { x = x1, y = y }, end_pos = { x = x2, y = y } }
     Env.tick()
     return kept
@@ -254,8 +260,11 @@ end
 
 T.case("the observer is in the reader's pen callback and the swipe zone runs first", function()
     T.truthy(observer, "installed at ReaderReady")
-    T.eq(reader.zones[1].id, PageNotes.ZONE)
-    T.eq(reader.zones[2].id, "paging_swipe")
+    local ids = {}
+    for _, z in ipairs(reader.zones) do
+        ids[#ids + 1] = z.id
+    end
+    T.eq(table.concat(ids, " "), PageNotes.ZONE .. " " .. PageNotes.ZONE .. "_multi paging_swipe multiswipe")
 end)
 
 T.case("a finger swipe turns the page and opens nothing", function()
@@ -299,6 +308,17 @@ T.case("a pen swipe to the right opens the canvas on the left", function()
     local c = Canvas.current()
     T.near((c.view:to_screen(0, 0)), 400, 1e-9, "the page's left edge at two thirds")
     close(c)
+end)
+
+T.case("a pen stroke that bent on the way opens the canvas when it went sideways overall", function()
+    T.eq(pen_swipe(500, 100, 400, "west", "multiswipe"), PageNotes.ZONE .. "_multi")
+    local c = Canvas.current()
+    T.truthy(c and c.pages, "a page canvas")
+    T.near((c.view:to_screen(600, 0)), 200, 1e-9, "on the right, as for a swipe")
+    close(c)
+    T.eq(pen_swipe(300, 300, 400, "north", "multiswipe"), "multiswipe", "up overall: the gestures plugin's")
+    T.eq(finger_swipe(500, 100, 400, "west", "multiswipe"), "multiswipe", "a finger's: the gestures plugin's")
+    T.eq(Canvas.current(), nil)
 end)
 
 T.case("a pen swipe up or down stays KOReader's", function()
