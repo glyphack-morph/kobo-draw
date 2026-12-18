@@ -13,7 +13,9 @@ package hub
 // drawing is no longer the one the hub wrote, it holds edits made on the
 // Mac: the hub moves it to "<name> (Mac edits <time>)" before it writes
 // the canvas again, so nothing is lost. A file saved back unchanged by an
-// app (the Obsidian plugin does that) is written over.
+// app is written over: the Obsidian plugin does that whenever it opens the
+// file, and what it changes then either is written its way already or is
+// no part of drawingHash (see TestBookCanvasSurvivesPluginSave).
 
 import (
 	"bytes"
@@ -84,15 +86,15 @@ func (e *exporter) isCanvas(id string) bool {
 }
 
 // drawingHash is a hash of the drawing els shows, by the fingerprint of
-// each element that is not deleted, in id order. The pages are left out:
-// the Obsidian plugin adds customData.pdfPageViewProps to a PDF page when
-// it loads it (src/view/ExcalidrawView.ts, around line 393), which is no
-// edit.
+// each element that is not deleted, in id order, without what the
+// Obsidian plugin measures (unmeasured). The pages are left out: the
+// plugin adds customData.pdfPageViewProps to a PDF page when it loads it
+// (src/view/ExcalidrawView.ts, around line 393), which is no edit.
 func drawingHash(els []excalidraw.Element) uint64 {
 	fps := make([]string, 0, len(els))
 	for _, el := range els {
 		if el.Type.Known() && !el.IsDeleted && !strings.HasPrefix(el.ID, "page_") {
-			fps = append(fps, fmt.Sprintf("%s %x", el.ID, el.Fingerprint()))
+			fps = append(fps, fmt.Sprintf("%s %x", el.ID, unmeasured(el).Fingerprint()))
 		}
 	}
 	slices.Sort(fps)
@@ -101,6 +103,34 @@ func drawingHash(els []excalidraw.Element) uint64 {
 		h.Write([]byte(fp + "\n"))
 	}
 	return h.Sum64()
+}
+
+// unmeasured returns el without what the plugin works out again, with the
+// Mac's fonts, for a text it loads (refreshTextDimensions, called from
+// updateSceneTextElements in src/shared/ExcalidrawData.ts:1222-1251 and
+// from restoreElements in src/view/ExcalidrawView.ts:8405-8408): its
+// height; its width, unless it keeps a set width (autoResize off); the
+// wrapped text, when it is wrapped (in a shape or at a set width); and in
+// a shape its x and y. Each of these follows from what still counts:
+// the text as typed (originalText), its font, size and alignment, its set
+// width, and the shape it sits in, whose own box counts. So typing,
+// restyling, moving a free text or a shape, or setting a width still
+// changes the hash. Other elements come back as they are.
+func unmeasured(el excalidraw.Element) excalidraw.Element {
+	if el.Type != excalidraw.Text {
+		return el
+	}
+	el.Height = 0
+	if el.AutoResize || el.ContainerID != nil {
+		el.Width = 0
+	}
+	if !el.AutoResize || el.ContainerID != nil {
+		el.Text = ""
+	}
+	if el.ContainerID != nil {
+		el.X, el.Y = 0, 0
+	}
+	return el
 }
 
 // ExportBook writes the canvas id of the book whose page notes are notes.
@@ -197,6 +227,9 @@ func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
 				files = append(files, excalidraw.EmbeddedFile{ID: note.PageFileID(id, p.N), Raw: fmt.Sprintf("[[%s#page=%d]]", link, p.N)})
 			}
 		}
+		// Written the plugin's way where it can be, so a save by the
+		// plugin changes nothing drawingHash sees.
+		excalidraw.MarkLegacyTextWrap(c.Elements)
 		drawn = slices.Clone(c.Elements)
 		excalidraw.RenameIDs(drawn, c.BlockIDs())
 		data, err = c.Obsidian(target.parsed, note.ObsidianOptions{Files: files, Erased: erasedFrom(target.parsed, drawn), Compact: true})

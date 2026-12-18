@@ -307,10 +307,10 @@ func (e *exporter) known(id, path string) *written {
 }
 
 // ours reports whether path is the file the hub wrote or read as the
-// note's drawing. The caller holds mu.
+// note's drawing, or wrote as the book canvas id. The caller holds mu.
 func (e *exporter) ours(id, path string) bool {
 	w := e.written[id]
-	return w != nil && w.Path == path && w.Els != nil
+	return w != nil && w.Path == path && (w.Els != nil || e.isCanvas(id))
 }
 
 // watched returns the note's own export file: the one it has a record of,

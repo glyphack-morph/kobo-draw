@@ -3,6 +3,7 @@
 package note
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -656,7 +657,10 @@ func (n *Note) Apply(e Event) error {
 
 // obsidianCopy returns a copy whose text element ids have the 8 characters
 // the Obsidian plugin needs, also where other elements refer to them, and
-// the matching text blocks.
+// the matching text blocks. A block holds the text as typed, not as
+// wrapped in its shape: the plugin writes it so and makes it the text's
+// originalText when it loads the file (src/shared/ExcalidrawData.ts,
+// updateSceneTextElements).
 func (n *Note) obsidianCopy() (*Note, []excalidraw.TextBlock) {
 	c := n.Clone()
 	c.Files = nil
@@ -664,7 +668,7 @@ func (n *Note) obsidianCopy() (*Note, []excalidraw.TextBlock) {
 	var blocks []excalidraw.TextBlock
 	for _, el := range c.Elements {
 		if el.Type == excalidraw.Text {
-			blocks = append(blocks, excalidraw.TextBlock{ID: el.ID, Text: el.Text})
+			blocks = append(blocks, excalidraw.TextBlock{ID: el.ID, Text: cmp.Or(el.OriginalText, el.Text)})
 		}
 	}
 	return c, blocks
