@@ -117,15 +117,17 @@ Toolbar.TOP_BUTTONS = {
 -- that menu, which also holds the frontlight and Wi-Fi controls, so the
 -- bar has no buttons of its own for those. Page gives the note its next
 -- page pattern (Paper.NEXT) and shows as pressed while the note has one
--- (state.paper_on). Rename asks for a new name for the note, as the notes
--- list does. Clear empties the note; Delete deletes it from the device
--- and shows the notes list.
+-- (state.paper_on). Zoom reset (1:1) goes back to the zoom the canvas
+-- starts with, around the middle of the screen. Rename asks for a new
+-- name for the note, as the notes list does. Clear empties the note;
+-- Delete deletes it from the device and shows the notes list.
 Toolbar.SIDE_BUTTONS = {
     { id = "sync", label = "" },
     { id = "lock", label = "Lock", icon = "lock", toggle = "pan_lock" },
     { id = "mouse", label = "Mouse", icon = "mouse", toggle = "mouse", only_if = "mouse_shown" },
     { id = "zoom_in", label = "+", icon = "zoom-in" },
     { id = "zoom_out", label = "-", icon = "zoom-out" },
+    { id = "zoom_reset", label = "1:1", icon = "zoom-reset" },
     { id = "fit", label = "Fit", icon = "fit" },
     { id = "home", label = "Home", icon = "home" },
     { id = "page_up", label = "Up", icon = "up" },

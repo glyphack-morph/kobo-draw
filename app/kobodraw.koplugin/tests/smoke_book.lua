@@ -185,10 +185,17 @@ T.case("draw in the pane, nothing in the header, scroll with drag frames", funct
     c:on_button("page_up")
     T.near(c.view.y, c.card.layout.min_y, 1e-6, "never above the drawing area")
     clean(c, "after paging")
-    -- Zoom is off on the card screen.
+    -- Zoom is off on the card screen. Zoom reset shows with the zoom
+    -- buttons, and does nothing either.
     local scale = c.view.scale
     c:zoom_by(1.25)
     T.eq(c.view.scale, scale)
+    c:on_button("side")
+    T.truthy(c.toolbar:side_cell_rect("zoom_in") and c.toolbar:side_cell_rect("zoom_reset"), "shown")
+    local view = { c.view.x, c.view.y, c.view.scale }
+    c:on_button("zoom_reset")
+    T.same({ c.view.x, c.view.y, c.view.scale }, view, "the view stays")
+    c:on_button("side")
     Env.check_errors()
 end)
 

@@ -75,8 +75,14 @@ end
 
 -- Changes the zoom while keeping the canvas point under (sx, sy) in place.
 function Viewport:zoom_at(sx, sy, factor)
+    self:zoom_to(sx, sy, self.scale * factor)
+end
+
+-- Sets the zoom to `scale` (within MIN_SCALE and MAX_SCALE), the canvas
+-- point under the screen point (sx, sy) staying there.
+function Viewport:zoom_to(sx, sy, scale)
     local cx, cy = self:to_canvas(sx, sy)
-    self.scale = clamp_scale(self.scale * factor)
+    self.scale = clamp_scale(scale)
     self.x = cx - sx / self.scale
     self.y = cy - sy / self.scale
 end

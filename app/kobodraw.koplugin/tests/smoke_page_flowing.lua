@@ -307,6 +307,14 @@ T.case("a note of another layout opens on the picture of its page", function()
     local sx, sy = c.view:to_screen(500, 400)
     T.same(rgb(c.canvas_bb, math.floor(sx), math.floor(sy)), { 0x80, 0x80, 0x80 }, "the picture under the ink")
     T.eq(#c.note.elements, 1, "with its ink")
+    -- Zoom reset goes back to the zoom it opened with, the page's own
+    -- size.
+    local opened = c.view.scale
+    T.eq(c.opened_scale, opened)
+    c:on_button("zoom_in")
+    c:on_button("zoom_in")
+    c:on_button("zoom_reset")
+    T.eq(c.view.scale, opened)
     close(c)
     Env.check_errors()
 end)

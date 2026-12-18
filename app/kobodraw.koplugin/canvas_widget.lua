@@ -719,6 +719,8 @@ function Canvas:init()
     self.autosaver = self:new_autosaver()
     self:setup_input()
     self:setup_pages()
+    -- The zoom a note beside a book page opened with (start_scale).
+    self.opened_scale = self:beside_page() and self.view.scale or nil
     self:turn_to_saved()
     -- The picture painter first, so the first render shows the pictures.
     self:setup_pictures()
@@ -4449,6 +4451,7 @@ local ACTION_BUTTONS = {
     redo = function(self) self:redo() end,
     zoom_in = function(self) self:zoom_by(1.25) end,
     zoom_out = function(self) self:zoom_by(0.8) end,
+    zoom_reset = function(self) self:zoom_middle(self:start_scale()) end,
     fit = function(self) self:fit() end,
     home = function(self) self:home() end,
     page_up = function(self) self:page(-1) end,
@@ -4629,13 +4632,36 @@ function Canvas:leave_for_notes()
     self.on_notes(self:close_for_list())
 end
 
--- Zooms around the middle of the screen. The card screen keeps its zoom.
+-- Zooms around the middle of the screen by `factor`.
 function Canvas:zoom_by(factor)
+    self:zoom_middle(self.view.scale * factor)
+end
+
+-- Sets the zoom to `scale` around the middle of the screen and draws the
+-- note once at the new view: the path of the zoom buttons. The card
+-- screen keeps its zoom.
+function Canvas:zoom_middle(scale)
     if self.card then
         return
     end
-    self.view:zoom_at(self.sw / 2, self.sh / 2, factor)
+    self.view:zoom_to(self.sw / 2, self.sh / 2, scale)
     self:gesture_end()
+end
+
+-- The zoom the canvas starts with, which the zoom reset button goes back
+-- to: 1 in an ordinary note, the zoom Home and a new note give; beside a
+-- book page the zoom the canvas opened with (opened_scale), at which the
+-- ink matches the page in the reader. It holds through page turns and
+-- Turn. With all pages on one canvas opened_scale is in the column's
+-- units (those of the first page's note) and turned into the units of
+-- the active page's note (k column units per note unit).
+function Canvas:start_scale()
+    local s = self.opened_scale
+    if not s then
+        return 1
+    end
+    local col = self.column
+    return col and s * col.held[col.active].k or s
 end
 
 -- Zooms out to show everything in the note; on the card screen it goes to
