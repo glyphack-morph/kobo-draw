@@ -10,8 +10,10 @@ package.preload["ui/renderimage"] = function() return {} end
 
 local Toolbar = require("kobodraw.toolbar")
 
-local function new_toolbar()
-    return Toolbar.new{ width = 1264, screen_height = 1680 }
+-- A portrait toolbar; `book` for a page canvas, `right` for the bars in
+-- the top right corner.
+local function new_toolbar(book, right)
+    return Toolbar.new{ width = 1264, screen_height = 1680, book = book, right = right }
 end
 
 local function state(fields)
@@ -74,23 +76,26 @@ end)
 T.case("the parts on the canvas that a screen rect meets", function()
     local tb, s = new_toolbar(), state()
     tb:layout(s)
-    T.same({ tb:canvas_parts(60, 30, 40, 10, s) }, { true, false, false }, "the top toggle")
-    T.same({ tb:canvas_parts(60, 70, 40, 20, s) }, { true, true, false }, "both toggles")
-    T.same({ tb:canvas_parts(76, 30, 40, 10, s) }, { false, false, false }, "right of them")
+    -- The corner cells met, as indexes first, last of Toolbar.CORNER, and Done.
+    T.same({ tb:canvas_parts(60, 30, 40, 10, s) }, { 1, 1, false }, "the top toggle")
+    T.same({ tb:canvas_parts(60, 70, 40, 20, s) }, { 1, 2, false }, "both toggles")
+    T.same({ tb:canvas_parts(60, 100, 40, 200, s) }, { 2, 2, false }, "the side toggle and below")
+    T.same({ tb:canvas_parts(60, 152, 40, 20, s) }, { nil, nil, false }, "under them")
+    T.same({ tb:canvas_parts(76, 30, 40, 10, s) }, { nil, nil, false }, "right of them")
     s.top_open = true
     tb:layout(s)
-    T.same({ tb:canvas_parts(0, 0, 76, 152, s) }, { false, true, false }, "the open top bar holds its toggle")
+    T.same({ tb:canvas_parts(0, 0, 76, 152, s) }, { 2, 2, false }, "the open top bar holds its toggle")
     s.top_open, s.side_open = false, true
     tb:layout(s)
-    T.same({ tb:canvas_parts(0, 0, 76, 152, s) }, { false, false, false }, "the open side bar holds both")
+    T.same({ tb:canvas_parts(0, 0, 76, 152, s) }, { nil, nil, false }, "the open side bar holds both")
     s.side_open, s.writing = false, true
     local d = tb:done_rect(s)
-    T.same({ tb:canvas_parts(d[1] - 5, d[2] + 5, 10, 10, s) }, { false, false, true }, "Done")
+    T.same({ tb:canvas_parts(d[1] - 5, d[2] + 5, 10, 10, s) }, { nil, nil, true }, "Done")
 end)
 
 -- A toolbar like new_toolbar's with the bars in the top right corner.
-local function right_toolbar()
-    return Toolbar.new{ width = 1264, screen_height = 1680, right = true }
+local function right_toolbar(book)
+    return new_toolbar(book, true)
 end
 
 -- A screen rect { x, y, w, h } mirrored across the 1264 pixel width.
@@ -99,7 +104,8 @@ local function mirrored(r)
 end
 
 T.case("with the bars on the right everything lies at the mirrored place", function()
-    local left, right = new_toolbar(), right_toolbar()
+  for __, book in ipairs({ false, true }) do
+    local left, right = new_toolbar(book), right_toolbar(book)
     for __, f in ipairs({ {}, { top_open = true }, { side_open = true }, { top_open = true, side_open = true },
         { writing = true }, { top_open = true, side_open = true, writing = true, tool = "eraser" } }) do
         local s = state(f)
@@ -124,6 +130,110 @@ T.case("with the bars on the right everything lies at the mirrored place", funct
             end
         end
     end
+  end
+end)
+
+-- Every combination of open bars.
+local BAR_STATES = { {}, { top_open = true }, { side_open = true }, { top_open = true, side_open = true } }
+
+T.case("without a page canvas the corner column is the two toggles, as it was", function()
+    local want = {
+        { { 0, 0, 76, 152 } },
+        { { 0, 0, 1264, 76 }, { 0, 76, 76, 76 } },
+        { { 0, 0, 76, 1680 } },
+        { { 0, 0, 1264, 76 }, { 0, 0, 76, 1680 } },
+    }
+    for i, f in ipairs(BAR_STATES) do
+        local tb, s = new_toolbar(), state(f)
+        tb:layout(s)
+        T.eq(tb:corner_cells(), 2)
+        T.same(tb:rects(s), want[i])
+        T.eq(tb:hit(10, 160, s), s.side_open and "sync" or nil)
+        T.eq(tb:clearance(10, 160, s), s.side_open and 0 or 8)
+        T.same({ tb:canvas_parts(0, 152, 76, 76, s) }, { nil, nil, false })
+        if s.side_open then
+            T.eq(tb.side_cells[1].y, 152)
+        end
+    end
+end)
+
+T.case("in a page canvas the Book button lies under the toggles, at one place whatever bars are open", function()
+    for __, right in ipairs({ false, true }) do
+        local plain = new_toolbar(false, right)
+        local tb = new_toolbar(true, right)
+        -- A pixel column x from the bars' edge.
+        local function px(x) return right and 1263 - x or x end
+        local cx = right and 1188 or 0
+        for __, f in ipairs(BAR_STATES) do
+            local s = state(f)
+            local what = (right and "right " or "left ") .. tostring(s.top_open) .. " " .. tostring(s.side_open)
+            tb:layout(s)
+            plain:layout(s)
+            T.eq(tb:corner_cells(), 3)
+            -- Hit: the toggles where they were, the Book button under them.
+            T.eq(tb:hit(px(10), 10, s), "top", what)
+            T.eq(tb:hit(px(10), 100, s), "side", what)
+            T.eq(tb:hit(px(10), 152, s), "book", what)
+            T.eq(tb:hit(px(75), 227, s), "book", what)
+            T.eq(tb:hit(px(76), 200, s), nil, what)
+            T.eq(tb:hit(px(10), 228, s), s.side_open and "sync" or nil, what)
+            -- The pen keeps clear of it.
+            T.eq(tb:clearance(px(10), 200, s), 0, what)
+            T.eq(tb:clearance(px(40), 238, s), s.side_open and 0 or 10, what)
+            T.eq(tb:clearance(right and 1264 - 86 or 86, 200, s), 10, what)
+            -- The rects: the plain toolbar's, the corner rect one cell longer
+            -- while the side bar is closed.
+            local want = plain:rects(s)
+            local corner = want[#want]
+            if not s.side_open then
+                corner[4] = corner[4] + 76
+            end
+            T.same(tb:rects(s), want, what)
+            T.same(tb:rects(s)[#want], s.side_open and { cx, 0, 76, 1680 }
+                or { cx, s.top_open and 76 or 0, 76, s.top_open and 152 or 228 }, what)
+            -- What passes under it on the canvas paints it again.
+            local x0 = right and 1264 - 60 - 40 or 60
+            T.same({ tb:canvas_parts(x0, 200, 40, 10, s) }, s.side_open and { nil, nil, false } or { 3, 3, false }, what)
+            T.same({ tb:canvas_parts(x0, 0, 40, 400, s) },
+                s.side_open and { nil, nil, false } or { s.top_open and 2 or 1, 3, false }, what)
+            -- The side bar's cells start one cell lower and still fit.
+            if s.side_open then
+                T.eq(tb.side_cells[1].y, 228, what)
+                T.same(tb:side_cell_rect("sync"), { right and 1190 or 0, 228, 74, 76 }, what)
+                local last = tb.side_cells[#tb.side_cells]
+                T.truthy(last.y + last.h <= 1680, what)
+            else
+                T.eq(#tb.side_cells, 0, what)
+            end
+        end
+    end
+end)
+
+T.case("the Book button is drawn with its icon, on a white square while it lies on the canvas", function()
+    local tb = new_toolbar(true)
+    for __, f in ipairs(BAR_STATES) do
+        local drawn = {}
+        function tb:draw_toggle(__, y, icon, fallback, on_canvas) drawn[y] = { icon, fallback, on_canvas } end
+        local s = state(f)
+        tb:paint_toggles(nil, s)
+        T.same(drawn[152], { "book", "Book", not s.side_open })
+        T.same(drawn[76], { s.side_open and "close-side" or "open-side", s.side_open and "^" or "v", not s.side_open })
+        T.eq(drawn[0][3], not s.side_open and not s.top_open)
+    end
+    local plain, drawn = new_toolbar(), {}
+    function plain:draw_toggle(__, y) drawn[#drawn + 1] = y end
+    plain:paint_toggles(nil, state())
+    T.same(drawn, { 0, 76 })
+end)
+
+T.case("the Book button's icon is a file of the icons folder", function()
+    local dir = debug.getinfo(1, "S").source:match("^@(.*)/tests/[^/]+$")
+    local f = io.open(dir .. "/icons/book.svg")
+    T.truthy(f, "icons/book.svg")
+    local svg = f:read("*a")
+    f:close()
+    T.truthy(svg:find('viewBox="0 0 24 24"', 1, true))
+    T.truthy(svg:find('stroke-width="2"', 1, true))
 end)
 
 T.case("with the bars on the right the toggles, buttons and Done sit there", function()

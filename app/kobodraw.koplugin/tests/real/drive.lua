@@ -278,6 +278,12 @@ function D.differ(a, ax, ay, b, bx, by, w, h)
     return n / (w * h)
 end
 
+-- The first screen row clear of a canvas's corner column (the toolbar
+-- toggles, and the Book button of a page canvas), with a margin.
+function D.below_toolbar(c)
+    return c.toolbar:corner_height() + 8
+end
+
 -- The screen shows page n of the reader's document placed at the screen
 -- rect (sx, sy, W, H), in the part of it inside (cx, cy, cw, ch), as the
 -- reader's own document:drawPage renders it at that zoom (or at `zoom`,

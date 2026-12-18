@@ -392,11 +392,109 @@ T.case("a page note deleted from Pages with notes while its canvas is open is no
     T.truthy(not store:exists(id), "the note stays deleted")
 end)
 
+-- The Book button: the third cell of the corner column, under the two
+-- toggles (Toolbar.CELL is 76), and a point on its white square clear of
+-- its icon.
+local BOOK_X, BOOK_Y = 38, 2 * 76 + 38
+local BACKING_X, BACKING_Y = 12, 2 * 76 + 12
+
+-- A finger tap at a screen point, away from the pen.
+local function finger_tap(c, x, y)
+    Env.advance(0.5)
+    c:onTouch()
+    c:onTap(nil, { pos = { x = x, y = y } })
+    Env.tick()
+end
+
+-- Opens the canvas beside the reader's page n.
+local function open_at(n)
+    reader:handleEvent(Event:new("GotoPage", n))
+    reader.view.state.page = n
+    plugin:onKoboDrawPageNotes()
+    Env.tick()
+    return Canvas.current()
+end
+
+T.case("the Book button: a finger tap saves, closes and leaves the reader on the page shown", function()
+    lefts = {}
+    local c = open_at(3)
+    T.eq(c.toolbar:hit(BOOK_X, BOOK_Y, c.state), "book", "under the two toggles")
+    key("RPgFwd")
+    Env.stroke({ 300, 300, 380, 320, 460, 300 })
+    T.eq(c.note.page.n, 4)
+    local id = c.note.id
+    finger_tap(c, BOOK_X, BOOK_Y)
+    T.eq(Canvas.current(), nil, "the canvas closed")
+    T.eq(reader:getCurrentPage(), 4, "back in the reader on the page shown")
+    T.eq(lefts[#lefts].n, 4, "told the page was left")
+    T.eq(#store:load(id).elements, 1, "the stroke saved")
+    T.eq(store:find_page(book, 4), id)
+    T.eq(Env.input.stylus_callback, observer, "the observer is back")
+    Env.check_errors()
+end)
+
+T.case("the Book button: a pen tap does the same, from the open top bar and the open side bar too", function()
+    for _, bars in ipairs({ {}, { top_open = true }, { side_open = true }, { top_open = true, side_open = true } }) do
+        local c = open_at(5)
+        c.state.top_open, c.state.side_open = bars.top_open or false, bars.side_open or false
+        c:full_repaint("partial")
+        local count = #c.note.elements
+        Env.stroke({ 300, 500, 380, 520 })
+        local id = c.note.id
+        Env.advance(0.5)
+        Env.pen_tap(BOOK_X, BOOK_Y)
+        T.eq(Canvas.current(), nil, "the canvas closed")
+        T.eq(reader:getCurrentPage(), 5)
+        T.eq(#store:load(id).elements, count + 1, "the stroke saved")
+        if bars.side_open then
+            T.eq(c.toolbar.side_cells[1].y, 3 * 76, "the side bar starts under the Book button")
+        end
+    end
+    Env.check_errors()
+end)
+
+T.case("the pen leaves no ink under the Book button and presses nothing when it slides off", function()
+    local c = open_at(3)
+    local count = #c.note.elements
+    -- A stroke from the page across the button: it is in the note, but the
+    -- button is painted again over it.
+    Env.stroke({ 200, BACKING_Y, 100, BACKING_Y, 30, BACKING_Y, 2, BACKING_Y })
+    T.eq(#c.note.elements, count + 1, "the stroke is in the note")
+    T.truthy(PageReader.ink_at(c, 100, BACKING_Y), "ink on the page")
+    T.falsy(PageReader.ink_at(c, BACKING_X, BACKING_Y), "none on the button's white square")
+    -- The eraser and the lasso treat what lies under it as hidden.
+    T.falsy(c:in_ink_area(BOOK_X, BOOK_Y), "hidden under the button")
+    T.falsy(c:in_ink_area(BACKING_X, 3 * 76 - 2), "to its lower edge")
+    T.truthy(c:in_ink_area(BACKING_X, 3 * 76 + 10), "the page below it")
+    -- A pen that goes down on the button and lifts on the page draws
+    -- nothing and presses nothing.
+    Env.stroke({ BOOK_X, BOOK_Y, 200, 300, 300, 400 })
+    T.eq(#c.note.elements, count + 1, "no stroke from the button")
+    T.eq(Canvas.current(), c, "still open")
+    close(c)
+end)
+
+T.case("with Lock on the Book button still answers a finger tap", function()
+    local c = open_at(3)
+    c:on_button("lock")
+    T.truthy(c.state.pan_lock)
+    finger_tap(c, 300, 400)
+    T.eq(Canvas.current(), c, "a tap on the page does nothing")
+    finger_tap(c, BOOK_X, BOOK_Y)
+    T.eq(Canvas.current(), nil, "the Book button closes the canvas")
+    c = open_at(3)
+    c:on_button("lock")
+    T.falsy(c.state.pan_lock)
+    close(c)
+end)
+
 T.case("the pen draws in a normal note afterwards, and the observer is back after it", function()
     plugin:new_note()
     Env.tick()
     local c = Canvas.current()
     T.truthy(c and not c.pages)
+    T.eq(c.toolbar:corner_cells(), 2, "no Book button in a note that is not beside a page")
+    T.eq(c.toolbar:hit(BOOK_X, BOOK_Y, c.state), nil)
     Env.stroke({ 100, 300, 200, 320 })
     T.eq(#c.note.elements, 1, "the stroke is in the note")
     close(c)

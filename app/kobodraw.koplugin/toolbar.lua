@@ -5,7 +5,9 @@ left hand). The top bar runs along the top edge and holds the drawing
 tools. The side bar runs down that side's edge and holds the controls and
 the sync cell. Each bar has a toggle cell with an arrow: the top bar's
 toggle sits in the corner and the side bar's toggle right under it. A
-closed bar leaves only its toggle on the canvas.
+closed bar leaves only its toggle on the canvas. In a page canvas (`book`)
+a Book button lies under the toggles, the third cell of that corner
+column, and the side bar's cells start under it.
 
 Every x that depends on the side goes through edge_x: the layout is worked
 out from the bars' edge as for the left corner, and edge_x turns that into
@@ -31,7 +33,7 @@ local Ink = require("kobodraw.ink")
 local Paper = require("kobodraw.paper")
 local Style = require("kobodraw.style")
 
-local floor, max, min, sqrt = math.floor, math.max, math.min, math.sqrt
+local ceil, floor, max, min, sqrt = math.ceil, math.floor, math.max, math.min, math.sqrt
 
 local Toolbar = {}
 Toolbar.__index = Toolbar
@@ -64,6 +66,11 @@ Toolbar.DONE_WIDTH = 168
 Toolbar.DONE_HEIGHT = 68
 Toolbar.DONE_GAP = 8
 Toolbar.DONE_STRIP = Toolbar.DONE_HEIGHT + 2 * Toolbar.DONE_GAP
+
+-- The cells of the corner column, top to bottom: the top bar's toggle, the
+-- side bar's toggle and, in a page canvas only (corner_cells), the Book
+-- button, which closes the canvas and goes back to reading.
+Toolbar.CORNER = { "top", "side", "book" }
 
 -- Buttons that do something else when held for half a second: the sync
 -- cell asks which paired Mac to use.
@@ -143,11 +150,13 @@ local icon_cache = {}
 
 -- opts: width and screen_height (screen size), renderer (for colours and
 -- line glyphs), icon_dir (folder holding the icon files), right (the bars
--- open from the top right corner).
+-- open from the top right corner), book (a page canvas: the corner column
+-- holds the Book button).
 function Toolbar.new(opts)
     return setmetatable({
         width = opts.width,
         right = opts.right or false,
+        book = opts.book or false,
         screen_height = opts.screen_height,
         side_cells = {},
         icon_dir = opts.icon_dir,
@@ -183,11 +192,31 @@ local function shown(list, state)
     return out
 end
 
+-- The number of cells in the corner column (CORNER): the two toggles, and
+-- the Book button in a page canvas. The one place that decides it.
+function Toolbar:corner_cells()
+    return self.book and 3 or 2
+end
+
+-- Height of the corner column, from the top edge.
+function Toolbar:corner_height()
+    return self:corner_cells() * Toolbar.CELL
+end
+
+-- The corner cells that lie on the canvas, as the indexes first, last of
+-- CORNER (none when first > last): the top bar's toggle while both bars
+-- are closed, the cells under it while the side bar is closed. An open
+-- bar holds the cells it covers.
+function Toolbar:canvas_cells(state)
+    local first = (state.top_open or state.side_open) and 2 or 1
+    return first, state.side_open and 1 or self:corner_cells()
+end
+
 -- Height of each side bar cell for `count` buttons: CELL, or less when
--- that many cells would not fit under the toggles, as on a screen lying on
--- its side.
+-- that many cells would not fit under the corner column, as on a screen
+-- lying on its side.
 function Toolbar:side_cell_height(count)
-    local room = self.screen_height - 2 * Toolbar.CELL
+    local room = self.screen_height - self:corner_height()
     return max(1, min(Toolbar.CELL, floor(room / max(1, count))))
 end
 
@@ -203,8 +232,8 @@ function Toolbar:edge_x(x, w)
 end
 
 -- Recomputes the cells of the open bars: the top bar's buttons share the
--- space beside its toggle evenly, the side bar's buttons stack under its
--- toggle.
+-- space beside its toggle evenly, the side bar's buttons stack under the
+-- corner column.
 function Toolbar:layout(state)
     self.buttons = {}
     if state.top_open then
@@ -221,9 +250,9 @@ function Toolbar:layout(state)
     self.side_cells = {}
     if state.side_open then
         local list = shown(Toolbar.SIDE_BUTTONS, state)
-        local h = self:side_cell_height(#list)
+        local h, y0 = self:side_cell_height(#list), self:corner_height()
         for i, b in ipairs(list) do
-            self.side_cells[i] = { def = b, y = 2 * Toolbar.CELL + (i - 1) * h, h = h }
+            self.side_cells[i] = { def = b, y = y0 + (i - 1) * h, h = h }
         end
     end
 end
@@ -298,12 +327,12 @@ local function meets(x, y, w, h, rx, ry, rw, rh)
 end
 
 -- Screen distance from a point to the nearest part of the toolbar the
--- pen never draws under: an open bar, the corner of the toggles (as hit
--- finds them) and the Done button; 0 on one. Allocates nothing, so the
--- eraser asks at every step (Canvas:ink_clearance).
+-- pen never draws under: an open bar, the corner column (as hit finds
+-- it) and the Done button; 0 on one. Allocates nothing, so the eraser
+-- asks at every step (Canvas:ink_clearance).
 function Toolbar:clearance(x, y, state)
     local c = Toolbar.CELL
-    local d = rect_distance(x, y, self:edge_x(0, c), 0, c, 2 * c)
+    local d = rect_distance(x, y, self:edge_x(0, c), 0, c, self:corner_height())
     local top = self:top_inset(state)
     if top > 0 then
         d = min(d, max(y - top, 0))
@@ -320,24 +349,29 @@ function Toolbar:clearance(x, y, state)
 end
 
 -- Which parts of the toolbar that lie on the canvas meet the screen rect
--- x, y, w, h: the top bar's toggle (while both bars are closed), the side
--- bar's toggle (while the side bar is closed) and the Done button. What
--- is drawn on the canvas passes under them, as under the open bars
--- (Canvas:paint_chrome_over). Allocates nothing.
+-- x, y, w, h: the corner cells (canvas_cells) it meets, as the indexes
+-- first, last of CORNER (nil, nil for none), and whether it meets the Done
+-- button. What is drawn on the canvas passes under them, as under the
+-- open bars (Canvas:paint_chrome_over). Allocates nothing.
 function Toolbar:canvas_parts(x, y, w, h, state)
     local c = Toolbar.CELL
-    local cx = self:edge_x(0, c)
-    local side_closed = not state.side_open
-    local top = side_closed and not state.top_open and meets(x, y, w, h, cx, 0, c, c)
-    local side = side_closed and meets(x, y, w, h, cx, c, c, c)
+    local first, last = self:canvas_cells(state)
+    if meets(x, y, w, h, self:edge_x(0, c), 0, c, self.screen_height) then
+        first, last = max(first, floor(y / c) + 1), min(last, ceil((y + h) / c))
+    else
+        last = 0
+    end
+    if first > last then
+        first, last = nil, nil
+    end
     local dx, dy = self:done_xy(state)
     local done = dx ~= nil and meets(x, y, w, h, dx, dy, Toolbar.DONE_WIDTH, Toolbar.DONE_HEIGHT)
-    return top, side, done
+    return first, last, done
 end
 
 -- The screen rects the toolbar occupies, as a list of { x, y, w, h }: the
--- strips of the open bars, the toggles that lie on the canvas and the Done
--- button.
+-- strips of the open bars, the corner cells that lie on the canvas and the
+-- Done button.
 function Toolbar:rects(state)
     local c = Toolbar.CELL
     local cx = self:edge_x(0, c)
@@ -354,11 +388,8 @@ function Toolbar:rects(state)
         out[#out + 1] = { cx, 0, c, self.screen_height }
         return out
     end
-    if top == 0 then
-        out[#out + 1] = { cx, 0, c, 2 * c }
-    else
-        out[#out + 1] = { cx, c, c, c }
-    end
+    local first, last = self:canvas_cells(state)
+    out[#out + 1] = { cx, (first - 1) * c, c, (last - first + 1) * c }
     return out
 end
 
@@ -373,7 +404,8 @@ function Toolbar:side_cell_rect(id)
     return nil
 end
 
--- Id of the button at (x, y), or nil: "top" and "side" for the toggles,
+-- Id of the button at (x, y), or nil: the CORNER ids for the corner
+-- column ("top" and "side" for the toggles, "book" for the Book button),
 -- "done" for the Done button.
 function Toolbar:hit(x, y, state)
     local c = Toolbar.CELL
@@ -384,13 +416,14 @@ function Toolbar:hit(x, y, state)
     if done and x >= done[1] and x < done[1] + done[3] and y >= done[2] and y < done[2] + done[4] then
         return "done"
     end
-    -- The distance from the bars' edge, for the toggles and the side bar.
+    -- The distance from the bars' edge, for the corner column and the side
+    -- bar.
     local lx = self:edge_x(x, 1)
     if lx < 0 then
         return nil
     end
-    if lx < c and y < 2 * c then
-        return y < c and "top" or "side"
+    if lx < c and y < self:corner_height() then
+        return Toolbar.CORNER[floor(y / c) + 1]
     end
     if state.top_open and y < self.height then
         for __, b in ipairs(self.buttons) do
@@ -625,9 +658,9 @@ function Toolbar:draw_button(bb, def, x, y, w, h, state)
     end
 end
 
--- Draws a toggle arrow into the corner column's cell at y. `on_canvas` puts a white
--- square behind it, for a toggle that no bar lies under. `marked` inverts
--- it.
+-- Draws an icon into the corner column's cell at y. `on_canvas` puts a
+-- white square behind it, for a cell that no bar lies under. `marked`
+-- inverts it.
 function Toolbar:draw_toggle(bb, y, icon_name, fallback, on_canvas, marked)
     local c = Toolbar.CELL
     local x = self:edge_x(0, c)
@@ -646,27 +679,31 @@ function Toolbar:draw_toggle(bb, y, icon_name, fallback, on_canvas, marked)
     end
 end
 
--- Paints the two toggles: the top bar's in the corner, the side bar's
--- under it. The closed side bar's toggle is inverted while one of its
+-- Paints the corner cell with index i of CORNER, with the white square
+-- behind it while it lies on the canvas (canvas_cells). The top bar's
+-- arrow points the way the bar opens or closes: away from the corner or
+-- back to it. The closed side bar's toggle is inverted while one of its
 -- switches (finger lock, mouse) is on.
--- Paints the side bar's toggle with `side`, else the top bar's. The top
--- bar's arrow points the way the bar opens or closes: away from the corner
--- or back to it.
-function Toolbar:paint_toggle(bb, state, side)
-    local top_open, side_open = state.top_open, state.side_open
-    if side then
-        self:draw_toggle(bb, Toolbar.CELL, side_open and "close-side" or "open-side", side_open and "^" or "v",
-            not side_open, not side_open and (state.pan_lock or state.mouse) and true or false)
+function Toolbar:paint_corner(bb, state, i)
+    local first, last = self:canvas_cells(state)
+    local on_canvas = i >= first and i <= last
+    local y, id, side_open = (i - 1) * Toolbar.CELL, Toolbar.CORNER[i], state.side_open
+    if id == "top" then
+        local back = state.top_open ~= self.right
+        self:draw_toggle(bb, y, back and "close-top" or "open-top", back and "<" or ">", on_canvas, false)
+    elseif id == "side" then
+        self:draw_toggle(bb, y, side_open and "close-side" or "open-side", side_open and "^" or "v",
+            on_canvas, not side_open and (state.pan_lock or state.mouse) and true or false)
     else
-        local back = top_open ~= self.right
-        self:draw_toggle(bb, 0, back and "close-top" or "open-top", back and "<" or ">",
-            not top_open and not side_open, false)
+        self:draw_toggle(bb, y, "book", "Book", on_canvas, false)
     end
 end
 
+-- Paints every cell of the corner column.
 function Toolbar:paint_toggles(bb, state)
-    self:paint_toggle(bb, state, false)
-    self:paint_toggle(bb, state, true)
+    for i = 1, self:corner_cells() do
+        self:paint_corner(bb, state, i)
+    end
 end
 
 -- Paints the Done button, white on black, while write in box mode is on.
@@ -680,8 +717,8 @@ function Toolbar:paint_done(bb, state)
     self:draw_label(bb, "Done", r[1], r[3], r[2], r[4], WHITE, self.done_face)
 end
 
--- Paints the open bars, the popup when open, both toggles and the Done
--- button into bb.
+-- Paints the open bars, the popup when open, the corner column and the
+-- Done button into bb.
 function Toolbar:paint(bb, state)
     self:layout(state)
     local c = Toolbar.CELL
@@ -705,7 +742,7 @@ function Toolbar:paint(bb, state)
         for __, cell in ipairs(self.side_cells) do
             self:draw_button(bb, cell.def, x, cell.y, c - 2, cell.h, state)
         end
-        bb:paintRect(self:edge_x(8, c - 18), 2 * c - 1, c - 18, 1, GRAY)
+        bb:paintRect(self:edge_x(8, c - 18), self:corner_height() - 1, c - 18, 1, GRAY)
         bb:paintRect(self:edge_x(c - 2, 2), y0, 2, self.screen_height - y0, BLACK)
     end
     self:paint_toggles(bb, state)

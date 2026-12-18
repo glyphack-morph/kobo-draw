@@ -879,7 +879,8 @@ function Canvas:make_buffers()
     self:pictures_resized()
     self.canvas_bb = Blitbuffer.new(self.sw, self.sh, Screen.bb:getType())
     self.toolbar = Toolbar.new{ width = self.sw, screen_height = self.sh, renderer = self.renderer,
-        icon_dir = Toolbar.icons_dir(), right = self.settings:get("bars_right") and true or false }
+        icon_dir = Toolbar.icons_dir(), right = self.settings:get("bars_right") and true or false,
+        book = self.pages ~= nil }
     if self.diag.enabled then
         self.toolbar.extra_height = DIAG_HEIGHT
     end
@@ -1560,7 +1561,7 @@ function Canvas:in_ink_area(sx, sy)
 end
 
 -- Paints the toolbar parts that lie on the canvas (Toolbar:canvas_parts:
--- the toggles and the Done button) into the canvas again where they meet
+-- the corner cells and the Done button) into the canvas again where they meet
 -- the screen rect x, y, w, h, after something was drawn there, so a
 -- redraw, live ink, a lasso and a shape preview pass under them as under
 -- the open bars. With `to_screen` the canvas also goes to the screen
@@ -1568,8 +1569,8 @@ end
 -- met, so live ink asks at every segment.
 function Canvas:paint_chrome_over(x, y, w, h, to_screen)
     local tb, state, bb = self.toolbar, self.state, self.canvas_bb
-    local top, side, done = tb:canvas_parts(x, y, w, h, state)
-    if not (top or side or done) then
+    local first, last, done = tb:canvas_parts(x, y, w, h, state)
+    if not (first or done) then
         return
     end
     local c = Toolbar.CELL
@@ -1582,13 +1583,11 @@ function Canvas:paint_chrome_over(x, y, w, h, to_screen)
             Screen.bb:blitFrom(bb, x1, y1, x1, y1, x2 - x1, y2 - y1)
         end
     end
-    if top then
-        tb:paint_toggle(bb, state, false)
-        show(cx, 0, c, c)
-    end
-    if side then
-        tb:paint_toggle(bb, state, true)
-        show(cx, c, c, c)
+    if first then
+        for i = first, last do
+            tb:paint_corner(bb, state, i)
+        end
+        show(cx, (first - 1) * c, c, (last - first + 1) * c)
     end
     if done then
         tb:paint_done(bb, state)
@@ -1686,7 +1685,7 @@ function Canvas:chrome_changed(old)
         self:refresh_chrome(tb:edge_x(0, side), 0, side, sh)
         return
     end
-    self:refresh_chrome(tb:edge_x(0, Toolbar.CELL), 0, Toolbar.CELL, 2 * Toolbar.CELL)
+    self:refresh_chrome(tb:edge_x(0, Toolbar.CELL), 0, Toolbar.CELL, tb:corner_height())
 end
 
 -- Renders a screen rect of the note into the canvas buffer, with the
@@ -4466,6 +4465,9 @@ local ACTION_BUTTONS = {
         end
     end,
 }
+-- The Book button of a page canvas does what Close does there: back to
+-- reading, on the page shown.
+ACTION_BUTTONS.book = ACTION_BUTTONS.close
 
 function Canvas:on_button(id)
     local change = CHROME_BUTTONS[id]
