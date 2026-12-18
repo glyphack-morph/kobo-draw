@@ -179,6 +179,9 @@ type exporter struct {
 	// ownNotes holds, by note id, the canvas of each book's own note the
 	// exporter wrote (see adopts).
 	ownNotes map[string]string
+	// behind holds the canvases not written since a change of their
+	// notes, as their file was to be read first (see ExportBook).
+	behind map[string]bool
 }
 
 // picturesDir is the subfolder of the export folder that holds the image
@@ -200,7 +203,7 @@ func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error)
 	}
 	e := &exporter{dir: dir, obsidian: obsidian, dailyLink: true, files: files, names: newNamer(), written: map[string]*written{},
 		seen: map[string]stamp{}, shown: map[string][]string{}, warned: map[string]string{}, books: map[string]bool{},
-		ownNotes: map[string]string{}}
+		ownNotes: map[string]string{}, behind: map[string]bool{}}
 	if obsidian {
 		e.pictures = loadManifest(filepath.Join(dir, picturesDir))
 	}
@@ -507,7 +510,7 @@ func (e *exporter) write(n *note.Note, want, previous string) (string, error) {
 	if err := store.WriteFileIf(path, data, target.unchanged); err != nil {
 		return "", err
 	}
-	e.wrote(n, path)
+	e.wrote(n, path, n.FileIDs(), nil)
 	if e.obsidian {
 		e.shown[id] = n.FileIDs()
 		e.cleanPictures()

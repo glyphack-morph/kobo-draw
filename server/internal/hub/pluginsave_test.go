@@ -242,18 +242,46 @@ func macEdits(t *testing.T, dir string) []string {
 	return m
 }
 
+// touched reports whether the hub is to write key after its quiet time,
+// and forgets it.
+func touched(h *Hub, key string) bool {
+	h.saver.mu.Lock()
+	defer h.saver.mu.Unlock()
+	p, ok := h.saver.pending[key]
+	if ok {
+		p.timer.Stop()
+		delete(h.saver.pending, key)
+	}
+	return ok
+}
+
 // TestBookCanvasSurvivesPluginSave opens and saves the canvas the way the
 // plugin does, twice, with a change on the tablet after each: the hub
-// writes over it without keeping a copy.
+// takes no edit from it, does not answer it with a write, and writes over
+// it at the next change without keeping a copy.
 func TestBookCanvasSurvivesPluginSave(t *testing.T) {
-	dir := t.TempDir()
-	ex, _ := newExporter(dir, true, nil)
 	notes := pluginPages()
-	path := exportBook(t, ex, notes...)
+	h := bookHub(t, true, notes...)
+	id := bookFile(notes[0])
+	path := writeCanvas(t, h, id)
+	dir := filepath.Dir(path)
 	for i := range 2 {
 		pluginSave(t, path)
+		touched(h, id)
+		if !readCanvas(h, id) {
+			t.Fatalf("save %d: not read", i+1)
+		}
+		for _, n := range notes {
+			if got := heldNote(t, h, n.ID()); !got.SameDrawing(n) {
+				t.Fatalf("save %d: a plugin save changed %s: %v", i+1, n.ID(), elementIDs(got.Elements))
+			}
+		}
+		if touched(h, id) {
+			t.Errorf("save %d: a plugin save is answered with a write", i+1)
+		}
 		notes[0].Elements[0].X += 3 // a change on the tablet, so the canvas is written
-		exportBook(t, ex, notes...)
+		putNotes(h, notes[0])
+		writeCanvas(t, h, id)
 		if m := macEdits(t, dir); len(m) != 0 {
 			t.Fatalf("save %d: a plugin save was kept as Mac edits: %v", i+1, m)
 		}
@@ -266,11 +294,29 @@ func TestBookCanvasSurvivesPluginSave(t *testing.T) {
 	if m, _ := filepath.Glob(filepath.Join(dir, "*.md")); len(m) != 1 || m[0] != path {
 		t.Errorf("files %v", m)
 	}
+	// A text the plugin measured anew and the owner then deleted is
+	// deleted: the hub counts the file as holding the note's copy.
+	pluginSave(t, path)
+	readCanvas(h, id)
+	editCanvas(t, path, func(els []map[string]any) []map[string]any {
+		for _, el := range els {
+			if el["text"] == "a free text" {
+				return without(els, el["id"].(string))
+			}
+		}
+		t.Fatal("no text")
+		return nil
+	})
+	readCanvas(h, id)
+	if _, ok := heldNote(t, h, "n1").Element("t1"); ok {
+		t.Error("the deletion of a measured text did not come in")
+	}
 }
 
-// TestBookCanvasKeepsMacEditsAfterPluginSave makes a real edit in a canvas
-// the plugin saved: each is kept under a new name.
-func TestBookCanvasKeepsMacEditsAfterPluginSave(t *testing.T) {
+// TestBookCanvasEditsAfterPluginSave makes a real edit in a canvas the
+// plugin saved: each reaches the note it belongs to, or, made in what the
+// hub makes, goes nowhere and is put back.
+func TestBookCanvasEditsAfterPluginSave(t *testing.T) {
 	// sceneEdit changes the Drawing section of the file the plugin wrote.
 	type sceneEdit func(els []map[string]any) []map[string]any
 	find := func(els []map[string]any, pred func(map[string]any) bool) map[string]any {
@@ -287,20 +333,32 @@ func TestBookCanvasKeepsMacEditsAfterPluginSave(t *testing.T) {
 	free := func(el map[string]any) bool { return el["type"] == "text" && el["text"] == "a free text" }
 	boxed := func(el map[string]any) bool { return el["type"] == "text" && el["containerId"] != nil }
 	box := func(el map[string]any) bool { return el["type"] == "rectangle" && el["locked"] != true }
-	edits := map[string]sceneEdit{
-		"moved stroke": func(els []map[string]any) []map[string]any {
+	// Each edit, and what page 1's note holds then (nil: as it was).
+	type want func(n *note.Note) bool
+	el := func(n *note.Note, id string) excalidraw.Element {
+		e, _ := n.Element(id)
+		if e == nil {
+			return excalidraw.Element{}
+		}
+		return *e
+	}
+	edits := map[string]struct {
+		edit sceneEdit
+		want want
+	}{
+		"moved stroke": {func(els []map[string]any) []map[string]any {
 			find(els, stroke)["x"] = find(els, stroke)["x"].(float64) + 12
 			return els
-		},
-		"new stroke": func(els []map[string]any) []map[string]any {
+		}, func(n *note.Note) bool { return el(n, "f1").X == 17 }},
+		"new stroke": {func(els []map[string]any) []map[string]any {
 			el := map[string]any{}
 			for k, v := range find(els, stroke) {
 				el[k] = v
 			}
 			el["id"], el["y"] = "macnew01", el["y"].(float64)+30
 			return append(els, el)
-		},
-		"deleted stroke": func(els []map[string]any) []map[string]any {
+		}, func(n *note.Note) bool { return el(n, "macnew01").Y == 35 }},
+		"deleted stroke": {func(els []map[string]any) []map[string]any {
 			s := find(els, stroke)
 			for i, el := range els {
 				if el["id"] == s["id"] {
@@ -308,82 +366,88 @@ func TestBookCanvasKeepsMacEditsAfterPluginSave(t *testing.T) {
 				}
 			}
 			return els
-		},
-		"restyled stroke": func(els []map[string]any) []map[string]any {
+		}, func(n *note.Note) bool { return el(n, "f1").ID == "" }},
+		"restyled stroke": {func(els []map[string]any) []map[string]any {
 			find(els, stroke)["strokeColor"] = "#e03131"
 			return els
-		},
-		"changed label": func(els []map[string]any) []map[string]any {
+		}, func(n *note.Note) bool { return el(n, "f1").StrokeColor == "#e03131" }},
+		"changed label": {func(els []map[string]any) []map[string]any {
 			l := find(els, label)
 			l["text"], l["originalText"] = "p. 100!", "p. 100!"
 			return els
-		},
-		"moved label": func(els []map[string]any) []map[string]any {
+		}, nil},
+		"moved label": {func(els []map[string]any) []map[string]any {
 			find(els, label)["y"] = find(els, label)["y"].(float64) - 40
 			return els
-		},
-		"typed text": func(els []map[string]any) []map[string]any {
+		}, nil},
+		"typed text": {func(els []map[string]any) []map[string]any {
 			tx := find(els, free)
 			tx["text"], tx["originalText"] = "a free text, longer", "a free text, longer"
 			return els
-		},
-		"typed text in a box": func(els []map[string]any) []map[string]any {
+		}, func(n *note.Note) bool { return el(n, "t1").OriginalText == "a free text, longer" }},
+		"typed text in a box": {func(els []map[string]any) []map[string]any {
 			find(els, boxed)["originalText"] = "in a bigger box"
 			return els
-		},
-		"moved box": func(els []map[string]any) []map[string]any {
+		}, func(n *note.Note) bool { return el(n, "bt1").OriginalText == "in a bigger box" }},
+		"moved box": {func(els []map[string]any) []map[string]any {
 			find(els, box)["x"] = find(els, box)["x"].(float64) + 50
 			find(els, boxed)["x"] = find(els, boxed)["x"].(float64) + 50
 			return els
-		},
-		"narrowed text": func(els []map[string]any) []map[string]any {
+		}, func(n *note.Note) bool { return el(n, "r1").X == 60 && *el(n, "bt1").ContainerID == "r1" }},
+		"narrowed text": {func(els []map[string]any) []map[string]any {
 			tx := find(els, free)
 			tx["autoResize"], tx["width"] = false, 30.0
 			return els
-		},
+		}, func(n *note.Note) bool { return el(n, "t1").Width == 30 && !el(n, "t1").AutoResize }},
 	}
-	for name, edit := range edits {
+	for name, c := range edits {
 		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			ex, _ := newExporter(dir, true, nil)
 			notes := pluginPages()
-			path := exportBook(t, ex, notes...)
+			h := bookHub(t, true, notes...)
+			id := bookFile(notes[0])
+			path := writeCanvas(t, h, id)
 			pluginSave(t, path)
-			saved := readString(t, path)
-			start := strings.Index(saved, "```json\n") + len("```json\n")
-			end := strings.LastIndex(saved, "\n```")
-			var scene map[string]any
-			if err := json.Unmarshal([]byte(saved[start:end]), &scene); err != nil {
-				t.Fatal(err)
+			editCanvas(t, path, func(els []map[string]any) []map[string]any {
+				els = c.edit(els)
+				for _, el := range els {
+					el["updated"] = float64(time.Now().UnixMilli() + 1000) // the plugin's save time
+				}
+				return els
+			})
+			readCanvas(h, id)
+			n := heldNote(t, h, notes[0].ID())
+			if c.want == nil && !n.SameDrawing(notes[0]) || c.want != nil && !c.want(n) {
+				t.Errorf("page 1's note %+v", n.Elements)
 			}
-			var els []map[string]any
-			b, _ := json.Marshal(scene["elements"])
-			json.Unmarshal(b, &els)
-			scene["elements"] = edit(els)
-			b, _ = json.MarshalIndent(scene, "", "\t")
-			edited := saved[:start] + string(b) + saved[end:]
-			writeString(t, path, edited)
-			later := time.Now().Add(2 * time.Minute)
-			os.Chtimes(path, later, later)
-			notes[0].Elements[0].X += 3
-			exportBook(t, ex, notes...)
-			m := macEdits(t, dir)
-			if len(m) != 1 || readString(t, m[0]) != edited {
-				t.Fatalf("the edit was not kept: %v", m)
+			if other := heldNote(t, h, notes[1].ID()); !other.SameDrawing(notes[1]) {
+				t.Errorf("page 100's note changed: %+v", other.Elements)
+			}
+			if m := macEdits(t, filepath.Dir(path)); len(m) != 0 {
+				t.Errorf("copies kept: %v", m)
+			}
+			writeCanvas(t, h, id)
+			if got, _ := sceneOf(t, path); c.want == nil && got[findLabel(got, "p. 100")].Y != got["page_100"].Y-26 {
+				t.Errorf("the label was not put back: %+v", got)
 			}
 		})
 	}
 }
 
+// findLabel returns the id of the text els shows text in.
+func findLabel(els map[string]excalidraw.Element, text string) string {
+	for id, el := range els {
+		if el.Text == text {
+			return id
+		}
+	}
+	return ""
+}
+
 // TestNoteFileAfterPluginSave opens and saves a note's own export file
-// the way the plugin does: the hub should find no edit in it. It does:
-// the plugin's measured width and height of each text, and the
-// legacyTextWrap it gives a shape holding a text, come in as Mac edits
-// and go to the tablets. Nothing is lost, and the note then holds what the
-// file holds; see the report of 2026-12-18 for why this two way path is
-// left as it is.
+// the way the plugin does: the hub finds no edit in it, though the plugin
+// measured each text anew and gave a shape holding a text legacyTextWrap
+// (see filePrint).
 func TestNoteFileAfterPluginSave(t *testing.T) {
-	t.Skip("known: a plugin save of a note's own file comes back as Mac edits of its texts and text shapes")
 	dir := t.TempDir()
 	ex, _ := newExporter(dir, true, nil)
 	n := note.New(testNote, "Texts", 1)
@@ -405,29 +469,33 @@ func TestNoteFileAfterPluginSave(t *testing.T) {
 
 // TestPlainBookCanvasWithoutItsBlock saves a .excalidraw canvas without
 // the kobodraw block, as excalidraw.com and the plugin (which opens such a
-// file too) do: the hub still finds it as the canvas, writes it again
-// under its name, and keeps it when the drawing changed.
+// file too) do: the hub still finds it as the canvas, reads it, and
+// writes it again under its name.
 func TestPlainBookCanvasWithoutItsBlock(t *testing.T) {
 	for _, edit := range []bool{false, true} {
-		dir := t.TempDir()
-		ex, _ := newExporter(dir, false, nil)
 		notes := pluginPages()
-		path := exportBook(t, ex, notes...)
+		h := bookHub(t, false, notes...)
+		id := bookFile(notes[0])
+		path := writeCanvas(t, h, id)
 		saved := regexp.MustCompile(`,"kobodraw":\{.*\}\}$`).ReplaceAllString(readString(t, path), "}")
 		if edit {
-			saved = strings.Replace(saved, `"1_0_f1"`, `"mac1"`, 1)
+			saved = strings.Replace(saved, `"n1_f1"`, `"mac1"`, 1)
 		}
 		if strings.Contains(saved, `"kobodraw":{`) {
 			t.Fatal("the block is still there")
 		}
-		writeString(t, path, saved)
-		later := time.Now().Add(time.Minute)
-		os.Chtimes(path, later, later)
-		notes[0].Elements[0].X += 3
-		if p := exportBook(t, ex, notes...); p != path {
+		saveOnMac(t, path, saved)
+		readCanvas(h, id)
+		n := heldNote(t, h, "n1")
+		if _, ok := n.Element("mac1"); ok != edit {
+			t.Errorf("edit %v: %v", edit, elementIDs(n.Elements))
+		}
+		n.Elements[0].X += 3
+		putNotes(h, n)
+		if p := writeCanvas(t, h, id); p != path {
 			t.Fatalf("edit %v: the canvas went to %s", edit, p)
 		}
-		if m := macEdits(t, dir); len(m) != map[bool]int{false: 0, true: 1}[edit] {
+		if m := macEdits(t, filepath.Dir(path)); len(m) != 0 {
 			t.Errorf("edit %v: kept %v", edit, m)
 		}
 	}
