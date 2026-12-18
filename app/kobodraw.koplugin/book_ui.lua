@@ -301,29 +301,39 @@ local function file_of(ref, book)
     return nil
 end
 
--- Goes to a place in a book: in the reader when it shows that book,
--- otherwise by opening the book there, from where `book` (the note's
--- book block, or nil) says it is now when it was moved. Says so when the
--- file is gone.
-function BookUI.go_to(ref, book)
+-- Runs fn(reader) with the reader showing the book a reference points
+-- into: at once when it shows that book, otherwise once the book opened
+-- there, from where `book` (the note's book block, or nil) says it is now
+-- when it was moved; before_open() runs just before a book is opened.
+-- Returns false, and does nothing, when the file is gone.
+function BookUI.in_reader(ref, book, fn, before_open)
     local ReaderUI = require("apps/reader/readerui")
     local reader = ReaderUI.instance
     if shows(reader, ref) then
-        move(reader, ref)
-        return
+        fn(reader)
+        return true
     end
     local file = file_of(ref, book)
     if not file then
-        tell(T(_("The book is not on the tablet at its old place any more:\n%1"), ref.file or ref.title or "?"))
-        return
+        return false
     end
-    logger.info("kobodraw: opening", file, "to go to page", ref.page)
-    local after = function(opened) move(opened, ref) end
+    logger.info("kobodraw: opening", file)
+    if before_open then
+        before_open()
+    end
     if reader then
-        reader:switchDocument(file, false, after)
-        return
+        reader:switchDocument(file, false, fn)
+    else
+        ReaderUI:showReader(file, nil, nil, nil, fn)
     end
-    ReaderUI:showReader(file, nil, nil, nil, after)
+    return true
+end
+
+-- Goes to a place in a book (in_reader). Says so when the file is gone.
+function BookUI.go_to(ref, book)
+    if not BookUI.in_reader(ref, book, function(reader) move(reader, ref) end) then
+        tell(T(_("The book is not on the tablet at its old place any more:\n%1"), ref.file or ref.title or "?"))
+    end
 end
 
 return BookUI

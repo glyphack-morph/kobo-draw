@@ -138,3 +138,27 @@ T.case("a stamp is a small grey text just above the element, carrying its refere
     T.same(Book.ref_of(back), ref)
     T.eq(Book.ref_of(X.box("r", "rectangle", "#000", 1, 0, 0, 1, 1)), nil)
 end)
+
+T.case("the notes list has one line per book: its own note, or a stand-in for page notes alone", function()
+    local rose = { id = "r", file = "/books/rose.epub" }
+    local mech = { id = "m", file = "/books/mech.pdf" }
+    local notes = {
+        { id = "n1", name = "Shopping", updated = 5 },
+        { id = "n2", name = "The Name of the Rose", book = rose, updated = 3 },
+        { id = "n3", name = "The Name of the Rose p. 4", book = rose, page = { n = 4 }, updated = 9 },
+        { id = "n4", name = "Mechanics p. 2", book = mech, page = { n = 2 }, updated = 4 },
+        { id = "n5", name = "Mechanics p. 7", book = mech, page = { n = 7 }, updated = 8 },
+    }
+    local broken = { { id = "b1", name = "Mechanics p. 9", book = mech, page = { n = 9 }, updated = 1 } }
+    local out, still_broken = Book.entries(notes, broken)
+    T.eq(#out, 3)
+    T.eq(out[1].stand_in, true)
+    T.eq(out[1].name, "Mechanics")
+    T.eq(out[1].updated, 8, "the newest page note's time")
+    T.eq(out[2].id, "n1")
+    T.eq(out[3].id, "n2", "a book's own note is its line, its page notes get none")
+    T.eq(#still_broken, 0, "a broken page note gets no line of its own")
+    -- A broken own note of the book counts as its line: no stand-in.
+    out = Book.entries(notes, { { id = "b2", name = "Mechanics", book = mech } })
+    T.eq(#out, 2)
+end)

@@ -120,7 +120,9 @@ Toolbar.TOP_BUTTONS = {
 -- bar has no buttons of its own for those. Page gives the note its next
 -- page pattern (Paper.NEXT) and shows as pressed while the note has one
 -- (state.paper_on). Zoom reset (1:1) goes back to the zoom the canvas
--- starts with, around the middle of the screen. Rename asks for a new
+-- starts with, around the middle of the screen. Sheet (has_sheet, only in
+-- a book canvas) jumps to the free sheet with the book's own note above
+-- page 1 and back to the page it was pressed on. Rename asks for a new
 -- name for the note, as the notes list does. Clear empties the note;
 -- Delete deletes it from the device and shows the notes list.
 Toolbar.SIDE_BUTTONS = {
@@ -132,6 +134,7 @@ Toolbar.SIDE_BUTTONS = {
     { id = "zoom_reset", label = "1:1", icon = "zoom-reset" },
     { id = "fit", label = "Fit", icon = "fit" },
     { id = "home", label = "Home", icon = "home" },
+    { id = "sheet", label = "Sheet", icon = "sheet", only_if = "has_sheet" },
     { id = "page_up", label = "Up", icon = "up" },
     { id = "page_down", label = "Down", icon = "down" },
     { id = "rotate", label = "Turn", icon = "turn" },

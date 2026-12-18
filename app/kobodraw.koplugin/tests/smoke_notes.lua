@@ -827,7 +827,7 @@ T.case("a note opened by a gesture over the Draw window: one Draw window after C
     Env.check_errors()
 end)
 
-T.case("page notes get no line in the list and are never the last note", function()
+T.case("page notes get no line of their own, their book one, and are never the last note alone", function()
     local ids = make_notes(1)
     local book = { title = "Mechanics", authors = {}, file = "/b/m.pdf", id = "md5-m" }
     local page = assert(store:new_page(os.time() + 5, book, { n = 41, w = 600, h = 800 }))
@@ -839,7 +839,9 @@ T.case("page notes get no line in the list and are never the last note", functio
     f:write("{ cut")
     f:close()
     open_list()
-    T.same(texts(), { "+ New note", "Sync notes now", "Delete notes", "Note 1" })
+    -- The book has no note of its own: a line stands in for it, named
+    -- after the title, the one that cannot be read included in it.
+    T.same(texts(), { "+ New note", "Sync notes now", "Delete notes", "Mechanics", "Note 1" })
     close_list()
     local notes = store:list()
     T.eq(#notes, 2, "the store still lists it, so it syncs")

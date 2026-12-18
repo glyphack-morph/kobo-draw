@@ -386,9 +386,9 @@ T.case("Menu shows when offered, there is no Light or Wi-Fi button, and the side
     local tb, s = new_toolbar(), state{ side_open = true, has_menu = true, has_background = true,
         connected = true, mouse_shown = true, can_delete_note = true, can_share = true, can_rename = true }
     tb:layout(s)
-    -- Every side button shows: 22 cells, a little shorter than the full
-    -- height upright.
-    T.eq(#tb.side_cells, #Toolbar.SIDE_BUTTONS)
+    -- Every side button shows but Sheet (only in a book canvas): 22
+    -- cells, a little shorter than the full height upright.
+    T.eq(#tb.side_cells, #Toolbar.SIDE_BUTTONS - 1)
     T.eq(#tb.side_cells, 22)
     T.eq(tb.side_cells[1].h, 69)
     local tall = tb.side_cells[#tb.side_cells]
@@ -412,11 +412,27 @@ T.case("Menu shows when offered, there is no Light or Wi-Fi button, and the side
     T.truthy(last.y + last.h <= 1264, "the side bar must fit a screen lying on its side, ends at " .. last.y + last.h)
     T.eq(wide:hit(10, last.y + last.h - 1, s), "close")
     T.eq(wide:hit(10, wide.side_cells[2].y, s), wide.side_cells[2].def.id)
-    -- Beside a book page (no Rename, the Book button in the corner): 21
-    -- cells from 228 pixels down, 69 high upright and 49 sideways, with
-    -- 4 or 5 pixels of room around the icons; 52 sideways without the
-    -- Book button.
-    s.can_rename = false
+    -- In a book canvas (Rename and Sheet, the Book button in the corner):
+    -- all 23 cells from 228 pixels down, 63 high upright and 45 sideways,
+    -- so the 40 pixel icons still fit, with 2 pixels of room around them
+    -- sideways; with the Mac not connected (no Mouse, Mac and Hide) 20
+    -- cells, 51 high sideways.
+    s.has_sheet = true
+    for __, c in ipairs({ { 1264, 1680, 63, true }, { 1680, 1264, 45, true }, { 1680, 1264, 51, false } }) do
+        s.connected, s.mouse_shown, s.has_background = c[4], c[4], c[4]
+        local bar = Toolbar.new{ width = c[1], screen_height = c[2], book = true }
+        bar:layout(s)
+        T.eq(#bar.side_cells, c[4] and 23 or 20)
+        T.eq(bar.side_cells[1].h, c[3], c[1] .. " wide")
+        local final = bar.side_cells[#bar.side_cells]
+        T.truthy(final.y + final.h <= c[2] and final.h >= Toolbar.ICON_SIZE + 4, "ends at " .. final.y + final.h)
+    end
+    -- Beside a page alone (one page at a time, another layout's note: no
+    -- Rename, no Sheet, the Book button in the corner): 21 cells, 69 high
+    -- upright and 49 sideways, with 4 or 5 pixels of room around the
+    -- icons; 52 sideways without the Book button.
+    s.can_rename, s.has_sheet = false, false
+    s.connected, s.mouse_shown, s.has_background = true, true, true
     for __, c in ipairs({ { 1264, 1680, true, 69 }, { 1680, 1264, true, 49 }, { 1680, 1264, false, 52 } }) do
         local bar = Toolbar.new{ width = c[1], screen_height = c[2], book = c[3] }
         bar:layout(s)

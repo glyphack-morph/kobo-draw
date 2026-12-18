@@ -743,20 +743,61 @@ function Store:unwritten(note)
     return self.reserved[note.id] == true and note:is_empty()
 end
 
--- Creates, saves and returns the note of a book, named after its title;
--- nil and why not as for create.
+-- A new, empty note of a book, named after its title, under a free id it
+-- keeps until its first save, as new_page: the free sheet of a book
+-- canvas leaves no file until it gets ink. nil and why not when no free
+-- id was found.
+function Store:new_book(now, book, random)
+    local id = self:_free_id(now, random)
+    if not id then
+        return nil, "no free note id"
+    end
+    self.reserved[id] = true
+    return Ink.new_note{
+        id = id,
+        name = Book.note_name(book),
+        created = now,
+        updated = now,
+        clock = self.clock,
+        book = book,
+    }
+end
+
+-- Creates, saves and returns the note of a book (new_book); nil and why
+-- not as for create.
 function Store:create_book(now, book, random)
-    local note, err = self:create(now, random)
+    local note, err = self:new_book(now, book, random)
     if not note then
         return nil, err
     end
-    note.name = Book.note_name(book)
-    note.book = book
     local ok, serr = self:save(note)
     if not ok then
         return nil, tostring(serr)
     end
     return note
+end
+
+-- The ids of every page note of a book, of every layout, also those that
+-- cannot be read and a second note of one page: all the files Delete of
+-- the book's note removes. Lists the notes folder first.
+function Store:book_page_ids(book)
+    self:list()
+    local out = {}
+    for id, s in pairs(self.summaries) do
+        if s.page and Book.match(s.book, book) then
+            out[#out + 1] = id
+        end
+    end
+    table.sort(out)
+    return out
+end
+
+-- True when the note `id` holds something of the owner's, as the index
+-- knows it (Note:is_empty); a note that cannot be read counts as holding
+-- something.
+function Store:holds(id)
+    local s = self.summaries and self.summaries[id]
+    return self.bad_files[id] ~= nil or not (s and s.empty)
 end
 
 --[[

@@ -91,3 +91,32 @@ T.case("a page's screen rect", function()
     local cv = Geometry.Viewport.new(-100, 800, 0.5)
     T.same({ c:screen_rect(5, cv) }, { 50, 30, 300, 200 })
 end)
+
+T.case("the free sheet lies above page 1; its band needs no height until a place above page 1 does", function()
+    local asked = {}
+    local c = Column.new{ first = 3, of = 9, w = 600, gap = 20, sheet = true, height = function(n)
+        asked[#asked + 1] = n
+        return n == 0 and 300 or 840
+    end }
+    local y1, y2 = c:band(0)
+    T.eq(y1, -math.huge)
+    T.eq(y2, c:top(1) - 10)
+    for _, n in ipairs(asked) do
+        T.truthy(n ~= 0, "the sheet's height is not read")
+    end
+    T.eq(c:page_at(c:top(1) - 11), 0)
+    T.eq(c:top(0), c:top(1) - 20 - 300)
+    -- Anchored on the sheet, page 1 lies below it; the pages between are
+    -- not measured again.
+    local n = #asked
+    c:anchor(0)
+    T.eq(c:top(0), 0)
+    T.eq(c:top(1), 320)
+    T.eq(#asked, n)
+end)
+
+T.case("the sheet shows an empty note a screen above y 0, else its content with a margin", function()
+    T.same({ Column.sheet_span(nil, 800, 20) }, { -800, 0 })
+    T.same({ Column.sheet_span({ 0, 100, 400, 300 }, 800, 20) }, { -480, 320 })
+    T.same({ Column.sheet_span({ 0, -2000, 400, -1500 }, 800, 20) }, { -2020, 0 })
+end)

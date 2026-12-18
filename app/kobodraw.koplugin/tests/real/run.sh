@@ -6,7 +6,8 @@
 # then a flowing book (flowing.lua) on the EPUB make_epub.lua writes,
 # then the Draw menu in the real top menu (menu.lua), then the
 # Highlighter (highlight.lua) on the EPUB, Alice.pdf and a scan, then taps
-# on KOReader dialogs not painted yet (taps.lua) on the EPUB and Alice.pdf.
+# on KOReader dialogs not painted yet (taps.lua) on the EPUB and Alice.pdf,
+# then one note per book (book.lua) on both.
 # Not part of tests/run.lua. Downloads nothing.
 #
 #   app/kobodraw.koplugin/tests/real/run.sh <KOReader build folder> [out folder]
@@ -38,7 +39,7 @@ make_home() {
 home="$out/home"
 make_home "$home"
 cp "$alice" "$out/Alice.pdf"
-rm -rf "$out/test.epub" "$out/test.sdr" "$out"/hl-* "$out"/taps-*
+rm -rf "$out/test.epub" "$out/test.sdr" "$out"/hl-* "$out"/taps-* "$out"/book-* "$out"/book.*
 "$build/luajit" "$plugin/tests/real/make_epub.lua" "$out/test.epub" || exit 2
 # Copies for the Highlighter, which runs in a KOReader home of its own.
 cp "$out/test.epub" "$out/hl-book.epub"
@@ -47,6 +48,9 @@ cp "$(dirname "$alice")/2col.jbig2.pdf" "$out/hl-scan.pdf"
 # And for the taps, which make highlights too.
 cp "$out/test.epub" "$out/taps-book.epub"
 cp "$alice" "$out/taps-alice.pdf"
+# And for one note per book.
+cp "$out/test.epub" "$out/book.epub"
+cp "$alice" "$out/book-alice.pdf"
 
 # The Libra Colour's screen: its size and dpi (the gesture thresholds scale with it).
 export KO_HOME="$home" SDL_VIDEO_DRIVER=dummy EMULATE_READER_W=1264 EMULATE_READER_H=1680 EMULATE_READER_DPI=300
@@ -86,6 +90,11 @@ make_home "$out/home-taps"
 export KO_HOME="$out/home-taps"
 reader taps.lua taps-book.epub taps-epub "taps on KOReader dialogs not painted yet, test.epub"
 reader taps.lua taps-alice.pdf taps-pdf "taps on KOReader dialogs not painted yet, Alice.pdf"
+# One note per book in a KOReader home of its own, on copies of the books.
+make_home "$out/home-book"
+export KO_HOME="$out/home-book"
+reader book.lua book-alice.pdf book-pdf "one note per book, Alice.pdf"
+reader book.lua book.epub book-epub "one note per book, test.epub"
 
 echo "logs and screenshots: $out"
 [ $status -eq 0 ] && echo PASS || echo FAIL

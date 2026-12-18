@@ -38,7 +38,6 @@ local Cards = require("kobodraw.cards")
 local CropScreen = require("kobodraw.crop_ui")
 local Discovery = require("kobodraw.discovery")
 local Excalidraw = require("kobodraw.excalidraw")
-local Geometry = require("kobodraw.geometry")
 local Help = require("kobodraw.help")
 local ImageFiles = require("kobodraw.image_files")
 local Ink = require("kobodraw.ink")
@@ -204,7 +203,8 @@ end
 function KoboDraw:page_notes_opts()
     return { ui = self.ui, store = self.shared.store, settings = self.shared.settings,
         book = function() return self:open_book() end,
-        open_other = function(id) PageNotes.open_other(self, id) end }
+        open_other = function(id) PageNotes.open_other(self, id) end,
+        open_sheet = function() self:open_book_note() end }
 end
 
 function KoboDraw:onDispatcherRegisterActions()
@@ -283,43 +283,92 @@ function KoboDraw:onKoboDrawBookNote()
     return true
 end
 
--- Opens the note of the book in the reader, created on first use and
--- named after the title, with the reader's place for the page stamp.
--- Closing it shows the reader again at the same page.
+-- Opens the note of the book in the reader: the book canvas at its free
+-- sheet, or the sheet alone where the book canvas cannot show
+-- (PageNotes.open_sheet), with the reader's place for the page stamp.
+-- Closing it shows the reader again.
 function KoboDraw:open_book_note()
     local book = self:open_book()
     if not book then
         return
     end
-    local ref = BookUI.here(self.ui, book)
+    PageNotes.open_sheet(self, { stamp_ref = BookUI.here(self.ui, book) })
+end
+
+-- Opens the note of the book in the reader alone, as an ordinary note,
+-- created on first use and named after the title. how: stamp_ref (the
+-- reader's place, for the page stamp), card (the id of a drawing whose
+-- card screen opens). Closing it shows the reader again at the same page.
+function KoboDraw:open_book_note_alone(how)
+    local book = self:open_book()
+    if not book then
+        return
+    end
     local id, why = self:book_note_id(book)
     if not id then
         tell(why)
         return
     end
-    self:open_note(id, { stamp_ref = ref, book = book, from_book = true })
+    self:open_note(id, { stamp_ref = how.stamp_ref, book = book, from_book = true, card = how.card })
 end
 
--- The id of the note of a book, which is created when there is none yet.
--- A new one first shows the area above y = 0, which the drawings of
--- highlights (cards) below it leave free. nil and why not when it could
--- not be made. A note of the book that cannot be read is still its note:
--- no second one is made beside it.
+-- The id of the note of a book, which is created and saved when there is
+-- none yet (PageNotes.new_book_note). nil and why not when it could not
+-- be made. A note of the book that cannot be read is still its note: no
+-- second one is made beside it.
 function KoboDraw:book_note_id(book)
     local store = self.shared.store
     local id = store:find_book(book)
     if id then
         return id
     end
-    local note, err = store:create_book(os.time(), book)
-    if not note then
+    local note, err = PageNotes.new_book_note(self.shared, book)
+    local ok
+    if note then
+        ok, err = store:save(note)
+    end
+    if not ok then
         logger.warn("kobodraw: cannot make the note of a book:", err)
         return nil, Messages.note_not_made(err)
     end
-    note.view = Geometry.Viewport.new(0, -Device.screen:getHeight(), 1)
-    Paper.set(note, self.shared.settings:get("paper"))
-    store:save(note)
     return note.id
+end
+
+-- Opens the note of a book from the notes list or Open last note
+-- (`sheet`: the id of the book's own note, nil for a book with page notes
+-- only; `rotation` as for open_note): the book canvas at the free sheet,
+-- in the reader that shows the book, or once the book opened there (the
+-- reader's own instance of the plugin opens it then; this one may be the
+-- file manager's). When the book is no longer on the tablet the sheet
+-- opens alone as an ordinary note, and one message says why.
+function KoboDraw:open_book_entry(book, sheet, rotation)
+    -- The reader is laid out for KOReader's rotation: the one the list
+    -- held for the note it came from goes back first.
+    local function turn_back()
+        if rotation and rotation ~= Device.screen:getRotationMode() then
+            Device.screen:setRotationMode(rotation)
+            UIManager:setDirty(nil, "full")
+        end
+        rotation = nil
+    end
+    local opened = BookUI.in_reader({ file = book.file, id = book.id }, book, function(reader)
+        turn_back()
+        UIManager:nextTick(function()
+            local plugin = reader.kobodraw
+            if plugin and plugin:open_book() then
+                plugin:open_book_note()
+            end
+        end)
+    end, turn_back)
+    if opened then
+        return
+    end
+    if sheet then
+        self:open_note(sheet, { rotation = rotation })
+        tell(Messages.book_gone(book.file, true))
+    else
+        tell(Messages.book_gone(book.file, false))
+    end
 end
 
 -- Cards: drawings attached to highlights.
@@ -508,9 +557,15 @@ function KoboDraw:add_card(note, cards, args)
     return Cards.get(note, args.id)
 end
 
--- Opens the card screen of a card in a book note.
+-- Opens the card screen of a card in the note of the book in the reader:
+-- in the book canvas at its free sheet, or in the sheet alone where the
+-- book canvas cannot show (PageNotes.open_sheet).
 function KoboDraw:open_card(note_id, card_id)
     local book = self:open_book()
+    if book then
+        PageNotes.open_sheet(self, { card = card_id, stamp_ref = BookUI.here(self.ui, book) })
+        return
+    end
     self:open_note(note_id, {
         card = card_id,
         book = book,
@@ -913,10 +968,17 @@ function KoboDraw:new_note(rotation)
     self:open_note(note.id, { rotation = rotation })
 end
 
+-- Opens the note last closed; the note of a book (its own note or one of
+-- its page notes) opens as the notes list opens a book (open_book_entry).
 function KoboDraw:open_last()
     local s = self.shared
     local id = s.settings:get("last_note")
     if id and s.store:exists(id) then
+        local note = s.store:load(id)
+        if note and note.book then
+            self:open_book_entry(note.book, not note.page and id or s.store:find_book(note.book))
+            return
+        end
         self:open_note(id)
         return
     end
@@ -939,7 +1001,13 @@ function KoboDraw:show_browser(rotation)
         store = self.shared.store,
         settings = self.shared.settings,
         rotation = rotation,
-        on_open = function(id, back) self:open_note(id, { rotation = back }) end,
+        on_open = function(id, back, book)
+            if book then
+                self:open_book_entry(book, id, back)
+            else
+                self:open_note(id, { rotation = back })
+            end
+        end,
         on_new = function(back) self:new_note(back) end,
         on_sync = function(opts) self:sync_notes(opts) end,
         on_share = function(id) self:share_stored(id) end,

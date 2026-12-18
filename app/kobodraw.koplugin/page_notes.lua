@@ -17,6 +17,16 @@ never while the pen writes, the page of each note left that is on disk
 and has no picture yet is drawn in grey and written beside the note
 (Store:page_picture; about 75 ms on this machine). A note that has none
 opens on white and says why.
+
+One note per book. With all pages on one canvas (the default) the page
+canvas is the book canvas: the book's own note lies above page 1 as a
+free sheet (canvas_column.lua), so "Note for this book", a drawing of a
+highlight, the notes list and Open last note open the same canvas as
+"Notes beside this page", at the sheet (open_sheet). Where the column
+cannot show (one page at a time, a flowing book in scroll mode, two
+pages side by side or being laid out again) the sheet opens alone, as
+the ordinary note it is. Nothing is moved or rewritten: the book's note
+and its page notes stay the files they were.
 ]]
 
 local Device = require("device")
@@ -31,6 +41,8 @@ local Geometry = require("kobodraw.geometry")
 local Messages = require("kobodraw.messages")
 local PageBackdrop = require("kobodraw.page_backdrop")
 local PageOverlay = require("kobodraw.page_overlay")
+local Paper = require("kobodraw.paper")
+local util = require("util")
 
 local min = math.min
 
@@ -153,23 +165,71 @@ function Pages:note(n, listed)
     return note
 end
 
+-- A new note of `book` that is not on disk until it is saved: named after
+-- the title, with the page pattern of the settings, first showing the
+-- area above y = 0, which the drawings of highlights (cards) below it
+-- leave free. nil and why not when no free id was found. The one place
+-- a book's own note is made.
+function PageNotes.new_book_note(shared, book)
+    local note, err = shared.store:new_book(os.time(), book)
+    if not note then
+        return nil, err
+    end
+    note.view = Geometry.Viewport.new(0, -Device.screen:getHeight(), 1)
+    Paper.set(note, shared.settings:get("paper"))
+    return note
+end
+
+-- The book's own note, for the free sheet of the book canvas: the stored
+-- one, its book block brought up to date with the book open (a moved
+-- file), or a new one that is not on disk until it gets ink. A note of
+-- the book that cannot be read is still its note: nil and { kind, err,
+-- path } then, and no second one is made. nil, nil when none could be
+-- made (the owner is told).
+function Pages:sheet()
+    local store = self.store
+    local id = store:find_book(self.book)
+    if not id then
+        local note, err = PageNotes.new_book_note(self.plugin.shared, self.book)
+        if not note then
+            tell(Messages.note_not_made(err))
+        end
+        return note
+    end
+    local note, err, kind = store:load(id)
+    if not note then
+        logger.warn("kobodraw: cannot read the note of the book", id, err)
+        return nil, { kind = kind or "invalid", err = err, path = store:path(id) }
+    end
+    if note.book and not util.tableEquals(note.book, self.book) then
+        note.book = self.book
+        store:save(note)
+    end
+    return note
+end
+
 -- The document page under a page note's ink.
 function Pages:backdrop(note)
     return PageBackdrop.new{ document = self.ui.document, page = note.page.n, w = note.page.w, h = note.page.h }
 end
 
--- The canvas left page n, whose note may have changed.
+-- The canvas left page n, whose note may have changed. The free sheet (0)
+-- is no page of the reader.
 function Pages:left(n)
+    if n < 1 then
+        return
+    end
     self.left_pages[n] = true
     self.plugin:page_left(self.book, n)
 end
 
 -- The canvas closed on page n: the reader goes there when the canvas
--- turned to it, then hears that the page was left. The pictures of the
--- pages left are written after that, one at a time.
+-- turned to it, then hears that the page was left. Closed on the free
+-- sheet (0), the reader stays where it is. The pictures of the pages left
+-- are written after that, one at a time.
 function Pages:closed(n)
     local ui = self.ui
-    if n ~= self.first and ui.document and ui:getCurrentPage() ~= n then
+    if n >= 1 and n ~= self.first and ui.document and ui:getCurrentPage() ~= n then
         BookUI.go_to({ page = n, file = ui.document.file }, self.book)
     end
     self:left(n)
@@ -214,8 +274,13 @@ function Pages:write_pictures(todo)
 end
 
 -- Opens the canvas beside the page the reader shows in the middle of the
--- screen.
-function PageNotes.open(plugin)
+-- screen. how (optional): sheet (open at the free sheet instead: the
+-- canvas is placed for that page first, so the sheet shows at the zoom
+-- the page would, then jumps there), card (the id of a drawing of a
+-- highlight in the sheet, whose card screen opens), stamp_ref (the
+-- reader's place, for the page stamp of the sheet's first new element).
+function PageNotes.open(plugin, how)
+    how = how or {}
     local ui = plugin.ui
     local unready = FlowingPage.is(ui.document) and FlowingPage.unready(ui)
     if unready then
@@ -243,10 +308,35 @@ function PageNotes.open(plugin)
         return
     end
     pages.first = place.page
+    pages.at_sheet = how.sheet
     local native_w = PageBackdrop.size(ui.document, place.page).w
     note.view:set(PageNotes.view_for(place, native_w, note.page, screen:getWidth(),
         PageNotes.side(plugin.shared.settings)))
-    plugin:open_note(note.id, { note = note, backdrop = pages:backdrop(note), pages = pages, from_book = true })
+    plugin:open_note(note.id, { note = note, backdrop = pages:backdrop(note), pages = pages, from_book = true,
+        card = how.card, stamp_ref = how.stamp_ref })
+end
+
+-- True when the book canvas, with the free sheet above page 1, can show
+-- in this reader now: all pages on one canvas, a reader view that places
+-- pages, and a flowing book in page mode with one page on the screen,
+-- laid out.
+function PageNotes.can_show_book(plugin)
+    local ui = plugin.ui
+    return plugin.shared.settings:get("page_notes") == "column" and ui.view ~= nil
+        and not (FlowingPage.is(ui.document) and FlowingPage.unready(ui))
+end
+
+-- Opens the book's note in the reader's book: the book canvas at its free
+-- sheet where it can show (can_show_book), otherwise the sheet alone as
+-- the ordinary note it is (plugin:open_book_note_alone). how as for open.
+-- The one place that decides how the book's note opens.
+function PageNotes.open_sheet(plugin, how)
+    how = how or {}
+    if PageNotes.can_show_book(plugin) then
+        PageNotes.open(plugin, { sheet = true, card = how.card, stamp_ref = how.stamp_ref })
+    else
+        plugin:open_book_note_alone(how)
+    end
 end
 
 -- Opens the note `id` of a page of a flowing book made with another

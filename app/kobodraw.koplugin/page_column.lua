@@ -17,6 +17,14 @@ reaches up without limit and the last page's down. A point belongs to the
 page whose band holds it: a new element belongs to the page its first
 point is on.
 
+The column of a book canvas has the book's own note above page 1 as a
+free sheet, number 0 here (`sheet` set): it lies like a page, a gap above
+page 1, and its band reaches up without limit instead of page 1's. Its
+height is asked for only once a place at or above the sheet is needed
+(height(0), which the canvas works out by reading the note), never to
+find a page's band, so a column far from page 1 never reads it.
+sheet_span says how much of the note the sheet shows.
+
 A page note keeps its own units (its page at 0..page.w, 0..page.h): k =
 w / page.w column units per note unit. note_view and column_view turn a
 viewport of the column into the viewport of a page's note and back.
@@ -24,7 +32,7 @@ viewport of the column into the viewport of a page's note and back.
 
 local Geometry = require("kobodraw.geometry")
 
-local floor = math.floor
+local floor, max, min = math.floor, math.max, math.min
 
 local Column = {}
 Column.__index = Column
@@ -34,15 +42,26 @@ Column.GAP_SHARE = 1 / 32
 
 -- opts: first (the page at y 0), of (the page count), w (the page width
 -- in column units), height(n) (page n's height in column units), gap
--- (default w * GAP_SHARE).
+-- (default w * GAP_SHARE), sheet (the free sheet lies above page 1 as
+-- number 0).
 function Column.new(opts)
     return setmetatable({
         first = opts.first, of = opts.of, w = opts.w,
         gap = opts.gap or opts.w * Column.GAP_SHARE,
         height_of = opts.height,
+        lowest = opts.sheet and 0 or 1,
         heights = {}, tops = { [opts.first] = 0 },
         low = opts.first, high = opts.first,
     }, Column)
+end
+
+-- Puts page n's top at y 0 and forgets where the others were: they are
+-- placed again from n when asked for. The heights stay known. The
+-- canvas does this when it jumps to a page far away (the free sheet and
+-- back), so no page between the two is ever measured.
+function Column:anchor(n)
+    self.first, self.low, self.high = n, n, n
+    self.tops = { [n] = 0 }
 end
 
 function Column:height(n)
@@ -70,11 +89,13 @@ function Column:top(n)
     return tops[n]
 end
 
--- The band of page n: from y1 up to (not including) y2.
+-- The band of page n: from y1 up to (not including) y2. Worked out from
+-- the tops of n and n + 1 only, so the sheet's band needs page 1's top,
+-- not the sheet's height (unless the column is anchored on the sheet).
 function Column:band(n)
-    local top, half = self:top(n), self.gap / 2
-    local y1 = n == 1 and -math.huge or top - half
-    local y2 = n == self.of and math.huge or top + self:height(n) + half
+    local half = self.gap / 2
+    local y1 = n == self.lowest and -math.huge or self:top(n) - half
+    local y2 = n == self.of and math.huge or self:top(n + 1) - half
     return y1, y2
 end
 
@@ -110,6 +131,19 @@ function Column:pages_in(y1, y2, from)
         n = n + 1
     end
     return out
+end
+
+-- The part of the book's own note the sheet shows, in note units: from
+-- y `top` to y `bottom`, at least `screen` high. An empty note shows
+-- from -screen to 0, where a new note of a book opens (the cards of
+-- highlights grow downward from y 0); otherwise everything in it
+-- (`box`, its content box) and `margin` around it.
+function Column.sheet_span(box, screen, margin)
+    if not box then
+        return -screen, 0
+    end
+    local bottom = max(0, box[4] + margin)
+    return min(box[2] - margin, bottom - screen), bottom
 end
 
 -- The viewport of a page's note for the column viewport cv: the note's

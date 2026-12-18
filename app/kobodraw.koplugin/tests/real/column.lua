@@ -72,9 +72,12 @@ local function main(ui)
         local cv = c:column_view(c:shown_view())
         local L = c.column.layout
         local out = {}
+        -- The book's free sheet (number 0) is no page of the book.
         for _, n in ipairs(L:pages_in(cv.y, cv.y + SH / cv.scale, c.column.active)) do
-            local x, y, w, h = L:screen_rect(n, cv)
-            out[#out + 1] = { n = n, x = x, y = y, w = w, h = h }
+            if n >= 1 then
+                local x, y, w, h = L:screen_rect(n, cv)
+                out[#out + 1] = { n = n, x = x, y = y, w = w, h = h }
+            end
         end
         return out, cv
     end
@@ -275,7 +278,7 @@ local function main(ui)
             T.eq(last.n, of)
             T.eq(above, 0, "something above the first page")
             T.eq(below, 0, "something below the last page")
-            T.eq(c.column.layout:page_at(-1e9, 2), 1)
+            T.eq(c.column.layout:page_at(-1e9, 2), 0, "the free sheet lies above page 1")
             T.eq(c.column.layout:page_at(1e9, 2), of)
             close(c)
         end, function() close(Canvas.current()) end))

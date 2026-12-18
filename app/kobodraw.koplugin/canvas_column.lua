@@ -42,6 +42,22 @@ refresh as soon as it is done (render_next_page); a new gesture drops the
 ones still waiting, and none starts while the pen touches, so the pen
 waits for one render at most. Rough frames show the black and white
 copies and outlines.
+
+The free sheet. Above page 1 lies the book's own note (page_notes.lua,
+Pages:sheet) as entry 0 of the column (page_column.lua): held, made
+active by the pen, saved and let go of like a page, with no document
+page under it and no highlights. It is k = 1 / opened_scale column units
+per note unit, so at the zoom the canvas opened with it shows at the
+size it has as an ordinary note, and it shows the part of the note
+Column.sheet_span gives, its top edge `oy` in note units. That is worked
+out once, the first time the column needs the sheet's place (the note is
+read then), and holds for the session, so the sheet never moves while it
+grows; ink that grows past its bottom shows over the gap or page 1 until
+the next opening. A canvas far from page 1 never reads the sheet.
+The Sheet button (toggle_sheet) jumps between the sheet and the page it
+was pressed on without scrolling past the pages in between: the column
+is anchored anew on the page jumped to (Column:anchor), so none between
+is measured.
 ]]
 
 local Device = require("device")
@@ -75,18 +91,32 @@ local function tell(text)
 end
 
 function CanvasColumn.install(Canvas)
-    -- Sets up the column for the page note the canvas opened with.
+    -- Sets up the column for the page note the canvas opened with, and
+    -- jumps to the free sheet when the canvas was opened for it.
     function Canvas:setup_column()
         local pages, note = self.pages, self.note
         local doc = pages.ui.document
         local w = note.page.w
         local n = note.page.n
         self.column = {
-            layout = Column.new{ first = n, of = pages.of, w = w,
-                height = function(m) return PageBackdrop.height(doc, m, w) end },
+            layout = Column.new{ first = n, of = pages.of, w = w, sheet = true,
+                height = function(m)
+                    if m == 0 then
+                        return self:sheet_place().h
+                    end
+                    return PageBackdrop.height(doc, m, w)
+                end },
             held = {},
             active = n,
             render_fn = function() self:render_next_page() end,
+            -- The sheet's place (sheet_place) once worked out; the page
+            -- the Sheet button left ({ n, x, dy, scale }: the column view
+            -- with its y from that page's top).
+            sheet = nil,
+            back = nil,
+            -- The column's x at the left of the screen as the canvas
+            -- opened: the pages slid aside (PageNotes.view_for).
+            opened_x = nil,
         }
         -- The column paints every page itself.
         if self.backdrop then
@@ -96,13 +126,63 @@ function CanvasColumn.install(Canvas)
         local first = self:page_entry(n, false)
         first.note, first.k = note, w / note.page.w
         self.column.held[n] = first
+        self.column.opened_x = self:column_view().x
+        if pages.at_sheet then
+            self:jump_to(0, nil, true)
+        end
         self:column_moved()
+    end
+
+    -- Where the free sheet lies, worked out the first time it is needed and
+    -- kept for the session: { k (column units per note unit), oy (the
+    -- note's y at the sheet's top edge), h (its height in column units) }.
+    -- The note is read here and kept for the entry made next
+    -- (sheet_entry), so it is read once.
+    function Canvas:sheet_place()
+        local col = self.column
+        local place = col.sheet
+        if place then
+            return place
+        end
+        local note, unreadable = self.pages:sheet()
+        local k = 1 / (self.opened_scale or 1)
+        local top, bottom = Column.sheet_span(note and note:content_box(), Screen:getHeight(),
+            col.layout.gap / k)
+        place = { k = k, oy = top, h = (bottom - top) * k, note = note, unreadable = unreadable }
+        col.sheet = place
+        return place
+    end
+
+    -- The entry of the free sheet: as a page's, without a document page.
+    function Canvas:sheet_entry()
+        local place = self:sheet_place()
+        local e = { n = 0, k = place.k, oy = place.oy }
+        local note, unreadable = place.note, place.unreadable
+        place.note, place.unreadable = nil, nil
+        if not (note or unreadable) then
+            note, unreadable = self.pages:sheet()
+        end
+        if note then
+            self:page_note_in(e, note)
+        elseif unreadable then
+            e.unreadable = unreadable
+        end
+        return e
+    end
+
+    -- The column y of note y 0 of a held entry: the top of its page, or for
+    -- the sheet the top of the sheet less the part above note y 0.
+    function Canvas:entry_origin(e)
+        return self.column.layout:top(e.n) - e.k * (e.oy or 0)
     end
 
     -- A held page: { n, backdrop, note, k (column units per note unit),
     -- images, paper, autosaver (once it was active), unreadable }. The
     -- note is read from disk when `load` is set and the page has one.
     function Canvas:page_entry(n, load)
+        if n == 0 then
+            return self:sheet_entry()
+        end
         local col = self.column
         local L = col.layout
         local e = { n = n, k = 1, backdrop = PageBackdrop.new{ document = self.pages.ui.document, page = n,
@@ -122,7 +202,7 @@ function CanvasColumn.install(Canvas)
         -- until it gets ink.
         if e.note then
             self:show_highlights(e.note)
-        elseif load and not e.unreadable and self:can_highlight() then
+        elseif load and not e.unreadable and self:book_live() then
             local wanted = Highlights.on_page(self.pages.ui, { n = n, w = L.w, h = L:height(n) })
             local note = wanted[1] and self.pages:note(n, true)
             if note then
@@ -135,7 +215,10 @@ function CanvasColumn.install(Canvas)
 
     function Canvas:page_note_in(e, note)
         note.measure_text = function(el) return self.renderer:measure_text(el) end
-        e.note, e.k = note, self.column.layout.w / note.page.w
+        e.note = note
+        if note.page then
+            e.k = self.column.layout.w / note.page.w
+        end
         e.images = self:new_images(note)
         e.paper = Paper.new(self.renderer, Paper.of(note))
     end
@@ -144,10 +227,17 @@ function CanvasColumn.install(Canvas)
     -- default).
     function Canvas:column_view(v)
         local col = self.column
-        return Column.column_view(v or self.view, col.layout:top(col.active), col.held[col.active].k)
+        local e = col.held[col.active]
+        return Column.column_view(v or self.view, self:entry_origin(e), e.k)
     end
 
-    -- The page in the middle of the screen.
+    -- True while the column shows: not on the card screen of a drawing in
+    -- the sheet, which has a view of its own (canvas_book.lua).
+    function Canvas:in_column()
+        return self.column ~= nil and not self.card
+    end
+
+    -- The page in the middle of the screen, 0 for the free sheet.
     function Canvas:middle_page()
         local col = self.column
         local cv = self:column_view()
@@ -179,7 +269,9 @@ function CanvasColumn.install(Canvas)
             if want[n] then
                 want[n] = nil
             elseif n == col.active then
-                e.backdrop:free()
+                if e.backdrop then
+                    e.backdrop:free()
+                end
             else
                 self:release_page(e)
             end
@@ -199,7 +291,9 @@ function CanvasColumn.install(Canvas)
             tell(_("Saving the note failed."))
             return
         end
-        e.backdrop:free()
+        if e.backdrop then
+            e.backdrop:free()
+        end
         if e.images then
             e.images:free()
         end
@@ -260,22 +354,37 @@ function CanvasColumn.install(Canvas)
         return nil
     end
 
-    -- Makes a held page the active one. Nothing is written, rendered or
+    -- A finger tap on the free sheet while a page is the active one: the
+    -- sheet becomes the active one first (as under the pen), so a tap on
+    -- a drawing's header or a page stamp, which only the sheet holds,
+    -- finds it (Canvas:tap_place).
+    function Canvas:column_tap_at(sx, sy)
+        local col = self.column
+        local __, cy = self:column_view():to_canvas(sx, sy)
+        local e = col.held[0]
+        if col.active ~= 0 and e and e.note and col.layout:page_at(cy, col.active) == 0 then
+            self:switch_page(e)
+        end
+    end
+
+    -- Makes a held page the active one, at `view` (a viewport of its note)
+    -- or where the column shows now. Nothing is written, rendered or
     -- listed: the notes in memory change places.
-    function Canvas:switch_page(e)
+    function Canvas:switch_page(e, view)
         local col = self.column
         if not e.note then
-            local note = self.pages:note(e.n, true)
+            local note = e.n == 0 and self.pages:sheet() or e.n > 0 and self.pages:note(e.n, true)
             if not note then
                 return false
             end
             self:page_note_in(e, note)
         end
         local old = col.held[col.active]
-        old.images, old.paper, old.autosaver = self.images, self.renderer.paper, self.autosaver
-        local cv = self:column_view()
+        if old then
+            old.images, old.paper, old.autosaver = self.images, self.renderer.paper, self.autosaver
+        end
         local note = e.note
-        note.view:set(Column.note_view(cv, col.layout:top(e.n), e.k))
+        note.view:set(view or Column.note_view(self:column_view(), self:entry_origin(e), e.k))
         col.active = e.n
         self.note, self.view = note, note.view
         self.images, self.renderer.images = e.images, e.images
@@ -289,17 +398,9 @@ function CanvasColumn.install(Canvas)
         return true
     end
 
-    -- The page buttons: the next or previous page's top where this page's
-    -- top was (this page: the one in the middle of the screen), at the
-    -- same zoom and sideways place. Nothing past the first or last page.
-    function Canvas:scroll_page(step)
-        local col = self.column
-        local L = col.layout
-        local n = self:middle_page()
-        local m = n + step
-        if not self.active or m < 1 or m > L.of then
-            return
-        end
+    -- Ends what is under way before the view jumps: the stroke, write in
+    -- box mode, a drag or zoom.
+    function Canvas:stop_for_jump()
         self:lift_pen()
         self:leave_write_mode(false)
         self:end_hover()
@@ -307,13 +408,105 @@ function CanvasColumn.install(Canvas)
         g.pan_start, g.zoom_start = nil, nil
         UIManager:unschedule(self.zoom_end_fn)
         self:stop_gesture()
-        self.view.y = self.view.y + (L:top(m) - L:top(n)) / col.held[col.active].k
+    end
+
+    -- Shows the column after the view jumped: holds what is on screen,
+    -- draws it with one refresh and tells the hub.
+    function Canvas:show_jump()
         self:column_moved()
         self:full_repaint("partial")
         if self.sync then
             self.sync:send_view(self.note, true)
         end
         self.autosaver:mark_dirty()
+    end
+
+    -- The page buttons: the next or previous page's top where this page's
+    -- top was (this page: the one in the middle of the screen; the sheet
+    -- before page 1), at the same zoom and sideways place. Nothing past
+    -- the sheet or the last page.
+    function Canvas:scroll_page(step)
+        local col = self.column
+        local L = col.layout
+        local n = self:middle_page()
+        local m = n + step
+        if not self.active or m < L.lowest or m > L.of then
+            return
+        end
+        self:stop_for_jump()
+        self.view.y = self.view.y + (L:top(m) - L:top(n)) / col.held[col.active].k
+        self:show_jump()
+    end
+
+    -- Makes entry n (0 for the free sheet) the active one and the column
+    -- anchored on it (Column:anchor), so no page in between is measured:
+    -- at `at` ({ x, dy, scale }: a column view with its y from n's top),
+    -- or at n's top edge at the zoom of the column now, the sheet with
+    -- its left edge at the left of the screen, as an ordinary note
+    -- shows, a page slid aside as the canvas opened. `quiet` while the canvas opens: nothing is shown.
+    -- Returns false when n's note cannot be read or made (the owner is
+    -- told).
+    function Canvas:jump_to(n, at, quiet)
+        local col = self.column
+        local L = col.layout
+        local cv = self:column_view()
+        local e = col.held[n] or self:page_entry(n, true)
+        local note = e.note
+        if e.unreadable then
+            local u = e.unreadable
+            tell(Messages.note_unreadable(u.kind, u.err, u.path))
+        elseif not note then
+            note = n == 0 and self.pages:sheet() or n > 0 and self.pages:note(n, true)
+        end
+        if not note then
+            if not col.held[n] and e.backdrop then
+                e.backdrop:free()
+            end
+            return false
+        end
+        if not e.note then
+            self:page_note_in(e, note)
+        end
+        if not quiet then
+            self:stop_for_jump()
+        end
+        at = at or { x = n == 0 and 0 or col.opened_x * (self.opened_scale or cv.scale) / cv.scale,
+            dy = 0, scale = cv.scale }
+        L:anchor(n)
+        col.held[n] = e
+        local view = Column.note_view(Geometry.Viewport.new(at.x, at.dy, at.scale), self:entry_origin(e), e.k)
+        if n == col.active then
+            self.view:set(view)
+        else
+            self:switch_page(e, view)
+        end
+        if not quiet then
+            self:show_jump()
+        end
+        return true
+    end
+
+    -- The Sheet button: from a page to the free sheet, and from the sheet
+    -- back to the page it was pressed on (page 1 when it was not), at the
+    -- view it had there.
+    function Canvas:toggle_sheet()
+        local col = self.column
+        if not (self:in_column() and self.active) then
+            return
+        end
+        local n = self:middle_page()
+        if n == 0 then
+            local back = col.back
+            if self:jump_to(back and back.n or 1, back) then
+                col.back = nil
+            end
+            return
+        end
+        local cv = self:column_view()
+        local back = { n = n, x = cv.x, dy = cv.y - col.layout:top(n), scale = cv.scale }
+        if self:jump_to(0) then
+            col.back = back
+        end
     end
 
     -- Paints the screen rect (x, y, w, h) of the column at the active
@@ -330,7 +523,6 @@ function CanvasColumn.install(Canvas)
         local y1, y2 = cv.y + y / s, cv.y + (y + h) / s
         for __, n in ipairs(L:pages_in(y1, y2, col.active)) do
             local e = col.held[n]
-            local top = L:top(n)
             local paper = n == col.active and r.paper or e and e.paper
             if paper and (not r.rough or paper:plain()) then
                 local b1, b2 = L:band(n)
@@ -338,15 +530,18 @@ function CanvasColumn.install(Canvas)
                 local py2 = min(y + h, floor((min(b2, y2) - cv.y) * s + 0.5))
                 if py2 > py1 then
                     r:set_clip(x, py1, w, py2 - py1)
-                    paper:draw(bb, Column.note_view(cv, top, e.k), x, py1, w, py2 - py1)
+                    paper:draw(bb, Column.note_view(cv, self:entry_origin(e), e.k), x, py1, w, py2 - py1)
                     r:set_clip(x, y, w, h)
                 end
             end
-            if e and e.backdrop:draw(bb, Column.note_view(cv, top, 1), r) then
-                colored = true
-            end
-            if not (e and e.backdrop.held) then
-                self:outline_page(n, cv, x, y, w, h)
+            -- The sheet has no document page and no outline.
+            if n > 0 then
+                if e and e.backdrop:draw(bb, Column.note_view(cv, L:top(n), 1), r) then
+                    colored = true
+                end
+                if not (e and e.backdrop.held) then
+                    self:outline_page(n, cv, x, y, w, h)
+                end
             end
         end
         -- The ink, of the passive pages first, each with its own view.
@@ -362,7 +557,7 @@ function CanvasColumn.install(Canvas)
         for __, n in ipairs(order) do
             local e = col.held[n]
             r.images = e.images
-            if r:draw(bb, e.note, Column.note_view(cv, L:top(n), e.k), x, y, w, h, Renderer.KEEP) then
+            if r:draw(bb, e.note, Column.note_view(cv, self:entry_origin(e), e.k), x, y, w, h, Renderer.KEEP) then
                 colored = true
             end
         end
@@ -394,7 +589,7 @@ function CanvasColumn.install(Canvas)
     -- touches it waits.
     function Canvas:render_next_page()
         local col = self.column
-        if not (self.active and col and self.canvas_bb) then
+        if not (self.active and self:in_column() and self.canvas_bb) then
             return
         end
         local g = self.gesture
@@ -410,7 +605,7 @@ function CanvasColumn.install(Canvas)
         local middle = cv.y + self.sh / 2 / cv.scale
         local best, gap
         for n, e in pairs(col.held) do
-            if e.backdrop.due then
+            if e.backdrop and e.backdrop.due then
                 local d = abs(L:top(n) + L:height(n) / 2 - middle)
                 if not best or d < gap or (d == gap and n < best.n) then
                     best, gap = e, d
@@ -479,6 +674,22 @@ function CanvasColumn.install(Canvas)
         self:show_canvas(false, self:redraw_all(), "ui")
     end
 
+    -- The book's own note, which Rename in a book canvas renames: the
+    -- sheet's in memory while held (it holds the latest ink), else read
+    -- now, or a new one. nil when it cannot be read or made (the owner is
+    -- told).
+    function Canvas:book_note()
+        local e = self.column.held[0]
+        if e and e.note then
+            return e.note
+        end
+        local note, unreadable = self.pages:sheet()
+        if unreadable then
+            tell(Messages.note_unreadable(unreadable.kind, unreadable.err, unreadable.path))
+        end
+        return note
+    end
+
     -- The canvas closes: the notes of pages that changed are saved (a
     -- deleted active note is not), the reader goes to the page in the
     -- middle of the screen and hears of every page that may have
@@ -494,7 +705,9 @@ function CanvasColumn.install(Canvas)
             if (e.autosaver or n == col.active) and n ~= middle then
                 self.pages:left(n)
             end
-            e.backdrop:free()
+            if e.backdrop then
+                e.backdrop:free()
+            end
             if e.images and n ~= col.active then
                 e.images:free()
             end

@@ -328,19 +328,19 @@ T.case("back to the old layout: its ink shows again, the other is listed as of a
     T.same(texts, { "p. 3", "p. 3 (other layout)" })
 end)
 
-T.case("deleting a note from the list deletes its picture too", function()
+T.case("deleting the whole note of the book deletes the notes of every layout and their pictures", function()
     doc.size = 16
-    local items = page_items()
     -- Page 3 of this layout has a note; its picture came after it closed.
     Env.advance(PageNotes.PICTURE_WAIT)
     Env.tick()
     local path = store:page_picture(second_id)
     io.open(path, "wb"):close()
-    items[1].hold_callback({ item_table = items, updateItems = function() end })
-    Env.tick()
-    Env.press("Delete")
+    local all = store:book_page_ids(book)
+    T.truthy(#all >= 2, "notes of two layouts")
+    T.truthy(require("kobodraw.notes_browser").delete_book(store, settings, nil, book))
     T.eq(store:load(second_id), nil, "the note is gone")
     T.eq(io.open(path, "rb"), nil, "and its picture")
+    T.eq(#store:book_page_ids(book), 0, "every page note of the book")
     doc.size = 12
 end)
 

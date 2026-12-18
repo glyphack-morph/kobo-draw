@@ -718,9 +718,10 @@ function Canvas:init()
     self:bind_tasks()
     self.autosaver = self:new_autosaver()
     self:setup_input()
-    self:setup_pages()
-    -- The zoom a note beside a book page opened with (start_scale).
+    -- The zoom a note beside a book page opened with (start_scale), taken
+    -- before a book canvas opened for its free sheet jumps there.
     self.opened_scale = self:beside_page() and self.view.scale or nil
+    self:setup_pages()
     self:turn_to_saved()
     -- The picture painter first, so the first render shows the pictures.
     self:setup_pictures()
@@ -1367,15 +1368,15 @@ function Canvas:onCloseWidget()
     self:leave_card(false)
     self:deactivate()
     -- A note deleted with the Delete button is neither saved nor
-    -- remembered as the last note, nor is a page note (its page reaches
-    -- it). Leaving write in box mode above may have changed it and asked
-    -- for a save, which is dropped here.
+    -- remembered as the last note. Leaving write in box mode above may
+    -- have changed it and asked for a save, which is dropped here.
     if self.deleting then
         self.autosaver:discard()
     else
         self:save_now()
-        if not self.note.page then
-            self.settings:set("last_note", self.note.id)
+        local last = self:last_note_id()
+        if last then
+            self.settings:set("last_note", last)
         end
     end
     -- A page canvas puts the reader on the page it showed last.
@@ -1630,10 +1631,14 @@ function Canvas:toolbar_state()
     s.has_menu = self.on_menu ~= nil
     s.connected = is_connected(s.sync)
     s.mouse_shown = s.connected or s.mouse
-    s.can_delete_note = self.on_notes ~= nil and not self.card
+    s.can_delete_note = self.on_notes ~= nil and self:acts_on_list_note()
     s.can_share = self.on_share ~= nil and not self.card
     s.can_rename = self:can_rename()
-    s.can_highlight = self:can_highlight()
+    -- The highlighter stays on the bar on the free sheet of a book canvas,
+    -- where it makes nothing, so the bar does not change as the pen moves
+    -- between the sheet and a page.
+    s.can_highlight = not self.card and self:book_live()
+    s.has_sheet = self:in_column()
     s.has_selection = self:selection_deletable()
     s.paper = Paper.of(self.note)
     s.paper_on = s.paper ~= "none"
@@ -2609,7 +2614,7 @@ function Canvas:pen_down(sx, sy, p, wanted, now)
     pen.start_sx, pen.start_sy = sx, sy
     pen.last_sx, pen.last_sy = sx, sy
     -- In the column of pages the pen's page becomes the active one first.
-    pen.mode = self.column and self:column_pen_mode(sx, sy, wanted) or self:pen_mode_at(sx, sy, wanted)
+    pen.mode = self:in_column() and self:column_pen_mode(sx, sy, wanted) or self:pen_mode_at(sx, sy, wanted)
     -- Live ink and the lasso line go out with AUTO where they land on a
     -- picture (over_pictures): where the pictures are is taken here, for
     -- the view and the note of this contact.
@@ -4074,7 +4079,7 @@ end
 -- began.
 function Canvas:gesture_end()
     self:constrain_view()
-    if self.column then
+    if self:in_column() then
         self:column_moved()
     end
     self:stop_gesture()
@@ -4282,7 +4287,7 @@ function Canvas:zoom_to(ges)
         g.anchor_x, g.anchor_y = start_pt.x, start_pt.y
     end
     self.view:pinch_from(g.zoom_start, g.anchor_x, g.anchor_y, cur_pt.x, cur_pt.y, ges.span / ges.start_span)
-    if self.column then
+    if self:in_column() then
         self:column_min_zoom(cur_pt.x, cur_pt.y)
     end
     self:request_frame()
@@ -4473,6 +4478,7 @@ local ACTION_BUTTONS = {
     share = function(self) self:share_note() end,
     sync = function(self) self:sync_now() end,
     clean = function(self) self:full_repaint("full") end,
+    sheet = function(self) self:toggle_sheet() end,
     screenshot = function(self) self:request_screenshot() end,
     background_off = function(self) self:hide_background() end,
     rotate = function(self) self:rotate() end,
@@ -4588,19 +4594,38 @@ function Canvas:share_note()
     self:open_koreader_ui(function() self.on_share(self.note, nil) end)
 end
 
--- True when the open note is the note of one page of a book: a page
--- canvas, or a note of another layout of a flowing book opened on the
--- picture of its page (PageNotes.open_other). It has the Book button and
--- no Rename.
-function Canvas:beside_page()
-    return self.note.page ~= nil
+-- The note Open last note opens after this one closed, or nil to keep
+-- the one it opens now: the open note, but in a page canvas only once it
+-- is on disk (Open last note opens the book's note from any note of the
+-- book, main.lua open_last), and never a page note alone (another
+-- layout's, reached from its page).
+function Canvas:last_note_id()
+    if self.pages then
+        return not self.store:unwritten(self.note) and self.store:exists(self.note.id) and self.note.id or nil
+    end
+    return not self.note.page and self.note.id or nil
 end
 
--- True when the Rename button renames the open note: not on the card
--- screen, which shows one card of a book note, nor beside a page, whose
--- note is one page's piece and is in no list.
+-- True when the canvas shows a page of a book: a page canvas (also at the
+-- free sheet of a book canvas), or a note of another layout of a flowing
+-- book opened on the picture of its page (PageNotes.open_other). It has
+-- the Book button.
+function Canvas:beside_page()
+    return self.pages ~= nil or self.note.page ~= nil
+end
+
+-- True when the note the Rename and Delete buttons act on is in the notes
+-- list: an ordinary note or the book's own note, which a book canvas
+-- (all pages on one canvas, with the free sheet) stands for as a whole.
+-- Not a page note alone (one page at a time, another layout's), which is
+-- one page's piece of the book's note, and not on the card screen, which
+-- shows one drawing of the book's note.
+function Canvas:acts_on_list_note()
+    return not self.card and (self.column ~= nil or not self:beside_page())
+end
+
 function Canvas:can_rename()
-    return not self.card and not self:beside_page()
+    return self:acts_on_list_note()
 end
 
 -- The Rename button: asks for a new name over the note, the way Rename in
@@ -4613,21 +4638,38 @@ end
 -- Mac is not connected the welcome after reconnecting sends it. Not on
 -- the card screen, which shows one card of a book note (see
 -- toolbar_state).
+--
+-- In a book canvas it renames the book's own note (Canvas:book_note),
+-- whichever page the pen is on: the one note of the book in the list.
+-- When that is not the open note it is saved straight away, and the hub
+-- hears of the new name when the note next opens or syncs.
 function Canvas:rename_note()
     if not self:can_rename() then
         return
     end
+    local note = self.note
+    if self.column then
+        note = self:book_note()
+        if not note then
+            return
+        end
+    end
     self:open_koreader_ui(function()
         NotesBrowser.ask_rename{
-            name = self.note.name,
-            get_note = function() return self.active and self.note or nil end,
+            name = note.name,
+            get_note = function() return self.active and note or nil end,
             save = function()
+                if note ~= self.note then
+                    return self.store:save(note)
+                end
                 self.autosaver:mark_dirty()
                 return self.autosaver:flush()
             end,
             on_done = function(ok)
-                if ok and self.sync then
-                    self.sync:send_snapshot(self.note)
+                if ok and note == self.note and self.sync then
+                    self.sync:send_snapshot(note)
+                elseif ok and note == self.note and self.pages then
+                    self:sync_page_note()
                 end
             end,
         }
@@ -4708,7 +4750,7 @@ end
 -- page of the book instead (book_page_key in canvas_pages.lua). The one
 -- place that decides what the buttons do.
 function Canvas:page_key(direction)
-    if self.pages then
+    if self.pages and not self.card then
         self:book_page_key(direction)
         return true
     end
@@ -4760,11 +4802,34 @@ end
 -- then deletes the open note from the device and shows the notes list.
 -- The button only shows while there is a notes list to go to and not on
 -- the card screen (see toolbar_state).
+--
+-- In a book canvas it deletes the whole note of the book, as Delete of
+-- the book in the notes list does: everything is saved first, so the
+-- question counts every page that has a note, and the canvas closes
+-- (saving nothing new) before the files go.
 function Canvas:confirm_delete_note()
-    if not self.on_notes or self.card then
+    if not (self.on_notes and self:acts_on_list_note()) then
         return
     end
-    NotesBrowser.confirm_delete(self.note.name, function() self:delete_note() end)
+    if not self.column then
+        NotesBrowser.confirm_delete(self.note.name, function() self:delete_note() end)
+        return
+    end
+    if not self:save_now() then
+        return
+    end
+    local store, settings, on_notes = self.store, self.settings, self.on_notes
+    local book = self.pages.book
+    local sheet = store:find_book(book)
+    local name = sheet and (store:load(sheet) or {}).name or Book.note_name(book)
+    NotesBrowser.confirm_delete_book(store, name, sheet, book, function()
+        if not self.active then
+            return
+        end
+        local rotation = self:close_for_list()
+        NotesBrowser.delete_book(store, settings, sheet, book)
+        on_notes(rotation)
+    end)
 end
 
 -- Closes the canvas without saving the note, deletes it from the store

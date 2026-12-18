@@ -67,7 +67,6 @@ local Geometry = require("kobodraw.geometry")
 local Highlights = require("kobodraw.highlights")
 local Images = require("kobodraw.images")
 local Ink = require("kobodraw.ink")
-local NotesBrowser = require("kobodraw.notes_browser")
 local PageBackdrop = require("kobodraw.page_backdrop")
 local Renderer = require("kobodraw.render")
 
@@ -328,11 +327,13 @@ end
 
 -- The "Pages with notes" list.
 
--- The lines of the list: the pages of the open book that have a page
--- note, in page order, then those of a flowing book made with another
--- layout, marked. A tap goes to the page, or opens a note of another
--- layout on the picture of its page (opts.open_other(id)); a hold deletes
--- the note after one question, as the notes list does (NotesBrowser).
+-- The lines of the list: first the free sheet, the book's own note, when
+-- it holds something (a tap opens it, opts.open_sheet()), then the pages
+-- of the open book that have a page note, in page order, then those of a
+-- flowing book made with another layout, marked. A tap goes to the page,
+-- or opens a note of another layout on the picture of its page
+-- (opts.open_other(id)). Nothing here deletes: the notes of a book go
+-- only with the whole note of the book (NotesBrowser.delete_book).
 -- opts as for menu_item.
 function PageOverlay.menu_items(opts)
     local ui = opts.ui
@@ -354,6 +355,10 @@ function PageOverlay.menu_items(opts)
         return a.p.id < b.p.id
     end)
     local items = {}
+    local sheet = book and opts.store:find_book(book)
+    if sheet and opts.store:holds(sheet) then
+        items[1] = { text = _("Free sheet (the book's own note)"), callback = function() opts.open_sheet() end }
+    end
     for __, e in ipairs(list) do
         local n, p = e.n, e.p
         local text
@@ -362,8 +367,7 @@ function PageOverlay.menu_items(opts)
         else
             text = p.empty and T(_("p. %1 (empty)"), n) or T(_("p. %1"), n)
         end
-        local item
-        item = {
+        items[#items + 1] = {
             text = text,
             callback = function()
                 if e.other then
@@ -372,23 +376,7 @@ function PageOverlay.menu_items(opts)
                     BookUI.go_to({ page = n, file = book.file, id = book.id, title = book.title }, book)
                 end
             end,
-            hold_callback = function(touchmenu)
-                NotesBrowser.confirm_delete(Book.page_name(book, n), function()
-                    NotesBrowser.delete_notes(opts.store, opts.settings, { p.id })
-                    PageOverlay.changed(book, n)
-                    local list_items = touchmenu and touchmenu.item_table
-                    for i = #(list_items or {}), 1, -1 do
-                        if list_items[i] == item then
-                            table.remove(list_items, i)
-                        end
-                    end
-                    if touchmenu and touchmenu.updateItems then
-                        touchmenu:updateItems()
-                    end
-                end)
-            end,
         }
-        items[#items + 1] = item
     end
     if #items == 0 then
         items[1] = { text = _("No page has notes yet."), enabled = false }
@@ -397,7 +385,7 @@ function PageOverlay.menu_items(opts)
 end
 
 -- The "Pages with notes" entry of the Draw book menu. opts: ui, store,
--- settings, book() as for attach, and open_other(id).
+-- settings, book() as for attach, open_other(id) and open_sheet().
 function PageOverlay.menu_item(opts)
     return {
         text = _("Pages with notes"),

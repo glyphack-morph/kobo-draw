@@ -282,35 +282,37 @@ T.case("a page note that cannot be read: no ink, both flags", function()
     Env.check_errors()
 end)
 
-T.case("Pages with notes: in page order, tap goes to the page, hold deletes after one question", function()
+T.case("Pages with notes: the sheet first when it holds something, then in page order; tap goes, nothing deletes", function()
     local empty = assert(store:new_page(os.time() + 3, book, { n = 7, w = 600, h = 800 }))
     assert(store:save(empty))
-    local entry
-    for _, item in ipairs(plugin:book_menu_items()) do
-        if item.text == "Pages with notes" then
-            entry = item
+    local function lines()
+        for _, item in ipairs(plugin:book_menu_items()) do
+            if item.text == "Pages with notes" then
+                return item.sub_item_table_func()
+            end
         end
     end
-    T.truthy(entry, "in the book menu")
-    local items = entry.sub_item_table_func()
+    local items = lines()
+    T.truthy(items, "in the book menu")
     local texts = {}
     for i, item in ipairs(items) do
         texts[i] = item.text
+        T.falsy(item.hold_callback, "no hold: page notes go only with the whole note of the book")
     end
     T.same(texts, { "p. 3", "p. 4", "p. 7 (empty)" })
     items[3].callback()
     T.eq(reader.page, 7, "went to page 7")
-    local menu = { item_table = items, updates = 0 }
-    function menu:updateItems() self.updates = self.updates + 1 end
-    items[1].hold_callback(menu, items[1])
-    Env.tick()
-    T.eq(Env.top().kind, "confirm")
-    T.truthy(Env.top().text:find("Mechanics p. 3", 1, true), "the question names the page")
-    T.truthy(store:find_page(book, 3), "nothing deleted before the answer")
-    Env.press("Delete")
-    T.eq(store:find_page(book, 3), nil, "deleted")
-    T.eq(#menu.item_table, 2)
-    T.eq(menu.updates, 1)
+    -- The book's own note: listed first once it holds something.
+    local own = assert(store:create_book(os.time() + 4, book))
+    T.eq(lines()[1].text, "p. 3", "an empty sheet is not listed")
+    own:apply(Ink.change({}, { X.freedraw("s1", "#1e1e1e", 2, { 5, 15 }, { -50, -40 }, { 0.5, 0.5 }, 1, 1) }))
+    assert(store:save(own))
+    items = lines()
+    T.eq(items[1].text, "Free sheet (the book's own note)")
+    T.eq(items[2].text, "p. 3")
+    store:delete(own.id)
+    -- The rest of this file has no note of page 3.
+    store:delete(store:find_page(book, 3))
     view.state.page = 3
     paint()
     T.truthy(is_grey(100, 150), "the reader shows no ink there any more")

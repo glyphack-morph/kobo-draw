@@ -214,6 +214,62 @@ function Book.without_pages(list)
     return out
 end
 
+-- The book's title in the name of one of its page notes (page_name).
+function Book.title_of_page_name(name)
+    return (tostring(name or ""):gsub(" p%. %d+$", ""))
+end
+
+-- The notes of the notes list, one per book: `notes` and `broken` as
+-- Store:list gives them. A book has one line there, its own note: its
+-- page notes get none. A book with page notes and no note of its own
+-- (none that loads, none that does not) gets one line in its place,
+-- made up here and written nowhere:
+--   { book = { id, file }, name (the title), updated (its newest page
+--     note's), stand_in = true }
+-- The one place that decides what "the book's note" is for the list.
+-- Returns the notes with the stand-ins, newest first, and `broken`
+-- without page notes.
+function Book.entries(notes, broken)
+    local lines = {}
+    local function line_of(b)
+        for _, l in ipairs(lines) do
+            if Book.match(b, l.book) then
+                return l
+            end
+        end
+        return nil
+    end
+    for _, list in ipairs({ notes, broken }) do
+        for _, s in ipairs(list) do
+            if s.book and not s.page then
+                lines[#lines + 1] = { book = s.book }
+            end
+        end
+    end
+    local out = Book.without_pages(notes)
+    for _, list in ipairs({ notes, broken }) do
+        for _, s in ipairs(list) do
+            if s.page and s.book then
+                local l = line_of(s.book)
+                if not l then
+                    l = { book = s.book, name = Book.title_of_page_name(s.name), updated = s.updated, stand_in = true }
+                    lines[#lines + 1] = l
+                    out[#out + 1] = l
+                elseif l.stand_in and (s.updated or 0) > (l.updated or 0) then
+                    l.updated = s.updated
+                end
+            end
+        end
+    end
+    table.sort(out, function(x, y)
+        if (x.updated or 0) ~= (y.updated or 0) then
+            return (x.updated or 0) > (y.updated or 0)
+        end
+        return (x.id or "") > (y.id or "")
+    end)
+    return out, Book.without_pages(broken)
+end
+
 -- The page block ready to encode.
 function Book.encode_page(p)
     return codec.object({ n = p.n, w = p.w, h = p.h, of = p.of, layout = p.layout })

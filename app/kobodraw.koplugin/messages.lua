@@ -317,6 +317,29 @@ function Messages.note_not_made(err)
     return T(_("The new note could not be saved: %1"), tostring(err))
 end
 
+-- The note of a book opened from the notes list or Open last note while
+-- the book is no longer at its place on the tablet: its own note opens
+-- alone (`alone`), or there is nothing to show without the pages.
+function Messages.book_gone(file, alone)
+    if alone then
+        return T(_("The book is not on the tablet at its old place any more, so its note opens alone, without its pages:\n%1"),
+            file or "?")
+    end
+    return T(_("The book is not on the tablet at its old place any more, so the notes of its pages cannot show:\n%1"),
+        file or "?")
+end
+
+-- A delete that stopped at a note that could not be deleted: `done` of
+-- `total` went, the rest is still there. name: the note's, when one was
+-- deleted alone.
+function Messages.not_deleted(done, total, err, name)
+    if name then
+        return T(_("The note \"%1\" could not be deleted: %2"), name, tostring(err))
+    end
+    return T(_("Deleting stopped after %1 of %2 notes: %3\nThe other notes are still on this device."),
+        done, total, tostring(err))
+end
+
 -- Notes beside a page, asked for in a flowing book in scroll mode or with
 -- two pages side by side (flowing_page.lua).
 function Messages.page_notes_mode()

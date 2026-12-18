@@ -1145,10 +1145,24 @@ T.case("the file manager's instance: no book, the Draw menu and actions", functi
     local texts = {}
     for _, it in ipairs(p:draw_menu()) do texts[#texts + 1] = it.text end
     T.falsy(table.concat(texts, "|"):find("this book", 1, true), "no book entries")
+    -- The last note is the book's: Open last note opens the book in the
+    -- reader, whose own instance opens the book canvas.
+    local last = shared.store:load(shared.settings:get("last_note"))
+    T.truthy(last and last.book, "the last note is the book's")
+    local opened = #Env.ReaderUI.opened
+    p:onKoboDrawOpen()
+    Env.tick()
+    T.eq(#Env.ReaderUI.opened, opened + 1, "the book opened")
+    T.eq(Env.ReaderUI.opened[#Env.ReaderUI.opened], last.book.file)
+    Env.ReaderUI.instance = nil
+    -- An ordinary note opens as itself.
+    local plain = assert(shared.store:create(os.time()))
+    shared.settings:set("last_note", plain.id)
     p:onKoboDrawOpen()
     Env.tick()
     local c = canvas()
     T.truthy(c, "the last note opened")
+    T.eq(c.note.id, plain.id)
     c:on_button("close")
     Env.tick()
     -- Closing a note from the file manager shows the Draw dialog.

@@ -55,7 +55,8 @@ function CanvasBook.install(Canvas)
     -- element, otherwise nil.
     function Canvas:place_stamp(box)
         local ref = self.stamp_ref
-        if not ref or self.writing or self.card or self:in_card_area(box) then
+        -- Only the book's own note gets stamps, not a page's note.
+        if not ref or self.note.page or self.writing or self.card or self:in_card_area(box) then
             return nil
         end
         self.stamp_ref = nil
@@ -85,11 +86,15 @@ function CanvasBook.install(Canvas)
     end
 
     -- A finger tap on the page: on a card header it offers to open the
-    -- card and to go to its place, on a stamp to go to its place. On the
+    -- card and to go to its place, on a stamp to go to its place. In a
+    -- book canvas a tap on the free sheet looks in the sheet. On the
     -- card screen a tap on the pinned header offers to go to the place,
     -- to read the whole quote when it is cut off, and to leave for the
     -- whole note. Returns true when the tap hit one of them.
     function Canvas:tap_place(sx, sy)
+        if self:in_column() then
+            self:column_tap_at(sx, sy)
+        end
         local c = self.card
         if c then
             if sy < c.layout.pane[2] then

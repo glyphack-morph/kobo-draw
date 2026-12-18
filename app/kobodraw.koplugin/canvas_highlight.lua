@@ -5,7 +5,8 @@ showing KOReader's highlights of the page, giving the owner's changes to
 KOReader, and the highlight entries of the selection's menu.
 
 The page is live (can_highlight) in a page canvas (`pages`) of a reader
-that keeps highlights. Not on the card screen, nor in an ordinary note,
+that keeps highlights. Not on the card screen, nor on the free sheet of a
+book canvas (the highlighter makes nothing there), nor in an ordinary note,
 nor in a note of another layout opened on the picture of its page (no
 `pages`): that one shows the copy it holds as it was, with no Highlighter
 and no Remove highlight.
@@ -49,8 +50,14 @@ end
 function CanvasHighlight.install(Canvas)
     -- True when the page is live: beside a page of the reader's book as
     -- the reader lays it out now, in a reader that keeps highlights.
+    function Canvas:book_live()
+        return self.pages ~= nil and Highlights.supported(self.pages.ui)
+    end
+
+    -- True when the highlighter works on the open note: the note of a live
+    -- page, not the free sheet of a book canvas nor the card screen.
     function Canvas:can_highlight()
-        return self.pages ~= nil and not self.card and Highlights.supported(self.pages.ui)
+        return self.note.page ~= nil and not self.card and self:book_live()
     end
 
     -- A page shows in the canvas (it opens, a page turn, a page of the
@@ -61,7 +68,7 @@ function CanvasHighlight.install(Canvas)
     -- the canvas box that changed, or nil.
     function Canvas:show_highlights(note, wanted)
         note = note or self.note
-        if not (note and note.page and self:can_highlight()) then
+        if not (note and note.page and self:book_live()) then
             return nil
         end
         local ui = self.pages.ui
