@@ -1129,11 +1129,15 @@ function KoboDraw:addToMainMenu(menu_items)
     }
 end
 
--- The Draw submenu, built each time it opens. A failure while building the
--- settings part is logged and shown, and never removes the entry itself.
+-- The Draw submenu, built each time it opens: the book entries, the notes,
+-- then Settings, Help and Update, most used first. KOReader's TouchMenu
+-- shows 10 entries per page unless the table asks for more, and never more
+-- than the screen fits: 12 puts the whole menu on one page upright on the
+-- Libra Colour (13 fit), while sideways (9 fit) only Settings, Help and
+-- Update go to page 2 (tests/smoke_menu.lua, tests/real/menu.lua).
 function KoboDraw:draw_menu()
     local items = self:book_menu_items()
-    local first = {
+    local rest = {
         {
             text = _("New note"),
             callback = function() self:new_note() end,
@@ -1152,48 +1156,49 @@ function KoboDraw:draw_menu()
             callback = function() self:sync_notes() end,
             separator = true,
         },
-    }
-    for __, item in ipairs(first) do
-        items[#items + 1] = item
-    end
-    local ok, settings_items = pcall(self.settings_menu, self)
-    if ok then
-        for __, item in ipairs(settings_items) do
-            items[#items + 1] = item
-        end
-        items[#items].separator = true
-        items[#items + 1] = {
-            text = _("Speed test"),
-            callback = function() self:speed_test() end,
-        }
-        items[#items + 1] = {
-            text = _("Picture speed test"),
-            callback = function() self:picture_test() end,
-        }
-        items[#items + 1] = {
+        {
+            text = _("Settings"),
+            sub_item_table_func = function() return self:safe_menu(self.settings_menu) end,
+        },
+        {
             text = _("Help"),
             keep_menu_open = true,
             callback = function() self:show_help() end,
-        }
-        items[#items + 1] = {
+        },
+        {
             text = _("Update"),
             callback = function() self:update() end,
-        }
+        },
+    }
+    for __, item in ipairs(rest) do
+        items[#items + 1] = item
+    end
+    items.max_per_page = 12
+    return items
+end
+
+-- The entries build(self) returns, built when a sub menu opens. A failure
+-- is logged and said, and the sub menu then holds one entry that says it
+-- again, so the Draw menu and its other entries stay usable.
+function KoboDraw:safe_menu(build)
+    local ok, items = pcall(build, self)
+    if ok then
         return items
     end
-    local message = tostring(settings_items)
+    local message = tostring(items)
     logger.err("kobodraw: building the settings menu failed:", message)
     UIManager:nextTick(function()
         tell(T(_("Draw settings could not be built:\n%1"), message))
     end)
-    items[#items + 1] = {
-        text = _("Settings failed to load (tap for details)"),
-        keep_menu_open = true,
-        callback = function()
-            tell(message)
-        end,
+    return {
+        {
+            text = _("Settings failed to load (tap for details)"),
+            keep_menu_open = true,
+            callback = function()
+                tell(message)
+            end,
+        },
     }
-    return items
 end
 
 -- The entries of the Draw menu that only show while a book is open.
@@ -1312,12 +1317,16 @@ function KoboDraw:choice_item(label, key, choices)
     }
 end
 
+-- Menu item that turns a setting on and off. opts: help (text shown on a
+-- long press), changed (called with the settings after a change),
+-- separator (a line under the item).
 function KoboDraw:toggle_item(label, key, opts)
     local settings = self.shared.settings
     local changed = opts and opts.changed
     return {
         text = label,
         help_text = opts and opts.help,
+        separator = opts and opts.separator,
         checked_func = function() return settings:get(key) == true end,
         callback = function()
             settings:set(key, not settings:get(key))
@@ -1760,110 +1769,168 @@ local function ink_choices()
     return colors, widths, sizes
 end
 
+-- The Draw settings, the whole tree: Settings in the Draw menu lists these
+-- groups, and each group opens its entries, built only when it opens
+-- (KoboDraw:settings_menu). At most 10 entries a group, so each fits one
+-- page (tests/smoke_menu.lua). The help names the groups (help.lua).
+local SETTINGS = {
+    {
+        _("Pen and tools"),
+        function(self)
+            local colors, widths, sizes = ink_choices()
+            return {
+                self:input_item(_("Pen width multiplier"), "pen_multiplier", {
+                    help = _("Device pixels per unit of stroke width at zoom 1 for pen strokes. 4.25 matches Excalidraw on the computer."),
+                }),
+                self:input_item(_("Shape width multiplier"), "width_multiplier", {
+                    help = _("Device pixels per unit of stroke width at zoom 1 for shapes, lines and arrows."),
+                }),
+                self:input_item(_("Eraser radius"), "eraser_radius"),
+                self:choice_item(_("Default color"), "color", colors),
+                self:choice_item(_("Default width"), "width", widths),
+                self:choice_item(_("Text size"), "text_size", sizes),
+                self:toggle_item(_("Snap shapes when the pen rests"), "snap_shapes"),
+                self:choice_item(_("Pen key that pans"), "pan_button", {
+                    { "btn331", _("Key 331 (BTN_STYLUS)") },
+                    { "btn332", _("Key 332 (BTN_STYLUS2)") },
+                }),
+                self:toggle_item(_("Pen reports no pressure"), "pen_no_pressure"),
+            }
+        end,
+    },
+    {
+        _("Notes and books"),
+        function(self)
+            return {
+                self:choice_item(_("Page pattern of new notes"), "paper", {
+                    { "none", _("None") },
+                    { "lined", _("Lined") },
+                    { "grid", _("Grid") },
+                    { "dotted", _("Dots") },
+                    { "mm", _("Millimetre paper") },
+                }),
+                self:toggle_item(_("Open notes with the toolbar shown"), "show_toolbar"),
+                self:toggle_item(_("Bars on the right (left hand)"), "bars_right", {
+                    help = _("The toolbar opens from the top right corner instead of the top left one, so a left hand that holds the pen does not cover it. With a note open it moves at once."),
+                }),
+                self:choice_item(_("Notes beside a page"), "page_notes", {
+                    { "page", _("One page at a time") },
+                    { "column", _("All pages on one canvas") },
+                }),
+                self:toggle_item(_("Draw buttons on pictures in books"), "picture_hold", {
+                    help = _("A long press on a picture in a book shows it full screen with Draw on it, Draw under it and Open drawing above KOReader's own buttons. Off, a long press does what KOReader does."),
+                }),
+                self:input_item(_("Export folder"), "export_dir", {
+                    help = _("Leave empty to use the home folder."),
+                }),
+            }
+        end,
+    },
+    {
+        _("Screen"),
+        function(self)
+            return {
+                self:choice_item(_("Live ink refresh"), "refresh_mode", {
+                    { "a2_pen", _("A2 pen mode (fastest)") },
+                    { "a2", _("A2") },
+                    { "du", _("DU") },
+                    { "ui", _("UI (slower, some colour)") },
+                }),
+                self:input_item(_("Refresh every N samples"), "refresh_every"),
+                self:input_item(_("Refresh interval (ms, 0 = off)"), "refresh_interval_ms"),
+                self:input_item(_("Clean refresh delay (ms)"), "cleanup_delay_ms"),
+                self:choice_item(_("Clean refresh of black ink"), "cleanup_mode", {
+                    { "full", _("Full (sharpest, ink blinks)") },
+                    { "gentle", _("Gentle (no blink)") },
+                    { "off", _("Off") },
+                }),
+                self:toggle_item(_("Live ink in pure black"), "live_black"),
+                self:toggle_item(_("Dither live refresh"), "live_dither"),
+                self:choice_item(_("Refresh after pan or zoom"), "gesture_end_refresh", {
+                    { "full", _("Full (flash, no ghosts)") },
+                    { "partial", _("Partial (no flash)") },
+                }),
+                self:choice_item(_("Refresh while dragging the page"), "drag_refresh", {
+                    { "a2_fast", _("A2, fastest (default)") },
+                    { "fast", _("Fast (DU)") },
+                    { "du", _("DU through KOReader") },
+                    { "off", _("Off (page jumps when you let go)") },
+                }),
+            }
+        end,
+    },
+    {
+        _("Mac"),
+        function(self)
+            return {
+                self:hub_address_item(),
+                self:hub_port_item(),
+                {
+                    text = _("Pair with Mac"),
+                    keep_menu_open = true,
+                    callback = function() self:pair_with_mac() end,
+                },
+                {
+                    text = _("Forget this Mac"),
+                    keep_menu_open = true,
+                    enabled_func = function() return self:mac_here() ~= nil end,
+                    callback = function(touchmenu) self:forget_mac(touchmenu) end,
+                },
+                {
+                    text = _("Test connection"),
+                    keep_menu_open = true,
+                    callback = function() self:test_connection() end,
+                    separator = true,
+                },
+                self:toggle_item(_("Send pen hover to the Mac"), "hover_cursor"),
+            }
+        end,
+    },
+    {
+        _("Email"),
+        function(self) return self:email_menu() end,
+    },
+    {
+        _("Problems and tests"),
+        function(self)
+            return {
+                self:toggle_item(_("Screen updates through KOReader (slower)"), "koreader_updates", {
+                    help = _("Sends every screen update through KOReader instead of straight to the display driver. Slower; turn it on only if the screen does not show what you did, and tell the developer. With a note open it takes effect there at once."),
+                }),
+                self:toggle_item(_("Safe painting (slower)"), "safe_painting", {
+                    changed = apply_painting,
+                    help = _("Paints strokes only through KOReader's own drawing calls instead of writing into screen memory, and shows pictures as outlines while you pinch. Slower; turn it on only if drawing crashes KOReader or paints wrong pixels."),
+                }),
+                self:toggle_item(_("Boost CPU while drawing"), "cpu_boost"),
+                self:input_item(_("Display power down delay (ms, 0 = off)"), "display_pwrdown_delay", {
+                    help = _("How long the display chip stays powered after an update while a note is open. Higher values make the first stroke after a pause appear sooner."),
+                }),
+                self:toggle_item(_("Show pen diagnostics"), "pen_diagnostics"),
+                self:toggle_item(_("Debug logging"), "debug_log", { separator = true }),
+                {
+                    text = _("Speed test"),
+                    callback = function() self:speed_test() end,
+                },
+                {
+                    text = _("Picture speed test"),
+                    callback = function() self:picture_test() end,
+                },
+            }
+        end,
+    },
+}
+
+-- The Settings sub menu: one entry per group of SETTINGS, each building
+-- its entries when it opens.
 function KoboDraw:settings_menu()
-    local colors, widths, sizes = ink_choices()
-    return {
-        self:hub_address_item(),
-        self:hub_port_item(),
-        {
-            text = _("Pair with Mac"),
-            keep_menu_open = true,
-            callback = function() self:pair_with_mac() end,
-        },
-        {
-            text = _("Forget this Mac"),
-            keep_menu_open = true,
-            enabled_func = function() return self:mac_here() ~= nil end,
-            callback = function(touchmenu) self:forget_mac(touchmenu) end,
-        },
-        {
-            text = _("Test connection"),
-            keep_menu_open = true,
-            callback = function() self:test_connection() end,
-            separator = true,
-        },
-        self:choice_item(_("Live ink refresh"), "refresh_mode", {
-            { "a2_pen", _("A2 pen mode (fastest)") },
-            { "a2", _("A2") },
-            { "du", _("DU") },
-            { "ui", _("UI (slower, some colour)") },
-        }),
-        self:input_item(_("Refresh every N samples"), "refresh_every"),
-        self:input_item(_("Refresh interval (ms, 0 = off)"), "refresh_interval_ms"),
-        self:input_item(_("Clean refresh delay (ms)"), "cleanup_delay_ms"),
-        self:choice_item(_("Clean refresh of black ink"), "cleanup_mode", {
-            { "full", _("Full (sharpest, ink blinks)") },
-            { "gentle", _("Gentle (no blink)") },
-            { "off", _("Off") },
-        }),
-        self:input_item(_("Pen width multiplier"), "pen_multiplier", {
-            help = _("Device pixels per unit of stroke width at zoom 1 for pen strokes. 4.25 matches Excalidraw on the computer."),
-        }),
-        self:input_item(_("Shape width multiplier"), "width_multiplier", {
-            help = _("Device pixels per unit of stroke width at zoom 1 for shapes, lines and arrows."),
-        }),
-        self:input_item(_("Eraser radius"), "eraser_radius"),
-        self:choice_item(_("Default color"), "color", colors),
-        self:choice_item(_("Default width"), "width", widths),
-        self:choice_item(_("Text size"), "text_size", sizes),
-        self:choice_item(_("Page pattern of new notes"), "paper", {
-            { "none", _("None") },
-            { "lined", _("Lined") },
-            { "grid", _("Grid") },
-            { "dotted", _("Dots") },
-            { "mm", _("Millimetre paper") },
-        }),
-        self:choice_item(_("Notes beside a page"), "page_notes", {
-            { "page", _("One page at a time") },
-            { "column", _("All pages on one canvas") },
-        }),
-        self:choice_item(_("Pen key that pans"), "pan_button", {
-            { "btn331", _("Key 331 (BTN_STYLUS)") },
-            { "btn332", _("Key 332 (BTN_STYLUS2)") },
-        }),
-        self:toggle_item(_("Draw buttons on pictures in books"), "picture_hold", {
-            help = _("A long press on a picture in a book shows it full screen with Draw on it, Draw under it and Open drawing above KOReader's own buttons. Off, a long press does what KOReader does."),
-        }),
-        self:toggle_item(_("Snap shapes when the pen rests"), "snap_shapes"),
-        self:toggle_item(_("Pen reports no pressure"), "pen_no_pressure"),
-        self:toggle_item(_("Live ink in pure black"), "live_black"),
-        self:toggle_item(_("Dither live refresh"), "live_dither"),
-        self:choice_item(_("Refresh after pan or zoom"), "gesture_end_refresh", {
-            { "full", _("Full (flash, no ghosts)") },
-            { "partial", _("Partial (no flash)") },
-        }),
-        self:choice_item(_("Refresh while dragging the page"), "drag_refresh", {
-            { "a2_fast", _("A2, fastest (default)") },
-            { "fast", _("Fast (DU)") },
-            { "du", _("DU through KOReader") },
-            { "off", _("Off (page jumps when you let go)") },
-        }),
-        self:toggle_item(_("Show pen diagnostics"), "pen_diagnostics"),
-        self:toggle_item(_("Debug logging"), "debug_log"),
-        self:input_item(_("Display power down delay (ms, 0 = off)"), "display_pwrdown_delay", {
-            help = _("How long the display chip stays powered after an update while a note is open. Higher values make the first stroke after a pause appear sooner."),
-        }),
-        self:toggle_item(_("Boost CPU while drawing"), "cpu_boost"),
-        self:toggle_item(_("Safe painting (slower)"), "safe_painting", {
-            changed = apply_painting,
-            help = _("Paints strokes only through KOReader's own drawing calls instead of writing into screen memory, and shows pictures as outlines while you pinch. Slower; turn it on only if drawing crashes KOReader or paints wrong pixels."),
-        }),
-        self:toggle_item(_("Screen updates through KOReader (slower)"), "koreader_updates", {
-            help = _("Sends every screen update through KOReader instead of straight to the display driver. Slower; turn it on only if the screen does not show what you did, and tell the developer. With a note open it takes effect there at once."),
-        }),
-        self:toggle_item(_("Open notes with the toolbar shown"), "show_toolbar"),
-        self:toggle_item(_("Bars on the right (left hand)"), "bars_right", {
-            help = _("The toolbar opens from the top right corner instead of the top left one, so a left hand that holds the pen does not cover it. With a note open it moves at once."),
-        }),
-        self:toggle_item(_("Send pen hover to the Mac"), "hover_cursor"),
-        self:input_item(_("Export folder"), "export_dir", {
-            help = _("Leave empty to use the home folder."),
-        }),
-        {
-            text = _("Email"),
-            sub_item_table_func = function() return self:email_menu() end,
-        },
-    }
+    local groups = {}
+    for i, group in ipairs(SETTINGS) do
+        groups[i] = {
+            text = group[1],
+            sub_item_table_func = function() return self:safe_menu(group[2]) end,
+        }
+    end
+    return groups
 end
 
 return KoboDraw

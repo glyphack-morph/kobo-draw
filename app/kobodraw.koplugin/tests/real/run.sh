@@ -3,7 +3,8 @@
 # against real MuPDF (render.lua), then the plugin in the real reader,
 # headless (reader.lua, with drive.lua), then with all pages in one
 # column (column.lua) on the test PDF render.lua writes and on Alice.pdf,
-# then a flowing book (flowing.lua) on the EPUB make_epub.lua writes.
+# then a flowing book (flowing.lua) on the EPUB make_epub.lua writes,
+# then the Draw menu in the real top menu (menu.lua).
 # Not part of tests/run.lua. Downloads nothing.
 #
 #   app/kobodraw.koplugin/tests/real/run.sh <KOReader build folder> [out folder]
@@ -58,6 +59,7 @@ reader reader.lua Alice.pdf reader "the plugin in the real reader, headless, one
 reader column.lua test.pdf column-mixed "all pages in one column, the mixed-size test PDF"
 reader column.lua Alice.pdf column-alice "all pages in one column, Alice.pdf"
 reader flowing.lua test.epub flowing "a flowing book, test.epub"
+reader menu.lua Alice.pdf menu "the Draw menu in the real TouchMenu, upright and sideways"
 
 echo "logs and screenshots: $out"
 [ $status -eq 0 ] && echo PASS || echo FAIL

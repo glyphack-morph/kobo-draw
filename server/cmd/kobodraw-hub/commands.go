@@ -167,7 +167,7 @@ func pairCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Pairing is open for %s. Now on the Kobo: Draw menu, Pair with Mac.\n", wait)
+	fmt.Printf("Pairing is open for %s. Now on the Kobo: Draw > Settings > Mac > Pair with Mac.\n", wait)
 	req, err := c.waitPair(wait)
 	if err != nil {
 		return err

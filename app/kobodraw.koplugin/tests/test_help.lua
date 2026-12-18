@@ -3,14 +3,14 @@ local Help = require("kobodraw.help")
 
 local tests_dir = debug.getinfo(1, "S").source:sub(2):match("^(.*)/[^/]+$")
 
--- Labels of the entries in the settings menu, read from the source of
+-- Labels of the entries in the settings groups, read from the source of
 -- main.lua, which cannot be loaded outside KOReader. Units and hints in
 -- brackets are dropped.
 local function menu_labels()
     local f = assert(io.open(tests_dir .. "/../main.lua", "rb"))
     local src = f:read("*a")
     f:close()
-    local body = assert(src:match("\nfunction KoboDraw:settings_menu%(%)\n(.-)\nend\n"), "settings_menu not found")
+    local body = assert(src:match("\nlocal SETTINGS = {\n(.-)\n}\n"), "SETTINGS not found")
     local labels = {}
     for label in body:gmatch('self:%a+_item%(_%("(.-)"%)') do
         labels[#labels + 1] = label:gsub("%s*%(.*%)$", "")

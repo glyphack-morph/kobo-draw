@@ -87,7 +87,7 @@ The first time the tablet connects, macOS may ask whether hub may accept incomin
 ## Point the tablet at it and pair
 
 - On the Mac, open pairing: pick Pair a tablet in the Hammerspoon chooser, or run kobodraw-hub pair in a terminal. Pairing stays open for 3 minutes.
-- Tap Pair with Mac in the Draw menu. With no hub address set, the tablet asks the network for a hub with pairing open and uses it (with several it lets you pick one). If it finds none, set the hub address on the tablet to one of the addresses the hub printed (the one on your Wi-Fi, usually en0; port 8788) and tap Pair with Mac again. The tablet shows a code like 7KQ2 M9XD 4RTA W8PN.
+- Tap Pair with Mac in Draw > Settings > Mac. With no hub address set, the tablet asks the network for a hub with pairing open and uses it (with several it lets you pick one). If it finds none, set the hub address on the tablet to one of the addresses the hub printed (the one on your Wi-Fi, usually en0; port 8788) and tap Pair with Mac again. The tablet shows a code like 7KQ2 M9XD 4RTA W8PN.
 - On the Mac, type that code into the Hammerspoon prompt that pops up, or into the waiting kobodraw-hub pair. Spaces, dashes and case do not matter.
 - The tablet says "Paired with" and the Mac's name. From then on it connects by itself.
 

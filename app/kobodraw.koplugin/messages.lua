@@ -17,10 +17,10 @@ local Messages = {}
 -- host is the hub address in use.
 local BLOCK = {
     not_paired = function()
-        return _("This tablet is not paired with a Mac. Open the Draw menu and tap Pair with Mac.")
+        return _("This tablet is not paired with a Mac. Tap Pair with Mac in Draw > Settings > Mac.")
     end,
     unknown_mac = function(host)
-        return T(_("This tablet is not paired with the Mac at %1. Open the Draw menu and tap Pair with Mac."), host)
+        return T(_("This tablet is not paired with the Mac at %1. Tap Pair with Mac in Draw > Settings > Mac."), host)
     end,
     no_tls = function()
         return _("This KOReader has no TLS support (LuaSec is missing), so the tablet cannot talk to the hub. Update KOReader.")

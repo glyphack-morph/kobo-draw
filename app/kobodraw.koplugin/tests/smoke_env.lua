@@ -1211,15 +1211,42 @@ function Env.close_menu(menu)
     Env.tick()
 end
 
--- The item of the settings menu whose text starts with `label`.
-function Env.settings_item(plugin, label)
-    for _, item in ipairs(plugin:settings_menu()) do
-        local text = item.text or (item.text_func and item.text_func())
-        if text and text:sub(1, #label) == label then
-            return item
+-- The text an entry of a menu shows.
+function Env.item_text(item)
+    return item.text or (item.text_func and item.text_func())
+end
+
+-- Every entry of Draw > Settings, as the owner reaches it: the groups, then
+-- the entries of each group, built as opening the group builds them
+-- (main.lua, SETTINGS). Each as { item, path }, path the texts from
+-- Settings down to it.
+function Env.settings_entries(plugin)
+    local out = {}
+    for _, group in ipairs(plugin:settings_menu()) do
+        local name = Env.item_text(group)
+        out[#out + 1] = { item = group, path = { name } }
+        for _, item in ipairs(group.sub_item_table_func()) do
+            out[#out + 1] = { item = item, path = { name, Env.item_text(item) } }
         end
     end
-    error("no settings item " .. label)
+    return out
+end
+
+-- The entry of Draw > Settings, a group or an entry in a group, whose text
+-- starts with `label`. Fails when none or more than one does.
+function Env.settings_item(plugin, label)
+    local found, where
+    for _, e in ipairs(Env.settings_entries(plugin)) do
+        local text = e.path[#e.path]
+        if text and text:sub(1, #label) == label then
+            if found then
+                error("settings item " .. label .. " found twice: in "
+                    .. table.concat(where, " > ") .. " and " .. table.concat(e.path, " > "))
+            end
+            found, where = e.item, e.path
+        end
+    end
+    return found or error("no settings item " .. label)
 end
 
 -- Picks the choice whose text starts with `choice` in a settings item
