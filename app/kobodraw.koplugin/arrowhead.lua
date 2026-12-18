@@ -67,9 +67,9 @@ function Arrowhead.normalize(value)
 end
 
 -- Full size of an arrowhead in scene units (getArrowheadSize), times the
--- factor.
-function Arrowhead.size(kind)
-    local f = Arrowhead.factor
+-- factor `f` (default Arrowhead.factor).
+function Arrowhead.size(kind, f)
+    f = f or Arrowhead.factor
     if kind == "arrow" then
         return 25 * f
     end
@@ -93,13 +93,14 @@ end
 -- Angle in degrees between the arrow and each side of the arrowhead
 -- (getArrowheadAngle). An `arrow` drawn smaller than its full size opens
 -- up from 20 to at most 30 degrees.
-function Arrowhead.angle(kind, size)
+function Arrowhead.angle(kind, size, f)
     if kind == "bar" then
         return 90
     end
     if kind == "arrow" then
-        local full = Arrowhead.size(kind)
-        local shrinkage = max(0, min(1, (full - (size or full)) / (full - 10 * Arrowhead.factor)))
+        f = f or Arrowhead.factor
+        local full = Arrowhead.size(kind, f)
+        local shrinkage = max(0, min(1, (full - (size or full)) / (full - 10 * f)))
         return 20 + 10 * shrinkage
     end
     return 25
@@ -156,7 +157,9 @@ end
 -- Size an arrowhead may grow to when the last segment is too short for it
 -- (getArrowheadSizeBeyondLastSegment); 0 when it does not grow. The
 -- cardinality markers, which the tablet only approximates, never grow.
-function Arrowhead.size_beyond_last_segment(el, position, kind)
+-- `f` as for Arrowhead.size.
+function Arrowhead.size_beyond_last_segment(el, position, kind, f)
+    f = f or Arrowhead.factor
     local c = arrow_corner(el, position)
     if not c or kind:sub(1, 12) == "cardinality_" then
         return 0
@@ -176,31 +179,45 @@ function Arrowhead.size_beyond_last_segment(el, position, kind)
         return c.length / 2
     end
     if kind == "triangle" or kind == "triangle_outline" then
-        return min(max_size, sides_clear_size(c, Arrowhead.angle(kind), 0))
+        return min(max_size, sides_clear_size(c, Arrowhead.angle(kind, nil, f), 0))
     end
     if kind == "arrow" then
-        local legible = Arrowhead.size(kind) / 2
-        local width = (tonumber(el.strokeWidth) or 0) * Arrowhead.factor
+        local legible = Arrowhead.size(kind, f) / 2
+        local width = (tonumber(el.strokeWidth) or 0) * f
         return min(legible, max_size,
-            sides_clear_size(c, Arrowhead.angle(kind, legible), width),
-            sides_clear_size(c, Arrowhead.angle(kind, 0), width))
+            sides_clear_size(c, Arrowhead.angle(kind, legible, f), width),
+            sides_clear_size(c, Arrowhead.angle(kind, 0, f), width))
     end
     return 0
 end
 
--- The size an arrowhead is drawn at on an element: its full size, shrunk
--- to half the last segment (a quarter for diamonds), and grown again as
--- far as the segments before allow.
-function Arrowhead.drawn_size(el, position, kind)
+-- Excalidraw's size of an arrowhead at factor f: its full size, shrunk to
+-- half the last segment (a quarter for diamonds), and grown again as far
+-- as the segments before allow. Also returns the length of the last
+-- segment and that share.
+local function excalidraw_size(el, position, kind, f)
     local tip, prev = corner_points(el.points, position)
-    local full = Arrowhead.size(kind)
+    local full = Arrowhead.size(kind, f)
     local length = dist(tip, prev)
     local share = (kind == "diamond" or kind == "diamond_outline") and 0.25 or 0.5
     local size = min(full, length * share)
     if size < full then
-        size = min(full, max(size, Arrowhead.size_beyond_last_segment(el, position, kind)))
+        size = min(full, max(size, Arrowhead.size_beyond_last_segment(el, position, kind, f)))
     end
-    return size
+    return size, length, share
+end
+
+-- The size an arrowhead is drawn at on an element: Excalidraw's rule with
+-- the factor, but at most a third of the last segment (a sixth for
+-- diamonds), so a short arrow is not all head, and never less than
+-- Excalidraw's own size (factor 1). At factor 1 it is Excalidraw's.
+function Arrowhead.drawn_size(el, position, kind)
+    local f = Arrowhead.factor
+    local size, length, share = excalidraw_size(el, position, kind, f)
+    if f <= 1 then
+        return size
+    end
+    return max(excalidraw_size(el, position, kind, 1), min(size, length * share * 2 / 3))
 end
 
 --[[

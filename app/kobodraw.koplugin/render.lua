@@ -551,14 +551,15 @@ end
 
 -- Paints a short horizontal arrow across the box (x, y, w, h) with one
 -- arrowhead at its "start" (left) or "end" (right), with stroke width 1 as
--- the canvas draws it: a sample for the style panel. The arrow is twice
--- as long as the largest head, so every head shows its full shape, and
+-- the canvas draws it: a sample for the style panel. The arrow is three
+-- times as long as the largest head, so every head shows its full size
+-- (Arrowhead.drawn_size gives a head a third of a shorter arrow), and
 -- zoomed out to fit the box when that is longer than the box. `kind`
 -- "none" draws the bare line.
 function Renderer:draw_arrow_sample(bb, kind, position, x, y, w, h, color)
     local margin = floor(w * 0.15)
     local len = w - 2 * margin
-    local units = max(len, 2 * Arrowhead.size("arrow"))
+    local units = max(len, 3 * Arrowhead.size("arrow"))
     local scale = len / units
     local el = {
         type = "arrow", x = 0, y = 0, strokeWidth = 1,

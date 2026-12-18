@@ -46,11 +46,17 @@ local function arrow_round(c, x1, x2, y, label)
         pts[#pts + 1] = x
         pts[#pts + 1] = y
     end
+    pts[#pts + 1], pts[#pts + 2] = x2, y
     Env.stroke(pts)
     Env.advance(1)
     local el = the_arrow(c)
     T.truthy(el, label .. ": an arrow was drawn")
-    T.eq(Arrowhead.shape(el, "end").size, 15 * Arrowhead.factor, label .. ": the bar has the tablet's size")
+    -- The bar's size by the rule: the full size times the factor, at most
+    -- a third of the arrow, at least Excalidraw's own.
+    local len = math.abs(el.points[#el.points][1])
+    local want = math.min(15 * Arrowhead.factor, math.max(len / 3, math.min(15, len / 2)))
+    T.near(len, x2 - x1, 1, label .. ": the arrow's length")
+    T.near(Arrowhead.shape(el, "end").size, want, 1e-9, label .. ": the bar has the tablet's size")
     Env.shows_full_render(c, label .. ": drawn")
     -- Move it down by a little less than the bar is long, so pieces of the
     -- old bar would stay beside the new one.
@@ -99,6 +105,7 @@ T.case("an arrow drawn, moved, erased, undone and redone leaves its heads whole 
     T.eq(c.renderer.width_multiplier, 3, "the default shape width multiplier")
     T.eq(Arrowhead.factor, 3, "heads follow it")
     arrow_round(c, 150, 450, 300, "default")
+    arrow_round(c, 260, 340, 300, "short")
 end)
 
 T.case("the same at a bigger multiplier set from the menu", function()
@@ -109,6 +116,7 @@ T.case("the same at a bigger multiplier set from the menu", function()
     T.eq(Arrowhead.factor, 5)
     Env.shows_full_render(c, "multiplier 5")
     arrow_round(c, 100, 500, 500, "multiplier 5")
+    arrow_round(c, 260, 340, 500, "short, multiplier 5")
     menu = Env.open_menu(c)
     Env.type_setting(plugin, "Shape width multiplier", 3)
     Env.close_menu(menu)
