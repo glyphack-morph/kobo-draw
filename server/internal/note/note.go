@@ -10,6 +10,7 @@ import (
 	"maps"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"kobodraw/internal/excalidraw"
@@ -812,8 +813,13 @@ func (n *Note) SVG(images map[string]string) []byte {
 	return excalidraw.SVG(n.Elements, images)
 }
 
-// FileIDs returns the file ids the note's pictures show, each once, in
-// drawing order.
+// FileIDs returns the file ids of the pictures whose bytes go with the
+// note, each once: the ones its pictures show, in drawing order, then the
+// picture of its page (Page.Picture), which no element shows.
 func (n *Note) FileIDs() []string {
-	return excalidraw.FileIDs(n.Elements)
+	ids := excalidraw.FileIDs(n.Elements)
+	if p := n.PageOf(); p != nil && p.Picture != "" && !slices.Contains(ids, p.Picture) {
+		ids = append(ids, p.Picture)
+	}
+	return ids
 }

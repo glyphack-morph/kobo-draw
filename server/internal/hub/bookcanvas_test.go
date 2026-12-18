@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -386,6 +387,164 @@ func TestBookCanvasKeepsHighlights(t *testing.T) {
 		}
 		if !(at["n1_r1"] < at["n1_s1"] && at["n1_r2"] < at["n1_s1"]) {
 			t.Errorf("obsidian %v: the highlight is not under the ink: %v", obsidian, at)
+		}
+	}
+}
+
+// epubPage is a page note of mechanics read as an EPUB, page n of layout,
+// 1264 by 1680, holding rectangles with the given ids.
+func epubPage(id string, n int, layout string, ids ...string) *note.Note {
+	pn := pageNoteOf(id, n, ids...)
+	pn.Kobodraw.Book.File = "/mnt/onboard/Books/Classical Mechanics.epub"
+	pn.Kobodraw.Page.W, pn.Kobodraw.Page.H, pn.Kobodraw.Page.Layout = 1264, 1680, layout
+	return pn
+}
+
+// pagePicture names the picture pic as the picture of n's page, and stores
+// its bytes in files unless files is nil (not sent yet). It returns the
+// picture's file id.
+func pagePicture(t *testing.T, n *note.Note, files *fileStore, pic []byte) string {
+	t.Helper()
+	id := fileIDOf(pic)
+	n.Kobodraw.Page.Picture = id
+	if files != nil {
+		if _, _, err := files.put(n.ID(), id, "", pic); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return id
+}
+
+// TestBookCanvasPagePictures: a page of a flowing book whose note names
+// the picture of its page shows that picture under the copies of the
+// highlights and the ink, once the hub has its bytes, and the outline
+// before, as for a note of an older tablet (no picture named). The
+// picture is in the files map (plain) or in the pictures folder with an
+// Embedded Files line (Obsidian). An earlier layout's column shows its
+// own notes on their own pictures.
+func TestBookCanvasPagePictures(t *testing.T) {
+	const layout, earlier = "1339990873 68 1264x1680", "77 120 1264x1680"
+	for _, obsidian := range []bool{false, true} {
+		dir := t.TempDir()
+		files, _ := openFiles(t.TempDir())
+		ex, _ := newExporter(dir, obsidian, files)
+		p := epubPage("n1", 68, layout, "hl", "ink")
+		p.Elements[0].BackgroundColor, p.Elements[0].Opacity, p.Elements[0].Locked = "#FFFF33", 40, true
+		p.Elements[0].CustomData = json.RawMessage(`{"kobodraw":true,"kobodraw_highlight":{"text":"two words"}}`)
+		p.Kobodraw.Updated = 20
+		png := testImage(t, "png", 4, 3)
+		pic := pagePicture(t, p, nil, png)
+		old := epubPage("o1", 68, earlier, "oldink")
+		old.Kobodraw.Updated = 10
+		oldPNG := testImage(t, "png", 3, 4)
+		oldPic := pagePicture(t, old, files, oldPNG)
+
+		// The bytes of the page's picture have not come yet.
+		got, _ := sceneOf(t, exportBook(t, ex, p, old))
+		if got["page_68"].Type != excalidraw.Rectangle || got["page_c1_68"].FileID != oldPic {
+			t.Fatalf("obsidian %v: without the bytes: %+v %+v", obsidian, got["page_68"], got["page_c1_68"])
+		}
+
+		if _, _, err := files.put("n1", pic, "", png); err != nil {
+			t.Fatal(err)
+		}
+		path := exportBook(t, ex, p, old)
+		got, order := sceneOf(t, path)
+		page := got["page_68"]
+		if page.Type != excalidraw.Image || page.FileID != pic || !page.Locked || page.X != 0 || page.Width != 1264 || page.Height != 1680 ||
+			page.Y != got["n1_hl"].Y-10 {
+			t.Errorf("obsidian %v: page %+v", obsidian, page)
+		}
+		at := map[string]int{}
+		for i, el := range order {
+			at[el.ID] = i
+		}
+		if !(at["page_68"] < at["n1_hl"] && at["n1_hl"] < at["n1_ink"] && at["page_c1_68"] < at["o1_oldink"]) {
+			t.Errorf("obsidian %v: order %v", obsidian, at)
+		}
+		if page := got["page_c1_68"]; page.FileID != oldPic || page.X != got["o1_oldink"].X || page.Type != excalidraw.Image {
+			t.Errorf("obsidian %v: earlier layout %+v", obsidian, page)
+		}
+		text := readString(t, path)
+		for _, id := range []string{pic, oldPic} {
+			if obsidian {
+				if !strings.Contains(text, id+": [["+id+".png]]") {
+					t.Errorf("no Embedded Files line for %s:\n%s", id, text)
+				}
+				if _, err := os.Stat(filepath.Join(dir, picturesDir, id+".png")); err != nil {
+					t.Errorf("picture %s not in the vault: %v", id, err)
+				}
+			} else if !strings.Contains(text, `"`+id+`":{"mimeType":"image/png","id":"`+id+`","dataURL":"data:image/png;base64,`) {
+				t.Errorf("plain: no data URL for %s", id)
+			}
+		}
+		if strings.Contains(text, "#page=") {
+			t.Errorf("obsidian %v: an EPUB page links a PDF page", obsidian)
+		}
+		// The record lists the pictures, so the vault's copies are kept.
+		ex.mu.Lock()
+		w := ex.written[bookFile(p)]
+		ex.mu.Unlock()
+		if !slices.Contains(w.Files, pic) || !slices.Contains(w.Files, oldPic) {
+			t.Errorf("obsidian %v: record lists %v", obsidian, w.Files)
+		}
+	}
+}
+
+// TestHubPagePictureArrivesLater: the hub asks for the picture of a page
+// with the note, keeps its bytes while the note names it, and the bytes
+// that come after the canvas was written make the canvas show it; the
+// owner's edit in the file reaches the ink and never the picture.
+func TestHubPagePictureArrivesLater(t *testing.T) {
+	for _, obsidian := range []bool{false, true} {
+		p := epubPage("n1", 68, "1339990873 68 1264x1680", "ink")
+		png := testImage(t, "png", 4, 3)
+		pic := pagePicture(t, p, nil, png)
+		h := bookHub(t, obsidian, p)
+		id := bookFile(p)
+		if need := h.needFiles(protocol.Snapshot{Note: p}); len(need) != 1 || need[0].(protocol.NeedFile).File != pic {
+			t.Fatalf("obsidian %v: need %v", obsidian, need)
+		}
+		path := writeCanvas(t, h, id)
+		if got, _ := sceneOf(t, path); got["page_68"].Type != excalidraw.Rectangle {
+			t.Fatalf("obsidian %v: before the bytes: %+v", obsidian, got["page_68"])
+		}
+		if _, err := h.storeFile("n1", pic, "image/png", png); err != nil {
+			t.Fatal(err)
+		}
+		if !touched(h, "n1") {
+			t.Fatalf("obsidian %v: the bytes did not save the note again", obsidian)
+		}
+		h.persist("n1")
+		if !touched(h, id) {
+			t.Fatalf("obsidian %v: the note did not ask for its canvas", obsidian)
+		}
+		got, _ := sceneOf(t, writeCanvas(t, h, id))
+		if got["page_68"].FileID != pic {
+			t.Fatalf("obsidian %v: after the bytes: %+v", obsidian, got["page_68"])
+		}
+		if len(h.missingFiles(p)) != 0 {
+			t.Errorf("obsidian %v: still missing", obsidian)
+		}
+		// An edit of the ink on the Mac, and one of the page itself.
+		editCanvas(t, path, func(els []map[string]any) []map[string]any {
+			elByID(t, els, "n1_ink")["x"] = 40.0
+			changedOnMac(elByID(t, els, "n1_ink"))
+			elByID(t, els, "page_68")["x"] = 300.0
+			changedOnMac(elByID(t, els, "page_68"))
+			return els
+		})
+		readCanvas(h, id)
+		held := heldNote(t, h, "n1")
+		if el, _ := held.Element("ink"); el.X != 40 || held.Kobodraw.Page.Picture != pic || len(held.Elements) != 1 {
+			t.Errorf("obsidian %v: after the Mac edit: %+v %+v", obsidian, held.Elements, held.Kobodraw.Page)
+		}
+		// Kept while the note names it, also when it is old.
+		old := time.Now().Add(-time.Hour)
+		os.Chtimes(filepath.Join(h.files.noteDir("n1"), pic+".png"), old, old)
+		h.pruneFiles("n1")
+		if !h.files.has("n1", pic) {
+			t.Errorf("obsidian %v: the picture of the page was pruned", obsidian)
 		}
 	}
 }

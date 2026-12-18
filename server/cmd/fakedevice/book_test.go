@@ -396,3 +396,44 @@ func waitScene(t *testing.T, path string, ok func(map[string]excalidraw.Element)
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// TestFakeTabletPagePicture: a page note of an EPUB that names the
+// picture of its page shows the outline in the book's file until the
+// tablet sends the picture's bytes over the files connection, then the
+// picture under the ink, linked from the vault's pictures folder.
+func TestFakeTabletPagePicture(t *testing.T) {
+	export := t.TempDir()
+	_, d := startPairedWith(t, hub.Config{ExportDir: export, Obsidian: true, Quiet: 50 * time.Millisecond},
+		fakeBook("Dune", []string{"Frank Herbert"}))
+	data := testPicture(126, 168)
+	pic := fileID(data)
+	p := note.New(newNoteID()+"p7", "Dune p. 7", time.Now().Unix())
+	p.Kobodraw.Book, p.Kobodraw.Page = d.book, &note.Page{N: 7, W: 1264, H: 1680, Of: 10, Layout: "L1", Picture: pic}
+	ink := d.newElement(excalidraw.Rectangle, "r1")
+	ink.X, ink.Y, ink.Width, ink.Height = 20, 20, 30, 30
+	p.Elements = append(p.Elements, ink)
+	if err := d.t.PutNote(p); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(export, "Pictures.excalidraw.md")
+	waitScene(t, path, func(els map[string]excalidraw.Element) bool {
+		return els[p.ID()+"_r1"].ID != "" && els["page_7"].Type == excalidraw.Rectangle
+	})
+	f, err := d.t.openFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := f.put(p.ID(), pic, "image/png", data); err != nil {
+		t.Fatal(err)
+	}
+	els := waitScene(t, path, func(els map[string]excalidraw.Element) bool { return els["page_7"].FileID == pic })
+	if page := els["page_7"]; page.Type != excalidraw.Image || !page.Locked || page.Width != 1264 || els[p.ID()+"_r1"].Y != page.Y+20 {
+		t.Errorf("page %+v", page)
+	}
+	md, _ := os.ReadFile(path)
+	vault, err := os.ReadFile(filepath.Join(export, "kobodraw-files", pic+".png"))
+	if !bytes.Contains(md, []byte(pic+": [["+pic+".png]]")) || err != nil || !bytes.Equal(vault, data) {
+		t.Errorf("not linked from the vault (%v):\n%s", err, md)
+	}
+}

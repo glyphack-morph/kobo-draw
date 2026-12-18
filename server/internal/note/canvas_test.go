@@ -373,3 +373,66 @@ func TestBookCanvasBlocksAllPages(t *testing.T) {
 		}
 	}
 }
+
+// The picture of a flowing book's page keeps through a round trip and
+// counts among the note's pictures without an element showing it; one
+// that is no file id, or of a note that is no page note, does not.
+func TestPagePicture(t *testing.T) {
+	const pic = "0f3a9c1e5b7d2468ace013579bdf2468ace01357"
+	n, err := note.Decode([]byte(pageDoc(`{"n":68,"w":1264,"h":1680,"layout":"77 120 1264x1680","picture":"` + pic + `"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := n.PageOf(); p == nil || p.Picture != pic {
+		t.Fatalf("page %+v", n.PageOf())
+	}
+	if ids := n.FileIDs(); len(ids) != 1 || ids[0] != pic {
+		t.Errorf("file ids %v", ids)
+	}
+	b, _ := n.Encode()
+	back, err := note.Decode(b)
+	if err != nil || !bytes.Contains(b, []byte(`"picture":"`+pic+`"`)) || !back.Kobodraw.Equal(n.Kobodraw) {
+		t.Fatalf("read back: %v %s", err, b)
+	}
+	c := n.Clone()
+	c.Kobodraw.Page.Picture = ""
+	if c.Kobodraw.Equal(n.Kobodraw) || len(c.FileIDs()) != 0 {
+		t.Error("Equal or FileIDs ignore the picture")
+	}
+	for _, bad := range []string{`3`, `""`, `"a/b"`, `"` + strings.Repeat("a", 200) + `"`} {
+		n, err := note.Decode([]byte(pageDoc(`{"n":3,"w":10,"h":20,"picture":` + bad + `}`)))
+		if err != nil || n.PageOf() == nil || n.PageOf().Picture != "" {
+			t.Errorf("picture %s: %v %+v", bad, err, n.Kobodraw.Page)
+		}
+	}
+	// Shown once, the first note's that has one.
+	img := excalidraw.Defaults(excalidraw.Image)
+	img.ID, img.FileID = "i1", pic
+	n.Elements = append(n.Elements, img)
+	if ids := n.FileIDs(); len(ids) != 1 {
+		t.Errorf("twice: %v", ids)
+	}
+}
+
+// A page with a picture shows it as a locked image at the page's rect, a
+// page without one the outline; a linked PDF page its PDF page.
+func TestBookCanvasPageElements(t *testing.T) {
+	a, b := pageNote("a", 1, 100, 200, 1, rect("r", 0, 0)), pageNote("b", 2, 100, 200, 2, rect("r", 0, 0))
+	pages := note.BookPages([]*note.Note{a, b}, false)
+	pages[0].Picture = "pic1"
+	c, _, links := note.BookCanvas("book-1", "Mechanics", a.Kobodraw.Book, nil, []note.CanvasColumn{{Pages: pages}}, "")
+	els := byID(c.Elements)
+	if p := els["page_1"]; p.Type != excalidraw.Image || p.FileID != "pic1" || !p.Locked || p.Width != 100 || p.Height != 200 || p.Y != 0 {
+		t.Errorf("page 1: %+v", p)
+	}
+	if p := els["page_2"]; p.Type != excalidraw.Rectangle || p.FileID != "" {
+		t.Errorf("page 2: %+v", p)
+	}
+	if c.Elements[0].ID != "page_1" || len(links) != 0 {
+		t.Errorf("order %v links %v", c.Elements[0].ID, links)
+	}
+	c, _, _ = note.BookCanvas("book-1", "Mechanics", a.Kobodraw.Book, nil, []note.CanvasColumn{{Pages: pages}}, "Mechanics.pdf")
+	if p := byID(c.Elements)["page_1"]; p.FileID != note.PageFileID("book-1", "1") {
+		t.Errorf("a PDF page: %+v", p)
+	}
+}

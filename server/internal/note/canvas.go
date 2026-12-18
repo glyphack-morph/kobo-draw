@@ -45,11 +45,14 @@ func (b *Book) Key() string {
 }
 
 // CanvasPage is one page a book canvas shows: page N at the size W by H,
-// with the notes written on it (none for a page without notes).
+// with the notes written on it (none for a page without notes). Picture is
+// the file id of a picture of the page to show under them, "" for none
+// (see pageElement).
 type CanvasPage struct {
-	N     int
-	W, H  float64
-	Notes []*Note
+	N       int
+	W, H    float64
+	Notes   []*Note
+	Picture string
 }
 
 // noted reports whether the note holds an element that is not deleted.
@@ -330,9 +333,8 @@ type area struct{ x1, y1, x2, y2 float64 }
 // their labels, the ink, the box all of it covers and the bands of the
 // pages with notes (their x left to the caller), and puts the offset of
 // each page note into layout. Each page is a locked element at its page
-// rect: with linked an image of file id PageFileID, which the caller
-// links to the PDF page, else a grey rectangle outline. Above it is a
-// locked label "p. N" in the look of the tablet's page stamps.
+// rect (pageElement). Above it is a locked label "p. N" in the look of the
+// tablet's page stamps.
 //
 // x stays as in the page notes, so ink on, left and right of a page stays
 // there. Each page's block (its rect, its label and all of its ink) starts
@@ -443,17 +445,23 @@ func minTime(a, b int64) int64 {
 }
 
 // pageElement is the locked element at the rect of page p, whose top is
-// at y, n being its number with the column's prefix: an image of the page,
-// or a rectangle outline.
+// at y, n being its number with the column's prefix, the one place that
+// decides what shows under a page's ink: with linked an image of file id
+// PageFileID, which the caller links to the PDF page; else the picture of
+// the page (p.Picture) when it has one; else a grey rectangle outline.
 func pageElement(id, n string, p CanvasPage, y float64, linked bool) excalidraw.Element {
-	kind := excalidraw.Rectangle
+	file := p.Picture
 	if linked {
+		file = PageFileID(id, n)
+	}
+	kind := excalidraw.Rectangle
+	if file != "" {
 		kind = excalidraw.Image
 	}
 	el := excalidraw.Defaults(kind)
 	el.ID, el.Y, el.Width, el.Height, el.Locked, el.Seed = "page_"+n, y, p.W, p.H, true, int64(p.N)
-	if linked {
-		el.FileID = PageFileID(id, n)
+	if file != "" {
+		el.FileID = file
 	} else {
 		el.StrokeColor, el.StrokeWidth, el.Roughness, el.Roundness = stampColor, 1, 0, nil
 	}

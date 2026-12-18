@@ -409,6 +409,12 @@ T.case("EPUB: a highlight deleted in the reader leaves the copy when the page sh
 end)
 
 T.case("EPUB: a note of another layout shows its copy as it was, with no tool and no Remove", function()
+    -- The picture of its page, written once no canvas is open.
+    for __ = 1, 3 do
+        Env.advance(PageNotes.PICTURE_WAIT)
+        Env.tick()
+    end
+    T.truthy(store:page_picture(store:load(note_id)), "the picture of its page")
     PageNotes.open_other(plugin, note_id)
     Env.tick()
     local c = Canvas.current()

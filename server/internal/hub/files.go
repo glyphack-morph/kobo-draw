@@ -309,7 +309,11 @@ func (h *Hub) announceFile(noteID, id string, img bgImage) {
 	h.broadcastNote(noteID, protocol.FileReady{Note: noteID, File: id, Type: img.contentType, URL: filePath(noteID, id)})
 }
 
-// storeFile keeps a picture and announces it when it is new.
+// storeFile keeps a picture and announces it when it is new. A new
+// picture of a note the hub holds also saves the note again, so its
+// export file shows the picture also when the bytes came after the note
+// was exported (the picture of a page, say, sent once the tablet wrote
+// it).
 func (h *Hub) storeFile(noteID, id, want string, data []byte) (bgImage, error) {
 	img, created, err := h.files.put(noteID, id, want, data)
 	if err != nil {
@@ -317,6 +321,9 @@ func (h *Hub) storeFile(noteID, id, want string, data []byte) (bgImage, error) {
 	}
 	if created {
 		h.announceFile(noteID, id, img)
+		if h.store.Has(noteID) {
+			h.saver.Touch(noteID)
+		}
 	}
 	return img, nil
 }

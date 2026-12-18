@@ -445,6 +445,15 @@ function SyncClient:ask_merged(id)
     end
 end
 
+-- The note `id` changed on disk outside a canvas (the picture of its
+-- page): its file goes to the hub once the pen is away. Not connected,
+-- the comparison at the next welcome sends it.
+function SyncClient:send_saved(id)
+    if self.state == "ready" then
+        self:_resend_once(id)
+    end
+end
+
 function SyncClient:_resend_once(id)
     for _, r in ipairs(self.resend) do
         if r == id then

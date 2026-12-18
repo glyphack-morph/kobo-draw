@@ -258,13 +258,34 @@ func touched(h *Hub, key string) bool {
 // TestBookCanvasSurvivesPluginSave opens and saves the canvas the way the
 // plugin does, twice, with a change on the tablet after each: the hub
 // takes no edit from it, does not answer it with a write, and writes over
-// it at the next change without keeping a copy.
+// it at the next change without keeping a copy. The same for an EPUB
+// whose pages show their pictures.
 func TestBookCanvasSurvivesPluginSave(t *testing.T) {
+	t.Run("pdf", func(t *testing.T) { survivesPluginSave(t, false) })
+	t.Run("epub", func(t *testing.T) { survivesPluginSave(t, true) })
+}
+
+func survivesPluginSave(t *testing.T, epub bool) {
 	notes := pluginPages()
-	h := bookHub(t, true, notes...)
+	h := bookHub(t, true)
+	pics := map[string]string{}
+	if epub {
+		for i, n := range notes {
+			n.Kobodraw.Book.File = "/mnt/onboard/Books/Classical Mechanics.epub"
+			n.Kobodraw.Page.Layout = "1339990873 68 1264x1680"
+			pics[n.ID()] = pagePicture(t, n, h.files, testImage(t, "png", 3+i, 2))
+		}
+	}
+	putNotes(h, notes...)
 	id := bookFile(notes[0])
 	path := writeCanvas(t, h, id)
 	dir := filepath.Dir(path)
+	if epub {
+		got, _ := sceneOf(t, path)
+		if got["page_1"].FileID != pics["n1"] || got["page_100"].FileID != pics["n100"] {
+			t.Fatalf("pages %+v %+v", got["page_1"], got["page_100"])
+		}
+	}
 	for i := range 2 {
 		pluginSave(t, path)
 		touched(h, id)
@@ -272,8 +293,8 @@ func TestBookCanvasSurvivesPluginSave(t *testing.T) {
 			t.Fatalf("save %d: not read", i+1)
 		}
 		for _, n := range notes {
-			if got := heldNote(t, h, n.ID()); !got.SameDrawing(n) {
-				t.Fatalf("save %d: a plugin save changed %s: %v", i+1, n.ID(), elementIDs(got.Elements))
+			if got := heldNote(t, h, n.ID()); !got.SameDrawing(n) || !got.Kobodraw.Equal(n.Kobodraw) {
+				t.Fatalf("save %d: a plugin save changed %s: %v %+v", i+1, n.ID(), elementIDs(got.Elements), got.Kobodraw.Page)
 			}
 		}
 		if touched(h, id) {

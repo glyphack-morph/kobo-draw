@@ -252,15 +252,44 @@ T.case("one page at a time: write, turn with the page keys, close; the ink shows
     T.eq(#saved.elements, 1)
     T.eq(saved.page.layout, "1012 30 600x800", "the layout is in the file")
     -- The picture of page 3 comes after the canvas closed, none of page 4
-    -- or 5, which have no note.
-    T.truthy(not io.open(store:page_picture(first_id), "rb"), "not while the canvas closes")
-    Env.advance(PageNotes.PICTURE_WAIT)
-    Env.tick()
-    Env.advance(PageNotes.PICTURE_WAIT)
-    Env.tick()
-    local f = io.open(store:page_picture(first_id), "rb")
-    T.truthy(f, "the picture of page 3 is written")
-    f:close()
+    -- or 5, which have no note, and none while a canvas is open again
+    -- (it may hold the note).
+    local sync, sent = plugin.shared.sync, {}
+    local send_saved = sync.send_saved
+    sync.send_saved = function(self, id)
+        sent[#sent + 1] = id
+        return send_saved(self, id)
+    end
+    T.eq(store:page_picture(saved), nil, "not while the canvas closes")
+    local again = open_page()
+    for __ = 1, 3 do
+        Env.advance(PageNotes.PICTURE_WAIT)
+        Env.tick()
+    end
+    T.eq(store:load(first_id).page.picture, nil, "not while a canvas is open")
+    close(again)
+    for __ = 1, 3 do
+        Env.advance(PageNotes.PICTURE_WAIT)
+        Env.tick()
+    end
+    saved = store:load(first_id)
+    local path = store:page_picture(saved)
+    T.truthy(saved.page.picture and path == store:file_path(first_id, saved.page.picture),
+        "the picture of page 3 is written into the note's pictures, and the note names it")
+    T.truthy(saved.updated > saved.created, "a change of the note")
+    T.same(sent, { first_id }, "sent to the hub, which asks for the bytes")
+    T.same(store:missing_files(first_id, { saved.page.picture }), {}, "the bytes the hub asks for are there")
+    sync.send_saved = send_saved
+    T.eq(#saved.elements, 1, "the ink as it was")
+    -- Left again, it has its picture: the index says so, nothing is read.
+    local loads, load = 0, store.load
+    store.load = function(...)
+        loads = loads + 1
+        return load(...)
+    end
+    again.pages:write_picture(3)
+    store.load = load
+    T.eq(loads, 0, "a page with its picture is not read again")
     T.eq(cre.page, 1, "crengine is back where it was")
     -- The reader shows the ink at the screen point it was written at:
     -- the canvas showed the page 400 pixels to the left.
@@ -358,7 +387,7 @@ T.case("a note of another layout opens on the picture of its page", function()
 end)
 
 T.case("without its picture it opens on white and says why", function()
-    os.remove(store:page_picture(first_id))
+    os.remove(store:page_picture(store:load(first_id)))
     local items = page_items()
     items[2].callback()
     Env.tick()
@@ -386,8 +415,8 @@ T.case("deleting the whole note of the book deletes the notes of every layout an
     -- Page 3 of this layout has a note; its picture came after it closed.
     Env.advance(PageNotes.PICTURE_WAIT)
     Env.tick()
-    local path = store:page_picture(second_id)
-    io.open(path, "wb"):close()
+    local path = store:page_picture(store:load(second_id))
+    T.truthy(path, "the picture of page 3 of this layout")
     local all = store:book_page_ids(book)
     T.truthy(#all >= 2, "notes of two layouts")
     T.truthy(require("kobodraw.notes_browser").delete_book(store, settings, nil, book))

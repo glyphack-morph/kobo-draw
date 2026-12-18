@@ -246,6 +246,13 @@ T.case("write, turn: the note is on disk with its ink, the next page shows at th
     T.truthy(not c.note:can_undo(), "the undo history went with the turn")
     T.eq(c.sync, plugin.shared.sync, "a note on disk is told to the hub")
     close(c)
+    -- A PDF page needs no picture of its own: the Mac links the PDF.
+    for __ = 1, 3 do
+        Env.advance(PageNotes.PICTURE_WAIT)
+        Env.tick()
+    end
+    T.eq(store:load(id).page.picture, nil, "no picture of a PDF page")
+    T.eq(store:page_picture(store:load(id)), nil)
 end)
 
 T.case("a held page key turns one page; nothing past the last page", function()

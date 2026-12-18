@@ -470,8 +470,9 @@ func (e *exporter) renderBook(id string, notes []*note.Note) bookRender {
 	var columns []note.CanvasColumn
 	for _, ns := range layouts {
 		pages := note.BookPages(ns, e.allPages)
-		for _, p := range pages {
+		for i, p := range pages {
 			r.shown = append(r.shown, p.Notes...)
+			pages[i].Picture = e.pagePicture(p.Notes)
 		}
 		if len(pages) > 0 {
 			columns = append(columns, note.CanvasColumn{Layout: ns[0].PageOf().Layout, Pages: pages})
@@ -489,6 +490,19 @@ func (e *exporter) renderBook(id string, notes []*note.Note) bookRender {
 		excalidraw.MarkLegacyTextWrap(r.canvas.Elements)
 	}
 	return r
+}
+
+// pagePicture returns the picture of a page that its notes name
+// (Page.Picture) and the hub holds the bytes of, the first such; "" for
+// none, and the page shows as an outline until its bytes arrive (see
+// storeFile).
+func (e *exporter) pagePicture(notes []*note.Note) string {
+	for _, n := range notes {
+		if pic := n.PageOf().Picture; pic != "" && e.files != nil && e.files.has(n.ID(), pic) {
+			return pic
+		}
+	}
+	return ""
 }
 
 // bookDeleted returns the ids the notes list as deleted, as their book's

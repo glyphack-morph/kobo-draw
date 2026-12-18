@@ -196,7 +196,12 @@ local function main(ui)
         local saved = store:load(first_id)
         T.eq(saved and saved.page.layout, FlowingPage.layout(ui.document), "the layout is not in the file")
         wait(PageNotes.PICTURE_WAIT * 3)
-        local f = io.open(store:page_picture(first_id), "rb")
+        saved = store:load(first_id)
+        local pic = saved and saved.page.picture
+        T.truthy(pic, "the note does not name the picture of its page")
+        local path = pic and store:page_picture(saved)
+        T.eq(path, pic and store:file_path(first_id, pic), "the picture is not in the note's pictures")
+        local f = path and io.open(path, "rb")
         T.truthy(f, "no picture of the page")
         if f then
             note("picture of the page:", f:seek("end"), "bytes")

@@ -12,7 +12,10 @@ and
   page = { n = page number from 1, w, h = size of the page in note units
            (the page lies at x 0..w, y 0..h), of = the book's page count
            when the note was made (optional), layout = the layout the page
-           was shown with, in a flowing book only (flowing_page.lua) }
+           was shown with, in a flowing book only (flowing_page.lua),
+           picture = the file id of the picture of the page in the note's
+           pictures folder, in a flowing book only, once it is written
+           (page_notes.lua; no element shows it) }
 A page note is never the book's note: there is one of each page at most,
 and in a flowing book one of each page of each layout.
 
@@ -195,12 +198,13 @@ end
 -- The page block of a decoded kobodraw block as a plain table, or nil
 -- unless n is a whole number from 1 and w and h are sizes above 0. of is
 -- left out unless it is a whole number from 1, layout unless it is a
--- string; unknown fields are dropped.
+-- string, picture unless it is a file id; unknown fields are dropped.
 function Book.page(t)
     if type(t) ~= "table" or not Book.page_number(t.n) or not size(t.w) or not size(t.h) then
         return nil
     end
-    return { n = t.n, w = t.w, h = t.h, of = Book.page_number(t.of), layout = str(t.layout) }
+    local picture = require("kobodraw.ink").valid_file_id(t.picture) and t.picture or nil
+    return { n = t.n, w = t.w, h = t.h, of = Book.page_number(t.of), layout = str(t.layout), picture = picture }
 end
 
 -- The summaries of `list` (Store:list) that are no page notes, in order.
@@ -272,7 +276,7 @@ end
 
 -- The page block ready to encode.
 function Book.encode_page(p)
-    return codec.object({ n = p.n, w = p.w, h = p.h, of = p.of, layout = p.layout })
+    return codec.object({ n = p.n, w = p.w, h = p.h, of = p.of, layout = p.layout, picture = p.picture })
 end
 
 -- References to a place in the book.

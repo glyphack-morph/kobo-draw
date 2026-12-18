@@ -2,7 +2,9 @@
 Notes on disk: one Excalidraw document per note at <dir>/<id>.excalidraw.
 The bytes of a note's pictures live next to it as
 <dir>/<id>.files/<file id>.png or .jpg; the document's files map holds only
-their metadata. A picture larger than the screen may also have a stored
+their metadata. The picture of the page of a page note of a flowing book
+lies there too, as the file its page block names (page.picture), which
+no element shows. A picture larger than the screen may also have a stored
 copy there, <file id>.copy (stored_copy.lua): it is only for drawing on
 this tablet, so nothing here that reads, lists, sends or exports pictures
 ever returns it, and it goes when its picture or note goes.
@@ -72,9 +74,10 @@ function Store:path(id)
     return self.dir .. "/" .. id .. Store.EXT
 end
 
--- The picture of the page of a page note of a flowing book, kept beside
--- it (page_notes.lua).
-function Store:page_picture(id)
+-- Where 0.14.0 book.10 and before kept the picture of the page of a page
+-- note of a flowing book: beside the note. set_page_picture moves it into
+-- the note's pictures folder.
+function Store:old_page_picture(id)
     return self.dir .. "/" .. id .. ".page.png"
 end
 
@@ -249,15 +252,80 @@ function Store:folder_files(id)
     return out
 end
 
+-- The picture of the page of a page note of a flowing book (page_notes.lua)
+-- that is on disk: the file its page block names, else the one kept beside
+-- the note by 0.14.0 book.10 and before. Its path, or nil.
+function Store:page_picture(note)
+    local page = note.page
+    local path = page and page.picture and self:file_path(note.id, page.picture)
+    if path then
+        return path
+    end
+    path = self:old_page_picture(note.id)
+    return file_size(path) and path or nil
+end
+
+-- Gives the page note `note` of a flowing book, which loaded from disk,
+-- the picture of its page, once: unless its page block names a picture
+-- that is on disk, the one 0.14.0 book.10 and before kept beside the note
+-- is moved into its pictures folder, or else write(path) writes it there,
+-- as the picture file_id (a new id, ImageFiles.new_id). The page block
+-- then names it and the note is saved with `now` as its updated time, a
+-- change like any other: the hub gets the note and asks for the
+-- picture's bytes. Returns true when the note changed; false when it had
+-- its picture or is no page note of a flowing book; nil and why not.
+function Store:set_page_picture(note, file_id, write, now)
+    local page = note.page
+    if not (page and page.layout and Ink.valid_file_id(file_id)) then
+        return false
+    end
+    if page.picture and self:has_file(note.id, page.picture) then
+        return false
+    end
+    if self.make_dir then
+        self.make_dir(self:files_dir(note.id))
+    end
+    local path = self:files_dir(note.id) .. "/" .. file_id .. ".png"
+    local old = self:old_page_picture(note.id)
+    local moved = file_size(old) ~= nil
+    local ok, err
+    if moved then
+        ok, err = os.rename(old, path)
+    else
+        ok, err = write(path)
+    end
+    if not ok then
+        return nil, err
+    end
+    local had, updated = page.picture, note.updated
+    page.picture = file_id
+    note:touch(now)
+    ok, err = self:save(note)
+    if not ok then
+        page.picture, note.updated = had, updated
+        if moved then
+            os.rename(path, old)
+        else
+            os.remove(path)
+        end
+        return nil, err
+    end
+    return true
+end
+
 -- Deletes the stored pictures no element of the note shows, with their
 -- stored copies and metadata, and what an interrupted write left. The
 -- file of a picture element the tablet cannot read stays (Note:file_ids
--- with_unread). Run when a note is opened, before any undo history exists
--- that could bring an element back; never while the note is open.
+-- with_unread), as does the picture of its page (page.picture). Run when
+-- a note is opened, before any undo history exists that could bring an
+-- element back; never while the note is open.
 function Store:prune_files(note)
     local keep = {}
     for _, file_id in ipairs(note:file_ids(true)) do
         keep[file_id] = true
+    end
+    if note.page and note.page.picture then
+        keep[note.page.picture] = true
     end
     for _, f in ipairs(self:folder_files(note.id)) do
         if f.kind == "temp" or not keep[f.file_id] then
@@ -455,7 +523,7 @@ end
 -- Deletes a note and its pictures, with their stored copies, and the
 -- picture of its page.
 function Store:delete(id)
-    os.remove(self:page_picture(id))
+    os.remove(self:old_page_picture(id))
     if self.summaries then
         self.summaries[id] = nil
         self.index_dirty = true
@@ -507,6 +575,9 @@ function Store:_load_index()
             if type(s.layout) ~= "string" then
                 s.layout = nil
             end
+            if not Ink.valid_file_id(s.picture) then
+                s.picture = nil
+            end
             if type(s.modified) ~= "number" then
                 s.modified = nil
             end
@@ -521,7 +592,7 @@ function Store:_save_index()
         t[id] = { name = s.name, created = s.created, updated = s.updated, size = s.size, modified = s.modified,
             files = codec.array(s.files or {}),
             book = s.book and codec.object({ id = s.book.id, file = s.book.file }) or nil,
-            page = s.page, layout = s.layout, empty = s.empty }
+            page = s.page, layout = s.layout, picture = s.picture, empty = s.empty }
     end
     if Store.write_atomic(self.dir .. "/" .. Store.INDEX, codec.encode(codec.object(t))) then
         self.index_dirty = false
@@ -687,7 +758,7 @@ end
 -- The page notes of a book, from the index without decoding a note, by
 -- layout ("" for a book with fixed pages, whose notes have none) and page:
 -- { [layout] = { [n] = { id = note id, empty = true when it has no
--- elements } } }. The reader asks at every page turn, so only the first
+-- elements, picture = the file id of the picture of its page } } }. The reader asks at every page turn, so only the first
 -- call of a session lists the notes folder (list(): notes changed, added
 -- or removed while Draw did not watch); from then on save, merge_document
 -- and delete keep the index right and this only walks it. Of two notes of
@@ -716,14 +787,14 @@ function Store:page_notes(book)
     for layout, pages in pairs(best) do
         out[layout] = {}
         for n, b in pairs(pages) do
-            out[layout][n] = { id = b.s.id, empty = not b.bad and b.s.empty == true }
+            out[layout][n] = { id = b.s.id, empty = not b.bad and b.s.empty == true, picture = b.s.picture }
         end
     end
     return out
 end
 
 -- The page notes of a book shown with `layout` (nil for fixed pages):
--- { [n] = { id, empty } } as for page_notes.
+-- { [n] = { id, empty, picture } } as for page_notes.
 function Store:book_pages(book, layout)
     return self:page_notes(book)[layout or ""] or {}
 end

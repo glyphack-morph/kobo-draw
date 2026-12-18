@@ -14,10 +14,12 @@ and offer the free sheet or a picture of the page (ask_instead); while
 KOReader lays the book out again they say to wait. A note of another
 layout opens from Notes in this book (open_other) on the picture of
 its page that was kept when it was written: after the canvas closed,
-never while the pen writes, the page of each note left that is on disk
-and has no picture yet is drawn in grey and written beside the note
-(Store:page_picture; about 75 ms on this machine). A note that has none
-opens on white and says why.
+never while a canvas is open, the page of each note left that is on disk
+and has no picture yet is drawn in grey into the note's pictures folder
+and its page block names it (Store:set_page_picture; about 75 ms on this
+machine). That is a change of the note, sent to the hub with the
+picture's bytes, and the Mac's file of the book shows the picture under
+the page's ink. A note that has none opens on white and says why.
 
 One note per book. With all pages on one canvas (the default) the page
 canvas is the book canvas: the book's own note lies above page 1 as a
@@ -41,9 +43,11 @@ local BookUI = require("kobodraw.book_ui")
 local Canvas = require("kobodraw.canvas_widget")
 local FlowingPage = require("kobodraw.flowing_page")
 local Geometry = require("kobodraw.geometry")
+local ImageFiles = require("kobodraw.image_files")
 local Messages = require("kobodraw.messages")
 local PageBackdrop = require("kobodraw.page_backdrop")
 local PageOverlay = require("kobodraw.page_overlay")
+local Pairing = require("kobodraw.pairing")
 local Paper = require("kobodraw.paper")
 local util = require("util")
 
@@ -65,14 +69,6 @@ end
 
 local function tell(text)
     UIManager:show(InfoMessage:new{ text = text })
-end
-
-local function is_file(path)
-    local f = io.open(path, "rb")
-    if f then
-        f:close()
-    end
-    return f ~= nil
 end
 
 -- Pure parts.
@@ -124,7 +120,7 @@ function Pages.new(plugin, book)
         Pages)
 end
 
--- The index entry { id, empty } of the note of page n, or nil.
+-- The index entry { id, empty, picture } of the note of page n, or nil.
 function Pages:listed(n)
     return self.store:book_pages(self.book, self.layout)[n]
 end
@@ -251,29 +247,46 @@ end
 -- gets in between two.
 PageNotes.PICTURE_WAIT = 1
 
--- Writes the pictures of the pages in `todo` whose note is on disk and has
--- none yet, one per PICTURE_WAIT, while the reader still shows this book
--- in this layout. A picture that cannot be written is left out.
+-- Gives the notes of the pages in `todo` that are on disk the picture of
+-- their page where they have none yet (Store:set_page_picture), one per
+-- PICTURE_WAIT, while the reader still shows this book in this layout.
+-- While a canvas is open, which may hold the note, it waits. A picture
+-- that cannot be written is left out.
 function Pages:write_pictures(todo)
     local function next_one()
         local ui = self.ui
-        local n = table.remove(todo, 1)
-        if not (n and ui.document and not FlowingPage.unready(ui) and FlowingPage.layout(ui.document) == self.layout) then
+        if not (todo[1] and ui.document and not FlowingPage.unready(ui) and FlowingPage.layout(ui.document) == self.layout) then
             return
         end
-        local p = self:listed(n)
-        local path = p and self.store:page_picture(p.id)
-        if p and not is_file(path) then
-            local ok, err = FlowingPage.write_picture(ui.document, n, path)
-            if not ok then
-                logger.warn("kobodraw: the picture of page", n, "was not written:", err)
-            end
+        if not Canvas.current() then
+            self:write_picture(table.remove(todo, 1))
         end
         if todo[1] then
             UIManager:scheduleIn(PageNotes.PICTURE_WAIT, next_one)
         end
     end
     UIManager:scheduleIn(PageNotes.PICTURE_WAIT, next_one)
+end
+
+-- Gives the note of page n the picture of its page; see write_pictures.
+-- A note whose picture is there, by the store's index, is not read.
+function Pages:write_picture(n)
+    local p = self:listed(n)
+    if not p or (p.picture and self.store:has_file(p.id, p.picture)) then
+        return
+    end
+    local note = self.store:load(p.id)
+    if not note then
+        return
+    end
+    local document = self.ui.document
+    local changed, err = self.store:set_page_picture(note, ImageFiles.new_id(Pairing.random_bytes),
+        function(path) return FlowingPage.write_picture(document, n, path) end, os.time())
+    if changed then
+        self.plugin.shared.sync:send_saved(note.id)
+    elseif changed == nil then
+        logger.warn("kobodraw: the picture of page", n, "was not written:", err)
+    end
 end
 
 -- Opens the canvas beside the page the reader shows in the middle of the
@@ -385,9 +398,9 @@ function PageNotes.open_other(plugin, id)
         tell(Messages.note_unreadable(kind, err, store:path(id)))
         return
     end
-    local path = store:page_picture(id)
+    local path = store:page_picture(note)
     local backdrop
-    if is_file(path) then
+    if path then
         backdrop = PageBackdrop.new{ picture = path, w = note.page.w, h = note.page.h }
     end
     note.view:set(PageNotes.view_for({ zoom = 1, oy = 0 }, note.page.w, note.page, Device.screen:getWidth(),

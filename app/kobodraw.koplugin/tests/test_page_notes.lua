@@ -241,9 +241,9 @@ T.case("a flowing book has a note of each page of each layout; the picture goes 
     T.same(s:book_pages(BOOK), { [3] = { id = fixed.id, empty = true } }, "fixed pages have no layout")
     T.eq(s:find_page(BOOK, 3, B), b3.id)
     T.same(new_store(dir):page_notes(BOOK)[A], { [3] = { id = a3.id, empty = false } }, "the index keeps the layout")
-    write(s:page_picture(a3.id), "png")
+    write(s:old_page_picture(a3.id), "png")
     s:delete(a3.id)
-    T.eq(io.open(s:page_picture(a3.id), "rb"), nil, "the picture is deleted with the note")
+    T.eq(io.open(s:old_page_picture(a3.id), "rb"), nil, "the picture is deleted with the note")
     T.same(s:book_pages(BOOK, A), {})
     os.execute('rm -rf "' .. dir .. '"')
 end)
@@ -318,5 +318,101 @@ T.case("an old entry of a note that cannot be read keeps its name and book", fun
     T.eq(#broken, 1)
     T.eq(broken[1].name, "Old")
     T.eq(s:find_book(BOOK), note.id, "so no second book note is made")
+    os.execute('rm -rf "' .. dir .. '"')
+end)
+
+T.case("the picture of a flowing page: named by the page block once written, kept, merged and deleted with the note", function()
+    local PIC, PIC2 = string.rep("a", 40), string.rep("b", 40)
+    T.eq(Book.page({ n = 3, w = 6, h = 8, layout = "L", picture = PIC }).picture, PIC)
+    T.eq(Book.page({ n = 3, w = 6, h = 8, picture = "a/b" }).picture, nil, "no file id")
+    local dir = fresh("picture")
+    local s = new_store(dir)
+    local random = letters()
+    local function writer(data)
+        local calls = 0
+        return function(path)
+            calls = calls + 1
+            write(path, data)
+            return true
+        end, function() return calls end
+    end
+
+    -- A PDF page never gets one.
+    local pdf = assert(s:new_page(1762700001, BOOK, PAGE, random))
+    assert(s:save(pdf))
+    local w, calls = writer("png")
+    T.eq(s:set_page_picture(assert(s:load(pdf.id)), PIC, w, 1762700100), false)
+    T.eq(calls(), 0)
+    T.eq(assert(s:load(pdf.id)).page.picture, nil)
+
+    -- A flowing page: written once, named, saved with a new time.
+    local p = assert(s:new_page(1762700001, BOOK, { n = 3, w = 600, h = 800, layout = "L" }, random))
+    p:apply(Ink.change({}, { box("r1") }))
+    assert(s:save(p))
+    local before = assert(s:load(p.id))
+    T.eq(s:page_picture(before), nil, "none yet")
+    w, calls = writer("page bytes")
+    T.eq(s:set_page_picture(before, PIC, w, 1762700100), true)
+    local loaded = assert(s:load(p.id))
+    T.eq(loaded.page.picture, PIC, "the page block names it")
+    T.eq(loaded.updated, 1762700100, "a change like any other")
+    T.eq(roundtrip(loaded).page.picture, PIC, "kept in the file")
+    T.eq(s:page_picture(loaded), s:files_dir(p.id) .. "/" .. PIC .. ".png")
+    T.same({ s:read_file(p.id, PIC) }, { "page bytes", "image/png" }, "sent as a picture of the note")
+    T.same(loaded:file_ids(), {}, "no element shows it")
+    T.eq(s:set_page_picture(loaded, PIC2, w, 1762700200), false, "once")
+    T.eq(calls(), 1)
+    T.eq(s:book_pages(BOOK, "L")[3].picture, PIC, "the index knows it, so the note need not be read")
+    T.eq(new_store(dir):book_pages(BOOK, "L")[3].picture, PIC, "also from the index file")
+
+    -- Merged from the hub: the tablet's page block stays, also against a
+    -- hub that does not know the field or names another picture.
+    for _, theirs in ipairs({ false, PIC2 }) do
+        local doc = codec.decode(codec.encode(loaded:to_table()))
+        doc.kobodraw.page.picture = theirs or nil
+        doc.kobodraw.updated = 1762700300
+        local mine = assert(s:load(p.id))
+        mine:merge_document(doc)
+        T.eq(mine.page.picture, PIC, "merged with " .. tostring(theirs))
+    end
+
+    -- Kept when the note is opened; a picture no element shows goes.
+    write(s:files_dir(p.id) .. "/" .. PIC2 .. ".png", "stray")
+    s:prune_files(loaded)
+    T.truthy(s:has_file(p.id, PIC), "kept")
+    T.falsy(s:has_file(p.id, PIC2))
+
+    -- Deleted on the tablet: written again under a new id.
+    os.remove(s:files_dir(p.id) .. "/" .. PIC .. ".png")
+    T.eq(s:page_picture(loaded), nil)
+    T.eq(s:set_page_picture(loaded, PIC2, w, 1762700400), true)
+    T.eq(assert(s:load(p.id)).page.picture, PIC2)
+
+    -- One kept beside the note by book.10 and before is moved, not drawn.
+    local old = assert(s:new_page(1762700001, BOOK, { n = 4, w = 600, h = 800, layout = "L" }, random))
+    old:apply(Ink.change({}, { box("r1") }))
+    assert(s:save(old))
+    write(s:old_page_picture(old.id), "old bytes")
+    old = assert(s:load(old.id))
+    T.eq(s:page_picture(old), s:old_page_picture(old.id), "opens on the old one")
+    T.eq(s:set_page_picture(old, PIC, w, 1762700500), true)
+    T.eq(calls(), 2, "not drawn again")
+    T.eq(io.open(s:old_page_picture(old.id), "rb"), nil, "moved")
+    T.same({ s:read_file(old.id, PIC) }, { "old bytes", "image/png" })
+
+    -- A picture that cannot be written leaves the note as it was.
+    local bad = assert(s:new_page(1762700001, BOOK, { n = 5, w = 600, h = 800, layout = "L" }, random))
+    bad:apply(Ink.change({}, { box("r1") }))
+    assert(s:save(bad))
+    bad = assert(s:load(bad.id))
+    local changed, err = s:set_page_picture(bad, PIC, function() return false, "no room" end, 1762700600)
+    T.eq(changed, nil)
+    T.eq(err, "no room")
+    T.eq(bad.page.picture, nil)
+    T.eq(assert(s:load(bad.id)).page.picture, nil)
+
+    -- Deleted with the note.
+    s:delete(p.id)
+    T.eq(io.open(s:files_dir(p.id) .. "/" .. PIC2 .. ".png", "rb"), nil)
     os.execute('rm -rf "' .. dir .. '"')
 end)

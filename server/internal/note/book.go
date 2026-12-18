@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"kobodraw/internal/excalidraw"
 )
 
 // Limits of the book a note names. Longer strings are cut, more authors
@@ -95,24 +97,29 @@ func cut(s string, limit int) string {
 // book when the note was made, 0 when not known. Layout names the text
 // layout the page is of in a flowing book (EPUB and the like), where page
 // N of one font size is not page N of another; "" in a PDF. The hub keeps
-// it as the tablet wrote it.
+// it as the tablet wrote it. Picture is the file id of the tablet's picture
+// of the page, which the note's pictures hold the bytes of without an
+// element showing it; "" when there is none (a PDF page, a tablet before
+// 0.14.0 book.11). The book canvas shows it under the ink.
 type Page struct {
-	N      int     `json:"n"`
-	W      float64 `json:"w"`
-	H      float64 `json:"h"`
-	Of     int     `json:"of,omitempty"`
-	Layout string  `json:"layout,omitempty"`
+	N       int     `json:"n"`
+	W       float64 `json:"w"`
+	H       float64 `json:"h"`
+	Of      int     `json:"of,omitempty"`
+	Layout  string  `json:"layout,omitempty"`
+	Picture string  `json:"picture,omitempty"`
 }
 
 // decodePage reads the page block leniently: a block without a whole page
 // number from 1 or without a positive size is no page block, so the note
 // is an ordinary note, by the tablet's rule (Book.page in book.lua). Whole
 // numbers may come as 41.0 (see wholeNumber). A broken of is left out, as
-// is a layout that is no string or longer than maxLayout bytes.
+// is a layout that is no string or longer than maxLayout bytes and a
+// picture that is no valid file id.
 func decodePage(raw json.RawMessage) *Page {
 	var f struct {
-		N, W, H, Of json.Number
-		Layout      json.RawMessage
+		N, W, H, Of     json.Number
+		Layout, Picture json.RawMessage
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &f) != nil {
 		return nil
@@ -130,6 +137,10 @@ func decodePage(raw json.RawMessage) *Page {
 	var layout string
 	if json.Unmarshal(f.Layout, &layout) == nil && len(strings.TrimSpace(layout)) <= maxLayout {
 		p.Layout = strings.TrimSpace(layout)
+	}
+	var picture string
+	if json.Unmarshal(f.Picture, &picture) == nil && excalidraw.ValidFileID(picture) {
+		p.Picture = picture
 	}
 	return p
 }
