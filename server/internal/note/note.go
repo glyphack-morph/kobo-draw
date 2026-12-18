@@ -220,6 +220,9 @@ type Summary struct {
 	Name    string `json:"name"`
 	Updated int64  `json:"updated"`
 	Page    int    `json:"page,omitempty"`
+	// Book is the key of the note's book (Book.Key), "" for a note of no
+	// book. It is not sent.
+	Book string `json:"-"`
 }
 
 // ErrUnknownElement is returned when an event names an element the note does not have.
@@ -340,6 +343,9 @@ func (n *Note) Summary() Summary {
 	s := Summary{ID: n.ID(), Name: n.Name(), Updated: n.Kobodraw.Updated}
 	if p := n.PageOf(); p != nil {
 		s.Page = p.N
+	}
+	if b := n.Kobodraw.Book; b != nil {
+		s.Book = b.Key()
 	}
 	return s
 }
@@ -729,16 +735,34 @@ func (n *Note) Obsidian(prev *excalidraw.ObsidianFile, o ObsidianOptions) ([]byt
 	if loc == nil {
 		loc = time.Local
 	}
-	page := excalidraw.ObsidianPage{Props: n.obsidianProps(loc), Scene: scene, Texts: blocks, Files: o.Files}
-	if o.DailyLink && n.Kobodraw.Created > 0 {
-		page.Links = append(page.Links, "[["+time.Unix(n.Kobodraw.Created, 0).In(loc).Format(time.DateOnly)+"]]")
+	page := excalidraw.ObsidianPage{Props: n.obsidianProps(loc), Links: n.obsidianLinks(loc, o.DailyLink), Scene: scene, Texts: blocks, Files: o.Files}
+	return excalidraw.ObsidianMarkdown(page, prev), nil
+}
+
+// obsidianLinks returns the links a new file of the note starts its back
+// of the note with: with daily the daily note of the day it was created,
+// then its book.
+func (n *Note) obsidianLinks(loc *time.Location, daily bool) []string {
+	var links []string
+	if daily && n.Kobodraw.Created > 0 {
+		links = append(links, "[["+time.Unix(n.Kobodraw.Created, 0).In(loc).Format(time.DateOnly)+"]]")
 	}
 	if book := n.Kobodraw.Book; book != nil {
 		if link := excalidraw.WikiLink(book.Title); link != "" {
-			page.Links = append(page.Links, link)
+			links = append(links, link)
 		}
 	}
-	return excalidraw.ObsidianMarkdown(page, prev), nil
+	return links
+}
+
+// hubKeys are the properties obsidianProps can write.
+var hubKeys = []string{"book", "author", "created", "updated", "source", excalidraw.IDKey}
+
+// HubText reports whether f, a file the hub wrote for the note without a
+// daily note link (a book canvas), holds no text of the owner's beside
+// its drawing; see excalidraw.ObsidianFile.HubText.
+func (n *Note) HubText(f *excalidraw.ObsidianFile) bool {
+	return f.HubText(hubKeys, n.obsidianLinks(nil, false))
 }
 
 // obsidianProps returns the properties the hub owns, in the order a new

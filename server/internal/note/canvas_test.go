@@ -131,7 +131,7 @@ func TestBookCanvasLayout(t *testing.T) {
 	if len(pages) != 2 || pages[0].N != 1 || pages[1].N != 3 {
 		t.Fatalf("pages %+v", pages)
 	}
-	c := note.BookCanvas("book-1", "Mechanics pages", p1.Kobodraw.Book, pages, true)
+	c, links := note.BookCanvas("book-1", "Mechanics", p1.Kobodraw.Book, nil, []note.CanvasColumn{{Pages: pages}}, "Mechanics.pdf")
 	got := byID(c.Elements)
 	if c.Elements[0].ID != "page_1" || c.Elements[1].ID != "page_3" || c.Elements[2].ID != "label_1" || c.Elements[3].ID != "label_3" {
 		t.Fatalf("order %v", c.Elements[:4])
@@ -155,13 +155,16 @@ func TestBookCanvasLayout(t *testing.T) {
 	if label3.Text != "p. 3" || label3.StrokeColor != "#868e96" || label3.FontSize != 16 || label3.Y+label3.Height+6 != page3.Y {
 		t.Errorf("label %+v", label3)
 	}
-	if c.Kobodraw.Created != 1 || c.Kobodraw.Page != nil || c.ID() != "book-1" || c.Name() != "Mechanics pages" {
+	if len(links) != 2 || links[1].ID != note.PageFileID("book-1", "3") || page3.FileID != links[1].ID || links[1].Raw != "[[Mechanics.pdf#page=3]]" {
+		t.Errorf("links %+v", links)
+	}
+	if c.Kobodraw.Created != 1 || c.Kobodraw.Page != nil || c.ID() != "book-1" || c.Name() != "Mechanics" {
 		t.Errorf("canvas meta %+v", c.Kobodraw)
 	}
 
 	// Without a link, pages are grey outlines.
-	plain := note.BookCanvas("book-1", "Mechanics pages", p1.Kobodraw.Book, pages, false)
-	if el := plain.Elements[0]; el.Type != excalidraw.Rectangle || !el.Locked || el.Width != w {
+	plain, links := note.BookCanvas("book-1", "Mechanics", p1.Kobodraw.Book, nil, []note.CanvasColumn{{Pages: pages}}, "")
+	if el := plain.Elements[0]; el.Type != excalidraw.Rectangle || !el.Locked || el.Width != w || links != nil {
 		t.Errorf("outline %+v", el)
 	}
 	if err := plain.Validate(); err != nil {
@@ -179,12 +182,16 @@ func TestBookCanvasIDsAreUnique(t *testing.T) {
 	a := pageNote("n1", 4, 100, 100, 1, box, text)
 	b := pageNote("n2", 4, 100, 100, 2, rect("r1", 0, 0))
 	c := pageNote("n3", 5, 100, 100, 3, rect("r1", 0, 0))
-	canvas := note.BookCanvas("book-1", "x", a.Kobodraw.Book, note.BookPages([]*note.Note{a, b, c}, false), true)
+	sheet := note.New("own", "x", 0)
+	sheet.Elements = []excalidraw.Element{rect("r1", 0, 0)}
+	canvas, _ := note.BookCanvas("book-1", "x", a.Kobodraw.Book, []*note.Note{sheet, sheet},
+		[]note.CanvasColumn{{Pages: note.BookPages([]*note.Note{a, b, c}, false)}, {Pages: note.BookPages([]*note.Note{a}, false)}}, "x.pdf")
 	if err := canvas.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	got := byID(canvas.Elements)
-	if len(got) != len(canvas.Elements) || got["4_1_r1"].ID == "" || got["5_0_r1"].ID == "" {
+	if len(got) != len(canvas.Elements) || got["4_1_r1"].ID == "" || got["5_0_r1"].ID == "" || got["c1_4_0_r1"].ID == "" ||
+		got["s0_r1"].ID == "" || got["s1_r1"].ID == "" || got["page_c1_4"].FileID == got["page_4"].FileID {
 		t.Fatalf("ids %v", got)
 	}
 	if r := got["4_0_r1"]; r.GroupIDs[0] != "4_0_g1" || !strings.Contains(string(r.BoundElements), `"4_0_t1"`) {
@@ -192,6 +199,69 @@ func TestBookCanvasIDsAreUnique(t *testing.T) {
 	}
 	if *got["4_0_t1"].ContainerID != "4_0_r1" || a.Elements[0].GroupIDs[0] != "g1" {
 		t.Error("the container did not follow, or the page note changed")
+	}
+}
+
+// TestBookCanvasSheetsAndColumns: the book's own notes lie above the
+// first page, as they are, and earlier layouts lie to the right.
+func bounds(el excalidraw.Element) (x1, y1, x2, y2 float64) { return el.Bounds() }
+
+func TestBookCanvasSheetsAndColumns(t *testing.T) {
+	text := excalidraw.Defaults(excalidraw.Text)
+	text.ID, text.X, text.Y, text.Text, text.Locked = "t1", 500, -800, "a card", true
+	text.CustomData = []byte(`{"kobodraw_card":{"id":"c1","part":"quote"}}`)
+	text.Normalize()
+	pic := excalidraw.Defaults(excalidraw.Image)
+	pic.ID, pic.X, pic.Y, pic.Width, pic.Height, pic.FileID, pic.GroupIDs = "i1", 500, -700, 300, 120, "f1", []string{"g1"}
+	stroke := rect("s1", 520, -560)
+	stroke.GroupIDs = []string{"g1"}
+	own := note.New("own", "My book", 1)
+	own.Elements = []excalidraw.Element{text, pic, stroke}
+	second := note.New("own2", "Second", 2)
+	second.Elements = []excalidraw.Element{rect("x", 0, 0)}
+	empty := note.New("own3", "Empty", 3)
+	p1 := pageNote("n1", 1, 100, 200, 5, rect("a", -20, -50))
+	q1 := pageNote("q1", 1, 300, 400, 4, rect("a", 0, 0))
+	c, _ := note.BookCanvas("book-1", "My book", own.Kobodraw.Book, []*note.Note{own, empty, second},
+		[]note.CanvasColumn{{Layout: "new", Pages: note.BookPages([]*note.Note{p1}, false)}, {Layout: "old", Pages: note.BookPages([]*note.Note{q1}, false)}}, "")
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	got := byID(c.Elements)
+	// The first column's top: the ink above page 1.
+	_, top, _, _ := bounds(got["1_0_a"])
+	minX, minY, maxY := 1e9, 1e9, -1e9
+	for _, id := range []string{"s0_t1", "s0_i1", "s0_s1"} {
+		x1, y1, _, y2 := bounds(got[id])
+		minX, minY, maxY = min(minX, x1), min(minY, y1), max(maxY, y2)
+	}
+	if minX != 0 || maxY != top-note.PageGap {
+		t.Errorf("sheet box x %g bottom %g, want 0 and %g", minX, maxY, top-note.PageGap)
+	}
+	// Moved as one block, not scaled, everything else as it was.
+	ti, pi := got["s0_t1"], got["s0_i1"]
+	if pi.X-ti.X != 0 || pi.Y-ti.Y != 100 || pi.Width != 300 || pi.Height != 120 || pi.FileID != "f1" || pi.GroupIDs[0] != "s0_g1" ||
+		!ti.Locked || string(ti.CustomData) != string(text.CustomData) || ti.Text != "a card" {
+		t.Errorf("sheet %+v %+v", ti, pi)
+	}
+	// The second sheet lies above the first; the empty one takes no room.
+	if x1, _, _, y2 := bounds(got["s2_x"]); y2 != minY-note.PageGap || x1 != 0 {
+		t.Errorf("second sheet %+v, first top %g", got["s2_x"], minY)
+	}
+	// The earlier layout lies right of the first column, under its label.
+	if left, _, _, _ := bounds(got["c1_1_0_a"]); left != got["page_1"].Width+note.PageGap || got["c1_1_0_a"].X != got["page_c1_1"].X {
+		t.Errorf("second column at %g, first ends at %g", left, got["page_1"].Width)
+	}
+	if l := got["layout_1"]; l.Text != "Earlier layout "+note.LayoutTag("old") || l.X != got["page_c1_1"].X-1 || l.Y+l.Height > got["label_c1_1"].Y || !l.Locked {
+		t.Errorf("layout label %+v", l)
+	}
+	if c.Kobodraw.Created != 1 || c.Kobodraw.Updated != 5 {
+		t.Errorf("times %+v", c.Kobodraw)
+	}
+	// Without pages the sheet ends PageGap above y 0.
+	alone, _ := note.BookCanvas("book-1", "My book", own.Kobodraw.Book, []*note.Note{own}, nil, "")
+	if _, _, _, y2 := bounds(byID(alone.Elements)["s0_s1"]); y2 != -note.PageGap {
+		t.Errorf("alone: bottom %g", y2)
 	}
 }
 

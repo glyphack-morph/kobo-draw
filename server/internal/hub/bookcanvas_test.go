@@ -36,7 +36,7 @@ func pageNoteOf(id string, n int, ids ...string) *note.Note {
 // exportBook writes the canvas of notes and fails the test on an error.
 func exportBook(t *testing.T, ex *exporter, notes ...*note.Note) string {
 	t.Helper()
-	p, err := ex.ExportBook(canvasID(notes[0]), notes)
+	p, err := ex.ExportBook(bookFile(notes[0]), notes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,20 +89,20 @@ func TestBookCanvasObsidian(t *testing.T) {
 	}
 	ex, _ := newExporter(dir, true, files)
 	path := exportBook(t, ex, p41, p3)
-	if filepath.Base(path) != "Classical Mechanics pages.excalidraw.md" {
+	if filepath.Base(path) != "Classical Mechanics.excalidraw.md" {
 		t.Fatalf("path %s", path)
 	}
 	md := readString(t, path)
-	id := canvasID(p3)
+	id := bookFile(p3)
 	lines := map[string]string{}
 	for _, m := range embeddedVaultFile.FindAllStringSubmatch(md[strings.Index(md, "## Embedded Files\n"):], -1) {
 		lines[m[1]] = m[2]
 	}
-	if lines[note.PageFileID(id, 3)] != "Classical Mechanics.pdf#page=3" || lines[note.PageFileID(id, 41)] != "Classical Mechanics.pdf#page=41" ||
+	if lines[note.PageFileID(id, "3")] != "Classical Mechanics.pdf#page=3" || lines[note.PageFileID(id, "41")] != "Classical Mechanics.pdf#page=41" ||
 		lines[picID] != picID+".png" || len(lines) != 3 {
 		t.Fatalf("embedded files %v in\n%s", lines, md)
 	}
-	if !strings.Contains(md, note.PageFileID(id, 3)+": [[Classical Mechanics.pdf#page=3]]\n\n") || !strings.Contains(md, "kobodraw-id: "+id+"\n") ||
+	if !strings.Contains(md, note.PageFileID(id, "3")+": [[Classical Mechanics.pdf#page=3]]\n\n") || !strings.Contains(md, "kobodraw-id: "+id+"\n") ||
 		!strings.Contains(md, "book: \"[[Classical Mechanics]]\"") {
 		t.Errorf("file:\n%s", md)
 	}
@@ -112,7 +112,7 @@ func TestBookCanvasObsidian(t *testing.T) {
 	got, order := sceneOf(t, path)
 	for i, n := range []int{3, 41} {
 		el := order[i]
-		if el.ID != fmt.Sprint("page_", n) || el.Type != excalidraw.Image || !el.Locked || el.FileID != note.PageFileID(id, n) ||
+		if el.ID != fmt.Sprint("page_", n) || el.Type != excalidraw.Image || !el.Locked || el.FileID != note.PageFileID(id, fmt.Sprint(n)) ||
 			el.Status != "saved" || el.Scale != [2]float64{1, 1} || string(el.Crop) != "null" || el.Width != 100 || el.Height != 200 {
 			t.Errorf("page element %d: %+v", i, el)
 		}
@@ -125,7 +125,7 @@ func TestBookCanvasObsidian(t *testing.T) {
 	dj := pageNoteOf("d1", 1, "r1")
 	dj.Kobodraw.Book = &note.Book{Title: "Scans", File: "/mnt/onboard/Scans.djvu", ID: "b-7"}
 	md = readString(t, exportBook(t, ex, dj))
-	if el, _ := sceneOf(t, filepath.Join(dir, "Scans pages.excalidraw.md")); el["page_1"].Type != excalidraw.Rectangle || strings.Contains(md, "#page=") {
+	if el, _ := sceneOf(t, filepath.Join(dir, "Scans.excalidraw.md")); el["page_1"].Type != excalidraw.Rectangle || strings.Contains(md, "#page=") {
 		t.Errorf("djvu canvas:\n%s", md)
 	}
 }
@@ -135,14 +135,14 @@ func TestBookCanvasPlain(t *testing.T) {
 	ex, _ := newExporter(dir, false, nil)
 	p := pageNoteOf("n1", 1, "r1")
 	path := exportBook(t, ex, p)
-	if filepath.Base(path) != "Classical Mechanics pages.excalidraw" {
+	if filepath.Base(path) != "Classical Mechanics.excalidraw" {
 		t.Fatalf("path %s", path)
 	}
 	got, _ := sceneOf(t, path)
 	if el := got["page_1"]; el.Type != excalidraw.Rectangle || !el.Locked || got["label_1"].Text != "p. 1" || got["1_0_r1"].ID == "" {
 		t.Errorf("plain canvas %v", got)
 	}
-	if !strings.Contains(readString(t, path), `"id":"`+canvasID(p)+`"`) {
+	if !strings.Contains(readString(t, path), `"id":"`+bookFile(p)+`"`) {
 		t.Error("the file does not name the canvas")
 	}
 }
@@ -168,14 +168,14 @@ func TestBookCanvasNeverOverwrites(t *testing.T) {
 	dir := t.TempDir()
 	ex, _ := newExporter(dir, true, nil)
 	p := pageNoteOf("n1", 1, "r1")
-	other := filepath.Join(dir, "Classical Mechanics pages.excalidraw.md")
+	other := filepath.Join(dir, "Classical Mechanics.excalidraw.md")
 	writeString(t, other, "the user's file")
 	ex.Reserve([]*note.Note{p})
 	path := exportBook(t, ex, p)
-	if want := "Classical Mechanics pages (" + canvasID(p) + ").excalidraw.md"; filepath.Base(path) != want || readString(t, other) != "the user's file" {
+	if want := "Classical Mechanics (" + bookFile(p) + ").excalidraw.md"; filepath.Base(path) != want || readString(t, other) != "the user's file" {
 		t.Fatalf("canvas at %s", path)
 	}
-	n := note.New("20261217-100000-abcd", "Classical Mechanics pages", 5)
+	n := note.New("20261217-100000-abcd", "Classical Mechanics", 5)
 	if np := export(t, ex, n); np == path || np == other {
 		t.Fatalf("the note was written to %s", np)
 	}
@@ -183,7 +183,7 @@ func TestBookCanvasNeverOverwrites(t *testing.T) {
 	os.Remove(path)
 	os.Remove(other)
 	ex2, _ := newExporter(dir, true, nil)
-	q := note.New("20261217-100000-efgh", "Classical Mechanics pages", 1)
+	q := note.New("20261217-100000-efgh", "Classical Mechanics", 1)
 	ex2.Reserve([]*note.Note{q, p})
 	qp := export(t, ex2, q)
 	if cp := exportBook(t, ex2, p); cp == qp || !strings.Contains(readString(t, qp), "kobodraw-id: "+q.ID()) {
@@ -234,7 +234,7 @@ func TestBookCanvasWhenTheLastNoteEmpties(t *testing.T) {
 	dir := t.TempDir()
 	ex, _ := newExporter(dir, true, nil)
 	p := pageNoteOf("n1", 1)
-	if _, err := ex.ExportBook(canvasID(p), []*note.Note{p}); !errors.Is(err, errUpToDate) {
+	if _, err := ex.ExportBook(bookFile(p), []*note.Note{p}); !errors.Is(err, errUpToDate) {
 		t.Fatalf("an empty book: %v", err)
 	}
 	if m, _ := filepath.Glob(filepath.Join(dir, "*")); len(m) != 0 {
@@ -258,7 +258,7 @@ func TestHubBuildsTheBookCanvas(t *testing.T) {
 	d := dialDevice(t, h)
 	p := pageNoteOf("20261217-100000-p041", 41, "f1")
 	sendNote(t, d, p)
-	path := filepath.Join(exportDir, "Classical Mechanics pages.excalidraw.md")
+	path := filepath.Join(exportDir, "Classical Mechanics.excalidraw.md")
 	waitFor(t, func() bool { b, _ := os.ReadFile(path); return strings.Contains(string(b), `"41_0_f1"`) })
 
 	d.send(`{"t":"add","note":"` + p.ID() + `","el":` + rectJSON("f2", 5, time.Now().UnixMilli()) + `}`)
@@ -325,64 +325,56 @@ func benchmarkBookCanvas(b *testing.B, pages, strokes int, obsidian bool) {
 	}
 	for i := 0; b.Loop(); i++ {
 		notes[0].Elements[0].X = float64(i) // a change, so it is written
-		if _, err := ex.ExportBook(canvasID(notes[0]), notes); err != nil {
+		if _, err := ex.ExportBook(bookFile(notes[0]), notes); err != nil {
 			b.Fatal(err)
 		}
 	}
-	info, _ := os.Stat(filepath.Join(dir, "Classical Mechanics pages"+ex.ext()))
+	info, _ := os.Stat(filepath.Join(dir, "Classical Mechanics"+ex.ext()))
 	b.ReportMetric(float64(info.Size())/1e6, "MB")
 }
 
-// A PDF page note, which has no layout, keeps the canvas id and name it
-// always had, so existing canvases are neither renamed nor written anew.
-func TestBookCanvasPDFUnchanged(t *testing.T) {
+// The ids canvases had before one canvas per book stay as they were, so
+// their files are found (retireOld).
+func TestOldCanvasIDUnchanged(t *testing.T) {
 	p := pageNoteOf("n3", 3, "r1")
-	if id, name := canvasID(p), canvasName(p); id != "book-e0c528cdf035f4ef" || name != "Classical Mechanics pages" {
-		t.Errorf("canvas %s %q", id, name)
+	if id := oldCanvasID(p); id != "book-e0c528cdf035f4ef" {
+		t.Errorf("old canvas id %s", id)
 	}
 }
 
 // Page notes of one page number in two layouts of a flowing book go to
-// two canvases, each holding only its own note's ink.
-func TestBookCanvasPerLayout(t *testing.T) {
-	epub := func(id, layout, ink string) *note.Note {
+// one file: the layout written in last is the main column, the other one
+// lies to its right under a label, each holding its own note's ink.
+func TestBookCanvasLayouts(t *testing.T) {
+	epub := func(id, layout, ink string, updated int64) *note.Note {
 		pn := pageNoteOf(id, 68, ink)
 		pn.Kobodraw.Book.File = "/mnt/onboard/Books/Classical Mechanics.epub"
 		pn.Kobodraw.Page.W, pn.Kobodraw.Page.H, pn.Kobodraw.Page.Layout = 1264, 1680, layout
+		pn.Kobodraw.Updated = updated
 		return pn
 	}
-	small, large := epub("s", "1339990873 68 1264x1680", "small"), epub("l", "77 120 1264x1680", "large")
-	if canvasID(small) == canvasID(large) || canvasName(small) == canvasName(large) {
-		t.Fatalf("one canvas for two layouts: %s %q", canvasID(small), canvasName(small))
+	small, large := epub("s", "1339990873 68 1264x1680", "small", 10), epub("l", "77 120 1264x1680", "large", 20)
+	if bookFile(small) != bookFile(large) {
+		t.Fatal("two files for one book")
 	}
-	if !strings.HasPrefix(canvasName(small), "Classical Mechanics pages (layout ") {
-		t.Errorf("name %q", canvasName(small))
-	}
-	dir := t.TempDir()
-	ex, _ := newExporter(dir, false, nil)
-	for _, c := range []struct {
-		n          *note.Note
-		own, other string
-	}{{small, "small", "large"}, {large, "large", "small"}} {
-		// As saveCanvas does: the canvas gets the notes of its id.
-		var notes []*note.Note
-		for _, n := range []*note.Note{small, large} {
-			if canvasID(n) == canvasID(c.n) {
-				notes = append(notes, n)
-			}
+	for _, obsidian := range []bool{false, true} {
+		dir := t.TempDir()
+		ex, _ := newExporter(dir, obsidian, nil)
+		path := exportBook(t, ex, small, large)
+		els, _ := sceneOf(t, path)
+		if els["68_0_large"].ID == "" || els["c1_68_0_small"].ID == "" || els["page_68"].X != 0 || els["page_c1_68"].X <= 1264 ||
+			els["layout_1"].Text != "Earlier layout "+note.LayoutTag(small.PageOf().Layout) {
+			t.Errorf("obsidian %v: %v", obsidian, els)
 		}
-		els, _ := sceneOf(t, exportBook(t, ex, notes...))
-		if _, ok := els["68_0_"+c.own]; !ok || len(els) != 3 {
-			t.Errorf("canvas of %s: %v", c.own, els)
+		if files, _ := filepath.Glob(filepath.Join(dir, "*")); len(files) != 1 || filepath.Base(path) != "Classical Mechanics"+ex.ext() {
+			t.Errorf("obsidian %v: files %v", obsidian, files)
 		}
-		for id := range els {
-			if strings.HasSuffix(id, c.other) {
-				t.Errorf("canvas of %s holds %s", c.own, id)
-			}
+		// Writing in the small layout again makes it the main column.
+		small.Kobodraw.Updated = 30
+		if els, _ := sceneOf(t, exportBook(t, ex, small, large)); els["68_0_small"].ID == "" || els["c1_68_0_large"].ID == "" {
+			t.Errorf("obsidian %v: after writing in the small layout: %v", obsidian, els)
 		}
-	}
-	if files, _ := filepath.Glob(filepath.Join(dir, "*")); len(files) != 2 {
-		t.Errorf("files %v", files)
+		small.Kobodraw.Updated = 10
 	}
 }
 

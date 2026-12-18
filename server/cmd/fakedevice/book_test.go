@@ -20,9 +20,11 @@ func TestFakeTabletSendsBook(t *testing.T) {
 	if err := d.snapshot(); err != nil {
 		t.Fatal(err)
 	}
+	// The note is the book's own note: it shows in the book's one file,
+	// named after it.
 	path := filepath.Join(export, "Pictures.excalidraw.md")
 	want := [][]byte{[]byte("\nbook: \"[[Dune]]\"\nauthor:\n  - \"[[Frank Herbert]]\"\n"), []byte("\n[[Dune]]\n"),
-		[]byte(`"kobodraw_ref": {`), []byte(`"pos0": "/body/DocFragment[7]/body/p[1]/text().0"`)}
+		[]byte(`"kobodraw_ref":{`), []byte(`"pos0":"/body/DocFragment[7]/body/p[1]/text().0"`), []byte("\nkobodraw-id: book-")}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		md, _ := os.ReadFile(path)
@@ -36,7 +38,7 @@ func TestFakeTabletSendsBook(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("Obsidian file of the book note:\n%s", md)
+			t.Fatalf("Obsidian file of the book:\n%s", md)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
