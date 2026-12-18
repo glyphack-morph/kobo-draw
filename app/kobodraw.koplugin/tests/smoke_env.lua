@@ -348,6 +348,16 @@ function UIManager:sendEvent(event)
     end
 end
 
+-- Presses the hardware key `name` (such as "RPgFwd"), or with `held` sends
+-- the repeat KOReader sends while it is held, to the top widget, as
+-- KOReader's input loop does. Returns whether a widget took it.
+function Env.press_key(name, held)
+    local key = require("device/key"):new(name, {})
+    local handled = UIManager:sendEvent(Event:new(held and "KeyRepeat" or "KeyPress", key))
+    Env.tick()
+    return handled
+end
+
 -- The topmost widget, and whether one is shown.
 function Env.top()
     local top = UIManager._window_stack[#UIManager._window_stack]
@@ -466,7 +476,8 @@ end
 
 local function new_input()
     local input = {
-        cur_slot = 0, ev_slots = {}, group = { Back = { "Back" } },
+        cur_slot = 0, ev_slots = {},
+        group = { Back = { "Back" }, PgBack = { "RPgBack", "LPgBack" }, PgFwd = { "RPgFwd", "LPgFwd" } },
         stylus_callback = nil, hooks = {},
         stylus_eraser_active = false, stylus_highlighter_active = false,
     }
@@ -614,7 +625,20 @@ local function setup_modules(opts)
     package.loaded["ffi/linux_input_h"] = nil
 
     preload("ui/gesturerange", { new = function(_, o) return o end })
-    preload("ui/widget/container/inputcontainer", Widget:extend{})
+    -- Key presses and repeats go through key_events as in KOReader's
+    -- InputContainer (Env.press_key).
+    local InputContainer = Widget:extend{}
+    function InputContainer:onKeyPress(key)
+        for name, seq in pairs(self.key_events or {}) do
+            for _, oneseq in ipairs(seq) do
+                if key:match(oneseq) then
+                    return self:handleEvent(Event:new(seq.event or name, seq.args, key))
+                end
+            end
+        end
+    end
+    InputContainer.onKeyRepeat = InputContainer.onKeyPress
+    preload("ui/widget/container/inputcontainer", InputContainer)
     preload("ui/widget/container/widgetcontainer", Widget:extend{})
     preload("ui/widget/widget", Widget)
     preload("ui/uimanager", UIManager)

@@ -900,6 +900,9 @@ function Canvas:setup_input()
         Close = { { Device.input.group.Back } },
         PenButtonEraser = { { "Eraser" } },
         PenButtonHighlighter = { { "Highlighter" } },
+        -- The page buttons scroll the note (page_key).
+        PageKeyBack = { { Device.input.group.PgBack } },
+        PageKeyFwd = { { Device.input.group.PgFwd } },
     }
 end
 
@@ -4535,6 +4538,39 @@ function Canvas:page(direction)
     local step = floor((self.sh - self:ink_top()) * PAGE_STEP)
     self.view:pan_screen(0, -direction * step)
     self:gesture_end()
+end
+
+-- The Kobo's page buttons: back scrolls up and forward down, the same
+-- step as Up and Down on the side bar, in every note, on the card screen
+-- (which keeps the pane in its bounds) and in write in box mode. KOReader
+-- swaps the buttons with the screen's rotation as it does for books, and
+-- the step goes along the screen as shown, so forward always goes toward
+-- the bottom of the note as it shows. One step per press: a held button
+-- makes KOReader send repeats, which onKeyRepeat drops, since each step
+-- is a clean refresh of the whole screen. A press while the pen touches
+-- or a finger moves the page does nothing. Lock does not stop the
+-- buttons, only fingers on the page. The one place that decides what the
+-- buttons do.
+function Canvas:page_key(direction)
+    local g = self.gesture
+    if self.active and not self.pen.down and not g.pan_start and not g.zoom_start then
+        self:page(direction)
+    end
+    return true
+end
+
+function Canvas:onPageKeyBack()
+    return self:page_key(-1)
+end
+
+function Canvas:onPageKeyFwd()
+    return self:page_key(1)
+end
+
+-- Held keys: KOReader repeats only the page buttons and the cursor keys,
+-- and the canvas wants neither repeated.
+function Canvas:onKeyRepeat()
+    return true
 end
 
 -- Shows the canvas origin at the top left at zoom 1, the view a new note
