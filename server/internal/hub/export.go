@@ -97,6 +97,14 @@ func (nm *namer) Claim(id, base string) {
 	nm.owner[strings.ToLower(base)] = id
 }
 
+// Drop frees the note's name: the note has no file of its own any more.
+func (nm *namer) Drop(id string) {
+	if old, ok := nm.byID[id]; ok && nm.owner[strings.ToLower(old)] == id {
+		delete(nm.owner, strings.ToLower(old))
+	}
+	delete(nm.byID, id)
+}
+
 // takenByOther reports whether another note holds base.
 func (nm *namer) takenByOther(id, base string) bool {
 	owner, taken := nm.owner[strings.ToLower(base)]
@@ -168,6 +176,9 @@ type exporter struct {
 	// (bookcanvas.go); allPages makes them show every page of the book.
 	books    map[string]bool
 	allPages bool
+	// ownNotes holds, by note id, the canvas of each book's own note the
+	// exporter wrote (see adopts).
+	ownNotes map[string]string
 }
 
 // picturesDir is the subfolder of the export folder that holds the image
@@ -188,7 +199,8 @@ func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error)
 		return nil, fmt.Errorf("create export dir: %w", err)
 	}
 	e := &exporter{dir: dir, obsidian: obsidian, dailyLink: true, files: files, names: newNamer(), written: map[string]*written{},
-		seen: map[string]stamp{}, shown: map[string][]string{}, warned: map[string]string{}, books: map[string]bool{}}
+		seen: map[string]stamp{}, shown: map[string][]string{}, warned: map[string]string{}, books: map[string]bool{},
+		ownNotes: map[string]string{}}
 	if obsidian {
 		e.pictures = loadManifest(filepath.Join(dir, picturesDir))
 	}
@@ -196,27 +208,31 @@ func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error)
 }
 
 // Reserve assigns file names to existing notes, oldest first, so names stay
-// stable across restarts, and learns which pictures the notes show. Page
-// notes have no file of their own; the canvas of each of their books
-// gets its name after the notes' (see bookcanvas.go).
+// stable across restarts, and learns which pictures the notes show. The
+// notes of a book have no file of their own; the canvas of each book gets
+// its name after the other notes' (see bookcanvas.go).
 func (e *exporter) Reserve(notes []*note.Note) {
 	oldestFirst(notes)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	books := map[string][]*note.Note{}
+	var order []string
 	for _, n := range notes {
-		if n.PageOf() == nil {
+		id := bookFile(n)
+		switch {
+		case id == "":
 			e.names.Assign(n.ID(), n.Name())
 			e.shown[n.ID()] = n.FileIDs()
+		case books[id] == nil:
+			order = append(order, id)
+			fallthrough
+		default:
+			books[id] = append(books[id], n)
 		}
 	}
-	for _, n := range notes {
-		if n.PageOf() == nil {
-			continue
-		}
-		if id := canvasID(n); !e.books[id] {
-			e.books[id] = true
-			e.names.Assign(id, canvasName(n))
-		}
+	for _, id := range order {
+		e.books[id] = true
+		e.names.Assign(id, bookName(books[id]))
 	}
 }
 
@@ -272,7 +288,7 @@ func (e *exporter) ReplacePlainFiles(notes []*note.Note, take func(c fileChange,
 	}
 	oldestFirst(notes)
 	for _, n := range notes {
-		if n.PageOf() != nil {
+		if bookFile(n) != "" {
 			continue
 		}
 		var plain []look
@@ -629,7 +645,7 @@ func (e *exporter) inspect(path, id string) look {
 // not, reading it as an Obsidian file or as a .excalidraw file. A note's
 // Obsidian file comes back parsed. A file that cannot be read or parsed
 // safely counts as not the note's, so it is never written over; why says
-// why.
+// why. A file handed over to a book's canvas is the canvas's (adopts).
 func (e *exporter) inspectAs(path, id string, obsidian bool) look {
 	l := look{path: path, state: fileOther}
 	info, err := os.Lstat(path)
@@ -675,10 +691,10 @@ func (e *exporter) inspectAs(path, id string, obsidian bool) look {
 			other = id
 		}
 	}
-	switch other {
-	case id:
+	switch {
+	case other == id || (other != "" && e.adopts(id, other, path)):
 		l.state, l.parsed = fileOurs, f
-	case "":
+	case other == "":
 		l.why = errors.New("it is not a kobo-draw note file")
 	default:
 		l.why = fmt.Errorf("it is the file of note %s", other)

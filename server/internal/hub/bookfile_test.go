@@ -1,0 +1,426 @@
+package hub
+
+// One file per book: the book's own note as a sheet above its pages, and
+// what becomes of the files hubs before it wrote.
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"kobodraw/internal/excalidraw"
+	"kobodraw/internal/note"
+	"kobodraw/internal/store"
+)
+
+// ownNoteOf is the own note of mechanics named name, holding a card as the
+// tablet makes one (a locked label, and a picture in a group with a
+// stroke under it) and the rectangles with the given ids.
+func ownNoteOf(id, name string, ids ...string) *note.Note {
+	n := note.New(id, name, 1)
+	n.Kobodraw.Book = mechanics()
+	label := excalidraw.Defaults(excalidraw.Text)
+	label.ID, label.X, label.Y, label.Text, label.Locked = "lab1", 0, 0, "Ch. One, p. 3", true
+	label.CustomData = json.RawMessage(`{"kobodraw":true,"kobodraw_card":{"id":"c1","part":"label"}}`)
+	label.Normalize()
+	n.Elements = append(n.Elements, label)
+	for i, el := range pageNoteOf("x", 1, ids...).Elements {
+		el.Y += float64(100 + 20*i)
+		n.Elements = append(n.Elements, el)
+	}
+	return n
+}
+
+// withPicture gives n the picture pic, stored in files, in a group with a
+// stroke, as a card's picture and its drawing.
+func withPicture(t *testing.T, n *note.Note, files *fileStore, pic []byte) string {
+	t.Helper()
+	id := fileIDOf(pic)
+	if _, _, err := files.put(n.ID(), id, "", pic); err != nil {
+		t.Fatal(err)
+	}
+	img := excalidraw.Defaults(excalidraw.Image)
+	img.ID, img.X, img.Y, img.Width, img.Height, img.FileID, img.Locked, img.GroupIDs = "pic1", 0, 30, 200, 80, id, true, []string{"g1"}
+	img.CustomData = json.RawMessage(`{"kobodraw":true,"kobodraw_card":{"id":"c1","part":"picture"}}`)
+	s := excalidraw.Defaults(excalidraw.Freedraw)
+	s.ID, s.X, s.Y, s.Points, s.GroupIDs = "ink1", 10, 40, []excalidraw.Point{{0, 0}, {30, 5}}, []string{"g1"}
+	s.Normalize()
+	n.Elements = append(n.Elements, img, s)
+	return id
+}
+
+// TestBookFileHoldsOwnNoteAndPages: a book with its own note and page
+// notes gets one file, named after the own note, with the note's elements
+// as they are above the first page and its picture linked as in a note's
+// own file.
+func TestBookFileHoldsOwnNoteAndPages(t *testing.T) {
+	for _, obsidian := range []bool{true, false} {
+		dir := t.TempDir()
+		files, _ := openFiles(t.TempDir())
+		ex, _ := newExporter(dir, obsidian, files)
+		own := ownNoteOf("own1", "Mechanics notes", "r1")
+		picID := withPicture(t, own, files, testImage(t, "png", 3, 2))
+		p3, p41 := pageNoteOf("n3", 3, "r1"), pageNoteOf("n41", 41, "r2")
+		ex.Reserve([]*note.Note{own, p3, p41})
+		path := exportBook(t, ex, p41, own, p3)
+		if filepath.Base(path) != "Mechanics notes"+ex.ext() {
+			t.Fatalf("obsidian %v: path %s", obsidian, path)
+		}
+		if m, _ := filepath.Glob(filepath.Join(dir, "*"+ex.ext())); len(m) != 1 {
+			t.Fatalf("obsidian %v: files %v", obsidian, m)
+		}
+		got, _ := sceneOf(t, path)
+		pic, ink := got["s0_pic1"], got["s0_ink1"]
+		var label excalidraw.Element
+		for _, el := range got {
+			if el.Text == "Ch. One, p. 3" {
+				label = el
+			}
+		}
+		if pic.FileID != picID || !pic.Locked || pic.GroupIDs[0] != "s0_g1" || ink.GroupIDs[0] != "s0_g1" || pic.Width != 200 ||
+			!strings.Contains(string(label.CustomData), `"kobodraw_card"`) || !label.Locked || got["3_0_r1"].ID == "" || got["41_0_r2"].ID == "" {
+			t.Fatalf("obsidian %v: %v", obsidian, got)
+		}
+		if ink.X-pic.X != 10 || ink.Y-pic.Y != 10 || got["s0_r1"].Y-label.Y != 110 {
+			t.Errorf("obsidian %v: the sheet did not move as one block", obsidian)
+		}
+		top := got["label_3"].Y
+		for id, el := range got {
+			if strings.HasPrefix(id, "s0_") {
+				x1, _, _, y2 := el.Bounds()
+				if y2 > top-note.PageGap || x1 < 0 {
+					t.Errorf("obsidian %v: %s at %g..%g, the pages start at %g", obsidian, id, x1, y2, top)
+				}
+			}
+		}
+		if !obsidian {
+			if !strings.Contains(readString(t, path), `"`+picID+`":{`) {
+				t.Errorf("the plain file lacks the picture")
+			}
+			continue
+		}
+		md := readString(t, path)
+		lines := map[string]string{}
+		for _, m := range embeddedVaultFile.FindAllStringSubmatch(md[strings.Index(md, "## Embedded Files\n"):], -1) {
+			lines[m[1]] = m[2]
+		}
+		if lines[picID] != picID+".png" || !strings.Contains(md, picID+": [["+picID+".png]]\n\n") {
+			t.Errorf("picture line %v in\n%s", lines, md)
+		}
+		if _, err := os.Stat(filepath.Join(dir, picturesDir, picID+".png")); err != nil {
+			t.Errorf("picture file: %v", err)
+		}
+	}
+}
+
+// TestBookFileOfOwnNoteAlone: a book with only its own note, even an
+// empty one, gets its file; it is the canvas's, not the note's.
+func TestBookFileOfOwnNoteAlone(t *testing.T) {
+	dir := t.TempDir()
+	ex, _ := newExporter(dir, true, nil)
+	own := ownNoteOf("own1", "Mechanics notes")
+	own.Elements = nil
+	path := exportBook(t, ex, own)
+	if filepath.Base(path) != "Mechanics notes.excalidraw.md" || !strings.Contains(readString(t, path), "kobodraw-id: "+bookFile(own)+"\n") {
+		t.Fatalf("%s:\n%s", path, readString(t, path))
+	}
+	if got, _ := sceneOf(t, path); len(got) != 0 {
+		t.Errorf("elements %v", got)
+	}
+}
+
+// TestBookFileFollowsRename renames the book's own note: the one file
+// moves to the new name, with the owner's text and properties, and the
+// old file goes.
+func TestBookFileFollowsRename(t *testing.T) {
+	dir := t.TempDir()
+	ex, _ := newExporter(dir, true, nil)
+	own, p3 := ownNoteOf("own1", "Mechanics notes", "r1"), pageNoteOf("n3", 3, "r1")
+	path := exportBook(t, ex, own, p3)
+	writeString(t, path, strings.Replace(readString(t, path), "# Excalidraw Data", "My thoughts on it.\n\n# Excalidraw Data", 1))
+	md := readString(t, path)
+	writeString(t, path, strings.Replace(md, "tags:\n", "rating: 5\ntags:\n", 1))
+	later := time.Now().Add(time.Minute)
+	os.Chtimes(path, later, later)
+	// The hub saw the owner's text once: the canvas was written again.
+	p3.Elements[0].X++
+	exportBook(t, ex, own, p3)
+	own.AppState.Name = "Mechanics, second reading"
+	moved := exportBook(t, ex, own, p3)
+	if filepath.Base(moved) != "Mechanics, second reading.excalidraw.md" || exists(path) {
+		t.Fatalf("moved to %s, old there: %v", moved, exists(path))
+	}
+	if md := readString(t, moved); !strings.Contains(md, "My thoughts on it.\n") || !strings.Contains(md, "rating: 5\n") {
+		t.Errorf("the owner's text did not move along:\n%s", md)
+	}
+	if m, _ := filepath.Glob(filepath.Join(dir, "*.md")); len(m) != 1 {
+		t.Errorf("files %v", m)
+	}
+}
+
+// TestBookFileSurvivesPluginSave opens and saves the book's file, with a
+// sheet holding texts, a text in a box and a card, the way the plugin
+// does: the hub writes over it without keeping a copy.
+func TestBookFileSurvivesPluginSave(t *testing.T) {
+	dir := t.TempDir()
+	files, _ := openFiles(t.TempDir())
+	ex, _ := newExporter(dir, true, files)
+	own := ownNoteOf("own1", "Mechanics notes")
+	withPicture(t, own, files, testImage(t, "png", 3, 2))
+	own.Elements = append(own.Elements, pluginPages()[0].Elements...)
+	notes := append(pluginPages(), own)
+	path := exportBook(t, ex, notes...)
+	for i := range 2 {
+		pluginSave(t, path)
+		notes[0].Elements[0].X += 3
+		exportBook(t, ex, notes...)
+		if m := macEdits(t, dir); len(m) != 0 {
+			t.Fatalf("save %d: a plugin save was kept as Mac edits: %v", i+1, m)
+		}
+		if strings.Contains(readString(t, path), pluginSource) {
+			t.Fatalf("save %d: the plugin's file was not written over", i+1)
+		}
+	}
+	// A real edit in the sheet is kept.
+	edited := strings.Replace(readString(t, path), `"s0_ink1"`, `"macink1"`, 1)
+	writeString(t, path, edited)
+	later := time.Now().Add(2 * time.Minute)
+	os.Chtimes(path, later, later)
+	notes[0].Elements[0].X += 3
+	exportBook(t, ex, notes...)
+	if m := macEdits(t, dir); len(m) != 1 || readString(t, m[0]) != edited {
+		t.Errorf("the edit was not kept: %v", m)
+	}
+}
+
+// oldCanvas writes the canvas of a book's page notes as hubs before one
+// file per book did, "<title> pages", with its record in state, and
+// returns its path.
+func oldCanvas(t *testing.T, dir, state string, notes ...*note.Note) string {
+	t.Helper()
+	ex, _ := newExporter(dir, true, nil)
+	ex.loadState(state)
+	id := oldCanvasID(notes[0])
+	p, err := ex.ExportBook(id, notes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := filepath.Join(dir, "Classical Mechanics pages.excalidraw.md")
+	if err := os.Rename(p, to); err != nil {
+		t.Fatal(err)
+	}
+	w := *ex.written[id]
+	w.Path = to
+	ex.keep(id, &w)
+	if !strings.Contains(readString(t, to), "kobodraw-id: "+id+"\n") {
+		t.Fatal("not an old canvas")
+	}
+	return to
+}
+
+// TestOldCanvasFiles: at the first write of the book's one file, the
+// canvas file of an older hub goes when it is provably the hub's own
+// unedited output, and is kept as a Mac edits copy otherwise.
+func TestOldCanvasFiles(t *testing.T) {
+	cases := map[string]struct {
+		edit func(t *testing.T, path string)
+		kept bool
+	}{
+		"as written":   {func(*testing.T, string) {}, false},
+		"plugin saved": {pluginSave, false},
+		"drawing edited": {func(t *testing.T, path string) {
+			writeString(t, path, strings.Replace(readString(t, path), `"3_0_r1"`, `"mac1"`, 1))
+		}, true},
+		"text added": {func(t *testing.T, path string) {
+			writeString(t, path, strings.Replace(readString(t, path), "# Excalidraw Data", "A thought.\n\n# Excalidraw Data", 1))
+		}, true},
+		"property added": {func(t *testing.T, path string) {
+			writeString(t, path, strings.Replace(readString(t, path), "tags:\n", "status: read\ntags:\n", 1))
+		}, true},
+		"tag added": {func(t *testing.T, path string) {
+			writeString(t, path, strings.Replace(readString(t, path), "  - excalidraw\n", "  - excalidraw\n  - physics\n", 1))
+		}, true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir, state := t.TempDir(), t.TempDir()
+			p3 := pageNoteOf("n3", 3, "r1")
+			old := oldCanvas(t, dir, state, p3)
+			c.edit(t, old)
+			before := readString(t, old)
+			ex, _ := newExporter(dir, true, nil)
+			ex.loadState(state)
+			ex.Reserve([]*note.Note{p3})
+			path := exportBook(t, ex, p3)
+			if filepath.Base(path) != "Classical Mechanics.excalidraw.md" || exists(old) {
+				t.Fatalf("book file %s, old one there: %v", path, exists(old))
+			}
+			m := macEdits(t, dir)
+			if c.kept != (len(m) == 1) || (c.kept && readString(t, m[0]) != before) {
+				t.Fatalf("kept %v", m)
+			}
+			if _, err := os.Stat(filepath.Join(state, oldCanvasID(p3)+".json")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the old record is still there: %v", err)
+			}
+			// Once only: the copy is never touched again.
+			p3.Elements[0].X++
+			exportBook(t, ex, p3)
+			if m2 := macEdits(t, dir); !slices.Equal(m, m2) {
+				t.Errorf("copies %v then %v", m, m2)
+			}
+		})
+	}
+}
+
+// TestOldCanvasWithoutRecordStays: a "pages" file the hub has no record
+// of is not known to be the hub's and is left as it is.
+func TestOldCanvasWithoutRecordStays(t *testing.T) {
+	dir, state := t.TempDir(), t.TempDir()
+	p3 := pageNoteOf("n3", 3, "r1")
+	old := oldCanvas(t, dir, state, p3)
+	before := readString(t, old)
+	ex, _ := newExporter(dir, true, nil)
+	ex.Reserve([]*note.Note{p3})
+	exportBook(t, ex, p3)
+	if !exists(old) || readString(t, old) != before || len(macEdits(t, dir)) != 0 {
+		t.Errorf("files %v", listDir(t, dir))
+	}
+}
+
+// TestHubMovesToOneFilePerBook starts the hub on the files of an older
+// one: the book's own note had a two way file, edited on the Mac since
+// the hub last read it and holding the owner's text, and the pages a
+// canvas of their own. The edit reaches the note, the note's file becomes
+// the book's one file with the owner's text, the old canvas goes, and an
+// edit in the new file is no longer read back.
+func TestHubMovesToOneFilePerBook(t *testing.T) {
+	data, exportDir := t.TempDir(), t.TempDir()
+	state := filepath.Join(data, "exported")
+	own, p3 := ownNoteOf("20261201-100000-own1", "Mechanics notes", "r1"), pageNoteOf("20261201-100000-pg03", 3, "f1")
+	st, err := store.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []*note.Note{own, p3} {
+		st.Modify(n.ID(), func() *note.Note { return n.Clone() }, func(*note.Note) error { return nil })
+		if _, err := st.Save(n.ID()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := oldCanvas(t, exportDir, state, p3)
+	before, _ := newExporter(exportDir, true, nil)
+	before.loadState(state)
+	notePath := export(t, before, own) // as an ordinary note, as hubs before wrote it
+	// The owner writes a line and draws a rectangle in the note's file.
+	f, err := excalidraw.ParseObsidian([]byte(readString(t, notePath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := own.Clone()
+	r := pageNoteOf("x", 1, "mac1").Elements[0]
+	r.Updated = time.Now().UnixMilli()
+	edited.Elements = append(edited.Elements, r)
+	md, err := edited.Obsidian(f, note.ObsidianOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeString(t, notePath, strings.Replace(string(md), "# Excalidraw Data", "My thoughts on it.\n\n# Excalidraw Data", 1))
+	later := time.Now().Add(time.Minute)
+	os.Chtimes(notePath, later, later)
+
+	h := startHubWith(t, Config{DataDir: data, ExportDir: exportDir, Obsidian: true})
+	id := bookFile(own)
+	waitFor(t, func() bool {
+		b, _ := os.ReadFile(notePath)
+		return strings.Contains(string(b), "kobodraw-id: "+id+"\n")
+	})
+	if n, _ := h.store.Get(own.ID()); !slices.ContainsFunc(n.Elements, func(el excalidraw.Element) bool { return el.ID == "mac1" }) {
+		t.Fatalf("the Mac edit did not reach the note: %v", elementIDs(n.Elements))
+	}
+	got, _ := sceneOf(t, notePath)
+	if md := readString(t, notePath); !strings.Contains(md, "My thoughts on it.\n") || got["s0_mac1"].ID == "" || got["3_0_f1"].ID == "" || got["mac1"].ID != "" {
+		t.Fatalf("book file %v:\n%s", got, md)
+	}
+	if exists(old) || len(macEdits(t, exportDir)) != 0 {
+		t.Errorf("files %v", listDir(t, exportDir))
+	}
+	if m, _ := filepath.Glob(filepath.Join(exportDir, "*.md")); len(m) != 1 {
+		t.Errorf("files %v", m)
+	}
+	for _, rec := range []string{own.ID(), oldCanvasID(p3)} {
+		if _, err := os.Stat(filepath.Join(state, rec+".json")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("record %s is still there", rec)
+		}
+	}
+
+	// An edit in the book's file stays there.
+	writeString(t, notePath, strings.Replace(readString(t, notePath), `"s0_r1"`, `"s0_r9"`, 1))
+	later = later.Add(time.Minute)
+	os.Chtimes(notePath, later, later)
+	time.Sleep(5 * h.cfg.Quiet)
+	if n, _ := h.store.Get(own.ID()); slices.ContainsFunc(n.Elements, func(el excalidraw.Element) bool { return el.ID == "r9" }) {
+		t.Error("an edit in the book's file reached the note")
+	}
+}
+
+// TestOwnNoteFileKeptWhenTheBookHasAFile: a second own note of a book that
+// already has its file keeps its old file as it is, after its edits came
+// in; nothing is renamed or removed.
+func TestOwnNoteFileKeptWhenTheBookHasAFile(t *testing.T) {
+	dir, state := t.TempDir(), t.TempDir()
+	own, second := ownNoteOf("own1", "Mechanics notes", "r1"), ownNoteOf("own2", "More notes", "r2")
+	second.Kobodraw.Created = 2
+	before, _ := newExporter(dir, true, nil)
+	before.loadState(state)
+	secondPath := export(t, before, second)
+	ex, _ := newExporter(dir, true, nil)
+	ex.loadState(state)
+	ex.Reserve([]*note.Note{own, second})
+	ex.handOver(bookFile(own), own.ID())
+	path := exportBook(t, ex, own)
+	ex.handOver(bookFile(own), second.ID())
+	exportBook(t, ex, own, second)
+	if got, _ := sceneOf(t, path); got["s1_r2"].ID == "" || !exists(secondPath) || !strings.Contains(readString(t, secondPath), "kobodraw-id: own2\n") {
+		t.Errorf("book %v, files %v", got, listDir(t, dir))
+	}
+	if ex.written["own2"] != nil {
+		t.Error("the second note still has a record")
+	}
+}
+
+// TestNoteThatGetsItsBook: an ordinary note that gets a book later hands
+// its file over to the book's one file and is no longer read back.
+func TestNoteThatGetsItsBook(t *testing.T) {
+	exportDir := t.TempDir()
+	h := startHubWith(t, Config{DataDir: t.TempDir(), ExportDir: exportDir, Obsidian: true})
+	d := dialDevice(t, h)
+	n := ownNoteOf("20261218-100000-own1", "Mechanics notes", "r1")
+	n.Kobodraw.Book, n.Kobodraw.Updated = nil, 10
+	sendNote(t, d, n)
+	path := filepath.Join(exportDir, "Mechanics notes.excalidraw.md")
+	waitFor(t, func() bool {
+		b, _ := os.ReadFile(path)
+		return strings.Contains(string(b), "kobodraw-id: "+n.ID()+"\n")
+	})
+	n.Kobodraw.Book, n.Kobodraw.Updated = mechanics(), 20
+	sendNote(t, d, n)
+	waitFor(t, func() bool {
+		b, _ := os.ReadFile(path)
+		return strings.Contains(string(b), "kobodraw-id: "+bookFile(n)+"\n")
+	})
+	writeString(t, path, strings.Replace(readString(t, path), `"s0_r1"`, `"s0_r9"`, 1))
+	later := time.Now().Add(time.Minute)
+	os.Chtimes(path, later, later)
+	time.Sleep(5 * h.cfg.Quiet)
+	if got, _ := h.store.Get(n.ID()); slices.ContainsFunc(got.Elements, func(el excalidraw.Element) bool { return el.ID == "r9" }) || len(got.Elements) != len(n.Elements) {
+		t.Errorf("an edit in the book's file reached the note: %v", elementIDs(got.Elements))
+	}
+	if m, _ := filepath.Glob(filepath.Join(exportDir, "*.md")); len(m) != 1 {
+		t.Errorf("files %v", m)
+	}
+}

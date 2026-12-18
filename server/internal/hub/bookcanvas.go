@@ -1,9 +1,10 @@
 package hub
 
 // The book canvas: one export file per book that the hub builds from the
-// book's page notes (note.BookCanvas), the pages in one column with the
-// notes written on and beside them. Page notes get no export file of
-// their own.
+// book's notes (note.BookCanvas): its own notes as free sheets on top, and
+// below them its pages in one column with the notes written on and beside
+// them, a flowing book's earlier layouts in further columns. The notes of
+// a book get no export file of their own (bookFile).
 //
 // The book canvas is written one way. It is never read back: the hub
 // does not watch it (changed passes it over), and no note's record names
@@ -16,6 +17,11 @@ package hub
 // app is written over: the Obsidian plugin does that whenever it opens the
 // file, and what it changes then either is written its way already or is
 // no part of drawingHash (see TestBookCanvasSurvivesPluginSave).
+//
+// Hubs before one file per book wrote a book's own note as an ordinary,
+// two way file, and its page notes into one canvas per layout. The first
+// write of the book's canvas takes care of those files: see saveCanvas,
+// handOver and retireOld.
 
 import (
 	"bytes"
@@ -28,6 +34,7 @@ import (
 	"hash/fnv"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -49,12 +56,29 @@ const (
 // canvasPrefix starts the id of every book canvas.
 const canvasPrefix = "book-"
 
-// canvasID returns the id of the canvas of the book a page note is
-// written in: canvasPrefix and a hash of the book's key. Each layout of a
-// flowing book gets a canvas of its own, as its page numbers are not those
-// of another layout; its layout joins the hash. A note without a layout
-// (a PDF's) keeps the id it always had.
-func canvasID(n *note.Note) string {
+// bookFile returns the id of the book canvas a note shows in, "" for a
+// note of no book. This is the one place that decides what is two way: a
+// note of no book has an export file of its own, which the hub reads back
+// (readback.go); the notes of a book, its own notes and its page notes,
+// show in the book's one canvas only, which is written one way.
+func bookFile(n *note.Note) string {
+	if n.Kobodraw.Book == nil {
+		return ""
+	}
+	return bookFileOf(n.Kobodraw.Book.Key())
+}
+
+// bookFileOf returns the id of the canvas of the book of key (Book.Key):
+// canvasPrefix and a hash of the key.
+func bookFileOf(key string) string {
+	sum := sha256.Sum256([]byte("book file\x00" + key))
+	return canvasPrefix + hex.EncodeToString(sum[:8])
+}
+
+// oldCanvasID returns the id hubs before one canvas per book (0.14.0 test
+// lines) gave the canvas of a page note's book and layout, "<title>
+// pages" or "<title> pages (layout 1a2b3c)"; see retireOld.
+func oldCanvasID(n *note.Note) string {
 	key := n.Kobodraw.Book.Key()
 	if l := n.PageOf().Layout; l != "" {
 		key += "\x00" + l
@@ -63,23 +87,49 @@ func canvasID(n *note.Note) string {
 	return canvasPrefix + hex.EncodeToString(sum[:8])
 }
 
-// canvasName returns the name of the canvas of the book a page note is
-// written in: the book's title, or its file name without the extension,
-// followed by " pages", so it never is the name of the book note. A note
-// with a layout adds " (layout <6 hex digits of a hash of it>)", so the
-// canvases of a book's layouts tell apart and the name stays short.
-func canvasName(n *note.Note) string {
-	b := n.Kobodraw.Book
-	title := b.Title
-	if title == "" {
-		base := path.Base(b.File)
-		title = strings.TrimSuffix(base, path.Ext(base))
+// bookName is the one place that decides the name of a book's canvas,
+// from the notes of the book: the name of its own note (the oldest, when
+// it has several), else the book's title, else its file name without the
+// extension.
+func bookName(notes []*note.Note) string {
+	own, _ := splitBook(notes)
+	if len(own) > 0 && strings.TrimSpace(own[0].Name()) != "" {
+		return own[0].Name()
 	}
-	if l := n.PageOf().Layout; l != "" {
-		sum := sha256.Sum256([]byte(l))
-		return title + " pages (layout " + hex.EncodeToString(sum[:3]) + ")"
+	b := newestNote(notes).Kobodraw.Book
+	if b.Title != "" {
+		return b.Title
 	}
-	return title + " pages"
+	base := path.Base(b.File)
+	return strings.TrimSuffix(base, path.Ext(base))
+}
+
+// newestNote returns the note last changed.
+func newestNote(notes []*note.Note) *note.Note {
+	return slices.MaxFunc(notes, func(a, b *note.Note) int { return cmp.Compare(a.Kobodraw.Updated, b.Kobodraw.Updated) })
+}
+
+// splitBook splits the notes of one book into its own notes, oldest
+// first, and its page notes by layout, the layout written in most
+// recently first.
+func splitBook(notes []*note.Note) (own []*note.Note, layouts [][]*note.Note) {
+	byLayout := map[string][]*note.Note{}
+	for _, n := range notes {
+		if p := n.PageOf(); p != nil {
+			byLayout[p.Layout] = append(byLayout[p.Layout], n)
+		} else {
+			own = append(own, n)
+		}
+	}
+	oldestFirst(own)
+	for _, ns := range byLayout {
+		layouts = append(layouts, ns)
+	}
+	slices.SortFunc(layouts, func(a, b []*note.Note) int {
+		return cmp.Or(cmp.Compare(newestNote(b).Kobodraw.Updated, newestNote(a).Kobodraw.Updated),
+			cmp.Compare(a[0].PageOf().Layout, b[0].PageOf().Layout))
+	})
+	return own, layouts
 }
 
 // pdfLink returns the wikilink target of a book's PDF, the base name of
@@ -147,11 +197,14 @@ func unmeasured(el excalidraw.Element) excalidraw.Element {
 	return el
 }
 
-// ExportBook writes the canvas id of the book whose page notes are notes.
-// A book without a noted page gets no file, unless the hub wrote one
-// before: that one is written again, showing what is left. A changed file
-// is first kept under another name or found unchanged (keepMacEdits).
+// ExportBook writes the canvas id of the book whose notes are notes: its
+// own notes and its page notes. A book with neither an own note nor a
+// noted page gets no file, unless the hub wrote one before: that one is
+// written again, showing what is left. The files of the book's canvases
+// from before one canvas per book go first (retireOld). A changed file is
+// first kept under another name or found unchanged (keepMacEdits).
 func (e *exporter) ExportBook(id string, notes []*note.Note) (string, error) {
+	e.retireOld(notes)
 	for try := 0; ; try++ {
 		if c, ok := e.unreadFile(id); ok {
 			if err := e.keepMacEdits(c); err != nil {
@@ -189,19 +242,129 @@ func (e *exporter) keepMacEdits(c fileChange) error {
 	if err := (look{path: c.path, state: fileOurs, stamp: c.st}).unchanged(); err != nil {
 		return nil // changed again: the next try looks again
 	}
-	base := strings.TrimSuffix(filepath.Base(c.path), e.ext())
-	to := e.path(withSuffix(base, " (Mac edits "+time.Now().Format("2006-01-02 15.04.05")+")"))
-	if err := os.Link(c.path, to); err != nil {
-		return fmt.Errorf("keep the Mac edits of %s: %w", c.path, err)
-	}
-	if err := os.Remove(c.path); err != nil {
-		return fmt.Errorf("keep the Mac edits of %s: %w", c.path, err)
+	to, err := e.moveAside(c.path)
+	if err != nil {
+		return err
 	}
 	log.Printf("export: %s changed on the Mac; kept it as %s and writing the book canvas again", c.path, to)
 	return nil
 }
 
-// writeBook places, renders and writes the canvas; see ExportBook.
+// moveAside moves the file at path to "<its name> (Mac edits <time>)",
+// which no note and no canvas holds, and returns the new path.
+func (e *exporter) moveAside(path string) (string, error) {
+	base := strings.TrimSuffix(filepath.Base(path), e.ext())
+	to := e.path(withSuffix(base, " (Mac edits "+time.Now().Format("2006-01-02 15.04.05")+")"))
+	if err := os.Link(path, to); err != nil {
+		return "", fmt.Errorf("keep the Mac edits of %s: %w", path, err)
+	}
+	if err := os.Remove(path); err != nil {
+		return "", fmt.Errorf("keep the Mac edits of %s: %w", path, err)
+	}
+	return to, nil
+}
+
+// retireOld takes care of the files hubs before one canvas per book wrote
+// for the book's page notes, one per layout, each with a record under its
+// own id (oldCanvasID). A file that is provably the hub's own output, its
+// drawing as the hub wrote it (its stamp or drawingHash is the record's)
+// and no text of the owner's beside it (note.HubText), is removed. Any
+// other is kept as "<name> (Mac edits <time>)", which the hub never
+// touches again. A file that is not that canvas's or cannot be read stays
+// where it is. The record goes, so this happens once. A file the hub has
+// no record of is not known to be the hub's and is left alone.
+func (e *exporter) retireOld(notes []*note.Note) {
+	old := map[string]*written{}
+	e.mu.Lock()
+	for _, n := range notes {
+		if n.PageOf() != nil {
+			if id := oldCanvasID(n); e.written[id] != nil {
+				old[id], e.books[id] = e.written[id], true
+			}
+		}
+	}
+	e.mu.Unlock()
+	if len(old) == 0 {
+		return
+	}
+	shape := note.New("", "", 0)
+	shape.Kobodraw.Book = newestNote(notes).Kobodraw.Book
+	for id, w := range old {
+		e.retire(id, w, shape)
+		e.mu.Lock()
+		e.forget(id)
+		e.mu.Unlock()
+	}
+}
+
+// retire removes or keeps the old canvas file of record w; see retireOld.
+// shape is a note of the book, whose links a new canvas file starts with.
+func (e *exporter) retire(id string, w *written, shape *note.Note) {
+	st, ok := statFile(w.Path)
+	if !ok {
+		return
+	}
+	f, err := e.readBack(fileChange{id: id, path: w.Path, st: st})
+	if f == nil || err != nil {
+		log.Printf("export: kept %s, the book's canvas from before one file per book, as it is: %v", w.Path, cmp.Or(err, errUnread))
+		return
+	}
+	els, _ := f.scene.DecodeElements()
+	if (st == w.stamp() || drawingHash(els) == w.Meta) && (f.md == nil || shape.HubText(f.md)) {
+		if err := os.Remove(w.Path); err != nil {
+			log.Printf("export: remove %s: %v", w.Path, err)
+			return
+		}
+		log.Printf("export: removed %s: the book's one file holds all of it now", w.Path)
+		return
+	}
+	to, err := e.moveAside(w.Path)
+	if err != nil {
+		log.Printf("export: %v", err)
+		return
+	}
+	log.Printf("export: %s, the book's canvas from before one file per book, holds edits made on the Mac; kept it as %s", w.Path, to)
+}
+
+// handOver gives the canvas id the export file one of its book's own
+// notes, noteID, had as an ordinary note (from hubs before one file per
+// book, or before the note got its book), once its Mac edits are read
+// (saveCanvas). When the book has no file yet and the note's file is as
+// the hub last wrote or read it, holding the note's drawing, the canvas
+// is written into it, keeping its name, its properties and the owner's
+// text in it (see adopts). Otherwise the file stays as it is, for the
+// owner to keep or delete: it is the note's as it was and is never read
+// again. The note's record and name go either way.
+func (e *exporter) handOver(id, noteID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.names.Drop(noteID)
+	w := e.written[noteID]
+	if w == nil {
+		return
+	}
+	if st, ok := statFile(w.Path); ok {
+		if e.written[id] == nil && w.Els != nil && st == w.stamp() {
+			e.keep(id, &written{Path: w.Path, Size: w.Size, Mod: w.Mod, Files: w.Files})
+			log.Printf("export: %s becomes the book's one file", w.Path)
+		} else {
+			log.Printf("export: kept %s as it is: the book's notes are in the book's one file now", w.Path)
+		}
+	}
+	e.forget(noteID)
+}
+
+// adopts reports whether the canvas id takes the file at path, which names
+// the note other, as its own: the file of one of its book's own notes,
+// handed over (handOver). The caller holds mu.
+func (e *exporter) adopts(id, other, path string) bool {
+	w := e.written[id]
+	return e.ownNotes[other] == id && w != nil && w.Path == path
+}
+
+// writeBook places, renders and writes the canvas; see ExportBook. A
+// canvas whose name changed takes the properties and the owner's text of
+// its file under the old name along, as a note's file does.
 func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -209,13 +372,26 @@ func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
 	if len(notes) == 0 {
 		return "", errUpToDate
 	}
-	pages := note.BookPages(notes, e.allPages)
-	if !slices.ContainsFunc(pages, func(p note.CanvasPage) bool { return len(p.Notes) > 0 }) && e.written[id] == nil {
+	own, layouts := splitBook(notes)
+	shown := slices.Clone(own)
+	var columns []note.CanvasColumn
+	for _, ns := range layouts {
+		pages := note.BookPages(ns, e.allPages)
+		for _, p := range pages {
+			shown = append(shown, p.Notes...)
+		}
+		if len(pages) > 0 {
+			columns = append(columns, note.CanvasColumn{Layout: ns[0].PageOf().Layout, Pages: pages})
+		}
+	}
+	if len(shown) == 0 && e.written[id] == nil {
 		return "", errUpToDate
 	}
-	newest := slices.MaxFunc(notes, func(a, b *note.Note) int { return cmp.Compare(a.Kobodraw.Updated, b.Kobodraw.Updated) })
-	book := newest.Kobodraw.Book
-	name := canvasName(newest)
+	for _, n := range own {
+		e.ownNotes[n.ID()] = id
+	}
+	book := newestNote(notes).Kobodraw.Book
+	name := bookName(notes)
 	want, previous := e.names.Assign(id, name)
 	base, target, err := e.place(id, SafeName(name), want)
 	if err != nil {
@@ -223,46 +399,41 @@ func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
 	}
 	e.names.Claim(id, base)
 	path := e.path(base)
+	old := e.written[id]
+	moved := old != nil && old.Path != path && !sameFile(old.Path, path)
+	prev := target.parsed
+	if moved && prev == nil && e.obsidian {
+		if l := e.inspect(old.Path, id); l.state == fileOurs && e.knows(id, l.path, l.stamp) {
+			prev = l.parsed
+		}
+	}
 	link := ""
 	if e.obsidian {
 		link = pdfLink(book)
 	}
-	c := note.BookCanvas(id, name, book, pages, link != "")
+	c, files := note.BookCanvas(id, name, book, own, columns, link)
 	drawn := c.Elements
 	var data []byte
 	var pictures []string
 	if e.obsidian {
-		files := e.canvasPictures(pages)
-		for _, f := range files {
+		pics := e.canvasPictures(shown)
+		for _, f := range pics {
 			pictures = append(pictures, f.ID)
-		}
-		if link != "" {
-			for _, p := range pages {
-				files = append(files, excalidraw.EmbeddedFile{ID: note.PageFileID(id, p.N), Raw: fmt.Sprintf("[[%s#page=%d]]", link, p.N)})
-			}
 		}
 		// Written the plugin's way where it can be, so a save by the
 		// plugin changes nothing drawingHash sees.
 		excalidraw.MarkLegacyTextWrap(c.Elements)
 		drawn = slices.Clone(c.Elements)
 		excalidraw.RenameIDs(drawn, c.BlockIDs())
-		data, err = c.Obsidian(target.parsed, note.ObsidianOptions{Files: files, Erased: erasedFrom(target.parsed, drawn), Compact: true})
+		data, err = c.Obsidian(prev, note.ObsidianOptions{Files: slices.Concat(pics, files), Erased: erasedFrom(prev, drawn), Compact: true})
 	} else {
 		docFiles := map[string]note.FileData{}
-		for _, p := range pages {
-			for _, n := range p.Notes {
-				for fid, fd := range e.files.documentFiles(n) {
-					docFiles[fid] = fd
-				}
+		for _, n := range shown {
+			for fid, fd := range e.files.documentFiles(n) {
+				docFiles[fid] = fd
 			}
 		}
-		pictures = slices.Sorted(func(yield func(string) bool) {
-			for fid := range docFiles {
-				if !yield(fid) {
-					return
-				}
-			}
-		})
+		pictures = slices.Sorted(maps.Keys(docFiles))
 		data, err = c.EncodeWithFiles(docFiles)
 	}
 	if err != nil {
@@ -273,7 +444,6 @@ func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
 			return path, errUpToDate
 		}
 	}
-	old := e.written[id]
 	if err := store.WriteFileIf(path, data, target.unchanged); err != nil {
 		return "", err
 	}
@@ -285,7 +455,7 @@ func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
 	}
 	// The file of the canvas's previous name goes when the hub wrote it
 	// and it did not change since.
-	if old != nil && old.Path != path && !sameFile(old.Path, path) {
+	if moved {
 		if now, ok := statFile(old.Path); ok && now == old.stamp() {
 			if err := os.Remove(old.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				log.Printf("export: remove old book canvas %s: %v", old.Path, err)
@@ -295,28 +465,26 @@ func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
 	return path, nil
 }
 
-// canvasPictures writes the image files of the pictures of the pages'
-// notes and returns their Embedded Files lines, each picture once. A
-// picture whose image file cannot be written is left out.
-func (e *exporter) canvasPictures(pages []note.CanvasPage) []excalidraw.EmbeddedFile {
+// canvasPictures writes the image files of the pictures of the notes a
+// canvas shows and returns their Embedded Files lines, each picture once.
+// A picture whose image file cannot be written is left out.
+func (e *exporter) canvasPictures(notes []*note.Note) []excalidraw.EmbeddedFile {
 	var out []excalidraw.EmbeddedFile
 	done := map[string]bool{}
-	for _, p := range pages {
-		for _, n := range p.Notes {
-			for _, fid := range n.FileIDs() {
-				if done[fid] {
-					continue
-				}
-				name, err := e.writePicture(n.ID(), fid)
-				if err != nil {
-					if !errors.Is(err, fs.ErrNotExist) {
-						log.Printf("export picture %s of %s: %v", fid, n.ID(), err)
-					}
-					continue
-				}
-				done[fid] = true
-				out = append(out, excalidraw.EmbeddedFile{ID: fid, Link: name})
+	for _, n := range notes {
+		for _, fid := range n.FileIDs() {
+			if done[fid] {
+				continue
 			}
+			name, err := e.writePicture(n.ID(), fid)
+			if err != nil {
+				if !errors.Is(err, fs.ErrNotExist) {
+					log.Printf("export picture %s of %s: %v", fid, n.ID(), err)
+				}
+				continue
+			}
+			done[fid] = true
+			out = append(out, excalidraw.EmbeddedFile{ID: fid, Link: name})
 		}
 	}
 	return out
@@ -359,17 +527,33 @@ func erasedFrom(prev *excalidraw.ObsidianFile, drawn []excalidraw.Element) []exc
 	return out
 }
 
-// saveCanvas writes the book canvas id from the page notes the hub holds,
-// so it is always complete. The caller holds exportMu.
+// saveCanvas writes the book canvas id from the notes of the book the hub
+// holds, so it is always complete. An own note of the book that had an
+// export file of its own, read back (from hubs before one file per book),
+// has what the Mac changed there and the hub has not read yet taken in
+// first, by the rules of that file, and then the file goes to the canvas
+// (handOver). So no edit made there is lost. The caller holds exportMu.
 func (h *Hub) saveCanvas(id string) error {
 	var notes []*note.Note
 	for _, s := range h.store.List() {
-		if s.Page == 0 {
+		if s.Book == "" || bookFileOf(s.Book) != id {
 			continue
 		}
-		if n, ok := h.store.Get(s.ID); ok && n.PageOf() != nil && canvasID(n) == id {
-			notes = append(notes, n)
+		n, ok := h.store.Get(s.ID)
+		if !ok {
+			continue
 		}
+		if n.PageOf() == nil {
+			if c, unread := h.exporter.unreadFile(n.ID()); unread {
+				h.takeEdits(c, true)
+				if _, unread := h.exporter.unreadFile(n.ID()); unread {
+					return fmt.Errorf("export book canvas %s: %s is read first", id, c.path)
+				}
+				n, _ = h.store.Get(s.ID)
+			}
+			h.exporter.handOver(id, n.ID())
+		}
+		notes = append(notes, n)
 	}
 	path, err := h.exporter.ExportBook(id, notes)
 	if errors.Is(err, errUpToDate) {

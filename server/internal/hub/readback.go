@@ -1,7 +1,9 @@
 package hub
 
 // Edits made on the Mac in a note's own export file, in Obsidian or in any
-// Excalidraw that opens the file, reach the note and the tablets.
+// Excalidraw that opens the file, reach the note and the tablets. Only
+// notes of no book have such a file (bookFile); the canvas of a book is
+// never read back.
 //
 // The exporter keeps, per note, what it knows of the note's own export
 // file (written): its path, its size and time when the hub last wrote or
@@ -35,6 +37,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io/fs"
 	"log"
 	"maps"
 	"os"
@@ -240,6 +243,19 @@ func (e *exporter) keep(id string, w *written) {
 	}
 }
 
+// forget drops the record of a file the hub no longer looks after. The
+// caller holds mu.
+func (e *exporter) forget(id string) {
+	delete(e.written, id)
+	delete(e.seen, id)
+	if e.stateDir == "" {
+		return
+	}
+	if err := os.Remove(filepath.Join(e.stateDir, id+".json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Printf("export: forget the record of %s: %v", id, err)
+	}
+}
+
 // wrote records the file the hub just wrote for the note, as the next
 // generation. The caller holds mu.
 func (e *exporter) wrote(n *note.Note, path string) {
@@ -432,7 +448,8 @@ type exportFile struct {
 // error when the file changed again while it was read. It fails when the
 // file is not the note's own any more or holds no drawing it can read. A
 // .excalidraw file whose kobodraw block an app dropped is the note's when
-// the hub wrote it there.
+// the hub wrote it there; a book's canvas takes the file handed over to it
+// (adopts).
 func (e *exporter) readBack(c fileChange) (*exportFile, error) {
 	b, err := readRegular(c.path, maxExportFile)
 	if err != nil {
@@ -455,15 +472,16 @@ func (e *exporter) readBack(c fileChange) (*exportFile, error) {
 	if f.scene, err = excalidraw.ParseScene(scene); err != nil {
 		return nil, err
 	}
+	e.mu.Lock()
 	if f.md == nil {
-		e.mu.Lock()
 		owner = f.scene.NoteID()
 		if owner == "" && e.ours(c.id, c.path) {
 			owner = c.id
 		}
-		e.mu.Unlock()
 	}
-	if owner != c.id {
+	adopted := owner != "" && e.adopts(c.id, owner, c.path)
+	e.mu.Unlock()
+	if owner != c.id && !adopted {
 		return nil, errors.New("it is not the note's file")
 	}
 	return f, nil

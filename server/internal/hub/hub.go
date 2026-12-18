@@ -319,10 +319,10 @@ func (h *Hub) Start() error {
 		h.exportMu.Unlock()
 		h.exporter.RemoveUnshownPictures()
 		for _, n := range h.allNotes() {
-			switch {
-			case n.PageOf() != nil:
+			switch id := bookFile(n); {
+			case id != "":
 				// Rebuilt at every start; written only when it changed.
-				h.saver.Touch(canvasID(n))
+				h.saver.Touch(id)
 			case h.exporter.fellBehind(n):
 				h.saver.Touch(n.ID())
 			}
@@ -552,10 +552,10 @@ func (h *Hub) save(id string) error {
 	if !ok || h.exporter == nil {
 		return nil
 	}
-	if n.PageOf() != nil {
-		// A page note shows in its book's canvas only, after the quiet
+	if id := bookFile(n); id != "" {
+		// A book's note shows in its book's canvas only, after the quiet
 		// time, so a burst of changes on many pages costs one write.
-		h.saver.Touch(canvasID(n))
+		h.saver.Touch(id)
 		return nil
 	}
 	path, err := h.exporter.Export(n)

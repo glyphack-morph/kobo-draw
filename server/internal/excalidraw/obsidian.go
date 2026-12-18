@@ -6,6 +6,7 @@ import (
 	"errors"
 	"hash/fnv"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -203,11 +204,7 @@ func ObsidianMarkdown(p ObsidianPage, prev *ObsidianFile) []byte {
 		for _, prop := range p.Props {
 			front = append(front, prop.lines()...)
 		}
-		body = obsidianWarning + "\n\n"
-		if len(p.Links) > 0 {
-			body += strings.Join(p.Links, "\n") + "\n"
-		}
-		body += "\n"
+		body = newBody(p.Links)
 	} else {
 		front = mergeFront(prev.front, p.Props)
 		body, commented, tail = prev.body, prev.commented, prev.tail
@@ -245,6 +242,52 @@ func ObsidianMarkdown(p ObsidianPage, prev *ObsidianFile) []byte {
 		b.WriteString(tail)
 	}
 	return []byte(b.String())
+}
+
+// newBody is the back of the note of a new file: the plugin's notice,
+// then the links, one per line.
+func newBody(links []string) string {
+	body := obsidianWarning + "\n\n"
+	if len(links) > 0 {
+		body += strings.Join(links, "\n") + "\n"
+	}
+	return body + "\n"
+}
+
+// HubText reports whether the file holds no text but what the hub and the
+// plugin write: in the front matter only the properties owned, the
+// plugin's own (excalidraw-plugin and any other starting with excalidraw-)
+// and tags holding excalidraw alone; as the back of the note what a new
+// file gets with links; nothing after the Drawing section. A file with
+// anything else holds text of the owner's.
+func (f *ObsidianFile) HubText(owned, links []string) bool {
+	if f.body != newBody(links) || f.tail != "" {
+		return false
+	}
+	for i := 0; i < len(f.front); {
+		j := i + 1
+		key, value, isKey := topKey(f.front[i])
+		if !isKey {
+			if strings.TrimSpace(f.front[i]) != "" {
+				return false
+			}
+			i = j
+			continue
+		}
+		for j < len(f.front) && continuation(f.front[j]) {
+			j++
+		}
+		switch {
+		case key == "tags":
+			if value != "" || j != i+2 || strings.TrimSpace(f.front[i+1]) != "- excalidraw" {
+				return false
+			}
+		case !strings.HasPrefix(key, "excalidraw-") && !slices.Contains(owned, key):
+			return false
+		}
+		i = j
+	}
+	return true
 }
 
 // mergeFront replaces the owned properties in the front matter lines old,
