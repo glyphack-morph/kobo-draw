@@ -1,6 +1,6 @@
 --[[
-Notes beside a page, from the reader: the "Notes beside this page" entry
-of the Draw book menu or its Dispatcher action opens the note (book.lua)
+Notes beside a page, from the reader: the "Draw on this page" entry of
+the Draw book menu or its Dispatcher action opens the note (book.lua)
 of the page in the middle of the screen in the canvas, with the document
 page under its ink (page_backdrop.lua), at the reader's scale and height,
 slid aside so the empty canvas shows beside it, on the side away from the
@@ -9,9 +9,10 @@ bars (PageNotes.side). In the canvas the page keys turn pages
 
 A flowing book (flowing_page.lua) has a note of each page of each layout:
 the notes of the layout shown open and turn here. In scroll mode and with
-two pages side by side the menu entry and the action say what to switch;
-while KOReader lays the book out again they say to wait. A note of
-another layout opens from Pages with notes (open_other) on the picture of
+two pages side by side the menu entry and the action say what to switch
+and offer the free sheet or a picture of the page (ask_instead); while
+KOReader lays the book out again they say to wait. A note of another
+layout opens from Notes in this book (open_other) on the picture of
 its page that was kept when it was written: after the canvas closed,
 never while the pen writes, the page of each note left that is on disk
 and has no picture yet is drawn in grey and written beside the note
@@ -20,19 +21,21 @@ opens on white and says why.
 
 One note per book. With all pages on one canvas (the default) the page
 canvas is the book canvas: the book's own note lies above page 1 as a
-free sheet (canvas_column.lua), so "Note for this book", a drawing of a
-highlight, the notes list and Open last note open the same canvas as
-"Notes beside this page", at the sheet (open_sheet). Where the column
+free sheet (canvas_column.lua), so the Free sheet of Notes in this book,
+a drawing of a highlight, the notes list and Open last note open the same
+canvas as "Draw on this page", at the sheet (open_sheet). Where the column
 cannot show (one page at a time, a flowing book in scroll mode, two
 pages side by side or being laid out again) the sheet opens alone, as
 the ordinary note it is. Nothing is moved or rewritten: the book's note
 and its page notes stay the files they were.
 ]]
 
+local ButtonDialog = require("ui/widget/buttondialog")
 local Device = require("device")
 local InfoMessage = require("ui/widget/infomessage")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
+local _ = require("gettext")
 
 local BookUI = require("kobodraw.book_ui")
 local Canvas = require("kobodraw.canvas_widget")
@@ -283,8 +286,11 @@ function PageNotes.open(plugin, how)
     how = how or {}
     local ui = plugin.ui
     local unready = FlowingPage.is(ui.document) and FlowingPage.unready(ui)
-    if unready then
-        tell(unready == "mode" and Messages.page_notes_mode() or Messages.page_notes_rendering())
+    if unready == "mode" then
+        PageNotes.ask_instead(plugin)
+        return
+    elseif unready then
+        tell(Messages.page_notes_rendering())
         return
     end
     local book = plugin:open_book()
@@ -316,6 +322,34 @@ function PageNotes.open(plugin, how)
         card = how.card, stamp_ref = how.stamp_ref })
 end
 
+-- Draw on this page in a reading mode where the page cannot show (scroll
+-- mode, two pages side by side): says why and offers the free sheet
+-- alone or a picture of the page instead. Modal, so it shows above a
+-- canvas when asked for from the menu over one; each choice closes that
+-- canvas itself (open_note, picture_of_page).
+function PageNotes.ask_instead(plugin)
+    local dialog
+    local function pick(action)
+        return function()
+            UIManager:close(dialog)
+            if action then action() end
+        end
+    end
+    dialog = ButtonDialog:new{
+        title = Messages.page_notes_mode(),
+        title_align = "center",
+        modal = true,
+        buttons = {
+            {
+                { text = _("Free sheet"), callback = pick(function() plugin:open_book_note() end) },
+                { text = _("Picture of this page"), callback = pick(function() plugin:picture_of_page() end) },
+            },
+            { { text = _("Cancel"), callback = pick(nil) } },
+        },
+    }
+    UIManager:show(dialog)
+end
+
 -- True when the book canvas, with the free sheet above page 1, can show
 -- in this reader now: all pages on one canvas, a reader view that places
 -- pages, and a flowing book in page mode with one page on the screen,
@@ -340,7 +374,7 @@ function PageNotes.open_sheet(plugin, how)
 end
 
 -- Opens the note `id` of a page of a flowing book made with another
--- layout (Pages with notes): on the picture of its page, or on white
+-- layout (Notes in this book): on the picture of its page, or on white
 -- when it has none, and the owner is told why, placed as PageNotes.open
 -- places a page. Its page is no page of the book as shown, so
 -- the page keys do not turn it.

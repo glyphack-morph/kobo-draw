@@ -340,16 +340,17 @@ function Messages.not_deleted(done, total, err, name)
         done, total, tostring(err))
 end
 
--- Notes beside a page, asked for in a flowing book in scroll mode or with
--- two pages side by side (flowing_page.lua).
+-- Draw on this page, asked for in a flowing book in scroll mode or with
+-- two pages side by side (flowing_page.lua): the title of the window that
+-- offers the free sheet or a picture of the page instead.
 function Messages.page_notes_mode()
-    return _("Notes beside a page need View Mode set to page and Two Columns set to off (bottom menu, first tab).")
+    return _("In scroll mode or with two pages side by side, the page cannot show beside your note (to change that: bottom menu, first tab, View Mode page, Two Columns off).")
 end
 
--- Notes beside a page, asked for while KOReader lays a flowing book out
+-- Draw on this page, asked for while KOReader lays a flowing book out
 -- again after a change.
 function Messages.page_notes_rendering()
-    return _("The book is still being laid out again after a change. Notes beside a page open once that is done, in a few seconds.")
+    return _("The book is still being laid out again after a change. Draw on this page works once that is done, in a few seconds.")
 end
 
 -- A note of a page of a flowing book made with another layout, which has

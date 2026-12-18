@@ -282,35 +282,18 @@ T.case("a page note that cannot be read: no ink, both flags", function()
     Env.check_errors()
 end)
 
-T.case("Pages with notes: the sheet first when it holds something, then in page order; tap goes, nothing deletes", function()
+T.case("Notes in this book: the sheet first, always, then the pages in page order; tap goes, nothing deletes", function()
     local empty = assert(store:new_page(os.time() + 3, book, { n = 7, w = 600, h = 800 }))
     assert(store:save(empty))
-    local function lines()
-        for _, item in ipairs(plugin:book_menu_items()) do
-            if item.text == "Pages with notes" then
-                return item.sub_item_table_func()
-            end
-        end
-    end
-    local items = lines()
-    T.truthy(items, "in the book menu")
+    local items = plugin:book_menu_items()[2].sub_item_table_func()
     local texts = {}
     for i, item in ipairs(items) do
         texts[i] = item.text
         T.falsy(item.hold_callback, "no hold: page notes go only with the whole note of the book")
     end
-    T.same(texts, { "p. 3", "p. 4", "p. 7 (empty)" })
-    items[3].callback()
+    T.same(texts, { "Free sheet", "p. 3", "p. 4", "p. 7 (empty)", "Picture of this page" })
+    items[4].callback()
     T.eq(reader.page, 7, "went to page 7")
-    -- The book's own note: listed first once it holds something.
-    local own = assert(store:create_book(os.time() + 4, book))
-    T.eq(lines()[1].text, "p. 3", "an empty sheet is not listed")
-    own:apply(Ink.change({}, { X.freedraw("s1", "#1e1e1e", 2, { 5, 15 }, { -50, -40 }, { 0.5, 0.5 }, 1, 1) }))
-    assert(store:save(own))
-    items = lines()
-    T.eq(items[1].text, "Free sheet (the book's own note)")
-    T.eq(items[2].text, "p. 3")
-    store:delete(own.id)
     -- The rest of this file has no note of page 3.
     store:delete(store:find_page(book, 3))
     view.state.page = 3

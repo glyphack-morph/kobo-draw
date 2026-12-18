@@ -4,10 +4,10 @@
 # headless (reader.lua, with drive.lua), then with all pages in one
 # column (column.lua) on the test PDF render.lua writes and on Alice.pdf,
 # then a flowing book (flowing.lua) on the EPUB make_epub.lua writes,
-# then the Draw menu in the real top menu (menu.lua), then the
-# Highlighter (highlight.lua) on the EPUB, Alice.pdf and a scan, then taps
-# on KOReader dialogs not painted yet (taps.lua) on the EPUB and Alice.pdf,
-# then one note per book (book.lua) on both.
+# then the Draw menu in the real top menu (menu.lua) on the PDF and the
+# EPUB, then the Highlighter (highlight.lua) on the EPUB, Alice.pdf and a
+# scan, then taps on KOReader dialogs not painted yet (taps.lua) on the
+# EPUB and Alice.pdf, then one note per book (book.lua) on both.
 # Not part of tests/run.lua. Downloads nothing.
 #
 #   app/kobodraw.koplugin/tests/real/run.sh <KOReader build folder> [out folder]
@@ -76,6 +76,9 @@ reader column.lua test.pdf column-mixed "all pages in one column, the mixed-size
 reader column.lua Alice.pdf column-alice "all pages in one column, Alice.pdf"
 reader flowing.lua test.epub flowing "a flowing book, test.epub"
 reader menu.lua Alice.pdf menu "the Draw menu in the real TouchMenu, upright and sideways"
+export KOBODRAW_MENU=epub
+reader menu.lua test.epub menu-epub "the Draw menu on test.epub, and Draw on this page in scroll mode"
+unset KOBODRAW_MENU
 # The Highlighter in a KOReader home of its own: its books are copies of
 # the ones above, which the notes made above would match.
 make_home "$out/home-hl"

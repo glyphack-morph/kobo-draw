@@ -8,8 +8,8 @@ $KOBODRAW_REAL_OUT, named b-<book>-*.
 
 The book gets its own note (drawings above y 0 and cards) and notes of
 pages 2 and 3, as before this change. Then: opening at a page with and
-without a sheet of 300 strokes and 5 cards (timed), every way in (Notes
-beside this page, Note for this book, Sheet on the side bar, the page
+without a sheet of 300 strokes and 5 cards (timed), every way in (Draw
+on this page, the free sheet, Sheet on the side bar, the page
 buttons, Draw note on selected text, the notes list), writing in the
 sheet and on a page landing in the right files, the notes list's one
 line for the book, and Delete of the book's line removing exactly its
@@ -88,7 +88,7 @@ local function main(ui)
     end
 
     -- The book's own note with `strokes` waves above y 0 and `cards`
-    -- cards, made as Note for this book and Draw note make them.
+    -- cards, made as the free sheet and Draw note make them.
     local function make_sheet(strokes, cards)
         local id = assert(plugin:book_note_id(book))
         local n = assert(store:load(id))
@@ -137,12 +137,12 @@ local function main(ui)
         T.truthy(with < without * 1.5 + 20, "no slower at page " .. P)
     end)
 
-    T.case(tag .. ": Note for this book opens the book canvas at the sheet, the cards and ink in it", function()
+    T.case(tag .. ": the free sheet opens the book canvas at the sheet, the cards and ink in it", function()
         go(3)
         local t0 = require("ui/time").monotonic()
         plugin:onKoboDrawBookNote()
         UIManager:forceRePaint()
-        note(string.format("Note for this book, sheet of 300 strokes and 5 cards: %.1f ms",
+        note(string.format("Free sheet, sheet of 300 strokes and 5 cards: %.1f ms",
             require("ui/time").to_ms(require("ui/time").monotonic() - t0)))
         wait(1.5)
         local c = Canvas.current()
@@ -176,7 +176,7 @@ local function main(ui)
         wait(3)
         close(c)
         -- The stroke and the page stamp of this session (opened with
-        -- Note for this book, as the book's note always had).
+        -- the free sheet, as the book's note always had).
         local saved = store:load(own)
         T.eq(#saved.elements, before + 2, "the stroke and its page stamp in the book's note")
         T.truthy(require("kobodraw.book").ref_of(saved.elements[#saved.elements - 1]), "a page stamp")
@@ -356,23 +356,33 @@ local function main(ui)
     end)
 
     if epub then
-        T.case("epub: in scroll mode Notes beside this page refuses and Note for this book opens the sheet alone", function()
+        T.case("epub: in scroll mode Draw on this page offers the free sheet, which opens alone, as the old action does", function()
             local id = assert(plugin:book_note_id(book))
             cur_ui():handleEvent(Event:new("SetViewMode", "scroll"))
             wait(2)
             plugin:onKoboDrawPageNotes()
             wait(1)
             T.falsy(Canvas.current(), "no canvas beside a page")
-            local told = top_widget(function(w) return w.text ~= nil and w.ok_callback == nil and w.dismiss_callback ~= false end)
-            note("said:", told and told.text)
-            if told then
-                UIManager:close(told)
-                wait(0.5)
+            local dialog = top_widget(function(w) return w.buttons ~= nil and w.title ~= nil end)
+            note("asked:", dialog and dialog.title)
+            local sheet
+            for _, row in ipairs(dialog and dialog.buttons or {}) do
+                for _, b in ipairs(row) do
+                    if b.text == "Free sheet" then sheet = b end
+                end
             end
-            plugin:onKoboDrawBookNote()
+            T.truthy(sheet, "a Free sheet button")
+            if sheet then sheet.callback() end
             wait(1.5)
             local c = Canvas.current()
             T.truthy(c and not c.column, "the sheet alone, as an ordinary note")
+            T.eq(c and c.note.id, id)
+            if c then close(c) end
+            -- A gesture bound to the old action before.
+            plugin:onKoboDrawBookNote()
+            wait(1.5)
+            c = Canvas.current()
+            T.truthy(c and not c.column, "the old action: the sheet alone")
             T.eq(c and c.note.id, id)
             if c then close(c) end
             cur_ui():handleEvent(Event:new("SetViewMode", "page"))

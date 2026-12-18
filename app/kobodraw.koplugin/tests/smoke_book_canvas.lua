@@ -75,8 +75,8 @@ local function stroke_el(id, x, y)
     return X.freedraw(id, "#1e1e1e", 2, { x, x + 40, x + 80 }, { y, y + 10, y }, { 0.5, 0.5, 0.5 }, 1, 1)
 end
 
--- The book's own note: a drawing above y 0 and one card, as Note for this
--- book and Draw note make them.
+-- The book's own note: a drawing above y 0 and one card, as the free
+-- sheet and Draw note make them.
 local function make_book_note()
     local note = assert(store:create_book(os.time(), book))
     note:apply(Ink.change({}, { stroke_el("free1", 20, -200) }))
@@ -119,7 +119,7 @@ T.case("opening at a page with a book note reads neither the sheet nor the notes
     close(c)
 end)
 
-T.case("Note for this book opens the book canvas at the top of the sheet, at its ordinary size", function()
+T.case("the free sheet opens the book canvas at the top of the sheet, at its ordinary size", function()
     loads = {}
     reader.view.state.page = 3
     plugin:onKoboDrawBookNote()
@@ -312,7 +312,46 @@ T.case("a book that is gone opens its sheet alone and says so", function()
     Env.ReaderUI.instance = reader
 end)
 
-T.case("one page at a time: Note for this book opens the sheet alone", function()
+T.case("the gesture actions: the old book note action still opens the sheet, unlisted; draw on this page is the menu entry", function()
+    local Dispatcher = require("dispatcher")
+    local actions, order = {}, {}
+    local real = Dispatcher.registerAction
+    Dispatcher.registerAction = function(__, name, value)
+        actions[name] = value
+        order[#order + 1] = name
+    end
+    plugin:onDispatcherRegisterActions()
+    Dispatcher.registerAction = real
+    T.same(order, { "kobodraw_open", "kobodraw_book_note", "kobodraw_page_notes", "kobodraw_page_picture" })
+    T.eq(actions.kobodraw_page_notes.title, "Draw: draw on this page")
+    T.truthy(actions.kobodraw_page_notes.reader, "offered in the Reader section")
+    T.truthy(actions.kobodraw_page_picture.reader)
+    local old = actions.kobodraw_book_note
+    -- KOReader's gesture manager lists an action only under a section it
+    -- names (dispatcher.lua, Dispatcher:_addItem).
+    for _, section in ipairs({ "general", "device", "screen", "filemanager", "reader", "rolling", "paging" }) do
+        T.falsy(old[section], "not offered for a new binding: " .. section)
+    end
+    -- A gesture bound before: KOReader sends the action's event.
+    reader.view.state.page = 3
+    plugin:handleEvent(Event:new(old.event))
+    Env.tick()
+    local c = Canvas.current()
+    T.truthy(c and c.column, "the book canvas")
+    T.eq(c and c.column.active, 0, "at the free sheet")
+    T.eq(c and c.note.id, own.id)
+    close(c)
+    -- The retitled action and the menu entry run the same function.
+    local calls = 0
+    plugin.draw_on_page = function() calls = calls + 1 end
+    plugin:handleEvent(Event:new(actions.kobodraw_page_notes.event))
+    plugin:book_menu_items()[1].callback()
+    plugin.draw_on_page = nil
+    T.eq(calls, 2, "both run draw_on_page")
+    Env.check_errors()
+end)
+
+T.case("one page at a time: the free sheet opens the sheet alone", function()
     settings:set("page_notes", "page")
     plugin:onKoboDrawBookNote()
     Env.tick()

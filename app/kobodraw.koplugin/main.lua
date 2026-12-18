@@ -203,8 +203,7 @@ end
 function KoboDraw:page_notes_opts()
     return { ui = self.ui, store = self.shared.store, settings = self.shared.settings,
         book = function() return self:open_book() end,
-        open_other = function(id) PageNotes.open_other(self, id) end,
-        open_sheet = function() self:open_book_note() end }
+        open_other = function(id) PageNotes.open_other(self, id) end }
 end
 
 function KoboDraw:onDispatcherRegisterActions()
@@ -214,16 +213,21 @@ function KoboDraw:onDispatcherRegisterActions()
         title = _("Draw: open last note"),
         general = true,
     })
+    -- Kept for a gesture bound to it by an older release: it opens the
+    -- book's free sheet. Without a section flag (reader, general and the
+    -- rest) the gesture manager lists it nowhere for a new binding, while
+    -- a binding made before still shows this title and runs it
+    -- (dispatcher.lua: _addItem lists only actions of a section,
+    -- isActionEnabled refuses only for a section of another context).
     Dispatcher:registerAction("kobodraw_book_note", {
         category = "none",
         event = "KoboDrawBookNote",
-        title = _("Draw: note for this book"),
-        reader = true,
+        title = _("Draw: free sheet of this book"),
     })
     Dispatcher:registerAction("kobodraw_page_notes", {
         category = "none",
         event = "KoboDrawPageNotes",
-        title = _("Draw: notes beside this page"),
+        title = _("Draw: draw on this page"),
         reader = true,
     })
     Dispatcher:registerAction("kobodraw_page_picture", {
@@ -246,8 +250,16 @@ function KoboDraw:onKoboDrawPageNotes()
     if not self:open_book() then
         return false
     end
-    PageNotes.open(self)
+    self:draw_on_page()
     return true
+end
+
+-- "Draw on this page", from the Draw menu or its gesture: the book's note
+-- beside the page in the middle of the screen, or, where the reading mode
+-- cannot show it, a choice of the free sheet or a picture of the page
+-- (PageNotes.open).
+function KoboDraw:draw_on_page()
+    PageNotes.open(self)
 end
 
 -- The page canvas left page n of `book` (a page turn or closing), whose
@@ -836,18 +848,23 @@ function KoboDraw:picture_dialog(viewer, row)
     UIManager:show(dialog)
 end
 
--- The "Drawings in this book" list: one entry per card, left to right.
-function KoboDraw:cards_menu()
+-- The "Notes in this book" list, the one place that decides what it
+-- holds: the free sheet (made on first use), the drawings of the book's
+-- note left to right, the pages with notes (PageOverlay.page_items), a
+-- hint when there are neither, then Picture of this page.
+function KoboDraw:book_notes_menu()
+    local items = {
+        { text = _("Free sheet"), callback = function() self:open_book_note() end },
+    }
     local note, cards, why = self:book_cards(false)
     if why then
-        -- The book's note cannot be read: say so instead of "no drawings".
-        return { {
+        -- The book's note cannot be read: say so instead of no drawings.
+        items[#items + 1] = {
             text = _("The note of this book cannot be read (tap for details)"),
             keep_menu_open = true,
             callback = function() tell(why) end,
-        } }
+        }
     end
-    local items = {}
     for __, card in ipairs(cards or {}) do
         -- A card without a quote or picture is named by its place already.
         local title = Cards.title(card, 40)
@@ -857,12 +874,20 @@ function KoboDraw:cards_menu()
             callback = function() self:open_card(note.id, card.id) end,
         }
     end
-    if #items == 0 then
-        items[1] = {
-            text = _("No drawings yet. Select text and tap Draw note."),
+    for __, item in ipairs(PageOverlay.page_items(self:page_notes_opts())) do
+        items[#items + 1] = item
+    end
+    if #items == 1 then
+        items[2] = {
+            text = _("Nothing here yet. Write beside a page, or select text and tap Draw note."),
             enabled = false,
         }
     end
+    items[#items].separator = true
+    items[#items + 1] = {
+        text = _("Picture of this page"),
+        callback = function() self:picture_of_page() end,
+    }
     return items
 end
 
@@ -1190,9 +1215,9 @@ end
 -- The Draw submenu, built each time it opens: the book entries, the notes,
 -- then Settings, Help and Update, most used first. KOReader's TouchMenu
 -- shows 10 entries per page unless the table asks for more, and never more
--- than the screen fits: 12 puts the whole menu on one page upright on the
--- Libra Colour (13 fit), while sideways (9 fit) only Settings, Help and
--- Update go to page 2 (tests/smoke_menu.lua, tests/real/menu.lua).
+-- than the screen fits: 12 keeps the whole menu (9 entries in a book) on
+-- one page upright on the Libra Colour (13 fit) and sideways (9 fit)
+-- (tests/smoke_menu.lua, tests/real/menu.lua).
 function KoboDraw:draw_menu()
     local items = self:book_menu_items()
     local rest = {
@@ -1266,21 +1291,12 @@ function KoboDraw:book_menu_items()
     end
     return {
         {
-            text = _("Note for this book"),
-            callback = function() self:open_book_note() end,
+            text = _("Draw on this page"),
+            callback = function() self:draw_on_page() end,
         },
         {
-            text = _("Drawings in this book"),
-            sub_item_table_func = function() return self:cards_menu() end,
-        },
-        {
-            text = _("Notes beside this page"),
-            callback = function() PageNotes.open(self) end,
-        },
-        PageOverlay.menu_item(self:page_notes_opts()),
-        {
-            text = _("Picture of this page"),
-            callback = function() self:picture_of_page() end,
+            text = _("Notes in this book"),
+            sub_item_table_func = function() return self:book_notes_menu() end,
             separator = true,
         },
     }

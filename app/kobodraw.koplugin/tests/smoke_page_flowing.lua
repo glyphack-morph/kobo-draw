@@ -7,8 +7,9 @@ tests/fake_document.lua in page mode.
 
 The menu entry and the action open the page under the ink;
 the page keys turn pages in both ways of the setting; ink shows over the
-page in the reader; scroll mode, two pages and a book being laid out again
-are refused; after a layout change the old notes are not drawn, are
+page in the reader; in scroll mode and with two pages a window offers the
+free sheet or a picture of the page, and a book being laid out again is
+refused; after a layout change the old notes are not drawn, are
 listed as of another layout and open on the picture of their page (or on
 white, saying why), a new note of the same page is a note of its own, and
 the old ink shows again once the old layout is back. Run on its own:
@@ -97,25 +98,32 @@ local function is_ink(bb, x, y)
     return c[1] < 0x40 and c[2] < 0x40 and c[3] < 0x40 and not (c[1] == 0x10 and c[2] == 0x10)
 end
 
+-- Notes in this book, all its lines, and their texts.
+local function book_list()
+    local items = plugin:book_menu_items()[2].sub_item_table_func()
+    local texts = {}
+    for i, it in ipairs(items) do
+        texts[i] = it.text
+    end
+    return items, texts
+end
+
+-- The page lines of Notes in this book, and their texts.
 local function page_items()
-    for _, item in ipairs(plugin:book_menu_items()) do
-        if item.text == "Pages with notes" then
-            local items = item.sub_item_table_func()
-            local texts = {}
-            for i, it in ipairs(items) do
-                texts[i] = it.text
-            end
-            return items, texts
+    local items, texts = {}, {}
+    for _, it in ipairs((book_list())) do
+        if it.text:match("^p%. ") then
+            items[#items + 1] = it
+            texts[#items] = it.text
         end
     end
+    return items, texts
 end
 
 local function menu_entry()
-    for _, item in ipairs(plugin:book_menu_items()) do
-        if item.text == "Notes beside this page" then
-            return item
-        end
-    end
+    local item = plugin:book_menu_items()[1]
+    assert(item.text == "Draw on this page", item.text)
+    return item
 end
 
 T.case("the layout names the hash, the page count and the view's size", function()
@@ -157,7 +165,7 @@ T.case("the menu entry opens it too", function()
     close(Canvas.current())
 end)
 
-T.case("scroll mode and two pages: the menu says what to switch", function()
+T.case("scroll mode and two pages: Draw on this page says why and offers the free sheet or a picture", function()
     for _, mode in ipairs({ "scroll", "two" }) do
         if mode == "scroll" then
             view.view_mode = "scroll"
@@ -167,10 +175,45 @@ T.case("scroll mode and two pages: the menu says what to switch", function()
         menu_entry().callback()
         Env.tick()
         T.eq(Canvas.current(), nil)
-        T.truthy(has_text(Messages.page_notes_mode()), mode .. ": says what to switch")
-        Env.dismiss("info")
+        local dialog = Env.top()
+        T.eq(dialog.kind, "buttons", mode .. ": a window of buttons")
+        T.eq(dialog.title, Messages.page_notes_mode(), mode .. ": says why")
+        T.truthy(dialog.modal, "above a canvas the menu was opened over")
+        local texts = {}
+        for _, row in ipairs(dialog.buttons) do
+            for _, b in ipairs(row) do texts[#texts + 1] = b.text end
+        end
+        T.same(texts, { "Free sheet", "Picture of this page", "Cancel" })
+        Env.press_top("Cancel")
+        T.falsy(Env.shown(dialog), "Cancel closes it")
+        T.eq(Canvas.current(), nil, "and opens nothing")
         view.view_mode, doc.visible = "page", 1
     end
+end)
+
+T.case("in scroll mode, the window's buttons: Free sheet opens the book's note alone, Picture the crop screen", function()
+    view.view_mode = "scroll"
+    -- The action does what the menu entry does.
+    open_page()
+    T.eq(Env.top().title, Messages.page_notes_mode(), "the action shows the same window")
+    Env.press_top("Free sheet")
+    local c = Canvas.current()
+    T.truthy(c and not c.pages, "the free sheet alone, as an ordinary note")
+    T.eq(c and c.note.id, store:find_book(book), "the book's own note, made on first use")
+    -- Over that note, from the menu: the window shows above it, and the
+    -- picture closes the note first.
+    menu_entry().callback()
+    Env.tick()
+    T.eq(Env.top().title, Messages.page_notes_mode(), "above the open note")
+    Env.press_top("Picture of this page")
+    T.falsy(Canvas.current(), "the note closed for the picture")
+    local crop = Env.top()
+    T.truthy(crop and crop.picture, "the crop screen shows")
+    crop:onClose()
+    Env.tick()
+    store:delete(store:find_book(book))
+    view.view_mode = "page"
+    Env.check_errors()
 end)
 
 T.case("while the book is laid out again nothing opens and the owner is told", function()
@@ -273,6 +316,16 @@ T.case("another layout: old ink not drawn, listed as such, a new note of the sam
     paint()
     T.truthy(is_ink(screen, 520, 480), "the new note's ink")
     T.truthy(not is_ink(screen, 520, 280), "not the old one's")
+end)
+
+T.case("Notes in this book: the sheet, the drawings, the pages, those of another layout, the picture", function()
+    local note, cards = plugin:book_cards(true)
+    plugin:add_card(note, cards, { quote = "A quote", ref = { page = 3 } })
+    local items, texts = book_list()
+    T.same(texts, { "Free sheet", "A quote (p. 3)", "p. 3", "p. 3 (other layout)", "Picture of this page" })
+    T.truthy(items[4].separator, "a line above Picture of this page")
+    T.falsy(items[1].separator or items[2].separator or items[3].separator)
+    store:delete(note.id)
 end)
 
 T.case("a note of another layout opens on the picture of its page", function()

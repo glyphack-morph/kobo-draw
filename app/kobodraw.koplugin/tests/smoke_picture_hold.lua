@@ -271,10 +271,10 @@ T.case("Draw under it makes a card with the picture as its header, found next ti
     Env.press_top("Open drawing")
     T.eq(canvas().card.card.id, card.id)
     close_canvas()
-    -- Listed under Drawings in this book.
-    local items = plugin:cards_menu()
-    T.eq(#items, 2)
-    T.truthy(items[2].text:find("^Picture %(") ~= nil, items[2].text)
+    -- Listed under Notes in this book, after the free sheet.
+    local items = plugin:book_menu_items()[2].sub_item_table_func()
+    T.eq(#items, 4)
+    T.truthy(items[3].text:find("^Picture %(") ~= nil, items[3].text)
     Env.check_errors()
 end)
 

@@ -166,13 +166,8 @@ end)
 
 T.case("the menu entry and the action open it with the canvas on the right at the reader's scale", function()
     local renders = #doc.draws
-    local entry
-    for _, item in ipairs(plugin:book_menu_items()) do
-        if item.text == "Notes beside this page" then
-            entry = item
-        end
-    end
-    T.truthy(entry, "in the Draw book menu")
+    local entry = plugin:book_menu_items()[1]
+    T.eq(entry.text, "Draw on this page", "first in the Draw book menu")
     entry.callback()
     Env.tick()
     local c = Canvas.current()
@@ -313,7 +308,7 @@ T.case("a save that fails keeps the canvas on its page and says so", function()
     close(c)
 end)
 
-T.case("a page note deleted from Pages with notes while its canvas is open is not written back", function()
+T.case("a page note deleted from Notes in this book while its canvas is open is not written back", function()
     plugin:onKoboDrawPageNotes()
     Env.tick()
     local c = Canvas.current()

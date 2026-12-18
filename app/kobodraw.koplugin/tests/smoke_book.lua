@@ -80,6 +80,26 @@ local function ref_elements(note)
     return out
 end
 
+-- Draw > Notes in this book of plugin p, all its lines.
+local function book_list(p)
+    local entry = p:book_menu_items()[2]
+    assert(entry.text == "Notes in this book", entry.text)
+    return entry.sub_item_table_func()
+end
+
+-- The drawings in that list: the lines after the free sheet that are
+-- neither a page, the hint nor Picture of this page.
+local function drawings(p)
+    local items, out = book_list(p), {}
+    for i = 2, #items - 1 do
+        local it = items[i]
+        if it.enabled ~= false and not it.text:match("^p%. ") then
+            out[#out + 1] = it
+        end
+    end
+    return out
+end
+
 T.case("the book note opens from the reader and stamps the first stroke", function()
     T.truthy(plugin:open_book(), "the book is known")
     T.truthy(reader.highlight._highlight_buttons["12_draw_note"], "Draw note is in the highlight dialog")
@@ -658,11 +678,9 @@ T.case("picture of this page from the menu over the book note copies the page", 
     local c = canvas()
     T.truthy(c, "the book note opened over the reader")
     c:on_button("menu")
-    local item
-    for _, it in ipairs(plugin:draw_menu()) do
-        if it.text == "Picture of this page" then item = it end
-    end
-    T.truthy(item, "the Draw menu has the entry")
+    local list = book_list(plugin)
+    local item = list[#list]
+    T.eq(item.text, "Picture of this page", "last in Notes in this book")
     item.callback()
     Env.tick()
     local crop = Env.top()
@@ -699,8 +717,8 @@ T.case("the book note keeps its book, cards and pictures after a reload", functi
     Env.check_errors()
 end)
 
-T.case("Drawings in this book names each card's place once", function()
-    local items = plugin:cards_menu()
+T.case("Notes in this book names each card's place once", function()
+    local items = drawings(plugin)
     T.eq(#items, #Cards.list(assert(shared.store:load(card_note_id))), "one entry per card")
     local placed = 0
     for _, item in ipairs(items) do
@@ -960,7 +978,7 @@ T.case("an EPUB with its own page labels: stamps and cards show them, Go to goes
     c = canvas()
     T.truthy(c and c.card, "on the card screen")
     T.eq(Book.label(c.card.card.ref), "Ch. Chapter One, p. xii", "the card's place shows the label")
-    local items = p:cards_menu()
+    local items = drawings(p)
     T.truthy(items[1].text:find("p. xii", 1, true), items[1].text)
     c:on_button("close")
     Env.tick()
@@ -1106,11 +1124,11 @@ T.case("a book note that cannot be read: said, never replaced by a second note, 
         end
         Env.tick()
     end
-    -- Note for this book.
+    -- The free sheet.
     p:onKoboDrawBookNote()
     Env.tick()
     T.falsy(canvas(), "no note opened")
-    said("Note for this book")
+    said("Free sheet")
     -- Draw note on a selection.
     local hl = r.highlight
     hl.selected_text = { pos0 = { x = 1, y = 2, page = 3 }, pos1 = { x = 50, y = 2, page = 3 }, text = "Some words" }
@@ -1119,9 +1137,9 @@ T.case("a book note that cannot be read: said, never replaced by a second note, 
     T.falsy(canvas(), "no card opened")
     said("Draw note")
     T.eq(#r.annotation.annotations, 0, "no highlight saved for a card that cannot be made")
-    -- Drawings in this book says it too.
-    local items = p:cards_menu()
-    T.truthy(items[1].text:find("cannot be read", 1, true), items[1].text)
+    -- Notes in this book says it too, after the sheet.
+    local items = book_list(p)
+    T.truthy(items[2].text:find("cannot be read", 1, true), items[2].text)
     T.eq(count(), before, "no second note of the book")
     local back = assert(io.open(store:path(id), "rb"))
     T.eq(back:read("*a"), data, "the file is left as it was")
@@ -1145,6 +1163,7 @@ T.case("the file manager's instance: no book, the Draw menu and actions", functi
     local texts = {}
     for _, it in ipairs(p:draw_menu()) do texts[#texts + 1] = it.text end
     T.falsy(table.concat(texts, "|"):find("this book", 1, true), "no book entries")
+    T.falsy(table.concat(texts, "|"):find("this page", 1, true), "no book entries")
     -- The last note is the book's: Open last note opens the book in the
     -- reader, whose own instance opens the book canvas.
     local last = shared.store:load(shared.settings:get("last_note"))

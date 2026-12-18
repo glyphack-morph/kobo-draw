@@ -18,7 +18,7 @@ their colour into the page, as KOReader paints a highlight (render.lua);
 on the Mac they are rectangles, the fills at OPACITY. The reader's page
 notes overlay leaves them out (page_overlay.lua): KOReader paints its own
 highlights there. A note holding nothing else counts as empty
-(Note:is_empty): it is not written and not listed in Pages with notes.
+(Note:is_empty): it is not written and not listed in Notes in this book.
 
 A highlight's identity (id): its pos0, pos1 and creation time. KOReader
 keeps the time when the owner moves the start or end of a highlight, so

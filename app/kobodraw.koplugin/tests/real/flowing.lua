@@ -93,7 +93,7 @@ local function main(ui)
 
     local function page_texts()
         local out = {}
-        for i, it in ipairs(PageOverlay.menu_items(plugin:page_notes_opts())) do out[i] = it.text end
+        for i, it in ipairs(PageOverlay.page_items(plugin:page_notes_opts())) do out[i] = it.text end
         return out
     end
 
@@ -244,7 +244,7 @@ local function main(ui)
         alone:free()
         local texts = page_texts()
         T.same(texts, { "p. " .. START .. " (other layout)" })
-        local items = PageOverlay.menu_items(plugin:page_notes_opts())
+        local items = PageOverlay.page_items(plugin:page_notes_opts())
         items[1].callback()
         wait(1)
         local oc = Canvas.current()
@@ -297,13 +297,17 @@ local function main(ui)
         T.truthy(store:load(second_id), "the second note is gone")
     end)
 
-    T.case("scroll mode: the menu entry says what to switch", function()
+    T.case("scroll mode: Draw on this page says why in a window and opens nothing", function()
         ui:handleEvent(Event:new("SetViewMode", "scroll"))
         wait(1)
-        PageNotes.open(plugin)
+        plugin:draw_on_page()
         wait(0.5)
         T.eq(Canvas.current(), nil)
-        T.truthy(told(Messages.page_notes_mode()), "not told what to switch")
+        local stack = UIManager._window_stack
+        local dialog = stack[#stack].widget
+        T.eq(dialog.title, Messages.page_notes_mode(), "the window does not say why")
+        UIManager:close(dialog)
+        wait(0.3)
         ui:handleEvent(Event:new("SetViewMode", "page"))
         wait(1)
         ui:handleEvent(Event:new("GotoPage", START))

@@ -1,8 +1,8 @@
 --[[
 Page notes in KOReader's reader (book.lua says what a page note is): the
 ink of a page's note painted over the page, a small flag at the edge of the
-page when the note has ink beside it, and the "Pages with notes" list of
-the Draw book menu.
+page when the note has ink beside it, and the pages with notes in the
+Notes in this book list of the Draw book menu.
 
 attach() registers a view module with the reader's ReaderView, whose
 paintTo calls it after the page, the highlights and the footer are drawn
@@ -325,17 +325,14 @@ function Overlay:paint_page(bb, place, entry)
     end
 end
 
--- The "Pages with notes" list.
-
--- The lines of the list: first the free sheet, the book's own note, when
--- it holds something (a tap opens it, opts.open_sheet()), then the pages
--- of the open book that have a page note, in page order, then those of a
+-- The pages with notes, for Notes in this book (main.lua): the pages of
+-- the open book that have a page note, in page order, then those of a
 -- flowing book made with another layout, marked. A tap goes to the page,
 -- or opens a note of another layout on the picture of its page
 -- (opts.open_other(id)). Nothing here deletes: the notes of a book go
 -- only with the whole note of the book (NotesBrowser.delete_book).
--- opts as for menu_item.
-function PageOverlay.menu_items(opts)
+-- opts: ui, store, book() as for attach, and open_other(id).
+function PageOverlay.page_items(opts)
     local ui = opts.ui
     local book = opts.book()
     local now = ui and FlowingPage.layout(ui.document) or ""
@@ -355,10 +352,6 @@ function PageOverlay.menu_items(opts)
         return a.p.id < b.p.id
     end)
     local items = {}
-    local sheet = book and opts.store:find_book(book)
-    if sheet and opts.store:holds(sheet) then
-        items[1] = { text = _("Free sheet (the book's own note)"), callback = function() opts.open_sheet() end }
-    end
     for __, e in ipairs(list) do
         local n, p = e.n, e.p
         local text
@@ -378,19 +371,7 @@ function PageOverlay.menu_items(opts)
             end,
         }
     end
-    if #items == 0 then
-        items[1] = { text = _("No page has notes yet."), enabled = false }
-    end
     return items
-end
-
--- The "Pages with notes" entry of the Draw book menu. opts: ui, store,
--- settings, book() as for attach, open_other(id) and open_sheet().
-function PageOverlay.menu_item(opts)
-    return {
-        text = _("Pages with notes"),
-        sub_item_table_func = function() return PageOverlay.menu_items(opts) end,
-    }
 end
 
 return PageOverlay

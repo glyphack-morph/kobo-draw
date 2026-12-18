@@ -145,20 +145,28 @@ T.case("Settings and each of its groups fit one page of 10", function()
     end
 end)
 
-T.case("the first level of the Draw menu: 12 entries with a book, 7 without, all on one page", function()
+T.case("the first level of the Draw menu: in a book the two book entries, then the general ones", function()
     local items = with_book:draw_menu()
     T.eq(texts(items), list({
-        "Note for this book", "Drawings in this book", "Notes beside this page", "Pages with notes",
-        "Picture of this page",
+        "Draw on this page", "Notes in this book",
         "New note", "Open last note", "Notes", "Sync notes now",
         "Settings", "Help", "Update",
     }))
-    T.truthy(#items <= 12)
     T.truthy(items.max_per_page >= #items, "one page where the screen has room")
-    T.truthy(items[5].separator and items[9].separator, "lines under the book entries and the notes")
+    T.truthy(items[2].separator and items[6].separator, "lines under the book entries and the notes")
     local without = plugin:draw_menu()
     T.eq(texts(without), list({ "New note", "Open last note", "Notes", "Sync notes now", "Settings", "Help", "Update" }))
-    T.truthy(#without <= 7)
+end)
+
+T.case("Notes in this book with nothing in the book: the sheet, a hint, the picture of the page", function()
+    local items = with_book:book_menu_items()[2].sub_item_table_func()
+    T.eq(texts(items), list({
+        "Free sheet",
+        "Nothing here yet. Write beside a page, or select text and tap Draw note.",
+        "Picture of this page",
+    }))
+    T.eq(items[2].enabled, false, "the hint is not a button")
+    T.truthy(items[2].separator, "a line above Picture of this page")
 end)
 
 T.case("a group that fails to build says so, and the rest of the menu works", function()
