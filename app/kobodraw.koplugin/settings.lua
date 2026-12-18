@@ -64,6 +64,9 @@ Settings.DEFAULTS = {
     safe_painting = false,
     -- Open a note with the toolbar shown instead of collapsed to its dot.
     show_toolbar = false,
+    -- The toolbar opens from the top right corner instead of the top left
+    -- one, for the left hand (toolbar.lua).
+    bars_right = false,
     -- Which stylus key pans: "btn331" (BTN_STYLUS, the barrel side button
     -- in the kernel driver; KOReader names it "Eraser") or "btn332"
     -- (BTN_STYLUS2, the eraser in the kernel driver; KOReader names it

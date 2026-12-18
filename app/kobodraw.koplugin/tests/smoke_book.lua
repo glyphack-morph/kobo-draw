@@ -297,6 +297,48 @@ T.case("settings changed in the menu over the card screen", function()
     Env.check_errors()
 end)
 
+T.case("bars on the right move the header's margin to the right on the card screen", function()
+    local c = canvas()
+    T.truthy(c.card)
+    local card = c.card.card
+    local menu = Env.open_menu(c)
+    Env.toggle_setting(plugin, "Bars on the right")
+    Env.close_menu(menu)
+    T.truthy(c.toolbar.right, "the bars are on the right")
+    local function header_edges()
+        local hv = c.card.hview
+        return hv:to_screen(card.x, 0), hv:to_screen(card.x + card.w, 0)
+    end
+    for _, side in ipairs({ false, true }) do
+        if side then
+            c:on_button("side")
+        end
+        local x0, x1 = header_edges()
+        T.near(x0, Cards.HEADER_PAD, 1e-6, "the header starts at the left edge")
+        T.near(x1, c.sw - Cards.HEADER_LEFT - Cards.HEADER_PAD, 1e-6, "and keeps clear of the toggles on the right")
+        T.eq(c.card.layout.pane[1], 0, "the pane starts at the left edge")
+        T.near(c.view:to_screen(card.x + card.w, 0), c:drawable_right(), 1e-6, "the column ends at the bars")
+        clean(c, side and "side bar open on the right" or "bars on the right")
+    end
+    -- Ink goes where the side bar used to be, not under it.
+    local pane_top = c.card.layout.pane[2]
+    local n = #c.note.elements
+    Env.stroke({ c.sw - 20, pane_top + 60, c.sw - 15, pane_top + 120 })
+    T.eq(#c.note.elements, n, "no ink under the side bar on the right")
+    Env.stroke({ 15, pane_top + 60, 20, pane_top + 120 })
+    T.eq(#c.note.elements, n + 1, "ink where the side bar used to be")
+    c:undo()
+    c:on_button("side")
+    menu = Env.open_menu(c)
+    Env.toggle_setting(plugin, "Bars on the right")
+    Env.close_menu(menu)
+    T.falsy(c.toolbar.right)
+    local x0 = header_edges()
+    T.near(x0, Cards.HEADER_LEFT + Cards.HEADER_PAD, 1e-6, "the margin is back on the left")
+    clean(c, "bars back on the left")
+    Env.check_errors()
+end)
+
 T.case("a double tap on a box does not write into it on the card screen", function()
     local c = canvas()
     T.truthy(c.card)

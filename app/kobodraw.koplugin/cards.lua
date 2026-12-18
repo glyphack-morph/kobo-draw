@@ -53,8 +53,8 @@ Cards.TOP_GAP = 32
 -- Space between two columns.
 Cards.COLUMN_GAP = 240
 
--- The card screen, in screen pixels: the left margin of the pinned header
--- (the toolbar toggles lie there), the padding around its content, the
+-- The card screen, in screen pixels: the margin of the pinned header on
+-- the side of the toolbar (its toggles lie there), the padding around its content, the
 -- separator under it and the share of the screen height it may take
 -- before it is cut off.
 Cards.HEADER_LEFT = 76
@@ -481,7 +481,8 @@ end
 
 -- Where everything goes on the card screen of `card`, for a screen of sw
 -- by sh pixels with the open bars taking `top` pixels at the top and
--- `left` at the left. Returns
+-- `side` at the left, or at the right with `bars_right`. The header keeps
+-- its HEADER_LEFT margin on that side. Returns
 --   header  { x, y, w, h } the pinned header pane
 --   sep     y of the separator under it
 --   pane    { x, y, w, h } the drawing pane
@@ -494,9 +495,14 @@ end
 -- A picture header is never cut: where it does not fit at the column's
 -- width, as on a screen turned since the card was made, it is drawn
 -- smaller, centred over the column.
-function Cards.layout(card, sw, sh, top, left)
-    local hpad, hleft = Cards.HEADER_PAD, math.max(Cards.HEADER_LEFT, left)
-    local hscale = (sw - hleft - 2 * hpad) / card.w
+function Cards.layout(card, sw, sh, top, side, bars_right)
+    local hpad, margin = Cards.HEADER_PAD, math.max(Cards.HEADER_LEFT, side)
+    -- The left edge of the header's content and of the drawing pane.
+    local hleft, left = margin, side
+    if bars_right then
+        hleft, left = 0, 0
+    end
+    local hscale = (sw - margin - 2 * hpad) / card.w
     local share = card.picture and Cards.PICTURE_SHARE or Cards.HEADER_SHARE
     local room = math.floor(sh * share)
     if card.picture and card.bottom * hscale + hpad > room then
@@ -506,13 +512,14 @@ function Cards.layout(card, sw, sh, top, left)
     local hh = math.min(want, room)
     local sep = top + hh
     local pane_y = sep + Cards.SEPARATOR
-    local pane_w = sw - left
+    local pane_w = sw - side
     local scale = pane_w / card.w
     return {
         header = { 0, top, sw, hh },
         sep = sep,
         pane = { left, pane_y, pane_w, sh - pane_y },
-        hview = { x = card.x + card.w / 2 - (hleft + sw) / (2 * hscale), y = -top / hscale, scale = hscale },
+        hview = { x = card.x + card.w / 2 - (2 * hleft + sw - margin) / (2 * hscale), y = -top / hscale,
+            scale = hscale },
         scale = scale,
         x = card.x - left / scale,
         min_y = card.top - pane_y / scale,

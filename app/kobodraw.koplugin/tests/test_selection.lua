@@ -76,6 +76,9 @@ T.case("the menu button goes below the frame without room above, and stays insid
     T.same({ sel:button(view, { 0, 40, 600, 240 }) }, { 167, 40, 56, 56 })
     -- And right of a toggle there.
     T.same({ sel:button(view, { 0, 40, 600, 240, avoid = { { 0, 0, 180, 100 } } }) }, { 180, 40, 56, 56 })
+    -- Left of the toggles when they are in the top right corner and
+    -- there is no room right of them.
+    T.same({ sel:button(view, { 0, 40, 240, 240, avoid = { { 164, 0, 76, 152 } } }) }, { 108, 40, 56, 56 })
     -- A frame outside the drawable area has no button.
     T.eq(sel:button(view, { 300, 0, 600, 800 }), nil)
     T.eq(sel:button(view, { 0, 200, 600, 800 }), nil)

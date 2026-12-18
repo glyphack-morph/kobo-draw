@@ -67,6 +67,7 @@ local function fake_canvas(fields)
     function c:drawable_top() return 0 end
     function c:ink_top() return 0 end
     function c:drawable_left() return 0 end
+    function c:drawable_right() return c.sw end
     function c:in_ink_area() return true end
     function c:take_shape_preview() return 10, 10, 100, 100 end
     function c:selection_area() return 0, 0, 10, 10 end

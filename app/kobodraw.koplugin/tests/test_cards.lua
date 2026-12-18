@@ -194,6 +194,26 @@ T.case("the card screen pins the header and fits the column to the width", funct
     T.near(select(2, Geometry.Viewport.new(L2.hview.x, L2.hview.y, L2.hview.scale):to_screen(card.x, 0)), 76, 1e-9)
 end)
 
+T.case("with the bars on the right the header keeps its margin on the right", function()
+    local note = new_note()
+    add_card(note, { quote = "short" })
+    local card = Cards.list(note)[1]
+    for _, side in ipairs({ 0, 76 }) do
+        local L = Cards.layout(card, 1200, 1600, 76, side, true)
+        local hv = Geometry.Viewport.new(L.hview.x, L.hview.y, L.hview.scale)
+        T.near(hv:to_screen(card.x, 0), Cards.HEADER_PAD, 1e-9)
+        T.near(hv:to_screen(card.x + card.w, 0), 1200 - math.max(Cards.HEADER_LEFT, side) - Cards.HEADER_PAD, 1e-9)
+        -- The drawing pane starts at the left edge and ends at the side bar.
+        T.eq(L.pane[1], 0)
+        T.eq(L.pane[3], 1200 - side)
+        T.near(L.scale, (1200 - side) / card.w, 1e-9)
+        local view = Geometry.Viewport.new(0, 0, 1)
+        Cards.clamp(view, L)
+        T.near(view:to_screen(card.x, 0), 0, 1e-9)
+        T.near(view:to_screen(card.x + card.w, 0), 1200 - side, 1e-9)
+    end
+end)
+
 T.case("a long quote is cut at its share of the screen", function()
     local note = new_note()
     add_card(note, { quote = string.rep("word ", 400) })

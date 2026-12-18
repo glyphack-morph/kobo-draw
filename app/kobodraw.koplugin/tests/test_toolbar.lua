@@ -88,6 +88,85 @@ T.case("the parts on the canvas that a screen rect meets", function()
     T.same({ tb:canvas_parts(d[1] - 5, d[2] + 5, 10, 10, s) }, { false, false, true }, "Done")
 end)
 
+-- A toolbar like new_toolbar's with the bars in the top right corner.
+local function right_toolbar()
+    return Toolbar.new{ width = 1264, screen_height = 1680, right = true }
+end
+
+-- A screen rect { x, y, w, h } mirrored across the 1264 pixel width.
+local function mirrored(r)
+    return r and { 1264 - r[1] - r[3], r[2], r[3], r[4] }
+end
+
+T.case("with the bars on the right everything lies at the mirrored place", function()
+    local left, right = new_toolbar(), right_toolbar()
+    for __, f in ipairs({ {}, { top_open = true }, { side_open = true }, { top_open = true, side_open = true },
+        { writing = true }, { top_open = true, side_open = true, writing = true, tool = "eraser" } }) do
+        local s = state(f)
+        left:layout(s)
+        right:layout(s)
+        local lr, rr = left:rects(s), right:rects(s)
+        T.eq(#rr, #lr)
+        for i = 1, #lr do
+            T.same(rr[i], mirrored(lr[i]))
+        end
+        T.same(right:done_rect(s), mirrored(left:done_rect(s)))
+        T.same(right:side_cell_rect("sync"), mirrored(left:side_cell_rect("sync")))
+        T.eq(right:top_inset(s), left:top_inset(s))
+        T.eq(right:left_inset(s), 0)
+        T.eq(right:right_inset(s), left:left_inset(s))
+        for y = 0, 1679, 37 do
+            for x = 0, 1263, 29 do
+                -- A pixel column x lies at 1263 - x; a point x at 1264 - x.
+                T.eq(right:hit(1263 - x, y, s), left:hit(x, y, s), "hit at " .. x .. ", " .. y)
+                T.eq(right:clearance(1264 - x, y, s), left:clearance(x, y, s), "clearance at " .. x .. ", " .. y)
+                T.same({ right:canvas_parts(1264 - x - 40, y, 40, 30, s) }, { left:canvas_parts(x, y, 40, 30, s) })
+            end
+        end
+    end
+end)
+
+T.case("with the bars on the right the toggles, buttons and Done sit there", function()
+    local tb, s = right_toolbar(), state()
+    tb:layout(s)
+    T.same(tb:rects(s), { { 1188, 0, 76, 152 } })
+    T.eq(tb:hit(1254, 10, s), "top")
+    T.eq(tb:hit(1254, 100, s), "side")
+    T.eq(tb:hit(10, 10, s), nil)
+    T.eq(tb:hit(1264, 10, s), nil)
+    -- The pen draws where the toggles used to be.
+    T.truthy(tb:clearance(10, 10, s) > 0)
+    T.eq(tb:clearance(1254, 10, s), 0)
+    s.top_open, s.side_open = true, true
+    tb:layout(s)
+    -- From the corner outward: the toggle, the pen, ..., redo at the left.
+    T.eq(tb:hit(1180, 10, s), "pen")
+    T.eq(tb:hit(2, 10, s), "redo")
+    T.eq(tb.buttons[#tb.buttons].x, 0)
+    T.eq(tb:hit(1254, 200, s), "sync")
+    T.eq(tb:hit(10, 200, s), nil)
+    T.eq(tb:clearance(30, 1600, s), 1188 - 30)
+    T.eq(tb:clearance(1200, 900, s), 0)
+    -- Done is in the top left corner under the top bar, clear of the bars.
+    s.writing = true
+    T.same(tb:done_rect(s), { 8, 84, 168, 68 })
+    T.eq(tb:hit(20, 100, s), "done")
+end)
+
+T.case("the top bar's arrow points the way the bar opens or closes", function()
+    for __, right in ipairs({ false, true }) do
+        local tb = right and right_toolbar() or new_toolbar()
+        local drawn = {}
+        function tb:draw_toggle(__, y, icon) drawn[y] = icon end
+        for __, open in ipairs({ false, true }) do
+            tb:paint_toggles(nil, state{ top_open = open })
+            -- open-top points right, close-top left.
+            T.eq(drawn[0], (open ~= right) and "close-top" or "open-top")
+            T.eq(drawn[Toolbar.CELL], "open-side")
+        end
+    end
+end)
+
 T.case("only the sync cell has a long press", function()
     local tb, s = new_toolbar(), state{ side_open = true, top_open = true }
     tb:layout(s)

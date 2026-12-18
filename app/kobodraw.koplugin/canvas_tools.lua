@@ -121,7 +121,7 @@ function Tools:lasso_begin(sx, sy)
         sx = sx, sy = sy,
         -- The screen box the lasso covers.
         x1 = sx, y1 = sy, x2 = sx, y2 = sy,
-        top = self:ink_top(), left = self:drawable_left(),
+        top = self:ink_top(), left = self:drawable_left(), right = self:drawable_right(),
         color = self.renderer:color("#000000"),
     }
 end
@@ -137,7 +137,7 @@ function Tools:lasso_move(sx, sy, now)
         return
     end
     local r = self.renderer
-    r:set_clip(l.left, l.top, self.sw - l.left, self.sh - l.top)
+    r:set_clip(l.left, l.top, l.right - l.left, self.sh - l.top)
     r:segment(Screen.bb, l.sx, l.sy, sx, sy, LASSO_WIDTH, l.color, l.n > 1)
     local half = LASSO_WIDTH
     local rx, ry = max(min(l.sx, sx) - half, l.left), max(min(l.sy, sy) - half, l.top)

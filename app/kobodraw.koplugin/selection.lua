@@ -252,7 +252,8 @@ end
 -- above its top right corner, clear of the corner handle; when there is no
 -- room there, below the bottom right corner; and when there is room in
 -- neither place, at the top of the drawable area. It moves left as far as
--- needed to stay on screen, and right of a rect it must avoid.
+-- needed to stay on screen, and right of a rect it must avoid, or left of
+-- it when there is no room on its right (toggles in the top right corner).
 function Selection:button(view, bounds)
     if self.preview or not bounds then
         return nil
@@ -278,7 +279,7 @@ function Selection:button(view, bounds)
     local by = max(top, min(above, bottom - size))
     for __, r in ipairs(bounds.avoid or {}) do
         if overlaps_any({ r }, bx, by, size, size) then
-            bx = min(r[1] + r[3], right - size)
+            bx = r[1] + r[3] + size <= right and r[1] + r[3] or max(left, r[1] - size)
         end
     end
     return bx, by, size, size

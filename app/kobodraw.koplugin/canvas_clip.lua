@@ -52,7 +52,7 @@ function CanvasClip.install(Canvas, helpers)
         if self.card then
             top = math.max(top, self.card.layout.pane[2])
         end
-        return { self:drawable_left(), top, self.sw, self.sh, avoid = self.toolbar:rects(self.state) }
+        return { self:drawable_left(), top, self:drawable_right(), self.sh, avoid = self.toolbar:rects(self.state) }
     end
 
     -- Screen rect x, y, w, h of the menu button, or nil while it is hidden.

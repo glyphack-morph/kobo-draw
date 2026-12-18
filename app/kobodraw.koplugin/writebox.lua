@@ -44,12 +44,13 @@ function WriteBox.stroke_width(width, scale)
 end
 
 -- The screen area x, y, w, h the box is fitted into: under the top inset
--- and the strip that holds the Done button, right of the left inset, or
--- right of the toggle column `toggle_w` when the side bar is closed.
-function WriteBox.fit_area(sw, sh, top_inset, left_inset, toggle_w, done_strip)
-    local left = max(left_inset, toggle_w)
+-- and the strip that holds the Done button, beside the side bar's inset,
+-- or beside the toggle column `toggle_w` when the side bar is closed. They
+-- are on the left, or on the right with `bars_right`.
+function WriteBox.fit_area(sw, sh, top_inset, side_inset, toggle_w, done_strip, bars_right)
+    local side = max(side_inset, toggle_w)
     local top = top_inset + done_strip
-    return left, top, max(1, sw - left), max(1, sh - top)
+    return bars_right and 0 or side, top, max(1, sw - side), max(1, sh - top)
 end
 
 -- Points around the ink of the elements as it shows, as flat lists xs, ys
