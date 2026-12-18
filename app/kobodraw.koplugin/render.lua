@@ -32,6 +32,7 @@ local Geometry = require("kobodraw.geometry")
 local Highlights = require("kobodraw.highlights")
 local Ink = require("kobodraw.ink")
 local Raster = require("kobodraw.raster")
+local Settings = require("kobodraw.settings")
 local Style = require("kobodraw.style")
 
 local ceil, floor, max, min, sqrt = math.ceil, math.floor, math.max, math.min, math.sqrt
@@ -55,14 +56,13 @@ local WHITE_PIXEL = pack(Renderer.WHITE)
 Renderer.KEEP = "keep"
 
 -- opts: width_multiplier (device pixels per strokeWidth unit at zoom 1 for
--- shapes, lines and arrows) and pen_multiplier (the same for pen strokes).
+-- shapes, lines and arrows) and pen_multiplier (the same for pen strokes),
+-- as in set_multipliers.
 -- With bgr set, colours are made with red and blue swapped, for a buffer
 -- that holds its pixels in blue, green, red order like the pictures
 -- KOReader decodes on a BGR screen (share_png.lua).
 function Renderer.new(opts)
-    return setmetatable({
-        width_multiplier = opts.width_multiplier or 2,
-        pen_multiplier = opts.pen_multiplier or Renderer.PEN_MULTIPLIER,
+    local self = setmetatable({
         bgr = opts.bgr == true,
         -- Colours by hex string, then by opacity share.
         colors = {},
@@ -114,13 +114,18 @@ function Renderer.new(opts)
         -- needed, never shrunk.
         glyph_bb = nil,
     }, Renderer)
+    self:set_multipliers(opts.width_multiplier, opts.pen_multiplier)
+    return self
 end
 
--- Changes the multipliers given to Renderer.new, with the same defaults.
--- Nothing is cached by width, so the next draw uses them.
+-- Sets the multipliers, the setting's default for one not given. The
+-- shape width multiplier also sizes arrowheads (Arrowhead.factor), so a
+-- head keeps Excalidraw's proportion to its line; the boxes of arrows
+-- follow it. Nothing is cached by width, so the next draw uses them.
 function Renderer:set_multipliers(width_multiplier, pen_multiplier)
-    self.width_multiplier = width_multiplier or 2
+    self.width_multiplier = width_multiplier or Settings.DEFAULTS.width_multiplier
     self.pen_multiplier = pen_multiplier or Renderer.PEN_MULTIPLIER
+    Arrowhead.factor = self.width_multiplier
 end
 
 -- One channel "xx" of a hex colour mixed with white: `share` percent of
@@ -544,24 +549,27 @@ function Renderer:draw_arrowheads(bb, el, view, w, color)
     self:draw_arrowhead(bb, el, "end", view, w, color)
 end
 
--- The screen itself as a view: scene units are screen pixels.
-local SCREEN_VIEW = { x = 0, y = 0, scale = 1 }
-
 -- Paints a short horizontal arrow across the box (x, y, w, h) with one
--- arrowhead at its "start" (left) or "end" (right), at Excalidraw's size
--- for stroke width 1: a sample for the style panel. `kind` "none" draws
--- the bare line.
+-- arrowhead at its "start" (left) or "end" (right), with stroke width 1 as
+-- the canvas draws it: a sample for the style panel. The arrow is twice
+-- as long as the largest head, so every head shows its full shape, and
+-- zoomed out to fit the box when that is longer than the box. `kind`
+-- "none" draws the bare line.
 function Renderer:draw_arrow_sample(bb, kind, position, x, y, w, h, color)
     local margin = floor(w * 0.15)
+    local len = w - 2 * margin
+    local units = max(len, 2 * Arrowhead.size("arrow"))
+    local scale = len / units
     local el = {
-        type = "arrow", x = x + margin, y = y + floor(h / 2), strokeWidth = 1,
-        points = { { 0, 0 }, { w - 2 * margin, 0 } },
+        type = "arrow", x = 0, y = 0, strokeWidth = 1,
+        points = { { 0, 0 }, { units, 0 } },
         startArrowhead = position == "start" and kind or nil,
         endArrowhead = position == "end" and kind or nil,
     }
-    local pw = self:pixel_width(1, 1)
-    self:draw_points(bb, el, SCREEN_VIEW, pw, color)
-    self:draw_arrowhead(bb, el, position, SCREEN_VIEW, pw, color)
+    local view = { x = -(x + margin) / scale, y = -(y + floor(h / 2)) / scale, scale = scale }
+    local pw = self:pixel_width(1, scale)
+    self:draw_points(bb, el, view, pw, color)
+    self:draw_arrowhead(bb, el, position, view, pw, color)
 end
 
 -- Pixel sizes are rounded to a few steps so zooming does not create a new
@@ -907,8 +915,9 @@ function Renderer:draw(bb, note, view, x, y, w, h, background)
         self.paper:draw(bb, view, x, y, w, h)
     end
     local colored = self.backdrop ~= nil and self.backdrop:draw(bb, view, self)
-    -- Grow the visible box by the widest pen so thick ink at the edge shows.
-    local pad = self:widest(1) / view.scale + Ink.ARROW_HEAD
+    -- Grow the visible box by the widest pen and an arrowhead so thick ink
+    -- and heads at the edge show.
+    local pad = self:widest(1) / view.scale + Arrowhead.reach()
     local box = Geometry.box_expand(view:screen_rect_to_box(x, y, w, h), pad)
     local hidden = self.hidden
     local found = note:elements_in_box(box, self.found)

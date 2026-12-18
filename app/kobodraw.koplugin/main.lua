@@ -540,7 +540,9 @@ end
 -- Returns the new card.
 function KoboDraw:add_card(note, cards, args)
     local screen = Device.screen
-    local renderer = Renderer.new{}
+    -- Made only to measure text, but every renderer sets the arrowhead
+    -- factor, so it gets the setting.
+    local renderer = Renderer.new{ width_multiplier = self.shared.settings:get("width_multiplier") }
     args.id = Cards.new_id(os.time())
     args.x = Cards.next_x(cards, note:content_box())
     args.w = math.min(screen:getWidth(), screen:getHeight())
@@ -1841,7 +1843,7 @@ local SETTINGS = {
                     help = _("Device pixels per unit of stroke width at zoom 1 for pen strokes. 4.25 matches Excalidraw on the computer."),
                 }),
                 self:input_item(_("Shape width multiplier"), "width_multiplier", {
-                    help = _("Device pixels per unit of stroke width at zoom 1 for shapes, lines and arrows."),
+                    help = _("Device pixels per unit of stroke width at zoom 1 for shapes, lines and arrows. Arrowheads grow by the same factor. 3 by default."),
                 }),
                 self:input_item(_("Eraser radius"), "eraser_radius"),
                 self:choice_item(_("Default color"), "color", colors),

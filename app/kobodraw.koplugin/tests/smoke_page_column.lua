@@ -246,6 +246,54 @@ T.case("eraser and undo act on the page they start on", function()
     T.eq(#store:load(store:find_page(book, 3)).elements, 1)
 end)
 
+T.case("an arrow beside the page: drawn, moved, erased, undone and redone, its heads whole and nothing left", function()
+    local c = open(3)
+    local n = #c.note.elements
+    local function arrows()
+        local out = {}
+        for _, el in ipairs(c.note.elements) do
+            if el.type == "arrow" then out[#out + 1] = el end
+        end
+        return out
+    end
+    -- A bar and a dot, the heads that reach furthest to the side.
+    c.state.style.startArrowhead = "circle"
+    c.state.style.endArrowhead = "bar"
+    c:on_button("arrow")
+    Env.stroke({ 300, 500, 400, 500, 500, 500 })
+    Env.advance(1)
+    T.eq(#arrows(), 1)
+    Env.shows_full_render(c, "drawn")
+    c:on_button("select")
+    Env.pen_down(400, 500)
+    Env.advance(0.6)
+    T.eq(c.pen.mode, "move")
+    for i = 1, 5 do
+        Env.pen_move(400, 500 + i * 5)
+    end
+    Env.pen_up(400, 525)
+    Env.advance(1)
+    c:deselect()
+    Env.advance(1)
+    Env.shows_full_render(c, "moved")
+    c:on_button("eraser")
+    Env.stroke({ 400, 505, 400, 525, 400, 545 })
+    Env.advance(1)
+    T.eq(#arrows(), 0, "erased")
+    Env.shows_full_render(c, "erased")
+    c:on_button("undo")
+    Env.advance(1)
+    Env.shows_full_render(c, "undone")
+    c:on_button("redo")
+    Env.advance(1)
+    T.eq(#arrows(), 0)
+    Env.shows_full_render(c, "redone")
+    T.eq(#c.note.elements, n)
+    c.state.style.startArrowhead, c.state.style.endArrowhead = "none", "arrow"
+    c:on_button("pen")
+    close(c)
+end)
+
 T.case("rough frames stay black and white, with outlines where nothing is held", function()
     local c = open(3)
     local frames = {}

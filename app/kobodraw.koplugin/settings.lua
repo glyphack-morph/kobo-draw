@@ -48,8 +48,9 @@ Settings.DEFAULTS = {
     -- (canvas_pages.lua), or "column", all pages in one column on one
     -- canvas, the page buttons moving by one page (canvas_column.lua).
     page_notes = "column",
-    -- Device pixels drawn per unit of strokeWidth at zoom 1.
-    width_multiplier = 2,
+    -- Device pixels drawn per unit of strokeWidth at zoom 1 for shapes,
+    -- lines and arrows; arrowheads grow by the same factor (arrowhead.lua).
+    width_multiplier = 3,
     -- The same for pen strokes. 4.25 is what Excalidraw draws them with, so
     -- ink looks as heavy on the tablet as on the computer.
     pen_multiplier = 4.25,

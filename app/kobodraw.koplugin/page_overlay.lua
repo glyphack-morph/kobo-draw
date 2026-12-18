@@ -197,7 +197,7 @@ function PageOverlay.attach(opts)
         store = opts.store,
         settings = opts.settings,
         book = opts.book,
-        renderer = Renderer.new{},
+        renderer = Renderer.new{ width_multiplier = opts.settings:get("width_multiplier") },
         -- What is held of the pages last painted, by page number:
         -- { id, note (nil when it does not load), left, right, images }.
         shown = {},
