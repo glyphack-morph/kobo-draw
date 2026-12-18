@@ -25,7 +25,6 @@ local T = require("helper")
 T.file("smoke_book_sync.lua")
 
 local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
-local Book = require("kobodraw.book")
 local Canvas = require("kobodraw.canvas_widget")
 local Cards = require("kobodraw.cards")
 local Column = require("kobodraw.page_column")
@@ -288,31 +287,19 @@ T.case("no canvas open: the file takes it and the reader shows it at its next pa
     T.falsy(o and o.shown[4])
 end)
 
-T.case("a page note made on the Mac: stored, listed, in Pages with notes; the notes list keeps one line", function()
-    local lines = #Book.entries(store:list())
+T.case("a line for a note the tablet does not have makes nothing", function()
+    local c = open(3)
     local doc = { type = "excalidraw", elements = { stroke_el("mac6", 100, 100, 90) },
         kobodraw = { id = "20261218-120000-hub6", name = "Mechanics p. 6", created = 3, updated = 3,
             book = { title = book.title, file = book.file, id = book.id },
             page = { n = 6, w = 600, h = 840, of = 10 } } }
     hub({ t = "update", note = doc.kobodraw.id, el = stroke_el("x", 1, 1, 1) })
-    T.falsy(store:exists(doc.kobodraw.id), "an element alone makes no note")
+    hub({ t = "delete", note = doc.kobodraw.id, ids = { "x" } })
     hub({ t = "note", note = doc })
-    T.eq(store:find_page(book, 6), doc.kobodraw.id)
-    T.eq(#Book.entries(store:list()), lines, "still one line for the book")
-    local items = PageOverlay.menu_items(plugin:page_notes_opts())
-    local found = false
-    for _, it in ipairs(items) do
-        if tostring(it.text):find("6", 1, true) then found = true end
-    end
-    T.truthy(found, "Pages with notes lists page 6")
-    local c = open(6)
-    T.eq(c.note.id, doc.kobodraw.id)
-    T.truthy(c.note.by_id.mac6)
+    T.falsy(store:exists(doc.kobodraw.id), "no file")
+    T.eq(store:find_page(book, 6), nil, "page 6 has no note")
+    T.eq(c.note.id, p3.id, "the canvas as it was")
     close(c)
-    -- A second note of page 6 is not made.
-    doc.kobodraw.id = "20261218-120000-hub7"
-    hub({ t = "note", note = doc })
-    T.falsy(store:exists(doc.kobodraw.id))
 end)
 
 T.case("the active page new and unwritten: the canvas has no connection, nothing comes in", function()
@@ -321,25 +308,6 @@ T.case("the active page new and unwritten: the canvas has no connection, nothing
     T.falsy(c.sync, "no connection while the page has nothing")
     T.falsy(hub({ t = "update", note = p8.id, el = stroke_el("lost", 1, 1, 99) }))
     close(c)
-end)
-
-T.case("a page held as new and unwritten takes the note the Mac made for it", function()
-    -- Page 2 has no note: held in view below page 1, with no note.
-    local c = open(1)
-    local e2 = c.column.held[2]
-    T.truthy(e2, "page 2 held")
-    T.falsy(e2.note and not store.reserved[e2.note.id], "with no note on disk")
-    local doc = { type = "excalidraw", elements = { stroke_el("mac2", 100, 50, 90) },
-        kobodraw = { id = "20261218-120000-hub2", name = "Mechanics p. 2", created = 3, updated = 3,
-            book = { title = book.title, file = book.file, id = book.id },
-            page = { n = 2, w = 600, h = 840, of = 10 } } }
-    hub({ t = "note", note = doc })
-    T.eq(c.column.held[2].note and c.column.held[2].note.id, doc.kobodraw.id, "the held page shows it")
-    hub({ t = "update", note = doc.kobodraw.id, el = stroke_el("mac2b", 100, 150, 95) })
-    T.truthy(c.column.held[2].note.by_id.mac2b, "later changes reach it in memory")
-    close(c)
-    T.truthy(store:load(doc.kobodraw.id).by_id.mac2b)
-    T.eq(store:find_page(book, 2), doc.kobodraw.id, "one note of page 2")
 end)
 
 Env.check_errors()

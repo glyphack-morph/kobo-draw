@@ -677,7 +677,7 @@ T.case("a change from the hub never adds, changes or deletes a copy of a KOReade
     T.truthy(box, "the box of what went")
 end)
 
-T.case("a change to a stored note is written once; a note the tablet lacks is made only for a page or book without one", function()
+T.case("a change to a stored note is written once; a note the tablet does not have is never made", function()
     os.execute('rm -rf "' .. dir .. '"')
     make_dir(dir)
     local s = Store.new{ dir = dir, list_dir = list_dir, make_dir = make_dir, clock = function() return 1 end }
@@ -698,32 +698,21 @@ T.case("a change to a stored note is written once; a note the tablet lacks is ma
     T.truthy(back.by_id.m2)
     T.eq(back.by_id.m1, nil)
     T.eq(table.concat(saved, ","), p2.id)
-    -- A page note made on the Mac for page 5, which has none.
-    local function page_doc(id, n)
-        return { type = "excalidraw", elements = { ink("mac" .. n, 20) },
-            kobodraw = { id = id, name = "Mechanics p. " .. n, created = 3, updated = 3, book = book,
-                page = { n = n, w = 600, h = 840 } } }
-    end
-    T.eq(s:apply_remote("hub-p5", { { t = "update", note = "hub-p5", el = ink("x", 1) } }), nil,
-        "an element alone makes no note")
-    T.truthy(s:apply_remote("hub-p5", { { t = "note", note = page_doc("hub-p5", 5) } }))
-    T.eq(s:find_page(book, 5), "hub-p5", "listed as page 5's note")
-    T.eq(#s:load("hub-p5").elements, 1)
-    -- Page 2 has a note: a second one is not made.
-    T.eq(s:apply_remote("hub-p2", { { t = "note", note = page_doc("hub-p2", 2) } }), nil)
-    T.eq(s:find_page(book, 2), p2.id)
-    T.falsy(s:exists("hub-p2"))
-    -- An id that is no plain file name, and a note of no book.
-    T.eq(s:apply_remote("../x", { { t = "note", note = page_doc("../x", 7) } }), nil)
-    local plain = { type = "excalidraw", elements = {}, kobodraw = { id = "plain1", updated = 1 } }
-    T.eq(s:apply_remote("plain1", { { t = "note", note = plain } }), nil)
-    -- The book's own note, once.
-    local own = { type = "excalidraw", elements = { ink("free", 9) },
-        kobodraw = { id = "hub-own", name = "Mechanics", updated = 3, book = book } }
-    T.truthy(s:apply_remote("hub-own", { { t = "note", note = own } }))
-    T.eq(s:find_book(book), "hub-own")
-    own.kobodraw.id = "hub-own2"
-    T.eq(s:apply_remote("hub-own2", { { t = "note", note = own } }), nil, "a book has one note")
+    -- The hub only changes notes the tablet has: a line for a note that is
+    -- not here makes nothing, also a whole note of a page without one.
+    local doc = { type = "excalidraw", elements = { ink("mac5", 20) },
+        kobodraw = { id = "hub-p5", name = "Mechanics p. 5", created = 3, updated = 3, book = book,
+            page = { n = 5, w = 600, h = 840 } } }
+    T.eq(s:apply_remote("hub-p5", { { t = "update", note = "hub-p5", el = ink("x", 1) },
+        { t = "delete", note = "hub-p5", ids = { "x" } }, { t = "note", note = doc } }), nil)
+    T.falsy(s:exists("hub-p5"), "no file")
+    T.eq(s:find_page(book, 5), nil)
+    -- The same whole note again on a note the tablet has changes nothing.
+    local copy = { type = "excalidraw", elements = { ink("own", 5), ink("m2", 10) },
+        kobodraw = { id = p2.id, updated = back.updated } }
+    writes = 0
+    T.eq(s:apply_remote(p2.id, { { t = "note", note = copy } }), nil, "nothing to write")
+    T.eq(writes, 0)
     -- A file that does not load is left as it is.
     local f = io.open(s:path("broken"), "wb")
     f:write("{not json")

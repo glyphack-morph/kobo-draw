@@ -455,6 +455,28 @@ T.case("notes a book canvas shows without opening them are sent at welcome and w
         if m.t == "note" then sent[#sent + 1] = m.note.kobodraw.id end
     end
     T.eq(table.concat(sent, ","), "live,p4,p5", "each once, the open note first")
+    -- Scrolled away and back in the same connection: nothing again.
+    local function notes_sent()
+        local out = {}
+        for _, m in ipairs(sent_lines(conn)) do
+            if m.t == "note" then out[#out + 1] = m.note.kobodraw.id end
+        end
+        return out
+    end
+    local before = #notes_sent()
+    c:ask_merged("p5")
+    c:ask_merged("p4")
+    c:ask_merged("live")
+    for _ = 1, 4 do advance(0.01); c:waitEvent() end
+    T.eq(#notes_sent(), before, "a second ask in the same connection queues nothing")
+    -- A new welcome (the connection came back): asked once more.
+    conn.inbox = '{"t":"welcome","proto":2,"known":[{"id":"live","updated":50},{"id":"p4","updated":1},'
+        .. '{"id":"p5","updated":1}]}\n'
+    for _ = 1, 4 do advance(0.01); c:waitEvent() end
+    c:ask_merged("p5")
+    c:ask_merged("p5")
+    for _ = 1, 4 do advance(0.01); c:waitEvent() end
+    T.eq(table.concat(notes_sent(), ",", before + 1), "live,p4,p5", "once more each after the new welcome")
 end)
 
 T.case("changes to a note that is not open wait while the pen is near", function()

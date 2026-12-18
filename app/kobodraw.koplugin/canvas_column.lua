@@ -66,7 +66,6 @@ local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local _ = require("gettext")
 
-local Book = require("kobodraw.book")
 local Column = require("kobodraw.page_column")
 local Geometry = require("kobodraw.geometry")
 local Highlights = require("kobodraw.highlights")
@@ -693,41 +692,6 @@ function CanvasColumn.install(Canvas)
         if x then
             self:refresh_changed(x, y, w, h)
         end
-    end
-
-    -- The hub's change made a note on disk that the column holds no copy
-    -- of (Store:apply_remote, a note the tablet lacked): a passive page or
-    -- the sheet that shows it as new and not on disk (no note, or one with
-    -- KOReader's highlights only) takes the stored note instead, so no
-    -- second note of that page is ever made.
-    function Canvas:on_hub_note(note)
-        local col = self.column
-        if not (col and Book.match(note.book, self.pages.book)) or self:live_note(note.id) then
-            return
-        end
-        local n
-        if note.page then
-            local p = self.pages:listed(note.page.n)
-            n = p and p.id == note.id and note.page.n
-        elseif self.store:find_book(self.pages.book) == note.id then
-            n = 0
-        end
-        local e = n and col.held[n]
-        if not e or n == col.active or e.unreadable or (e.note and not self.store.reserved[e.note.id]) then
-            return
-        end
-        local fresh = self.store:load(note.id)
-        if not fresh then
-            return
-        end
-        if e.images then
-            e.images:free()
-        end
-        self:page_note_in(e, fresh)
-        if n ~= 0 then
-            self:show_highlights(fresh)
-        end
-        self:show_page_change(e, nil)
     end
 
     -- A passive page's note was deleted (NotesBrowser.delete_notes): it is

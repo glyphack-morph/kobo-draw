@@ -96,6 +96,8 @@ function SyncClient.new(opts)
         -- the ids in the order they came (_store_changes).
         stored = {},
         stored_order = {},
+        -- Ids asked for their merged copy in this connection (ask_merged).
+        asked = {},
         log = opts.log or function() end,
         host = nil,
         port = Protocol.DEFAULT_PORT,
@@ -419,8 +421,10 @@ function SyncClient:stroke_cancel()
 end
 
 -- The tablet now shows this note: send it in full and say it is active.
+-- It counts as asked for its merged copy (ask_merged).
 function SyncClient:note_opened(note)
     self.active_id = note.id
+    self.asked[note.id] = true
     if self.state ~= "ready" then
         return
     end
@@ -432,8 +436,11 @@ end
 -- or the sheet of a book canvas): its snapshot goes once the pen is away,
 -- and the hub answers with its merged copy when it holds changes made on
 -- the computer while the tablet was not connected, as for an opened note.
+-- Once per note and connection: while connected the hub sends every
+-- change as it is made, and the tablet takes it.
 function SyncClient:ask_merged(id)
-    if self.state == "ready" then
+    if self.state == "ready" and not self.asked[id] then
+        self.asked[id] = true
         self:_resend_once(id)
     end
 end
@@ -956,7 +963,13 @@ function SyncClient:_on_welcome(msg)
     if live and self.resend[1] ~= live.id then
         table.insert(self.resend, 1, live.id)
     end
+    -- A new connection: what the tablet shows is asked for once more.
+    self.asked = {}
+    if live then
+        self.asked[live.id] = true
+    end
     for _, id in ipairs(self.shown_notes and self.shown_notes() or {}) do
+        self.asked[id] = true
         self:_resend_once(id)
     end
     self.hover_wanted = msg.hover == true
