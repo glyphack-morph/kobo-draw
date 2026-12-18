@@ -4,7 +4,7 @@
 #   - the Hammerspoon Spoon, when ~/.hammerspoon exists
 #   - the KOReader plugin, when a Kobo is connected over USB
 # Run it again to update. Nothing here needs sudo.
-# KOBODRAW_VERSION=v0.14.0-pdf.1 installs that version (a release or a
+# KOBODRAW_VERSION=v0.14.0-book.1 installs that version (a release or a
 # test version) instead of the latest release.
 set -euo pipefail
 
@@ -15,7 +15,7 @@ if [ -z "$version" ]; then
 else
   tag_pattern='^v[0-9A-Za-z.+_-]+$'
   if [[ ! "$version" =~ $tag_pattern ]]; then
-    echo "KOBODRAW_VERSION=$version is not a version tag like v0.13.0 or v0.14.0-pdf.1." >&2
+    echo "KOBODRAW_VERSION=$version is not a version tag like v0.13.0 or v0.14.0-book.1." >&2
     exit 1
   fi
   base="https://github.com/$repo/releases/download/$version"
