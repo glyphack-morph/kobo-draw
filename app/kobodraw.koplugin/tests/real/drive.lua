@@ -278,6 +278,30 @@ function D.differ(a, ax, ay, b, bx, by, w, h)
     return n / (w * h)
 end
 
+-- Opens the page canvas beside the reader's page 5 times with
+-- PageNotes.open(plugin, "right"), each time until the screen is
+-- repainted, and notes the median and the range of the times in ms
+-- under `what`. The last canvas stays open; returns it and the median.
+function D.time_open(plugin, what)
+    local PageNotes = require("kobodraw.page_notes")
+    local Canvas = require("kobodraw.canvas_widget")
+    local times = {}
+    for i = 1, 5 do
+        if i > 1 then
+            Canvas.current():onClose()
+            D.wait(0.5)
+        end
+        local t0 = time.monotonic()
+        PageNotes.open(plugin, "right")
+        UIManager:forceRePaint()
+        times[i] = time.to_s(time.monotonic() - t0) * 1000
+    end
+    table.sort(times)
+    D.note(string.format("opening the canvas on %s (open, render, refresh): median %.1f ms of 5 (%.1f to %.1f)",
+        what, times[3], times[1], times[5]))
+    return Canvas.current(), times[3]
+end
+
 -- The first screen row clear of a canvas's corner column (the toolbar
 -- toggles, and the Book button of a page canvas), with a margin.
 function D.below_toolbar(c)

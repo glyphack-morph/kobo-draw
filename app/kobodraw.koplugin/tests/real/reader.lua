@@ -187,9 +187,8 @@ local function main(ui)
     end)
 
     T.case("PageNotes.open: the real page under the canvas at the reader's size and height, slid aside", function()
-        PageNotes.open(plugin, "right")
+        c = D.time_open(plugin, "a PDF page")
         wait(1.5)
-        c = Canvas.current()
         T.truthy(c and c.pages and c.backdrop, "no page canvas with a page under it")
         shot("03-canvas-right")
         local place = PageOverlay.places(ui.view, 0, 0)[1]

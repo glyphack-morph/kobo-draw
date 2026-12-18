@@ -2,7 +2,8 @@
 # Page notes against a real KOReader build, no fakes: the page render
 # against real MuPDF (render.lua), then the plugin in the real reader,
 # headless (reader.lua, with drive.lua), then with all pages in one
-# column (column.lua) on the test PDF render.lua writes and on Alice.pdf.
+# column (column.lua) on the test PDF render.lua writes and on Alice.pdf,
+# then a flowing book (flowing.lua) on the EPUB make_epub.lua writes.
 # Not part of tests/run.lua. Downloads nothing.
 #
 #   app/kobodraw.koplugin/tests/real/run.sh <KOReader build folder> [out folder]
@@ -31,6 +32,8 @@ rm -rf "$home" && mkdir -p "$home/plugins" "$home/patches"
 ln -s "$plugin" "$home/plugins/kobodraw.koplugin"
 printf 'dofile(os.getenv("KOBODRAW_REAL_DRIVER"))\n' > "$home/patches/2-kobodraw-real.lua"
 cp "$alice" "$out/Alice.pdf"
+rm -rf "$out/test.epub" "$out/test.sdr"
+"$build/luajit" "$plugin/tests/real/make_epub.lua" "$out/test.epub" || exit 2
 
 # The Libra Colour's screen: its size and dpi (the gesture thresholds scale with it).
 export KO_HOME="$home" SDL_VIDEO_DRIVER=dummy EMULATE_READER_W=1264 EMULATE_READER_H=1680 EMULATE_READER_DPI=300
@@ -54,6 +57,7 @@ reader() {
 reader reader.lua Alice.pdf reader "the plugin in the real reader, headless, one page at a time"
 reader column.lua test.pdf column-mixed "all pages in one column, the mixed-size test PDF"
 reader column.lua Alice.pdf column-alice "all pages in one column, Alice.pdf"
+reader flowing.lua test.epub flowing "a flowing book, test.epub"
 
 echo "logs and screenshots: $out"
 [ $status -eq 0 ] && echo PASS || echo FAIL

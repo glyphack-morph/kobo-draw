@@ -331,3 +331,56 @@ func benchmarkBookCanvas(b *testing.B, pages, strokes int, obsidian bool) {
 	info, _ := os.Stat(filepath.Join(dir, "Classical Mechanics pages"+ex.ext()))
 	b.ReportMetric(float64(info.Size())/1e6, "MB")
 }
+
+// A PDF page note, which has no layout, keeps the canvas id and name it
+// always had, so existing canvases are neither renamed nor written anew.
+func TestBookCanvasPDFUnchanged(t *testing.T) {
+	p := pageNoteOf("n3", 3, "r1")
+	if id, name := canvasID(p), canvasName(p); id != "book-e0c528cdf035f4ef" || name != "Classical Mechanics pages" {
+		t.Errorf("canvas %s %q", id, name)
+	}
+}
+
+// Page notes of one page number in two layouts of a flowing book go to
+// two canvases, each holding only its own note's ink.
+func TestBookCanvasPerLayout(t *testing.T) {
+	epub := func(id, layout, ink string) *note.Note {
+		pn := pageNoteOf(id, 68, ink)
+		pn.Kobodraw.Book.File = "/mnt/onboard/Books/Classical Mechanics.epub"
+		pn.Kobodraw.Page.W, pn.Kobodraw.Page.H, pn.Kobodraw.Page.Layout = 1264, 1680, layout
+		return pn
+	}
+	small, large := epub("s", "1339990873 68 1264x1680", "small"), epub("l", "77 120 1264x1680", "large")
+	if canvasID(small) == canvasID(large) || canvasName(small) == canvasName(large) {
+		t.Fatalf("one canvas for two layouts: %s %q", canvasID(small), canvasName(small))
+	}
+	if !strings.HasPrefix(canvasName(small), "Classical Mechanics pages (layout ") {
+		t.Errorf("name %q", canvasName(small))
+	}
+	dir := t.TempDir()
+	ex, _ := newExporter(dir, false, nil)
+	for _, c := range []struct {
+		n          *note.Note
+		own, other string
+	}{{small, "small", "large"}, {large, "large", "small"}} {
+		// As saveCanvas does: the canvas gets the notes of its id.
+		var notes []*note.Note
+		for _, n := range []*note.Note{small, large} {
+			if canvasID(n) == canvasID(c.n) {
+				notes = append(notes, n)
+			}
+		}
+		els, _ := sceneOf(t, exportBook(t, ex, notes...))
+		if _, ok := els["68_0_"+c.own]; !ok || len(els) != 3 {
+			t.Errorf("canvas of %s: %v", c.own, els)
+		}
+		for id := range els {
+			if strings.HasSuffix(id, c.other) {
+				t.Errorf("canvas of %s holds %s", c.own, id)
+			}
+		}
+	}
+	if files, _ := filepath.Glob(filepath.Join(dir, "*")); len(files) != 2 {
+		t.Errorf("files %v", files)
+	}
+}

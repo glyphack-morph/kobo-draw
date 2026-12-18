@@ -69,6 +69,34 @@ func TestPageBlockRoundTrip(t *testing.T) {
 	}
 }
 
+// A flowing book's page block keeps its layout through a round trip; a
+// layout that is no string or too long is left out.
+func TestPageLayoutRoundTrip(t *testing.T) {
+	n, err := note.Decode([]byte(pageDoc(`{"n":68,"w":1264,"h":1680,"of":300,"layout":" 1339990873 68 1264x1680 "}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := n.PageOf(); p == nil || p.Layout != "1339990873 68 1264x1680" {
+		t.Fatalf("page %+v", n.PageOf())
+	}
+	b, _ := n.Encode()
+	back, err := note.Decode(b)
+	if err != nil || !bytes.Contains(b, []byte(`"layout":"1339990873 68 1264x1680"`)) || !back.Kobodraw.Equal(n.Kobodraw) {
+		t.Fatalf("read back: %v %s", err, b)
+	}
+	c := n.Clone()
+	c.Kobodraw.Page.Layout = "other"
+	if c.Kobodraw.Equal(n.Kobodraw) {
+		t.Error("Equal ignores the layout")
+	}
+	for _, bad := range []string{`3`, `["a"]`, `"` + strings.Repeat("x", 201) + `"`} {
+		n, err := note.Decode([]byte(pageDoc(`{"n":3,"w":10,"h":20,"layout":` + bad + `}`)))
+		if err != nil || n.PageOf() == nil || n.PageOf().Layout != "" {
+			t.Errorf("layout %s: %v %+v", bad, err, n.Kobodraw.Page)
+		}
+	}
+}
+
 // pageNote is a page note of the book "Mechanics" for page n of size w by
 // h, holding els.
 func pageNote(id string, n int, w, h float64, created int64, els ...excalidraw.Element) *note.Note {

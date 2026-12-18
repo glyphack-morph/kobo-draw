@@ -201,7 +201,8 @@ end
 -- What the page notes of the reader (page_overlay.lua) work with.
 function KoboDraw:page_notes_opts()
     return { ui = self.ui, store = self.shared.store, settings = self.shared.settings,
-        book = function() return self:open_book() end }
+        book = function() return self:open_book() end,
+        open_other = function(id) PageNotes.open_other(self, id) end }
 end
 
 function KoboDraw:onDispatcherRegisterActions()

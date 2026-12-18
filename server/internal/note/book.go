@@ -15,6 +15,7 @@ const (
 	maxAuthors    = 16
 	maxBookFile   = 1024
 	maxBookFileID = 256
+	maxLayout     = 200
 )
 
 // Book is the book a note was written in, as the tablet names it in the
@@ -91,21 +92,27 @@ func cut(s string, limit int) string {
 // Page is the page block of a page note: the note holds the notes of page
 // N of its book (1-based, as KOReader counts), and the page lies at the
 // note rect x 0..W, y 0..H in note units. Of is the number of pages of the
-// book when the note was made, 0 when not known.
+// book when the note was made, 0 when not known. Layout names the text
+// layout the page is of in a flowing book (EPUB and the like), where page
+// N of one font size is not page N of another; "" in a PDF. The hub keeps
+// it as the tablet wrote it.
 type Page struct {
-	N  int     `json:"n"`
-	W  float64 `json:"w"`
-	H  float64 `json:"h"`
-	Of int     `json:"of,omitempty"`
+	N      int     `json:"n"`
+	W      float64 `json:"w"`
+	H      float64 `json:"h"`
+	Of     int     `json:"of,omitempty"`
+	Layout string  `json:"layout,omitempty"`
 }
 
 // decodePage reads the page block leniently: a block without a whole page
 // number from 1 or without a positive size is no page block, so the note
 // is an ordinary note, by the tablet's rule (Book.page in book.lua). Whole
-// numbers may come as 41.0 (see wholeNumber). A broken of is left out.
+// numbers may come as 41.0 (see wholeNumber). A broken of is left out, as
+// is a layout that is no string or longer than maxLayout bytes.
 func decodePage(raw json.RawMessage) *Page {
 	var f struct {
 		N, W, H, Of json.Number
+		Layout      json.RawMessage
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &f) != nil {
 		return nil
@@ -119,6 +126,10 @@ func decodePage(raw json.RawMessage) *Page {
 	p := &Page{N: int(n), W: w, H: h}
 	if of, err := wholeNumber("of", f.Of); err == nil && of > 0 {
 		p.Of = int(of)
+	}
+	var layout string
+	if json.Unmarshal(f.Layout, &layout) == nil && len(strings.TrimSpace(layout)) <= maxLayout {
+		p.Layout = strings.TrimSpace(layout)
 	}
 	return p
 }

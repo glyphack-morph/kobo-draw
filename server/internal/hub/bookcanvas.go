@@ -50,20 +50,34 @@ const (
 const canvasPrefix = "book-"
 
 // canvasID returns the id of the canvas of the book a page note is
-// written in: canvasPrefix and a hash of the book's key.
+// written in: canvasPrefix and a hash of the book's key. Each layout of a
+// flowing book gets a canvas of its own, as its page numbers are not those
+// of another layout; its layout joins the hash. A note without a layout
+// (a PDF's) keeps the id it always had.
 func canvasID(n *note.Note) string {
-	sum := sha256.Sum256([]byte(n.Kobodraw.Book.Key()))
+	key := n.Kobodraw.Book.Key()
+	if l := n.PageOf().Layout; l != "" {
+		key += "\x00" + l
+	}
+	sum := sha256.Sum256([]byte(key))
 	return canvasPrefix + hex.EncodeToString(sum[:8])
 }
 
-// canvasName returns the name of a book's canvas: the book's title, or its
-// file name without the extension, followed by " pages", so it never is
-// the name of the book note.
-func canvasName(b *note.Book) string {
+// canvasName returns the name of the canvas of the book a page note is
+// written in: the book's title, or its file name without the extension,
+// followed by " pages", so it never is the name of the book note. A note
+// with a layout adds " (layout <6 hex digits of a hash of it>)", so the
+// canvases of a book's layouts tell apart and the name stays short.
+func canvasName(n *note.Note) string {
+	b := n.Kobodraw.Book
 	title := b.Title
 	if title == "" {
 		base := path.Base(b.File)
 		title = strings.TrimSuffix(base, path.Ext(base))
+	}
+	if l := n.PageOf().Layout; l != "" {
+		sum := sha256.Sum256([]byte(l))
+		return title + " pages (layout " + hex.EncodeToString(sum[:3]) + ")"
 	}
 	return title + " pages"
 }
@@ -201,7 +215,7 @@ func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
 	}
 	newest := slices.MaxFunc(notes, func(a, b *note.Note) int { return cmp.Compare(a.Kobodraw.Updated, b.Kobodraw.Updated) })
 	book := newest.Kobodraw.Book
-	name := canvasName(book)
+	name := canvasName(newest)
 	want, previous := e.names.Assign(id, name)
 	base, target, err := e.place(id, SafeName(name), want)
 	if err != nil {

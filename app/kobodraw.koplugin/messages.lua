@@ -317,9 +317,22 @@ function Messages.note_not_made(err)
     return T(_("The new note could not be saved: %1"), tostring(err))
 end
 
--- Notes beside a page, asked for in a book without fixed pages.
-function Messages.fixed_pages_only()
-    return _("Only books with fixed pages (PDF, DjVu, comics) have notes beside their pages.")
+-- Notes beside a page, asked for in a flowing book in scroll mode or with
+-- two pages side by side (flowing_page.lua).
+function Messages.page_notes_mode()
+    return _("Notes beside a page need View Mode set to page and Two Columns set to off (bottom menu, first tab).")
+end
+
+-- Notes beside a page, asked for while KOReader lays a flowing book out
+-- again after a change.
+function Messages.page_notes_rendering()
+    return _("The book is still being laid out again after a change. Notes beside a page open once that is done, in a few seconds.")
+end
+
+-- A note of a page of a flowing book made with another layout, which has
+-- no picture of its page.
+function Messages.no_page_picture()
+    return _("This note was made with another layout of the book (font, margins or the like), and no picture of its page was kept, so it shows on white.")
 end
 
 -- Share by email.

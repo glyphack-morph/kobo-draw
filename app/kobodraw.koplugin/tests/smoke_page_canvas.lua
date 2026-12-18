@@ -29,7 +29,6 @@ T.file("smoke_page_canvas.lua")
 local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
 local Canvas = require("kobodraw.canvas_widget")
 local Event = require("ui/event")
-local Messages = require("kobodraw.messages")
 local NotesBrowser = require("kobodraw.notes_browser")
 local PageNotes = require("kobodraw.page_notes")
 
@@ -244,28 +243,6 @@ T.case("the menu entry and the action open it with the canvas on the right", fun
     c = Canvas.current()
     T.truthy(c and c.pages)
     close(c)
-end)
-
-T.case("a reflowable book says that only fixed pages have them, and gets no pen swipe", function()
-    local epub = new_reader{ file = Env.data_dir .. "/novel.epub", epub = true }
-    local p = KoboDraw:new{ ui = epub }
-    local zones = #epub.zones
-    p:onReaderReady()
-    T.eq(#epub.zones, zones, "no swipe zone")
-    T.eq(Env.input.stylus_callback, observer, "the pen callback stays as it was")
-    T.truthy(p:onKoboDrawPageNotes())
-    Env.tick()
-    T.eq(Canvas.current(), nil)
-    T.truthy(has_text(Messages.fixed_pages_only()), "the action says why")
-    Env.dismiss("info")
-    for _, item in ipairs(p:book_menu_items()) do
-        if item.text == "Notes beside this page" then
-            item.callback()
-        end
-    end
-    Env.tick()
-    T.truthy(has_text(Messages.fixed_pages_only()), "the menu entry says why")
-    Env.dismiss("info")
 end)
 
 T.case("write, turn: the note is on disk with its ink, the next page shows at the same view, one render", function()

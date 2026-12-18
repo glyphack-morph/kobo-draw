@@ -7,12 +7,14 @@ A book note's kobodraw block has
            on the tablet, id = KOReader's partial MD5 of the file }
 Only title is required; the others are left out when unknown.
 
-A page note (the note beside one page of a book with fixed pages) has the
-same book block and
+A page note (the note beside one page of a book) has the same book block
+and
   page = { n = page number from 1, w, h = size of the page in note units
            (the page lies at x 0..w, y 0..h), of = the book's page count
-           when the note was made (optional) }
-A page note is never the book's note: there is one of each page at most.
+           when the note was made (optional), layout = the layout the page
+           was shown with, in a flowing book only (flowing_page.lua) }
+A page note is never the book's note: there is one of each page at most,
+and in a flowing book one of each page of each layout.
 
 A reference to a place in the book (customData.kobodraw_ref of a stamp or
 a card header) is
@@ -192,12 +194,13 @@ end
 
 -- The page block of a decoded kobodraw block as a plain table, or nil
 -- unless n is a whole number from 1 and w and h are sizes above 0. of is
--- left out unless it is a whole number from 1; unknown fields are dropped.
+-- left out unless it is a whole number from 1, layout unless it is a
+-- string; unknown fields are dropped.
 function Book.page(t)
     if type(t) ~= "table" or not Book.page_number(t.n) or not size(t.w) or not size(t.h) then
         return nil
     end
-    return { n = t.n, w = t.w, h = t.h, of = Book.page_number(t.of) }
+    return { n = t.n, w = t.w, h = t.h, of = Book.page_number(t.of), layout = str(t.layout) }
 end
 
 -- The summaries of `list` (Store:list) that are no page notes, in order.
@@ -213,7 +216,7 @@ end
 
 -- The page block ready to encode.
 function Book.encode_page(p)
-    return codec.object({ n = p.n, w = p.w, h = p.h, of = p.of })
+    return codec.object({ n = p.n, w = p.w, h = p.h, of = p.of, layout = p.layout })
 end
 
 -- References to a place in the book.
