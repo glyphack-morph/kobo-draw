@@ -470,9 +470,9 @@ local function new_pen_state()
         -- True once the eraser erased something in this contact, so a held
         -- eraser removes no picture any more (erase_hold).
         erased = false,
-        -- The selection Delete in its menu removes when the pen lifts
-        -- (delete_from_menu), or nil.
-        delete_on_lift = nil,
+        -- What an entry of the selection's menu does when the pen lifts,
+        -- { sel, act } (from_menu), or nil.
+        menu_on_lift = nil,
         -- Where the pictures are on the screen, taken at the pen down for
         -- live ink and the lasso line (Canvas:over_pictures): x, y, w, h
         -- for each of picture_count pictures, one flat list reused.
@@ -1627,7 +1627,7 @@ function Canvas:toolbar_state()
     s.mouse_shown = s.connected or s.mouse
     s.can_delete_note = self.on_notes ~= nil and not self.card
     s.can_share = self.on_share ~= nil and not self.card
-    s.has_selection = self.selection ~= nil
+    s.has_selection = self:selection_deletable()
     s.paper = Paper.of(self.note)
     s.paper_on = s.paper ~= "none"
     local first = self.selection and self.selection:elements()[1]
@@ -2919,13 +2919,13 @@ function Canvas:pen_up(now)
             UIManager:nextTick(self.open_selection_menu, self)
         end
     end
-    -- Delete in the selection's menu, pressed while the pen was down
-    -- (delete_from_menu). A drag has landed by now.
-    local doomed = pen.delete_on_lift
-    if doomed then
-        pen.delete_on_lift = nil
-        if self.selection == doomed then
-            self:delete_selection()
+    -- An entry of the selection's menu pressed while the pen was down
+    -- (from_menu). A drag has landed by now.
+    local later = pen.menu_on_lift
+    if later then
+        pen.menu_on_lift = nil
+        if self.selection == later.sel then
+            later.act()
         end
     end
     if self.toolbar_dirty then
@@ -3244,7 +3244,8 @@ function Canvas:selection_area()
 end
 
 -- Paints the elements being dragged and the selection frame, a dashed
--- rect with a square handle on each corner, inside the renderer's clip
+-- rect with a square handle on each corner (none while the selection is
+-- locked, Selection:handles), inside the renderer's clip
 -- rect, at `view` (the canvas view when not given). Returns true when a
 -- dragged element is not black.
 function Canvas:paint_selection(bb, view)
@@ -3316,7 +3317,7 @@ end
 -- the Delete button on the open top bar turns on or off.
 function Canvas:selection_changed()
     local s = self.state
-    local delete_changed = s.top_open and (self.selection ~= nil) ~= (s.has_selection == true)
+    local delete_changed = s.top_open and self:selection_deletable() ~= (s.has_selection == true)
     if self.toolbar.popup ~= "style" and not delete_changed then
         return
     end
@@ -3518,10 +3519,11 @@ end
 -- for it, and the text inside each selected shape too, as Excalidraw
 -- does: a text inside a shape is never selected on its own. A text with a
 -- new size is wrapped inside its shape again, and the shape grows when the
--- text no longer fits.
+-- text no longer fits. A locked selection keeps its style; the value is
+-- still the one new elements get.
 function Canvas:restyle_selection(key, value)
     local sel = self.selection
-    if not sel then
+    if not sel or sel:is_locked() then
         return
     end
     local note = self.note
@@ -4692,6 +4694,7 @@ function Canvas:show_effects(effects, x, y, w, h)
     self:show_rect(x, y, w, h)
     self:check_selection()
     self:check_background()
+    self:card_header_changed()
 end
 
 function Canvas:undo()

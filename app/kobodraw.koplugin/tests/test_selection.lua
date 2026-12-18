@@ -258,3 +258,141 @@ T.case("a selection is of pictures only when every element left in it is a pictu
     note:undo()
     T.falsy(gone:pictures_only(), "nothing left is not pictures only")
 end)
+
+-- Locked elements: Selection.locked, Selection.lockable, Unlock and Lock.
+
+local codec = require("kobodraw.jsoncodec")
+
+local CARD = { id = "c1", x = 0, w = 600, part = "quote" }
+
+-- A note with a locked rectangle holding a locked text, a locked pen
+-- stroke, a picture as the tablet stores it, a card header quote and a
+-- card header picture, and an ordinary stroke.
+local function locked_note()
+    local note = new_note()
+    local rect = X.box("r1", "rectangle", "#1e1e1e", 2, 100, 100, 300, 200, 1, clock())
+    rect.boundElements = codec.array({ codec.object({ type = "text", id = "t1" }) })
+    rect.locked = true
+    local text = X.text("t1", "#1e1e1e", 150, 140, "Hi", 20, 2, clock())
+    text.containerId = "r1"
+    text.locked = true
+    local ink = X.freedraw("f1", "#1e1e1e", 2, { 400, 420 }, { 400, 420 }, { 0.5, 0.5 }, 3, clock())
+    ink.locked = true
+    local pic = X.image("i1", "file1", 500, 100, 100, 50, 4, clock())
+    local quote = X.text("q1", "#1e1e1e", 24, 60, "A quote", 28, 5, clock())
+    quote.locked = true
+    quote.customData = { kobodraw_card = CARD }
+    local head = X.image("h1", "file2", 24, 120, 100, 50, 6, clock(), { kobodraw_card = CARD })
+    local free = X.freedraw("f2", "#1e1e1e", 2, { 700, 720 }, { 400, 420 }, { 0.5, 0.5 }, 7, clock())
+    note:apply(Ink.change({}, { rect, text, ink, pic, quote, head, free }))
+    return note, rect, text, ink, pic, quote, head, free
+end
+
+T.case("what counts as locked: locked drawn elements and card header parts, never a picture", function()
+    local note, rect, text, ink, pic, quote, head, free = locked_note()
+    for __, el in ipairs({ rect, text, ink, quote, head }) do
+        T.truthy(Selection.locked(el), el.id)
+        T.falsy(Selection.lockable(el), el.id)
+        T.falsy(Selection.selectable(el), el.id)
+    end
+    T.truthy(pic.locked, "the tablet stores its pictures locked")
+    T.falsy(Selection.locked(pic), "but a picture is never locked for the tablet")
+    T.falsy(Selection.lockable(pic), "and Lock leaves it")
+    T.truthy(Selection.picture(pic))
+    T.falsy(Selection.locked(free))
+    T.truthy(Selection.lockable(free))
+    T.truthy(Selection.header(quote) and Selection.header(head))
+    -- A kind the tablet does not draw is neither.
+    local frame = X.complete({ id = "fr", type = "frame", x = 0, y = 0, width = 10, height = 10 })
+    frame.locked = true
+    T.falsy(Selection.locked(frame))
+    T.falsy(Selection.lockable(frame))
+end)
+
+T.case("an unlocked card header part is an ordinary text or picture that Lock makes a header part again", function()
+    local note, rect, text, ink, pic, quote, head = locked_note()
+    local sel = Selection.new(note, { quote.id, head.id })
+    local changes = sel:lock_changes(false, clock())
+    note:begin_group()
+    for __, c in ipairs(changes) do
+        note:apply(Ink.change({ c.old }, { c.new }, true))
+    end
+    note:end_group()
+    local q, h = note.by_id[quote.id], note.by_id[head.id]
+    T.falsy(Selection.header(q))
+    T.falsy(Selection.header(h))
+    T.truthy(Selection.selectable(q), "the text is found by the pen and the eraser")
+    T.truthy(Selection.picture(h), "the picture is a picture like any other")
+    T.truthy(Selection.lockable(q) and Selection.lockable(h), "Lock makes both header parts again")
+    T.truthy(q.customData.kobodraw_card, "the card data stays")
+    T.falsy(sel:is_locked())
+end)
+
+T.case("Unlock turns the flag of the locked elements and the texts in them, as new revisions", function()
+    local note, rect, text, ink, pic = locked_note()
+    local sel = Selection.new(note, { rect.id })
+    T.truthy(sel:is_locked())
+    local changes = sel:lock_changes(false, clock() + 5)
+    T.eq(#changes, 2, "the shape and its text")
+    for __, c in ipairs(changes) do
+        T.eq(c.new.locked, false)
+        T.eq(c.new.version, c.old.version + 1)
+        T.truthy(c.new.updated > c.old.updated)
+        T.eq(c.new.id, c.old.id)
+        T.eq(c.old.locked, true, "the old element is not touched")
+    end
+    T.eq(#sel:lock_changes(true, clock()), 0, "nothing to lock: it is locked")
+    -- A picture comes out of neither.
+    local both = Selection.new(note, { ink.id, pic.id })
+    local un = both:lock_changes(false, clock())
+    T.eq(#un, 1)
+    T.eq(un[1].old.id, ink.id)
+end)
+
+T.case("Lock locks what the selection holds but its pictures", function()
+    local note = new_note()
+    local s = X.freedraw("s1", "#1e1e1e", 2, { 0, 10 }, { 0, 10 }, { 0.5, 0.5 }, 1, clock())
+    local pic = X.image("i1", "file1", 50, 50, 100, 50, 2, clock())
+    pic.locked = false
+    note:apply(Ink.change({}, { s, pic }))
+    local sel = Selection.new(note, { s.id, pic.id })
+    T.falsy(sel:is_locked())
+    local changes = sel:lock_changes(true, clock())
+    T.eq(#changes, 1)
+    T.eq(changes[1].old.id, s.id)
+    T.eq(changes[1].new.locked, true)
+    T.eq(#Selection.new(note, { pic.id }):lock_changes(true, clock()), 0, "a selection of pictures only has nothing to lock")
+end)
+
+T.case("a locked selection has no handles and nothing to drag: only its menu button", function()
+    local note, el = note_with_box()
+    local copy = X.revised(el, clock())
+    copy.locked = true
+    note:apply(Ink.change({ el }, { copy }, true))
+    local sel = Selection.new(note, { el.id })
+    T.same(sel.ids, { el.id }, "made from the locked element, the selection holds it")
+    T.truthy(sel:is_locked())
+    T.eq(#sel:handles(view), 0)
+    T.eq(sel:part_at(view, 150, 130), nil, "the middle does not move it")
+    T.eq(sel:part_at(view, 92, 92), nil, "a corner does not resize it")
+    local x, y = sel:button(view, SCREEN)
+    T.eq(sel:part_at(view, x + 10, y + 10, SCREEN), "menu")
+end)
+
+T.case("a selection made from a locked element brings the locked members of its group; one from ink leaves them", function()
+    local note = new_note()
+    local function add(el, groups)
+        el.groupIds = codec.array(groups)
+        note:apply(Ink.change({}, { el }))
+        return el
+    end
+    local bg = X.box("bg", "rectangle", "#1e1e1e", 2, 0, 0, 500, 500, 1, clock())
+    bg.locked = true
+    add(bg, { "g" })
+    local s = add(X.freedraw("s1", "#1e1e1e", 2, { 10, 20 }, { 10, 20 }, { 0.5, 0.5 }, 2, clock()), { "g" })
+    T.same(Selection.new(note, { s.id }).ids, { s.id }, "the lasso or a hold on the ink leaves the locked background")
+    local sel = Selection.new(note, { bg.id })
+    T.same(sel.ids, { bg.id, s.id }, "a tap on the background takes the whole group")
+    T.truthy(sel:is_locked())
+    T.eq(#sel:lock_changes(false, clock()), 1, "Unlock unlocks the background")
+end)

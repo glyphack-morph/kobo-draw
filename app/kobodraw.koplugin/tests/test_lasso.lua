@@ -131,7 +131,9 @@ T.case("card headers and other locked elements are never picked, by the lasso or
     local xs, ys, n = loop(0, 0, 400, 400)
     T.same(Lasso.pick(note, xs, ys, n), { s.id })
     T.same(Selection.new(note, { s.id }).ids, { s.id })
-    T.same(Selection.new(note, { header.id, label.id }).ids, { s.id })
+    -- Made from a locked element (a tap with Select), a selection holds
+    -- the locked members of the group as well.
+    T.same(Selection.new(note, { header.id, label.id }).ids, { header.id, label.id, s.id })
     T.falsy(Selection.keeps(header))
     T.falsy(Selection.keeps(label))
     T.truthy(Selection.keeps(s))

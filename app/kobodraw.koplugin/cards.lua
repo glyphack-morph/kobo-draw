@@ -6,9 +6,14 @@ its own x range, with a gap to the next column, so every card can grow
 without meeting another. A new column goes right of everything in the
 note, so it never lands on ink drawn before. Its header sits at the top of the column: a small
 label (chapter and page) and the quote wrapped to the column width, or a
-picture of the page in place of the quote. The header elements are locked,
-never selected nor removed by the eraser, a header picture included
-(Selection.picture), and each carries
+picture of the page in place of the quote. The header elements are made
+locked: the eraser, a resting pen and the lasso pass through them, a
+header picture included (Selection.picture), and only a tap with Select
+picks one, for Unlock in the selection's menu (Selection.locked). An
+unlocked part still belongs to its card (its title, its link, the list
+of cards) but no longer to the header: the pinned header and the start
+of the drawing area follow the locked parts only, and Lock makes it a
+header part again. Each carries
   customData.kobodraw_card = { id, x, w, part, hl, pic }
     id    the card's id
     x, w  the column's left edge and width in canvas units, fixed when
@@ -277,8 +282,9 @@ end
 
 -- Every card of a note, left to right: { id, x, w, ref, hl, pic, label,
 -- quote, picture (header elements), elements (all header elements),
--- bottom (the canvas y under the header), top (where the drawing area
--- starts) }.
+-- bottom (the canvas y under the locked header elements), top (where the
+-- drawing area starts) }. A card with every part unlocked keeps a header
+-- of padding only.
 function Cards.list(note)
     local by_id, out = {}, {}
     for _, el in ipairs(note.elements) do
@@ -297,8 +303,10 @@ function Cards.list(note)
             if c.part == "label" or c.part == "quote" or c.part == "picture" then
                 card[c.part] = el
             end
+            -- An unlocked part keeps the card, its title and its link, but
+            -- the pinned header no longer reaches down to it.
             local h = tonumber(el.height) or 0
-            if el.y + h > card.bottom then
+            if el.locked == true and el.y + h > card.bottom then
                 card.bottom = el.y + h
             end
         end

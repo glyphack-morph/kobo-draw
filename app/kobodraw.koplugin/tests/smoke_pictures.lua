@@ -581,7 +581,7 @@ T.case("a card header picture is never picked by the lasso nor removed by a held
     Env.check_errors()
 end)
 
-T.case("a card header picture blocks a Select tap and a held eraser: the picture under it stays put", function()
+T.case("a card header picture blocks a Select tap and a held eraser: the picture under it stays put, the tap picks the header", function()
     plugin:new_note()
     Env.tick()
     local c = canvas()
@@ -591,7 +591,8 @@ T.case("a card header picture blocks a Select tap and a held eraser: the picture
     c:on_button("select")
     Env.pen_tap(200, 250)
     Env.advance(1)
-    T.falsy(c.selection, "a tap on the header selects nothing")
+    T.same(ids(c.selection:elements()), { header.id }, "a tap on the header selects it, not what lies under it")
+    T.truthy(c.selection:is_locked(), "locked")
     Env.pen_tool = 2
     Env.pen_down(200, 250, 1000)
     Env.advance(0.8)

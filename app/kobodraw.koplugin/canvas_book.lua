@@ -248,6 +248,18 @@ function CanvasBook.install(Canvas)
         c.hview = Geometry.Viewport.new(L.hview.x, L.hview.y, L.hview.scale)
     end
 
+    -- After a change that may have locked or unlocked a part of a card's
+    -- header (Lock or Unlock in the selection's menu, undo, redo): on the
+    -- card screen, when the pinned header of its card grew or shrank, the
+    -- screen is laid out again as after a bar opened or closed.
+    function Canvas:card_header_changed()
+        local c = self.card
+        local card = c and Cards.get(self.note, c.id)
+        if card and card.bottom ~= c.card.bottom then
+            self:card_chrome_changed()
+        end
+    end
+
     -- After a bar opened or closed on the card screen: the panes move, the
     -- canvas row at the top of the pane stays there, and everything is
     -- drawn again.
