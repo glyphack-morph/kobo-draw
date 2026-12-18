@@ -1110,7 +1110,7 @@ local SETTINGS_BEFORE = {
     pan_lock = false, drag_refresh = "fast", refresh_mode = "du", koreader_updates = false,
     cleanup_delay_ms = 600, cleanup_mode = "full", live_dither = false, pen_diagnostics = false,
     refresh_every = 100, refresh_interval_ms = 16, gesture_end_refresh = "full", live_black = true,
-    display_pwrdown_delay = 5000, pen_multiplier = 4.25, width_multiplier = 2,
+    display_pwrdown_delay = 5000, pen_multiplier = 4.25, width_multiplier = 3,
     color = "#1e1e1e", width = 1, text_size = 28,
 }
 
@@ -1279,13 +1279,13 @@ T.case("the width multipliers changed in the menu redraw the note", function()
     T.eq(c.renderer.pen_multiplier, 9)
     T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "the canvas buffer is a full render")
     T.truthy(differing(before, c.canvas_bb, 0, 0, c.sw, c.sh) > 0, "the strokes got wider")
-    Env.type_setting(plugin, "Shape width multiplier", 3)
-    T.eq(c.renderer.width_multiplier, 3)
+    Env.type_setting(plugin, "Shape width multiplier", 4)
+    T.eq(c.renderer.width_multiplier, 4)
     Env.close_menu(menu)
     screen_equals_canvas(c, "wider strokes on the screen")
     menu = Env.open_menu(c)
     Env.type_setting(plugin, "Pen width multiplier", 4.25)
-    Env.type_setting(plugin, "Shape width multiplier", 2)
+    Env.type_setting(plugin, "Shape width multiplier", 3)
     Env.close_menu(menu)
     T.eq(differing(before, c.canvas_bb, 0, 0, c.sw, c.sh), 0, "back as before")
     screen_equals_canvas(c, "back as before on the screen")

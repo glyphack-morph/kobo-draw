@@ -130,3 +130,139 @@ T.case("arrowheads survive saving a note and reading it back", function()
         T.eq(Style.get(got, "endArrowhead"), "none")
     end
 end)
+
+-- Runs fn with Arrowhead.factor at f, as the renderer sets it.
+local function at_factor(f, fn)
+    local old = Arrowhead.factor
+    Arrowhead.factor = f
+    local ok, err = pcall(fn)
+    Arrowhead.factor = old
+    assert(ok, err)
+end
+
+T.case("the tablet draws heads bigger by the shape width multiplier", function()
+    for _, f in ipairs({ 2, 3 }) do
+        at_factor(f, function()
+            T.eq(Arrowhead.size("arrow"), 25 * f)
+            T.eq(Arrowhead.size("bar"), 15 * f)
+            T.eq(Arrowhead.size("diamond"), 12 * f)
+            T.eq(Arrowhead.reach(), 16 * f)
+            T.eq(Arrowhead.angle("arrow", 25 * f), 20)
+            T.eq(Arrowhead.angle("arrow", 10 * f), 30)
+            local s = Arrowhead.shape(arrow({ { 0, 0 }, { 300, 0 } }, nil, "arrow"), "end")
+            T.eq(s.size, 25 * f)
+            T.near(s.lines[1], 300 - 25 * f * math.cos(math.rad(20)), 1e-9)
+            T.near(math.abs(s.lines[2]), 25 * f * math.sin(math.rad(20)), 1e-9)
+            local el = arrow({ { 0, 0 }, { 300, 0 } }, "circle", "bar")
+            el.strokeWidth = 4
+            T.eq(Arrowhead.shape(el, "start").diameter, 15 * f + 2 * f)
+            T.near(math.abs(Arrowhead.shape(el, "end").lines[2]), 15 * f, 1e-9)
+        end)
+    end
+    at_factor(3, function()
+        local function size(len, kind)
+            return Arrowhead.shape(arrow({ { 0, 0 }, { len, 0 } }, nil, kind), "end").size
+        end
+        T.near(size(80, "arrow"), 80 / 3, 1e-9)
+        T.near(size(150, "arrow"), 50, 1e-9)
+        T.eq(size(225, "arrow"), 75)
+        T.eq(size(30, "arrow"), 15, "Excalidraw's own half segment is the floor")
+        T.near(size(150, "diamond"), 25, 1e-9)
+        T.near(Arrowhead.angle("arrow", 50), 20 + 10 * (75 - 50) / (75 - 30), 1e-9)
+    end)
+end)
+
+T.case("a head is the full size from three times its full length up, a third of the segment below, Excalidraw's own size at least", function()
+    local base = { arrow = 25, triangle = 15, triangle_outline = 15, bar = 15, circle = 15, circle_outline = 15,
+        diamond = 12, diamond_outline = 12 }
+    for _, f in ipairs({ 1, 2, 3 }) do
+        at_factor(f, function()
+            for kind, b in pairs(base) do
+                local diamond = kind:find("diamond") ~= nil
+                for _, len in ipairs({ 5, 10, 24, 30, 50, 80, 100, 150, 225, 300, 600 }) do
+                    local full = b * f
+                    local own = math.min(b, len * (diamond and 0.25 or 0.5))
+                    local part = len / (diamond and 6 or 3)
+                    local want = math.min(full, math.max(part, own))
+                    if len >= (diamond and 6 or 3) * full then
+                        T.eq(want, full)
+                    end
+                    local got = Arrowhead.shape(arrow({ { 0, 0 }, { len, 0 } }, nil, kind), "end").size
+                    T.near(got, want, 1e-9, kind .. " f" .. f .. " len " .. len)
+                end
+            end
+        end)
+    end
+end)
+
+T.case("past a short last segment a head is never smaller than Excalidraw's own nor bigger than its full size", function()
+    local shapes = {
+        { { 0, 0 }, { 100, 0 }, { 110, 0 } }, { { 0, 0 }, { 100, 0 }, { 100, 12 } }, { { 0, 0 }, { 60, 0 }, { 20, 9 } },
+    }
+    for _, pts in ipairs(shapes) do
+        for _, kind in ipairs(Arrowhead.KINDS) do
+            if kind ~= "none" then
+                local el = arrow(pts, nil, kind)
+                local own = Arrowhead.shape(el, "end").size
+                at_factor(3, function()
+                    local got = Arrowhead.shape(el, "end").size
+                    T.truthy(got >= own - 1e-9 and got <= Arrowhead.size(kind), kind)
+                end)
+            end
+        end
+    end
+end)
+
+T.case("the box of an arrow covers its heads as drawn, at every factor, kind, direction and length", function()
+    local Ink = require("kobodraw.ink")
+    local function covers(box, x, y, r, what)
+        T.truthy(x - r >= box[1] - 1e-9 and x + r <= box[3] + 1e-9
+            and y - r >= box[2] - 1e-9 and y + r <= box[4] + 1e-9, what)
+    end
+    for _, f in ipairs({ 1, 2, 3, 4 }) do
+        at_factor(f, function()
+            for _, len in ipairs({ 12, 40, 80, 100, 300 }) do
+                for a = 0, 330, 30 do
+                    local dx, dy = len * math.cos(math.rad(a)), len * math.sin(math.rad(a))
+                    for _, kind in ipairs(Arrowhead.KINDS) do
+                        for _, w in ipairs({ 1, 2, 4 }) do
+                            for _, pts in ipairs({ { { 0, 0 }, { dx, dy } },
+                                { { 0, 0 }, { 200, 0 }, { 200 + dx, dy } } }) do
+                                local el = arrow(pts, kind ~= "none" and kind or nil, kind)
+                                el.x, el.y, el.strokeWidth = 500, 400, w
+                                local box = Ink.element_bbox(el)
+                                local what = kind .. " f" .. f .. " len " .. len .. " at " .. a
+                                for _, pos in ipairs({ "start", "end" }) do
+                                    local s = Arrowhead.shape(el, pos)
+                                    if s and s.diameter then
+                                        covers(box, el.x + s.cx, el.y + s.cy, s.diameter / 2, what)
+                                    elseif s then
+                                        local p = s.lines or s.points
+                                        for i = 1, #p, 2 do
+                                            covers(box, el.x + p[i], el.y + p[i + 1], 0, what)
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+    end
+end)
+
+T.case("a note's boxes of arrows follow a changed factor", function()
+    local Ink = require("kobodraw.ink")
+    local note = Ink.new_note{ id = "20261109-143012-k7x2", name = "Test", created = 1, updated = 1,
+        clock = function() return 1000 end }
+    local el = arrow({ { 0, 0 }, { 300, 0 } }, nil, "bar")
+    note:apply(Ink.change({}, { el }))
+    local before = note:bbox(el)
+    at_factor(3, function()
+        local box = note:bbox(el)
+        T.eq(box[2], before[2] - 32)
+        T.eq(#note:elements_in_box({ 290, -44, 310, -40 }), 1)
+    end)
+    T.same(note:bbox(el), before)
+end)

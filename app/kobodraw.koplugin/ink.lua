@@ -9,6 +9,7 @@ into protocol messages.
 No KOReader requires. Element fields and defaults come from excalidraw.lua.
 ]]
 
+local Arrowhead = require("kobodraw.arrowhead")
 local Book = require("kobodraw.book")
 local BoundText = require("kobodraw.boundtext")
 local Excalidraw = require("kobodraw.excalidraw")
@@ -28,9 +29,6 @@ Ink.BLACK = "#1e1e1e"
 Ink.WIDTHS = { 1, 2, 4 }
 Ink.TEXT_SIZES = { 20, 28, 40 }
 Ink.HISTORY_LIMIT = 100
--- How far an arrowhead can reach past the points of its arrow, in scene
--- units: half of a bar arrowhead (15) or a circle around the tip.
-Ink.ARROW_HEAD = 16
 -- How long the id of a deleted element is remembered, in milliseconds.
 Ink.DELETED_LIFE_MS = 30 * 24 * 3600 * 1000
 Ink.ID_PREFIX = { freedraw = "s", rectangle = "r", ellipse = "e", diamond = "d", line = "l", arrow = "a", text = "t",
@@ -296,7 +294,7 @@ end
 
 -- Canvas bounding box {x1, y1, x2, y2} of an element as it shows, turned
 -- by its angle, including half its stroke width (in scene units) and an
--- arrow head.
+-- arrow head as the tablet draws it (Arrowhead.reach).
 function Ink.element_bbox(el, measure_text)
     local box = Ink.turned_frame(el, measure_text)
     local t = el.type
@@ -305,7 +303,7 @@ function Ink.element_bbox(el, measure_text)
     end
     local half = (el.strokeWidth or 0) / 2
     if t == "arrow" then
-        half = half + Ink.ARROW_HEAD
+        half = half + Arrowhead.reach()
     end
     return Geometry.box_expand(box, half)
 end
@@ -354,8 +352,10 @@ function Ink.new_note(fields)
         -- so a box never goes stale). Weak keys: boxes of elements that
         -- are gone everywhere are dropped with them.
         boxes = nil,
-        -- The measure_text the boxes were computed with.
+        -- The measure_text and the arrowhead factor the boxes were
+        -- computed with.
         boxes_measure = nil,
+        boxes_factor = nil,
         -- Drawing order: element to a number that grows along `elements`.
         keys = {},
         key_less = nil,
@@ -676,6 +676,7 @@ function Note:reindex()
     self.by_id = {}
     self.boxes = weak_keys()
     self.boxes_measure = self.measure_text
+    self.boxes_factor = Arrowhead.factor
     self.index = nil
     local keys = {}
     self.keys = keys
@@ -780,11 +781,13 @@ function Note:index_of(id)
 end
 
 -- Drops the cached boxes and the spatial index when the text measure
--- changed, since text boxes depend on it.
+-- or the arrowhead factor changed, since text and arrow boxes depend on
+-- them.
 local function check_measure(self)
-    if self.measure_text ~= self.boxes_measure then
+    if self.measure_text ~= self.boxes_measure or Arrowhead.factor ~= self.boxes_factor then
         self.boxes = weak_keys()
         self.boxes_measure = self.measure_text
+        self.boxes_factor = Arrowhead.factor
         self.index = nil
     end
 end

@@ -15,6 +15,15 @@ Points are in the element's own coordinates, scene units, like el.points.
 Excalidraw aims curved arrows along their bezier curve; here the last
 segment gives the direction, which is the same for the straight two point
 arrows the tablet draws.
+
+The tablet draws a line `width_multiplier` device pixels wide per unit of
+strokeWidth where Excalidraw draws one scene unit, so a head at
+Excalidraw's size sits on a line several times heavier and looks tiny.
+Every size here (the full sizes, the stroke width as the sides' clearance
+and in a circle's diameter) is therefore times Arrowhead.factor, the shape
+width multiplier, which the renderer sets (Renderer:set_multipliers). Line
+and head keep Excalidraw's proportion; at factor 1 every number is
+Excalidraw's. The stored element never changes.
 ]]
 
 local codec = require("kobodraw.jsoncodec")
@@ -24,6 +33,12 @@ local acos, sin, sqrt, tan = math.acos, math.sin, math.sqrt, math.tan
 local huge, max, min, rad = math.huge, math.max, math.min, math.rad
 
 local Arrowhead = {}
+
+-- How many times Excalidraw's size heads are drawn: the shape width
+-- multiplier in force. A module value, not a parameter, because the boxes
+-- of arrows (Ink.element_bbox, the note's spatial index) depend on it too
+-- and are made where no renderer is at hand.
+Arrowhead.factor = 1
 
 -- The arrowheads the style panel offers, in Excalidraw's own spelling.
 -- "none" stands for null.
@@ -51,30 +66,41 @@ function Arrowhead.normalize(value)
     return LEGACY[value] or value
 end
 
--- Full size of an arrowhead in scene units (getArrowheadSize).
-function Arrowhead.size(kind)
+-- Full size of an arrowhead in scene units (getArrowheadSize), times the
+-- factor `f` (default Arrowhead.factor).
+function Arrowhead.size(kind, f)
+    f = f or Arrowhead.factor
     if kind == "arrow" then
-        return 25
+        return 25 * f
     end
     if kind == "diamond" or kind == "diamond_outline" then
-        return 12
+        return 12 * f
     end
     if kind == "cardinality_one" or kind == "cardinality_exactly_one" or kind == "cardinality_zero_or_one" then
-        return 20
+        return 20 * f
     end
-    return 15
+    return 15 * f
+end
+
+-- How far an arrowhead can reach past the points of its arrow, in scene
+-- units: a bar reaches its full size (15) to each side of the tip, with
+-- one unit to spare; every other head stays nearer, its far points along
+-- the last segment. Boxes of arrows grow by this.
+function Arrowhead.reach()
+    return 16 * Arrowhead.factor
 end
 
 -- Angle in degrees between the arrow and each side of the arrowhead
 -- (getArrowheadAngle). An `arrow` drawn smaller than its full size opens
 -- up from 20 to at most 30 degrees.
-function Arrowhead.angle(kind, size)
+function Arrowhead.angle(kind, size, f)
     if kind == "bar" then
         return 90
     end
     if kind == "arrow" then
-        local full = Arrowhead.size(kind)
-        local shrinkage = max(0, min(1, (full - (size or full)) / (full - 10)))
+        f = f or Arrowhead.factor
+        local full = Arrowhead.size(kind, f)
+        local shrinkage = max(0, min(1, (full - (size or full)) / (full - 10 * f)))
         return 20 + 10 * shrinkage
     end
     return 25
@@ -131,7 +157,9 @@ end
 -- Size an arrowhead may grow to when the last segment is too short for it
 -- (getArrowheadSizeBeyondLastSegment); 0 when it does not grow. The
 -- cardinality markers, which the tablet only approximates, never grow.
-function Arrowhead.size_beyond_last_segment(el, position, kind)
+-- `f` as for Arrowhead.size.
+function Arrowhead.size_beyond_last_segment(el, position, kind, f)
+    f = f or Arrowhead.factor
     local c = arrow_corner(el, position)
     if not c or kind:sub(1, 12) == "cardinality_" then
         return 0
@@ -151,31 +179,45 @@ function Arrowhead.size_beyond_last_segment(el, position, kind)
         return c.length / 2
     end
     if kind == "triangle" or kind == "triangle_outline" then
-        return min(max_size, sides_clear_size(c, Arrowhead.angle(kind), 0))
+        return min(max_size, sides_clear_size(c, Arrowhead.angle(kind, nil, f), 0))
     end
     if kind == "arrow" then
-        local legible = Arrowhead.size(kind) / 2
-        local width = tonumber(el.strokeWidth) or 0
+        local legible = Arrowhead.size(kind, f) / 2
+        local width = (tonumber(el.strokeWidth) or 0) * f
         return min(legible, max_size,
-            sides_clear_size(c, Arrowhead.angle(kind, legible), width),
-            sides_clear_size(c, Arrowhead.angle(kind, 0), width))
+            sides_clear_size(c, Arrowhead.angle(kind, legible, f), width),
+            sides_clear_size(c, Arrowhead.angle(kind, 0, f), width))
     end
     return 0
 end
 
--- The size an arrowhead is drawn at on an element: its full size, shrunk
--- to half the last segment (a quarter for diamonds), and grown again as
--- far as the segments before allow.
-function Arrowhead.drawn_size(el, position, kind)
+-- Excalidraw's size of an arrowhead at factor f: its full size, shrunk to
+-- half the last segment (a quarter for diamonds), and grown again as far
+-- as the segments before allow. Also returns the length of the last
+-- segment and that share.
+local function excalidraw_size(el, position, kind, f)
     local tip, prev = corner_points(el.points, position)
-    local full = Arrowhead.size(kind)
+    local full = Arrowhead.size(kind, f)
     local length = dist(tip, prev)
     local share = (kind == "diamond" or kind == "diamond_outline") and 0.25 or 0.5
     local size = min(full, length * share)
     if size < full then
-        size = min(full, max(size, Arrowhead.size_beyond_last_segment(el, position, kind)))
+        size = min(full, max(size, Arrowhead.size_beyond_last_segment(el, position, kind, f)))
     end
-    return size
+    return size, length, share
+end
+
+-- The size an arrowhead is drawn at on an element: Excalidraw's rule with
+-- the factor, but at most a third of the last segment (a sixth for
+-- diamonds), so a short arrow is not all head, and never less than
+-- Excalidraw's own size (factor 1). At factor 1 it is Excalidraw's.
+function Arrowhead.drawn_size(el, position, kind)
+    local f = Arrowhead.factor
+    local size, length, share = excalidraw_size(el, position, kind, f)
+    if f <= 1 then
+        return size
+    end
+    return max(excalidraw_size(el, position, kind, 1), min(size, length * share * 2 / 3))
 end
 
 --[[
@@ -210,7 +252,7 @@ function Arrowhead.shape(el, position)
     local outline = kind:match("_outline$") ~= nil
     if kind == "circle" or kind == "circle_outline" then
         out.cx, out.cy = tx, ty
-        out.diameter = size + (tonumber(el.strokeWidth) or 0) - 2
+        out.diameter = size + ((tonumber(el.strokeWidth) or 0) - 2) * Arrowhead.factor
         out.filled, out.outline = not outline, outline
         return out
     end
