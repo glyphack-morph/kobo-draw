@@ -681,11 +681,16 @@ func (n *Note) obsidianCopy() (*Note, []excalidraw.TextBlock) {
 }
 
 // BlockIDs maps the id of each text element that is not 8 characters long
-// to the block id its Obsidian copy has (see excalidraw.BlockID).
+// to the block id its Obsidian copy has (see excalidraw.BlockID), and so
+// the id of each element with a link that is longer: the plugin gives
+// such an element a new id whenever it loads the file
+// (src/shared/ExcalidrawData.ts:1337), which an id that stays the same
+// from write to write (a book canvas's) would get each time.
 func (n *Note) BlockIDs() map[string]string {
 	m := map[string]string{}
 	for _, el := range n.Elements {
-		if el.Type == excalidraw.Text && len(el.ID) != 8 {
+		linked := el.Link != nil && *el.Link != "" && len(el.ID) > 8
+		if (el.Type == excalidraw.Text && len(el.ID) != 8) || linked {
 			m[el.ID] = excalidraw.BlockID(n.ID(), el.ID)
 		}
 	}

@@ -3,7 +3,7 @@ package hub
 // Edits made on the Mac in a note's own export file, in Obsidian or in any
 // Excalidraw that opens the file, reach the note and the tablets. Only
 // notes of no book have such a file (bookFile); the canvas of a book is
-// never read back.
+// read back by the same rules and split into its notes (bookread.go).
 //
 // The exporter keeps, per note, what it knows of the note's own export
 // file (written): its path, its size and time when the hub last wrote or
@@ -52,6 +52,9 @@ import (
 	"kobodraw/internal/store"
 )
 
+// errNotTheNotes says an export file names another note than its own.
+var errNotTheNotes = errors.New("it is not the note's file")
+
 // maxExportFile is the largest export file the hub reads back.
 const maxExportFile = 64 << 20
 
@@ -86,6 +89,39 @@ type written struct {
 	// file the hub could not read or has not read yet. Such a file may
 	// link any picture.
 	Files []string `json:"files"`
+	// Book is the layout of a book's canvas as the hub last wrote it,
+	// nil for a note's file and for a canvas written one way (by 0.14.0
+	// book.8 and before), whose drawing the hub never read back.
+	Book *bookRecord `json:"book,omitempty"`
+}
+
+// bookRecord is what the record of a book's canvas knows of its layout:
+// the layout of the hub's last write, and the generation of the write
+// that last moved each note (Gens, by note id). A file that shows an
+// older generation shows that note where it lay before.
+type bookRecord struct {
+	Layout note.BookLayout  `json:"layout"`
+	Gens   map[string]int64 `json:"gens"`
+}
+
+// next returns the record of layout written as generation gen after b.
+func (b *bookRecord) next(layout *note.BookLayout, gen int64) *bookRecord {
+	out := &bookRecord{Layout: *layout, Gens: map[string]int64{}}
+	for id, o := range layout.Notes {
+		out.Gens[id] = gen
+		if old, ok := b.layout().Notes[id]; ok && old == o {
+			out.Gens[id] = b.Gens[id]
+		}
+	}
+	return out
+}
+
+// layout returns the record's layout, an empty one without a record.
+func (b *bookRecord) layout() note.BookLayout {
+	if b == nil {
+		return note.BookLayout{}
+	}
+	return b.Layout
 }
 
 // fileList is ids as a record lists them: never nil, since nil says the
@@ -157,6 +193,14 @@ func (w *written) withCopies(els, before map[string]uint64, gen int64, keep func
 }
 
 func (w *written) stamp() stamp { return stamp{size: w.Size, mod: w.Mod} }
+
+// book returns the record's book layout, nil without a record.
+func (w *written) book() *bookRecord {
+	if w == nil {
+		return nil
+	}
+	return w.Book
+}
 
 // behind reports whether the note's export file, as far as the hub knows
 // it, differs from the note: in the name, view or kobodraw block, or in
@@ -257,8 +301,9 @@ func (e *exporter) forget(id string) {
 }
 
 // wrote records the file the hub just wrote for the note, as the next
-// generation. The caller holds mu.
-func (e *exporter) wrote(n *note.Note, path string) {
+// generation, linking the pictures files. For a book's canvas n is the
+// canvas as written and layout its layout. The caller holds mu.
+func (e *exporter) wrote(n *note.Note, path string, files []string, layout *note.BookLayout) {
 	st, _ := statFile(path)
 	prev := e.written[n.ID()]
 	if prev != nil && prev.Path != path {
@@ -272,9 +317,12 @@ func (e *exporter) wrote(n *note.Note, path string) {
 		prev = &old
 	}
 	w := &written{Path: path, Size: st.size, Mod: st.mod, Meta: metaHash(n), Els: fingerprints(n.Elements), Gen: 1, First: 1,
-		Files: fileList(n.FileIDs())}
+		Files: fileList(files)}
 	if prev != nil {
 		w.Gen, w.First = prev.Gen+1, prev.First
+	}
+	if layout != nil {
+		w.Book = prev.book().next(layout, w.Gen)
 	}
 	w.Copies = prev.withCopies(w.Els, prev.els(), w.Gen, func(id string) bool {
 		_, held := w.Els[id]
@@ -298,7 +346,7 @@ func (e *exporter) read(id, path string, st stamp, els []excalidraw.Element, met
 		if old.Meta != 0 {
 			w.Meta = old.Meta
 		}
-		w.Gen, w.First = old.Gen, old.First
+		w.Gen, w.First, w.Book = old.Gen, old.First, old.Book
 	} else {
 		old = nil
 	}
@@ -416,9 +464,6 @@ func (e *exporter) changed(all bool) []fileChange {
 	defer e.mu.Unlock()
 	var out []fileChange
 	for id := range e.names.byID {
-		if e.isCanvas(id) {
-			continue // never read back
-		}
 		c, ok := e.unread(id)
 		if !ok {
 			delete(e.seen, id)
@@ -442,6 +487,21 @@ type exportFile struct {
 	md *excalidraw.ObsidianFile
 	// vault finds the files its pictures link; made when first needed.
 	vault *vault
+	// all holds the scene's elements once decoded (see decoded), failed
+	// how many could not be.
+	all    []excalidraw.Element
+	failed int
+	done   bool
+}
+
+// decoded returns a copy of the scene's elements and how many could not
+// be decoded, decoding them once: a book's canvas is big.
+func (f *exportFile) decoded() ([]excalidraw.Element, int) {
+	if !f.done {
+		f.all, f.failed = f.scene.DecodeElements()
+		f.done = true
+	}
+	return slices.Clone(f.all), f.failed
 }
 
 // readBack reads a changed export file of a note. It returns nil and no
@@ -482,7 +542,7 @@ func (e *exporter) readBack(c fileChange) (*exportFile, error) {
 	adopted := owner != "" && e.adopts(c.id, owner, c.path)
 	e.mu.Unlock()
 	if owner != c.id && !adopted {
-		return nil, errors.New("it is not the note's file")
+		return nil, errNotTheNotes
 	}
 	return f, nil
 }
@@ -494,7 +554,7 @@ func (e *exporter) readBack(c fileChange) (*exportFile, error) {
 // file texts have their block ids, which are mapped back (see noteIDs).
 // left says what else the file holds, "" when nothing.
 func (f *exportFile) elements(n *note.Note, base map[string]uint64) (els, marked []excalidraw.Element, left string) {
-	all, failed := f.scene.DecodeElements()
+	all, failed := f.decoded()
 	if f.md != nil {
 		excalidraw.RenameIDs(all, noteIDs(n, base))
 	}
@@ -568,7 +628,9 @@ func noteIDs(n *note.Note, base map[string]uint64) map[string]string {
 //
 // An element of the file that is new or differs from the copy the file
 // held last is a change, unless the file held that copy before (an app
-// saved an older copy), the note holds it the same already, or the
+// saved an older copy), the note holds it the same already (also when
+// they differ only in what the Obsidian plugin works out again on its
+// own, see filePrint), or the
 // note's copy changed since too (with no record: differs) and is not
 // older, or the note deleted it at or after the element's updated time.
 // An element the file held last and lacks now is a deletion when the
@@ -579,23 +641,29 @@ func fileEdits(file, marked []excalidraw.Element, rec *written, n *note.Note) (u
 	if rec != nil {
 		seen = rec.First
 	}
-	for _, el := range slices.Concat(file, marked) {
-		if g, ok := rec.gen(el.ID, el.Fingerprint()); ok && g > seen {
+	// Each fingerprint once: a book's canvas has many elements.
+	fps := make([]uint64, len(file))
+	for i, el := range slices.Concat(file, marked) {
+		fp := el.Fingerprint()
+		if i < len(file) {
+			fps[i] = fp
+		}
+		if g, ok := rec.gen(el.ID, fp); ok && g > seen {
 			seen = g
 		}
 	}
 	base := rec.els()
 	live := make(map[string]bool, len(file))
-	for _, el := range file {
+	for i, el := range file {
 		live[el.ID] = true
-		fp := el.Fingerprint()
+		fp := fps[i]
 		was, inBase := base[el.ID]
 		if _, before := rec.gen(el.ID, fp); before || (inBase && was == fp) {
 			continue
 		}
 		if cur, ok := n.Element(el.ID); ok {
 			now := cur.Fingerprint()
-			if now == fp || (!(inBase && was == now) && cur.Updated >= el.Updated) {
+			if now == fp || filePrint(*cur) == filePrint(el) || (!(inBase && was == now) && cur.Updated >= el.Updated) {
 				continue
 			}
 		} else if at, ok := n.Kobodraw.Deleted[el.ID]; ok && at >= el.Updated {
@@ -641,6 +709,10 @@ func (h *Hub) watchExports() {
 func (h *Hub) readExport(c fileChange) {
 	h.exportMu.Lock()
 	defer h.exportMu.Unlock()
+	if h.isBook(c.id) {
+		h.takeBookEdits(c)
+		return
+	}
 	h.takeEdits(c, true)
 }
 
@@ -671,7 +743,7 @@ func (h *Hub) takeEdits(c fileChange, keep bool) bool {
 	rec := h.exporter.known(c.id, c.path)
 	els, marked, left := f.elements(n, rec.els())
 	h.exporter.warnOnce(c.path, " left", left)
-	h.filePictures(f, els, rec.els())
+	h.filePictures(f, c.id, els, rec.els())
 	h.mu.Lock()
 	n, _ = h.store.Get(c.id)
 	updates, deletes, seen := fileEdits(els, marked, rec, n)
@@ -702,7 +774,7 @@ func (h *Hub) takeEdits(c fileChange, keep bool) bool {
 	if els == nil {
 		els = []excalidraw.Element{} // a drawing of nothing
 	}
-	h.exporter.read(c.id, c.path, c.st, els, meta, seen)
+	h.exporter.read(c.id, c.path, c.st, asHeld(els, n), meta, seen)
 	n, _ = h.store.Get(c.id)
 	if h.exporter.stale(n) {
 		h.saver.Touch(c.id)
@@ -711,14 +783,15 @@ func (h *Hub) takeEdits(c fileChange, keep bool) bool {
 }
 
 // filePictures stores the pictures of the file's new or changed image
-// elements whose bytes the hub lacks, through storeMacPicture. A picture
+// elements, going to the note noteID, whose bytes the hub lacks, through
+// storeMacPicture. A picture
 // it cannot get is logged; its element still comes, as a picture whose
 // bytes are missing.
-func (h *Hub) filePictures(f *exportFile, els []excalidraw.Element, base map[string]uint64) {
+func (h *Hub) filePictures(f *exportFile, noteID string, els []excalidraw.Element, base map[string]uint64) {
 	done := map[string]bool{}
 	for _, el := range els {
 		id := el.FileID
-		if el.Type != excalidraw.Image || done[id] || !excalidraw.ValidFileID(id) || h.files.has(f.id, id) {
+		if el.Type != excalidraw.Image || done[id] || !excalidraw.ValidFileID(id) || h.files.has(noteID, id) {
 			continue
 		}
 		if fp, ok := base[el.ID]; ok && fp == el.Fingerprint() {
@@ -727,7 +800,7 @@ func (h *Hub) filePictures(f *exportFile, els []excalidraw.Element, base map[str
 		done[id] = true
 		data, err := f.picture(id)
 		if err == nil {
-			err = h.storeMacPicture(f.id, id, data)
+			err = h.storeMacPicture(noteID, id, data)
 		}
 		if err != nil {
 			log.Printf("export: %s: picture %s left out: %v", f.path, id, err)
