@@ -6,7 +6,7 @@ name: release
 # kobodraw.koplugin.zip.sha256: Draw > Update on the tablet compares the
 # stamp with the versions on GitHub and checks the download against it.
 #
-# A tag with a pre-release part, like v0.14.0-pdf.1 from a feature branch,
+# A tag with a pre-release part, like v0.14.0-book.1 from a feature branch,
 # is a test version: built the same way, but published as a pre-release,
 # so GitHub's latest release (install.sh, the README's link, older
 # tablets) stays on the newest normal release. The tablet tells test
