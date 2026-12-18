@@ -2999,7 +2999,6 @@ end
 -- Marks the note changed: autosave, sync safety net and the undo buttons.
 function Canvas:after_change()
     self.note:touch(os.time())
-    self:keep_highlights()
     self.autosaver:mark_dirty()
     if self.sync then
         self.sync:note_changed()
@@ -3016,8 +3015,10 @@ function Canvas:after_change()
     end
 end
 
--- Sends the protocol messages for a list of effects.
+-- Sends the protocol messages for a list of effects, and gives KOReader
+-- the owner's changes to the page's highlights (highlight_effects).
 function Canvas:sync_effects(effects)
+    self:highlight_effects(effects)
     if not self.sync then
         return
     end
@@ -4854,7 +4855,6 @@ function Canvas:on_remote(msg)
             return
         end
         self.autosaver:mark_dirty()
-        self:keep_highlights()
         if self.selection and self.selection:prune() == 0 then
             self.selection = nil
         end
@@ -4890,7 +4890,6 @@ function Canvas:on_remote(msg)
         return
     end
     self.autosaver:mark_dirty()
-    self:keep_highlights()
     if not box then
         return
     end

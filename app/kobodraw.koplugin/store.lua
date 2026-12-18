@@ -735,10 +735,12 @@ function Store:new_page(now, book, page, random)
 end
 
 -- True for a note made by new_page that was never saved and holds
--- nothing: there is nothing to write, and the hub is not told of it, so a
--- page only looked at leaves no file and sends nothing.
+-- nothing (Note:is_empty: the copy of its page's highlights alone counts
+-- as nothing): there is nothing to write, and the hub is not told of it,
+-- so a page only looked at, or only highlighted, leaves no file and sends
+-- nothing.
 function Store:unwritten(note)
-    return self.reserved[note.id] == true and #note.elements == 0
+    return self.reserved[note.id] == true and note:is_empty()
 end
 
 -- Creates, saves and returns the note of a book, named after its title;

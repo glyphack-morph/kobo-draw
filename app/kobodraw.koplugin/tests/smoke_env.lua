@@ -1117,6 +1117,24 @@ function Env.new_reader(o)
         list[#list + 1] = item
         return #list
     end
+    -- ReaderHighlight:getPageSavedHighlights: the highlights of page n.
+    function hl:getPageSavedHighlights(n)
+        local out = {}
+        for _, it in ipairs(reader.annotation.annotations) do
+            if it.drawer and it.pos0.page <= n and n <= it.pos1.page then
+                out[#out + 1] = it
+            end
+        end
+        return out
+    end
+    -- ReaderAnnotation:addItem: KOReader keeps the list in book order; the
+    -- scripts add in that order.
+    function reader.annotation:addItem(item)
+        item.datetime = item.datetime or os.date("!%Y-%m-%d %H:%M:%S", os.time())
+        local list = self.annotations
+        list[#list + 1] = item
+        return #list
+    end
     reader.highlight = hl
     reader.menu = { registerToMainMenu = function() end, onShowMenu = function() Env.menus_opened = (Env.menus_opened or 0) + 1 end }
     return reader

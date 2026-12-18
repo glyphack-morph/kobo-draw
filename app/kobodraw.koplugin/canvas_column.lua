@@ -52,6 +52,7 @@ local _ = require("gettext")
 
 local Column = require("kobodraw.page_column")
 local Geometry = require("kobodraw.geometry")
+local Highlights = require("kobodraw.highlights")
 local Messages = require("kobodraw.messages")
 local PageBackdrop = require("kobodraw.page_backdrop")
 local Paper = require("kobodraw.paper")
@@ -114,6 +115,19 @@ function CanvasColumn.install(Canvas)
             else
                 logger.warn("kobodraw: cannot read the note of page", n, p.id, err)
                 e.unreadable = { kind = kind or "invalid", err = err, path = self.store:path(p.id) }
+            end
+        end
+        -- KOReader's highlights of the page show on it too; a page with
+        -- highlights and no note gets a new one, which is not on disk
+        -- until it gets ink.
+        if e.note then
+            self:show_highlights(e.note)
+        elseif load and not e.unreadable and self:can_highlight() then
+            local wanted = Highlights.on_page(self.pages.ui, { n = n, w = L.w, h = L:height(n) })
+            local note = wanted[1] and self.pages:note(n, true)
+            if note then
+                self:page_note_in(e, note)
+                self:show_highlights(note, note.page.w == L.w and wanted or nil)
             end
         end
         return e
@@ -269,7 +283,7 @@ function CanvasColumn.install(Canvas)
         self.autosaver = e.autosaver or self:new_autosaver()
         e.autosaver = self.autosaver
         self:sync_page_note()
-        self:show_box(self:highlights_opened())
+        self:show_box(self:show_highlights())
         return true
     end
 
@@ -441,7 +455,6 @@ function CanvasColumn.install(Canvas)
         if changed then
             e.autosaver = e.autosaver or self:new_autosaver(note)
             e.autosaver:mark_dirty()
-            self:keep_highlights(note)
             self:show_canvas(false, self:redraw_all(), "ui")
         end
         return true

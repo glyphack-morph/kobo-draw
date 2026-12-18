@@ -46,7 +46,7 @@ function CanvasPages.install(Canvas)
         if self.settings:get("page_notes") == "column" then
             self:setup_column()
         end
-        self:highlights_opened()
+        self:show_highlights()
     end
 
     -- Attaches the sync client when the note shown is on disk or has ink,
@@ -133,7 +133,7 @@ function CanvasPages.install(Canvas)
         self:setup_pictures()
         pages:left(old)
         self:sync_page_note()
-        self:highlights_opened()
+        self:show_highlights()
         self:full_repaint("partial")
     end
 

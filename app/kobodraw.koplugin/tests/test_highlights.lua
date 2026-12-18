@@ -2,6 +2,7 @@ local T = require("helper")
 local Highlights = require("kobodraw.highlights")
 local Ink = require("kobodraw.ink")
 local X = require("kobodraw.excalidraw")
+local codec = require("kobodraw.jsoncodec")
 
 -- KOReader's BlitBuffer.HIGHLIGHT_COLORS, as base/ffi/blitbuffer.lua has
 -- them (the unit tests have no BlitBuffer).
@@ -24,22 +25,28 @@ local function seq(list)
     return function() i = i + 1 return list[(i - 1) % #list + 1] end
 end
 
--- A highlight's rectangles added to a note the way the tool adds them.
-local function add(note, pos0, pos1, boxes, color)
-    local data = { text = "words", pos0 = pos0, pos1 = pos1, chapter = "One", page = 3,
-        datetime = "2026-12-18 10:00:00", color = color or "yellow" }
-    local els = Highlights.rectangles(note, boxes or { { 10, 20, 100, 12 }, { 10, 40, 60, 12 } }, data, clock(),
-        seq({ 3, 7, 11 }))
-    note:apply(Ink.change({}, els, false, 1))
-    return els, data
-end
-
-local function item(pos0, pos1, mark, extra)
-    local it = { pos0 = pos0, pos1 = pos1, text = "words", [Highlights.MARK] = mark }
+-- A KOReader annotation of a highlight.
+local function item(pos0, pos1, extra)
+    local it = { pos0 = pos0, pos1 = pos1, text = "words", drawer = "lighten", color = "yellow",
+        datetime = "2026-12-18 10:00:00", chapter = "One", page = 3 }
     for k, v in pairs(extra or {}) do
         it[k] = v
     end
     return it
+end
+
+-- What on_page gives for an annotation over line boxes.
+local function want(it, boxes)
+    return { data = Highlights.data_of(it), shapes = Highlights.shapes(boxes or { { 10, 20, 100, 12 }, { 10, 40, 60, 12 } },
+        it.drawer), fill = Highlights.hex(it.color, it.drawer) }
+end
+
+-- The copy of `wanted` put into a note quietly, as Canvas:show_highlights does.
+local function show(note, wanted)
+    local removed, added = Highlights.reconcile(note, wanted, clock(), seq({ 3, 7, 11, 13 }))
+    note:apply_quiet(Ink.change(removed, {}))
+    note:apply_quiet(Ink.change({}, added, false, Highlights.place(note)))
+    return removed, added
 end
 
 T.case("the pen's colour picks the nearest KOReader highlight colour, black and grey give yellow", function()
@@ -51,15 +58,35 @@ T.case("the pen's colour picks the nearest KOReader highlight colour, black and 
     T.eq(Highlights.color_name("#ffec99"), "yellow")
     T.eq(Highlights.color_name("transparent"), "yellow")
     T.eq(Highlights.color_name(nil), "yellow")
-    T.eq(Highlights.hex("blue"), "#0066FF")
-    T.eq(Highlights.hex("nonsense"), "#FFFF33")
+    T.eq(Highlights.hex("blue", "lighten"), "#0066FF")
+    -- KOReader's gray, and a name it does not know, show as its gray.
+    T.eq(Highlights.hex("gray", "lighten"), Highlights.GRAY_FILL)
+    T.eq(Highlights.hex("gray", "underscore"), Highlights.GRAY_LINE)
+    T.eq(Highlights.hex(nil, "strikeout"), Highlights.GRAY_LINE)
+    -- The owner's own colour codes in the reader come first.
+    T.eq(Highlights.hex("blue", "lighten", function(n) return n == "blue" and "#123abc" or nil end), "#123ABC")
 end)
 
-T.case("a highlight is one locked group of filled rectangles without outline, under the ink, carrying its data", function()
+T.case("each of KOReader's four styles shows: lighten and invert a fill, underline and strikeout a line", function()
+    local boxes = { { 10, 20, 100, 24 } }
+    T.same(Highlights.shapes(boxes, "lighten"), { { 10, 20, 100, 24 } })
+    T.same(Highlights.shapes(boxes, "invert"), { { 10, 20, 100, 24 } })
+    T.same(Highlights.shapes(boxes, "underscore"), { { 10, 42, 100, 2 } })
+    T.same(Highlights.shapes(boxes, "strikeout"), { { 10, 31, 100, 2 } })
+    T.same(Highlights.shapes({ { 0, 0, 50, 120 } }, "underscore"), { { 0, 110, 50, 10 } }, "a twelfth of a tall line")
+    local note = new_note()
+    local line = Highlights.rectangles(note, Highlights.shapes(boxes, "underscore"), item("a", "b", { drawer = "underscore" }),
+        "#FF3300", clock())
+    T.eq(line[1].opacity, 100, "a line is solid on the Mac")
+end)
+
+T.case("a highlight is one locked group of filled rectangles without outline, under the ink, carrying the annotation", function()
     local note = new_note()
     local ink = X.freedraw(note:next_id("freedraw"), "#1e1e1e", 2, { 0, 50 }, { 0, 50 }, { 0.5, 0.5 }, 1, clock())
     note:apply(Ink.change({}, { ink }))
-    local els, data = add(note, "/p[1].0", "/p[2].5", nil, "green")
+    local it = item("/p[1].0", "/p[2].5", { color = "green", note = "my thoughts" })
+    local removed, els = show(note, { want(it) })
+    T.same(removed, {})
     T.eq(#els, 2)
     T.eq(note.elements[1], els[1], "the first rectangle is at the bottom")
     T.eq(note.elements[2], els[2])
@@ -73,7 +100,8 @@ T.case("a highlight is one locked group of filled rectangles without outline, un
         T.eq(el.locked, true)
         T.eq(#el.groupIds, 1)
         T.eq(el.groupIds[1], els[1].groupIds[1])
-        T.eq(Highlights.data(el), data)
+        T.same(Highlights.data(el), Highlights.data_of(it))
+        T.eq(Highlights.data(el).note, "my thoughts")
         T.truthy(Highlights.is(el))
         T.eq(el.customData.kobodraw, true)
         T.eq(Ink.validate_element(el), true)
@@ -84,69 +112,111 @@ T.case("a highlight is one locked group of filled rectangles without outline, un
     T.eq(Highlights.ids(new_note()), nil)
     local b = Highlights.box(note, els)
     T.truthy(b[1] <= 10 and b[2] <= 20 and b[3] >= 110 and b[4] >= 52 and b[3] < 112, "the box around both")
+    T.eq(note:can_undo(), true, "only the ink is an undo step")
+    note:undo()
+    T.eq(#note.elements, 2, "undo took the ink, the copy stays")
+    T.eq(note:can_undo(), false)
 end)
 
-T.case("groups and annotations match by pos0 and pos1; page points are rounded", function()
+T.case("identity: the words and the time; page points are rounded", function()
     T.eq(Highlights.key("/a.0", "/b.3"), "/a.0|/b.3")
     local a = Highlights.key({ x = 10.01, y = 20, page = 2 }, { x = 30, y = 40.04, page = 2 })
     local b = Highlights.key({ x = 10.0, y = 20.0, page = 2, zoom = 1.5 }, { x = 30.0, y = 40.0, page = 2 })
     T.eq(a, b)
     T.truthy(Highlights.key({ x = 10, y = 20, page = 3 }, { x = 30, y = 40, page = 3 }) ~= b, "another page")
-    local note = new_note()
-    add(note, "/p[1].0", "/p[1].9")
-    add(note, "/p[1].0", "/p[3].4")
-    local g = Highlights.groups(note)
-    T.same(T.keys(g), { "/p[1].0|/p[1].9", "/p[1].0|/p[3].4" })
-    T.eq(#g["/p[1].0|/p[1].9"].els, 2)
+    T.eq(Highlights.id(item("/a", "/b")), "/a|/b|2026-12-18 10:00:00")
 end)
 
-T.case("while the note is the truth: a group that went takes its annotation, one that came back gets one", function()
-    local note = new_note()
-    add(note, "A", "B")
-    local mine = item("A", "B", note.id)
-    local gone = item("C", "D", note.id)
-    local p = Highlights.plan(Highlights.groups(note), { mine, gone }, { ["A|B"] = true, ["C|D"] = true })
-    T.same(p.delete, { gone })
-    T.same(p.create, {})
-    T.same(p.known, { ["A|B"] = true })
-    -- Redo: the group is back, its annotation is not.
-    add(note, "C", "D")
-    p = Highlights.plan(Highlights.groups(note), { mine }, p.known)
-    T.same(p.delete, {})
-    T.eq(#p.create, 1)
-    T.eq(p.create[1].pos0, "C")
-    T.same(p.known, { ["A|B"] = true, ["C|D"] = true })
+T.case("the whole annotation goes into the note file and comes back the same", function()
+    local it = setmetatable(item({ x = 1, y = 2, page = 4 }, { x = 9, y = 2, page = 5 }, {
+        note = "my thoughts", pboxes = { { x = 1, y = 1, w = 8, h = 3 } }, epubcfi = "x", datetime_updated = "later",
+        ext = { [4] = { pos0 = { x = 1, y = 2, page = 4 }, pos1 = { x = 5, y = 2, page = 4 }, pboxes = {} },
+            [5] = { pos0 = { x = 1, y = 1, page = 5 }, pos1 = { x = 9, y = 2, page = 5 }, pboxes = {} } } }), {})
+    local d = Highlights.data_of(it)
+    T.eq(getmetatable(d), nil)
+    T.eq(#d.ext, 2)
+    T.eq(d.ext[1].ext_page, 4)
+    -- Through the file and back.
+    local back = Highlights.item_of(codec.decode(codec.encode(d)))
+    local want_back = {}
+    for k, v in pairs(it) do want_back[k] = v end
+    T.same(back, want_back)
+    T.eq(back.ext[5].pos1.x, 9)
 end)
 
-T.case("an annotation whose group the note never had, or with a note written on it, is never deleted", function()
+T.case("showing a page: KOReader's highlights come, go and change in the copy, never as an undo step", function()
     local note = new_note()
-    -- Changed in KOReader so it covers other words: its key is new.
-    local moved = item("A", "Z", note.id)
-    local with_note = item("C", "D", note.id, { note = "my thoughts" })
-    local p = Highlights.plan(Highlights.groups(note), { moved, with_note }, { ["A|B"] = true, ["C|D"] = true })
-    T.same(p.delete, {})
-    -- A colour changed or a note added in KOReader keeps the match.
-    add(note, "C", "D")
-    local recoloured = item("C", "D", note.id, { color = "red", note = "later" })
-    p = Highlights.plan(Highlights.groups(note), { recoloured }, { ["C|D"] = true })
-    T.same(p.delete, {})
-    T.same(p.create, {})
+    local a, b = item("/p[1].0", "/p[1].9"), item("/p[2].0", "/p[2].4", { datetime = "2026-12-18 10:05:00" })
+    show(note, { want(a), want(b) })
+    T.eq(#note.elements, 4)
+    T.eq(note:can_undo(), false)
+    T.eq(note:is_empty(), true, "a copy alone is no note")
+    -- The same again changes nothing (also after the file and back).
+    local again = Ink.note_from_table(codec.decode(codec.encode(note:to_table())), clock)
+    local removed, added = Highlights.reconcile(again, { want(a), want(b) }, clock())
+    T.same({ #removed, #added }, { 0, 0 })
+    -- b's colour changed in the reader: new rectangles in the same group.
+    local group = note.elements[3].groupIds[1]
+    local red = item("/p[2].0", "/p[2].4", { datetime = "2026-12-18 10:05:00", color = "red" })
+    removed, added = show(note, { want(a), want(red) })
+    T.eq(#removed, 2)
+    T.eq(#added, 2)
+    T.eq(added[1].groupIds[1], group)
+    T.eq(added[1].backgroundColor, "#FF3300")
+    -- b's end moved in the reader (KOReader keeps its time): the same group.
+    local moved = item("/p[2].0", "/p[2].9", { datetime = "2026-12-18 10:05:00", color = "red" })
+    removed, added = show(note, { want(a), want(moved) })
+    T.eq(added[1].groupIds[1], group)
+    T.eq(Highlights.data(added[1]).pos1, "/p[2].9")
+    -- a deleted in the reader.
+    removed = show(note, { want(moved) })
+    T.eq(#removed, 2)
+    T.eq(Highlights.data(removed[1]).pos1, "/p[1].9")
+    T.eq(#note.elements, 2)
+    T.eq(note:can_undo(), false)
 end)
 
-T.case("when the note opens, groups without an annotation leave it; two with the same start are told apart", function()
+T.case("two highlights with the same start, and overlapping ones, are each their own group", function()
     local note = new_note()
-    local a = add(note, "S", "E1")
-    local b = add(note, "S", "E2")
-    local gone = Highlights.missing(Highlights.groups(note), { item("S", "E1", note.id) })
-    T.same(gone, b)
-    T.same(Highlights.missing(Highlights.groups(note), { item("S", "E1", note.id), item("S", "E2", note.id) }), {})
-    T.eq(#Highlights.missing(Highlights.groups(note), {}), #a + #b)
+    local s1 = item("/p[1].0", "/p[1].5")
+    local s2 = item("/p[1].0", "/p[1].9", { datetime = "2026-12-18 10:01:00" })
+    local over = item("/p[1].3", "/p[2].2", { datetime = "2026-12-18 10:02:00", color = "blue" })
+    -- The same words twice (KOReader allows it): told apart by the time.
+    local twin = item("/p[1].0", "/p[1].5", { datetime = "2026-12-18 10:03:00", drawer = "underscore" })
+    show(note, { want(s1), want(s2), want(over), want(twin) })
+    local groups, order = Highlights.groups(note)
+    T.eq(#order, 4)
+    for _, id in ipairs(order) do
+        T.eq(#groups[id].els, 2)
+    end
+    T.eq(groups[Highlights.id(twin)].els[1].height, 2, "the underline")
+    -- One of the two with the same start goes: the other stays as it is.
+    local keep = groups[Highlights.id(s2)].els[1]
+    local removed = show(note, { want(s2), want(over), want(twin) })
+    T.eq(#removed, 2)
+    T.eq(Highlights.id(Highlights.data(removed[1])), Highlights.id(s1))
+    T.truthy(note.by_id[keep.id], "s2's rectangles are the same ones")
+end)
+
+T.case("Clear and is_empty leave the page's highlights alone; ink makes a note", function()
+    local note = new_note()
+    show(note, { want(item("/a", "/b")) })
+    local ink = X.freedraw(note:next_id("freedraw"), "#1e1e1e", 2, { 0, 50 }, { 0, 50 }, { 0.5, 0.5 }, 1, clock())
+    note:apply(Ink.change({}, { ink }))
+    T.eq(note:is_empty(), false)
+    T.eq(note:summary().empty, false)
+    local change = note:clear()
+    T.same(change.removed, { ink })
+    T.eq(#note.elements, 2)
+    T.eq(note:is_empty(), true)
+    T.eq(note:summary().empty, true)
 end)
 
 -- A reader with KOReader's highlight, annotation and bookmark modules, as
 -- far as highlights.lua uses them.
 local function reader(rolling)
-    local ui = { document = { configurable = {} }, annotation = { annotations = {} }, bookmark = {}, events = {} }
+    local ui = { document = { configurable = {} }, annotation = { annotations = {} }, bookmark = {}, events = {},
+        view = { highlight = { saved_color = "yellow" } } }
     if rolling then ui.rolling = {} else ui.paging = {} end
     local hl = { cleared = 0, writes = {} }
     function hl:saveHighlight()
@@ -160,35 +230,52 @@ local function reader(rolling)
     function hl:clear() self.cleared = self.cleared + 1 end
     function hl:writePdfAnnotation(action, it) self.writes[#self.writes + 1] = { action, it } end
     function ui.bookmark:removeItemByIndex(i) table.remove(ui.annotation.annotations, i) end
+    function ui.bookmark.getBookmarkType(it) return it.note and "note" or "highlight" end
+    function ui.annotation:addItem(it)
+        table.insert(self.annotations, it)
+        return #self.annotations
+    end
+    function ui:handleEvent(ev) self.events[#self.events + 1] = ev end
     ui.highlight = hl
     return ui
 end
 
-T.case("KOReader's highlight is saved the way its dialog saves one, marked, and deleted without a repaint", function()
+T.case("KOReader's highlight: made the way its dialog makes one, deleted and given back whole", function()
+    package.loaded["ui/event"] = package.loaded["ui/event"] or { new = function(_, name, args) return { name = name, args = args } end }
     local ui = reader(false)
-    local own = { pos0 = { x = 1, y = 2, page = 3 }, pos1 = { x = 5, y = 2, page = 3 }, text = "mine" }
+    local own = item({ x = 1, y = 2, page = 3 }, { x = 5, y = 2, page = 3 }, { note = "typed in KOReader" })
     table.insert(ui.annotation.annotations, own)
     local pos0 = { x = 10, y = 20, page = 3 }
     local it = Highlights.save(ui, { text = "two words", pos0 = pos0, pos1 = { x = 40, y = 20, page = 3 },
-        pboxes = { { x = 10, y = 18, w = 30, h = 6 } }, color = "red" }, "note-1")
+        pboxes = { { x = 10, y = 18, w = 30, h = 6 } } }, "red")
     T.eq(it.text, "two words")
     T.eq(it.drawer, "lighten")
     T.eq(it.color, "red")
-    T.eq(it[Highlights.MARK], "note-1")
     T.truthy(it.pos0 ~= pos0 and it.pos0.x == 10, "a copy of the position")
     T.eq(ui.highlight.selected_text, nil)
     T.eq(ui.highlight.cleared, 1)
-    T.same(Highlights.items(ui, "note-1"), { it })
-    T.same(Highlights.items(ui, "note-2"), {})
-    T.truthy(Highlights.taken(ui, Highlights.key(own.pos0, own.pos1)), "a hand-made one counts as taken")
-    local d = Highlights.data_of(it)
-    T.same(d, { text = "two words", pos0 = it.pos0, pos1 = it.pos1, chapter = "Ch", page = 3,
-        datetime = "2026-12-18 11:11:11", color = "red", pboxes = it.pboxes })
-    T.truthy(d.pos0 ~= it.pos0, "plain copies")
-    T.truthy(Highlights.remove(ui, it))
-    T.same(ui.annotation.annotations, { own })
+    T.truthy(Highlights.taken(ui, own.pos0, own.pos1), "a hand-made one counts as taken")
+    T.falsy(Highlights.taken(ui, own.pos0, it.pos1))
+    -- Removed (Remove highlight in the canvas): by its identity only.
+    local d = Highlights.data_of(own)
+    local other_time = Highlights.data_of(own)
+    other_time.datetime = "1999-01-01 00:00:00"
+    T.falsy(Highlights.remove(ui, other_time), "the same words of another time are another highlight")
+    T.truthy(Highlights.remove(ui, d))
+    T.same(ui.annotation.annotations, { it })
     T.eq(ui.highlight.writes[1][1], "delete")
-    T.falsy(Highlights.remove(ui, it), "only once")
+    T.falsy(Highlights.remove(ui, d), "only once")
+    -- Undo gives it back whole, with the note typed on it, once.
+    local back = Highlights.restore(ui, codec.decode(codec.encode(d)))
+    T.eq(back.note, "typed in KOReader")
+    T.eq(back.datetime, own.datetime)
+    T.eq(#ui.annotation.annotations, 2)
+    T.eq(ui.highlight.writes[2][1], "save")
+    local ev = ui.events[#ui.events]
+    T.eq(ev.name, "AnnotationsModified")
+    T.eq(ev.args.nb_notes_added, 1)
+    T.eq(Highlights.restore(ui, d), nil, "not twice")
+    T.eq(#ui.annotation.annotations, 2)
 end)
 
 T.case("a reader without highlights, or a reflowed PDF, takes none", function()
@@ -196,12 +283,72 @@ T.case("a reader without highlights, or a reflowed PDF, takes none", function()
     T.truthy(Highlights.supported(ui))
     ui.document.configurable.text_wrap = 1
     T.falsy(Highlights.supported(ui))
-    T.eq(Highlights.items(ui, "n"), nil)
+    T.same(Highlights.on_page(ui, { n = 1, w = 600, h = 800 }), {})
     local bare = reader(true)
     bare.annotation = nil
     T.falsy(Highlights.supported(bare))
-    T.eq(Highlights.items(bare, "n"), nil)
+    T.same(Highlights.on_page(bare, { n = 1, w = 600, h = 800 }), {})
     T.falsy(Highlights.supported(nil))
+end)
+
+T.case("fixed pages: the page's highlights as the reader draws them; a part of one over two pages carries all of it", function()
+    local ui = reader(false)
+    local whole = item({ x = 1, y = 2, page = 4 }, { x = 9, y = 2, page = 5 }, { ext = {} })
+    local mine = item({ x = 3, y = 3, page = 4 }, { x = 6, y = 3, page = 4 }, { drawer = "strikeout", color = "blue" })
+    ui.annotation.annotations = { whole, mine }
+    ui.highlight.getPageSavedHighlights = function(_, n)
+        T.eq(n, 4)
+        return { { pos0 = { x = 1, y = 2, page = 4 }, pos1 = { x = 5, y = 2, page = 4 }, parent = 1, drawer = "lighten" }, mine }
+    end
+    ui.highlight.getHighlightColorCode = function(_, name) return COLORS[name] end
+    ui.document.getNativePageDimensions = function() return { w = 300, h = 400 } end
+    ui.document.getPageBoxesFromPositions = function(_, n, p0, p1)
+        return { { x = p0.x * 10, y = p0.y * 10, w = 30, h = 12 } }
+    end
+    local out = Highlights.on_page(ui, { n = 4, w = 600, h = 800 })
+    T.eq(#out, 2)
+    T.same(out[1].data, Highlights.data_of(whole), "the whole highlight")
+    T.same(out[1].shapes, { { 20, 40, 60, 24 } }, "note units: twice the page's")
+    T.eq(out[1].fill, "#FFFF33")
+    T.same(out[2].shapes, { { 60, 60 + 11, 60, 2 } })
+    T.eq(out[2].fill, "#0066FF")
+end)
+
+T.case("a flowing book: the highlights that reach onto the page, the part on it; one over a page break shows on both", function()
+    local ui = reader(true)
+    -- Pages of 800 units; the raw document turns to page n at y 800 * (n - 1).
+    local cur = 0
+    local cre = {}
+    function cre:getCurrentPos() return cur end
+    function cre:gotoPage(n) cur = 800 * (n - 1) end
+    function cre:gotoPos(p) cur = p end
+    -- An xpointer "/y<doc y>": its rect is 20 high.
+    local function y_of(xp) return tonumber(xp:match("/y(%d+)")) end
+    function cre:getPosFromXPointer(xp) local y = y_of(xp) return y, 0, y + 20 end
+    function cre:getWordBoxesFromPositions(p0, p1)
+        local out = {}
+        for y = y_of(p0), y_of(p1), 20 do
+            out[#out + 1] = { x0 = 10, y0 = y - cur, x1 = 200, y1 = y - cur + 20 }
+        end
+        return out
+    end
+    ui.document._document = cre
+    local before = item("/y100", "/y140", { datetime = "a" })
+    local over_break = item("/y760", "/y820", { datetime = "b" })
+    local after = item("/y1700", "/y1720", { datetime = "c" })
+    ui.annotation.annotations = { before, over_break, { pos0 = "/y900", page = "/y900" }, after }
+    cur = 4321
+    local p2 = Highlights.on_page(ui, { n = 2, w = 600, h = 800 })
+    T.eq(cur, 4321, "the reader's page is back")
+    T.eq(#p2, 1)
+    T.same(p2[1].data, Highlights.data_of(over_break))
+    T.same(p2[1].shapes, { { 10, 0, 190, 20 }, { 10, 20, 190, 20 } }, "its lines on page 2 only")
+    local p1 = Highlights.on_page(ui, { n = 1, w = 600, h = 800 })
+    T.eq(#p1, 2)
+    T.same(p1[2].shapes, { { 10, 760, 190, 20 }, { 10, 780, 190, 20 } }, "its lines on page 1")
+    -- Removing it from either page removes it from KOReader: both copies
+    -- carry the same identity.
+    T.eq(Highlights.id(p1[2].data), Highlights.id(p2[1].data))
 end)
 
 T.case("PDF: the words from the first point on a word to the last, in reading order, from the text layer", function()

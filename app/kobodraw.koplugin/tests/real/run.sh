@@ -29,14 +29,17 @@ mkdir -p "$out" && out=$(cd "$out" && pwd)
 
 # A KOReader home of its own: the plugin linked in, and a user patch that
 # loads the driver ($KOBODRAW_REAL_DRIVER) once the UI runs.
+make_home() {
+    rm -rf "$1" && mkdir -p "$1/plugins" "$1/patches"
+    ln -s "$plugin" "$1/plugins/kobodraw.koplugin"
+    printf 'dofile(os.getenv("KOBODRAW_REAL_DRIVER"))\n' > "$1/patches/2-kobodraw-real.lua"
+}
 home="$out/home"
-rm -rf "$home" && mkdir -p "$home/plugins" "$home/patches"
-ln -s "$plugin" "$home/plugins/kobodraw.koplugin"
-printf 'dofile(os.getenv("KOBODRAW_REAL_DRIVER"))\n' > "$home/patches/2-kobodraw-real.lua"
+make_home "$home"
 cp "$alice" "$out/Alice.pdf"
 rm -rf "$out/test.epub" "$out/test.sdr" "$out"/hl-*
 "$build/luajit" "$plugin/tests/real/make_epub.lua" "$out/test.epub" || exit 2
-# Fresh copies for the Highlighter, untouched by the drivers before it.
+# Copies for the Highlighter, which runs in a KOReader home of its own.
 cp "$out/test.epub" "$out/hl-book.epub"
 cp "$alice" "$out/hl-alice.pdf"
 cp "$(dirname "$alice")/2col.jbig2.pdf" "$out/hl-scan.pdf"
@@ -65,6 +68,10 @@ reader column.lua test.pdf column-mixed "all pages in one column, the mixed-size
 reader column.lua Alice.pdf column-alice "all pages in one column, Alice.pdf"
 reader flowing.lua test.epub flowing "a flowing book, test.epub"
 reader menu.lua Alice.pdf menu "the Draw menu in the real TouchMenu, upright and sideways"
+# The Highlighter in a KOReader home of its own: its books are copies of
+# the ones above, which the notes made above would match.
+make_home "$out/home-hl"
+export KO_HOME="$out/home-hl"
 export KOBODRAW_HL=epub
 reader highlight.lua hl-book.epub highlight-epub "the Highlighter on test.epub"
 export KOBODRAW_HL=pdf

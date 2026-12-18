@@ -108,6 +108,12 @@ function FakeDocument.new(opts)
     function doc:getTextFromPositions(p0, p1)
         return FakeDocument.text_between(p0, p1)
     end
+    -- KoptInterface:getPageBoxesFromPositions: the boxes of the words
+    -- between two page points, in page points.
+    function doc:getPageBoxesFromPositions(n, p0, p1)
+        assert(n >= 1 and n <= self.pages, "no page " .. tostring(n))
+        return FakeDocument.text_between(p0, p1).pboxes
+    end
     return doc
 end
 
@@ -265,6 +271,14 @@ function FakeDocument.flowing(opts)
             end
         end
         return { text = table.concat(text, " "), pos0 = xp(a, 0), pos1 = xp(b, 1) }
+    end
+    -- The y of an xpointer in the book (page n starts at n * 1000), its x
+    -- and the bottom of its word.
+    function cre:getPosFromXPointer(p)
+        local n, i, j = parse(p)
+        local screen = require("device").screen
+        local r = FakeDocument.flowing_rects(n, doc.size, screen:getWidth(), screen:getHeight())[2 * i + j - 2]
+        return n * 1000 + r[2], r[1], n * 1000 + r[2] + r[4]
     end
     function cre:compareXPointers(p1, p2)
         local n1, i1, j1, e1 = parse(p1)

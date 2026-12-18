@@ -7,16 +7,21 @@ this file). It drives the real ReaderUI, crengine or MuPDF, the real Input
 path and the plugin (drive.lua), then quits with status 0 when every check
 passed. Screenshots go to $KOBODRAW_REAL_OUT.
 
-Checks: a pen stroke with the tool makes a real KOReader highlight (with
-the reader's own data, in the annotation list) and see-through rectangles
+Checks: a highlight made by hand through KOReader's own path shows in the
+canvas at KOReader's boxes, and a page only looked at writes no file; a
+pen stroke with the tool makes a real KOReader highlight (with the
+reader's own data, in the annotation list) and see-through rectangles
 under the ink of the page note; the reader paints only KOReader's own
-highlight there (the page notes overlay adds nothing on it); the
-highlight is still there after closing and opening the book; undo and
-redo; Select and Remove highlight; a highlight deleted in the reader
-leaves the note when it opens again; a hand-made highlight is left alone
-throughout; a scan makes nothing and says so. Logs the time from the pen
-lifting to the highlight shown (word lookup, KOReader's save, the note's
-change and its render) and the word lookup alone.
+highlights there (the page notes overlay adds nothing on them); a colour
+and a note changed in the reader show after the book is closed and
+opened; undo and redo; Select and Remove highlight on the hand-made one,
+and undo gives it back with its note; a highlight deleted in the reader
+is gone from the canvas; an old note file without the copy costs no
+highlight; a scan makes nothing and says so. On the PDF the column of
+pages shows the highlights of the pages in view, and the cost is logged.
+Logs the time from the pen lifting to the highlight shown (word lookup,
+KOReader's save, the note's change and its render) and the word lookup
+alone.
 ]]
 
 local D = dofile(os.getenv("KOBODRAW_REAL") .. "/tests/real/drive.lua")
@@ -127,20 +132,52 @@ local function main(ui)
         return out
     end
 
-    local function marked()
+    local function highlights()
         local out = {}
         for _, a in ipairs(cur_ui().annotation.annotations) do
-            if a[Highlights.MARK] then out[#out + 1] = a end
+            if a.drawer then out[#out + 1] = a end
         end
         return out
     end
 
-    local function rects(n)
+    -- KOReader's highlight with the identity of `h`, or nil.
+    local function in_reader(h)
+        for _, a in ipairs(cur_ui().annotation.annotations) do
+            if a.drawer and Highlights.id(a) == Highlights.id(h) then return a end
+        end
+        return nil
+    end
+
+    local function rects(n, of)
         local out = {}
         for _, el in ipairs(n.elements) do
-            if Highlights.is(el) then out[#out + 1] = el end
+            local d = Highlights.data(el)
+            if d and (not of or Highlights.id(d) == Highlights.id(of)) then out[#out + 1] = el end
         end
         return out
+    end
+
+    -- KOReader's own boxes of a highlight on PAGE, in note units.
+    local function reader_boxes(item, k)
+        local out = {}
+        if rolling then
+            for _, b in ipairs(doc:getScreenBoxesFromPositions(item.pos0, item.pos1, true) or {}) do
+                if b.h ~= 0 then out[#out + 1] = { b.x, b.y, b.w, b.h } end
+            end
+        else
+            for _, b in ipairs(doc:getPageBoxesFromPositions(PAGE, item.pos0, item.pos1) or {}) do
+                out[#out + 1] = { b.x * k, b.y * k, b.w * k, b.h * k }
+            end
+        end
+        return out
+    end
+
+    -- As KOReader's colour and note dialogs change a highlight.
+    local function change_in_reader(item, color, text)
+        local r = cur_ui()
+        item.color = color
+        item.note = text
+        r:handleEvent(Event:new("AnnotationsModified", { item, nb_highlights_added = -1, nb_notes_added = 1 }))
     end
 
     -- Opens the page canvas with a pen swipe and moves its view so the
@@ -221,30 +258,42 @@ local function main(ui)
         return
     end
 
+    local store = plugin.shared.store
+
     local k = rolling and 1 or (Screen:getWidth() < Screen:getHeight() and SW or SH) / PageBackdrop.size(doc, PAGE).w
     local ls = lines(k)
     note(tag, "page", PAGE, "has", #ls, "text lines; note units per page unit", k)
     T.truthy(#ls > 12, "too few lines on the page")
-    -- The lines a stroke goes over: in the middle of the page, below the
-    -- corner column.
     local mid = math.floor(#ls / 2)
     local own = hand_made(ls, mid - 4, k)
-    local own_copy = { text = own.text, color = own.color, pos0 = own.pos0, datetime = own.datetime }
     note("hand-made highlight:", own.text)
-    local function own_untouched(label)
-        local found
-        for _, a in ipairs(cur_ui().annotation.annotations) do
-            if a.text == own_copy.text and a.datetime == own_copy.datetime then found = a end
+    local c, made
+
+    T.case(tag .. ": a highlight made by hand in the reader shows in the canvas at KOReader's boxes; no file", function()
+        c = open_canvas()
+        local rs = rects(c.note, own)
+        local want = reader_boxes(own, k)
+        note(string.format("%s: hand-made: %d rectangles, KOReader has %d boxes", tag, #rs, #want))
+        T.truthy(#rs >= 1 and #rs == #want, "a rectangle per box")
+        for i, r in ipairs(rs) do
+            local b = want[i]
+            if b then
+                T.near(r.x, b[1], 1, "x")
+                T.near(r.y, b[2], 1, "y")
+                T.near(r.width, b[3], 1, "w")
+                T.near(r.height, b[4], 1, "h")
+            end
         end
-        T.truthy(found, label .. ": the hand-made highlight is gone")
-        if found then
-            T.eq(found[Highlights.MARK], nil, label)
-            T.eq(found.color, own_copy.color, label)
-        end
-    end
+        T.eq(rs[1] and rs[1].backgroundColor, Highlights.hex("green", "lighten"))
+        T.falsy(c.note:can_undo(), "not an undo step")
+        local id, book = c.note.id, c.pages.book
+        close(c)
+        T.falsy(store:exists(id), "a page only looked at writes no file")
+        local FlowingPage = require("kobodraw.flowing_page")
+        T.eq(store:book_pages(book, FlowingPage.layout(doc))[PAGE], nil, "nor is listed")
+    end)
 
     local before_reader = D.grab()
-    local c, made
     T.case(tag .. ": a stroke over three lines makes a KOReader highlight and rectangles under the ink", function()
         c = open_canvas()
         -- Ink first, beside the text.
@@ -252,7 +301,7 @@ local function main(ui)
         local w = c.note.page.w
         pen(c, w * 0.3, ls[mid + 5][2] + 30, w * 0.7, ls[mid + 6][2] + 30)
         local n0 = #c.note.elements
-        T.truthy(n0 >= 1, "no ink")
+        T.truthy(n0 >= 2, "no ink")
         c:on_button("highlighter")
         local a, b = ls[mid], ls[mid + 2]
         local x1, y1 = a[1] + a[3] * 0.25, a[2] + a[4] / 2
@@ -262,10 +311,12 @@ local function main(ui)
         local found = Highlights.find(ui, c.note.page, { x1, x2 }, { y1, y2 }, 2)
         note(string.format("%s: word lookup at lift: %.1f ms", tag, ms(t0)))
         T.truthy(found, "no words found")
+        local count = #highlights()
         pen(c, x1, y1, x2, y2, 24)
-        local items = marked()
-        T.eq(#items, 1, "one KOReader highlight")
-        made = items[1]
+        T.eq(#highlights(), count + 1, "one KOReader highlight")
+        for _, h in ipairs(highlights()) do
+            if h ~= own then made = h end
+        end
         if not made then return end
         note(string.format("%s: text %q", tag, made.text))
         note(string.format("   page %s pageno %s chapter %q datetime %s drawer %s colour %s pboxes %d", tostring(made.page),
@@ -276,15 +327,16 @@ local function main(ui)
         T.eq(made.color, "yellow")
         T.eq(made.drawer, "lighten")
         T.truthy(made.datetime and made.chapter ~= nil, "KOReader's data")
-        T.eq(made[Highlights.MARK], c.note.id)
         if not rolling then
             T.truthy(#(made.pboxes or {}) >= 3, "pboxes")
             T.eq(made.page, PAGE)
         end
-        local rs = rects(c.note)
+        local rs = rects(c.note, made)
         T.truthy(#rs >= 3, "a rectangle per line")
-        T.eq(c.note.elements[1], rs[1], "the rectangles are at the bottom")
-        T.truthy(#c.note.elements == n0 + #rs and not Highlights.is(c.note.elements[#c.note.elements]), "the ink on top")
+        T.eq(#reader_boxes(made, k), #rs, "as many as KOReader's boxes")
+        local all = rects(c.note)
+        T.eq(c.note.elements[#all], all[#all], "the rectangles are at the bottom")
+        T.truthy(not Highlights.is(c.note.elements[#c.note.elements]), "the ink on top")
         -- The canvas tints the page there: pixels in the rectangles that
         -- are yellow (blue well below red and green).
         local now = D.grab()
@@ -302,25 +354,24 @@ local function main(ui)
         T.truthy(yellow > 100, "the page is not tinted under the rectangles")
         now:free()
         shot("hl-" .. tag .. "-01-canvas-highlight-and-ink")
-        own_untouched("after highlighting")
     end)
 
     T.case(tag .. ": the same words again make no second highlight; the margin makes none", function()
         local a, b = ls[mid], ls[mid + 2]
+        local count = #highlights()
         pen(c, a[1] + a[3] * 0.25, a[2] + a[4] / 2, b[1] + b[3] * 0.6, b[2] + b[4] / 2, 24)
-        T.eq(#marked(), 1)
+        T.eq(#highlights(), count)
         local n = #c.note.elements
-        -- Down the right margin, beside the lines.
         -- Down the right edge, beside the lines (EPUB: crengine's word boxes
         -- of justified lines reach into its narrow margin).
         local right = c.note.page.w - 1
         pen(c, right - 3, ls[mid][2], right, ls[mid + 3][2])
         T.truthy(told(Messages.no_text_to_highlight()), "not told")
-        T.eq(#marked(), 1)
+        T.eq(#highlights(), count)
         T.eq(#c.note.elements, n)
     end)
 
-    T.case(tag .. ": the reader paints KOReader's own highlight there, and the overlay nothing on it", function()
+    T.case(tag .. ": the reader paints KOReader's own highlights there, and the overlay nothing on them", function()
         close(c)
         local r = cur_ui()
         UIManager:setDirty(r, "full")
@@ -334,87 +385,90 @@ local function main(ui)
         r.view.view_modules[PageOverlay.NAME] = overlay
         UIManager:setDirty(r, "full")
         wait(0.3)
-        local boxes = r.highlight:getHighlightVisibleBoxes(r.annotation:getItemIndex(made)) or {}
-        if rolling then
-            boxes = doc:getScreenBoxesFromPositions(made.pos0, made.pos1, true)
-        end
-        T.truthy(#boxes >= 3, "KOReader has no boxes for it")
         local inside, tinted = 0, 0
-        for _, b in ipairs(boxes) do
-            local sb = rolling and b or r.view:pageToScreenTransform(PAGE, b)
-            if sb then
-                local w, h = math.floor(sb.w), math.floor(sb.h)
-                inside = inside + D.differ(with, sb.x, sb.y, without, sb.x, sb.y, w, h) * w * h
-                tinted = tinted + D.differ(with, sb.x, sb.y, before_reader, sb.x, sb.y, w, h) * w * h
+        for _, h in ipairs({ made, own }) do
+            local boxes = rolling and doc:getScreenBoxesFromPositions(h.pos0, h.pos1, true)
+                or doc:getPageBoxesFromPositions(PAGE, h.pos0, h.pos1) or {}
+            T.truthy(#boxes >= 1, "KOReader has no boxes for it")
+            for _, b in ipairs(boxes) do
+                local sb = rolling and b or r.view:pageToScreenTransform(PAGE, b)
+                if sb then
+                    local w, hh = math.floor(sb.w), math.floor(sb.h)
+                    inside = inside + D.differ(with, sb.x, sb.y, without, sb.x, sb.y, w, hh) * w * hh
+                    tinted = tinted + D.differ(with, sb.x, sb.y, before_reader, sb.x, sb.y, w, hh) * w * hh
+                end
             end
         end
-        note(string.format("in KOReader's boxes of the highlight: %d pixels painted by the overlay, %d differ from the page before",
+        note(string.format("in KOReader's boxes of both highlights: %d pixels painted by the overlay, %d differ from the page before",
             inside, tinted))
         T.eq(inside, 0, "the overlay painted over KOReader's highlight (double tint)")
         T.truthy(tinted > 500, "KOReader does not paint the highlight")
         with:free()
         without:free()
         -- The annotation list.
-        local n = r.annotation:getNumberOfHighlightsAndNotes()
-        note("highlights and notes in KOReader's list:", n)
         r.bookmark:onShowBookmark()
         wait(1)
         shot("hl-" .. tag .. "-03-annotation-list")
         local top = UIManager._window_stack[#UIManager._window_stack].widget
-        local listed = false
-        for _, it in ipairs(top.item_table or (top[1] and top[1].item_table) or {}) do
-            if it.text and it.text:find(made.text:sub(1, 12), 1, true) then listed = true end
+        local listed = 0
+        for _, h in ipairs({ made, own }) do
+            for _, it in ipairs(top.item_table or (top[1] and top[1].item_table) or {}) do
+                if it.text and it.text:find(h.text:sub(1, 12), 1, true) then
+                    listed = listed + 1
+                    break
+                end
+            end
         end
-        note("listed in the annotation list:", tostring(listed))
+        note("of the two, listed in the annotation list:", listed)
         UIManager:close(top)
         wait(0.5)
-        T.truthy(listed, "not in KOReader's list")
-        own_untouched("in the reader")
+        T.eq(listed, 2, "not both in KOReader's list")
     end)
 
-    T.case(tag .. ": closing and opening the book keeps the highlight and the group", function()
-        local text, id = made.text, made[Highlights.MARK]
+    T.case(tag .. ": colour and note changed in the reader; after closing and opening the book both show", function()
+        change_in_reader(own, "blue", "typed in KOReader")
         ui = reopen(cur_ui())
         doc = ui.document
         plugin = ui.kobodraw
+        store = plugin.shared.store
         plugin.shared.settings:set("page_notes", "page")
-        local found = marked()
-        T.eq(#found, 1)
-        T.eq(found[1] and found[1].text, text)
-        T.eq(found[1] and found[1][Highlights.MARK], id)
-        made = found[1]
+        made, own = in_reader(made), in_reader(own)
+        T.truthy(made, "the tool's highlight is still there")
+        T.truthy(own and own.color == "blue" and own.note == "typed in KOReader", "the hand-made one as changed")
         ui:handleEvent(Event:new("GotoPage", PAGE))
         wait(0.5)
         c = open_canvas()
-        T.eq(c.note.id, id)
-        T.truthy(#rects(c.note) >= 3, "the group left the note")
-        own_untouched("after reopening")
+        T.truthy(#rects(c.note, made) >= 3, "the tool's group")
+        local rs = rects(c.note, own)
+        T.truthy(rs[1] and rs[1].backgroundColor == Highlights.hex("blue", "lighten"), "the colour from the reader")
+        T.eq(rs[1] and Highlights.data(rs[1]).note, "typed in KOReader")
+        T.falsy(c.note:can_undo(), "not an undo step")
     end)
 
-    T.case(tag .. ": undo takes both away, redo brings both back", function()
-        -- A new one, to undo.
+    T.case(tag .. ": undo takes a new one away from both, redo brings it back", function()
         c:on_button("highlighter")
         local a = ls[mid + 3]
+        local count = #highlights()
         pen(c, a[1] + a[3] * 0.3, a[2] + a[4] / 2, a[1] + a[3] * 0.7, a[2] + a[4] / 2, 12)
-        T.eq(#marked(), 2)
-        local stamp = marked()[2].datetime
+        T.eq(#highlights(), count + 1)
+        local new
+        for _, h in ipairs(highlights()) do
+            if h ~= own and h ~= made then new = h end
+        end
+        local stamp = new and new.datetime
         c:undo()
         wait(0.5)
-        T.eq(#marked(), 1, "undo left the KOReader highlight")
+        T.eq(#highlights(), count, "undo left the KOReader highlight")
         c:redo()
         wait(0.5)
-        T.eq(#marked(), 2, "redo did not make it again")
-        local again
-        for _, m in ipairs(marked()) do
-            if m ~= made then again = m end
-        end
-        T.eq(again and again.datetime, stamp, "with its time")
-        own_untouched("undo and redo")
+        T.eq(#highlights(), count + 1, "redo did not make it again")
+        T.truthy(new and in_reader(new), "with its time")
+        T.eq(new and in_reader(new).datetime, stamp)
     end)
 
-    T.case(tag .. ": a Select tap picks the group; Remove highlight removes both in one undo step", function()
+    T.case(tag .. ": Select and Remove highlight on the hand-made one; undo gives it back with its note", function()
         c:on_button("select")
-        local r = rects(c.note)[1]
+        local r = rects(c.note, own)[1]
         local sx, sy = c.view:to_screen(r.x + r.width / 2, r.y + r.height / 2)
         contact(TOOL_PEN, 1, sx, sy, sx, sy, 1)
         wait(1)
@@ -431,32 +485,58 @@ local function main(ui)
         shot("hl-" .. tag .. "-04-menu")
         T.truthy(remove, "no Remove highlight")
         T.falsy(table.concat(entries, "|"):find("Unlock"), "Unlock offered")
-        local before = #marked()
+        local count = #highlights()
+        local function listed_count()
+            local a, b = cur_ui().annotation:getNumberOfHighlightsAndNotes()
+            return a + (b or 0)
+        end
+        local listed = listed_count()
         remove()
         wait(1)
-        T.eq(#marked(), before - 1, "the KOReader highlight stayed")
+        T.eq(#highlights(), count - 1)
+        T.eq(in_reader(own), nil, "gone from KOReader")
+        T.eq(listed_count(), listed - 1, "one fewer in KOReader's list")
         c:undo()
         wait(0.5)
-        T.eq(#marked(), before, "undo did not bring it back")
-        own_untouched("Remove highlight")
+        local back = in_reader(own)
+        T.truthy(back, "undo did not bring it back")
+        T.eq(back and back.note, "typed in KOReader", "its note")
+        T.eq(back and back.color, "blue")
+        T.eq(#rects(c.note, own), #reader_boxes(own, k))
+        own = back or own
         close(c)
     end)
 
-    T.case(tag .. ": a highlight deleted in the reader leaves the note when it opens", function()
+    T.case(tag .. ": a highlight deleted in the reader is gone from the canvas", function()
         local r = cur_ui()
-        local id = made[Highlights.MARK]
-        local n = #rects(plugin.shared.store:load(id))
         r.highlight:deleteHighlight(r.annotation:getItemIndex(made))
         wait(0.5)
         c = open_canvas()
-        T.eq(c.note.id, id)
-        T.truthy(#rects(c.note) < n, "the group stayed")
-        for _, el in ipairs(rects(c.note)) do
-            T.truthy(Highlights.data(el).pos0 ~= made.pos0, "its rectangle stayed")
-        end
-        T.eq(#marked(), 1, "the other one is still there")
-        own_untouched("deleted in the reader")
+        T.eq(#rects(c.note, made), 0, "the group stayed")
+        T.truthy(#rects(c.note, own) >= 1, "the other one is still there")
+        T.falsy(c.note:can_undo(), "not an undo step")
         close(c)
+    end)
+
+    T.case(tag .. ": an old note file without the copy costs no highlight", function()
+        c = open_canvas()
+        local id = c.note.id
+        close(c)
+        local old = store:load(id)
+        T.truthy(old, "the page has a note file (it has ink)")
+        local keep = {}
+        for _, el in ipairs(old.elements) do
+            if not Highlights.is(el) then keep[#keep + 1] = el end
+        end
+        old.elements = keep
+        old:reindex()
+        store:save(old)
+        local count = #highlights()
+        c = open_canvas()
+        T.eq(#highlights(), count, "KOReader keeps every highlight")
+        T.truthy(#rects(c.note, own) >= 1, "the copy is back")
+        close(c)
+        T.eq(#highlights(), count)
     end)
 
     T.case(tag .. ": lift times on this page", function()
@@ -480,6 +560,52 @@ local function main(ui)
         wait(0.5)
         close(c)
     end)
+
+    if not rolling then
+        T.case("pdf: all pages on one canvas: the pages in view show their highlights; what it costs", function()
+            -- A hand-made one on the next page.
+            ui:handleEvent(Event:new("GotoPage", PAGE + 1))
+            wait(0.5)
+            local next_lines = {}
+            for _, l in ipairs(doc:getPageTextBoxes(PAGE + 1) or {}) do
+                if l.x0 then next_lines[#next_lines + 1] = { l.x0 * k, l.y0 * k, (l.x1 - l.x0) * k, (l.y1 - l.y0) * k } end
+            end
+            local saved_page = PAGE
+            PAGE = PAGE + 1
+            local other = hand_made(next_lines, 2, k)
+            PAGE = saved_page
+            ui:handleEvent(Event:new("GotoPage", PAGE))
+            wait(0.5)
+            local times = {}
+            local show = Canvas.show_highlights
+            Canvas.show_highlights = function(self, n, wanted)
+                local t0 = time.monotonic()
+                local box = show(self, n, wanted)
+                times[#times + 1] = ms(t0)
+                return box
+            end
+            plugin.shared.settings:set("page_notes", "column")
+            c = open_canvas()
+            T.truthy(c and c.column, "a column")
+            -- Down by one page, so the next page comes into view.
+            c:book_page_key(1)
+            wait(1)
+            local e = c.column.held[PAGE + 1]
+            T.truthy(e and e.note and #rects(e.note, other) >= 1, "the next page shows its highlight")
+            local held = 0
+            for _ in pairs(c.column.held) do held = held + 1 end
+            local total = 0
+            for _, t in ipairs(times) do total = total + t end
+            local m, lo, hi = median(times)
+            note(string.format("pdf column: %d calls for %d pages held, %.1f ms in all, median %.1f ms (%.1f to %.1f)",
+                #times, held, total, m, lo, hi))
+            shot("hl-pdf-05-column")
+            close(c)
+            Canvas.show_highlights = show
+            plugin.shared.settings:set("page_notes", "page")
+            T.falsy(store:exists(e and e.note and e.note.id or ""), "the next page writes no file")
+        end)
+    end
 
     T.case("nothing was logged as an error by the plugin", function()
         local bad = D.plugin_errors()

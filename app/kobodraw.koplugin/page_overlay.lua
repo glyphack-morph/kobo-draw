@@ -289,7 +289,7 @@ function Overlay:load(id)
     local screen = Device.screen
     -- The pictures as the canvas paints them, with its stored copies;
     -- without want_copy no copy is made here.
-    -- The rectangles of the Highlighter's highlights are left out:
+    -- The copy of the page's highlights is left out:
     -- KOReader paints its own highlight there (highlights.lua).
     return { id = id, note = note, left = left, right = right, hidden = Highlights.ids(note),
         images = Images.new(CanvasPictures.copy_options(store, id, screen:getWidth(), screen:getHeight())) }

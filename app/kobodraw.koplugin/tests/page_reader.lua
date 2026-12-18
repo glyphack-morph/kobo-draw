@@ -55,6 +55,9 @@ function PageReader.new_reader(Env, o)
     -- ReaderBookmark:removeItemByIndex, which ReaderHighlight:deleteHighlight
     -- calls (readerbookmark.lua line 457).
     reader.bookmark = { removed = 0 }
+    function reader.bookmark.getBookmarkType(item)
+        return item.note and "note" or item.drawer and "highlight" or "bookmark"
+    end
     function reader.bookmark:removeItemByIndex(i)
         self.removed = self.removed + 1
         return table.remove(reader.annotation.annotations, i)

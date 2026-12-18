@@ -14,6 +14,7 @@ local BoundText = require("kobodraw.boundtext")
 local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
 local Groups = require("kobodraw.groups")
+local Highlights = require("kobodraw.highlights")
 local Protocol = require("kobodraw.protocol")
 local Spatial = require("kobodraw.spatial")
 local codec = require("kobodraw.jsoncodec")
@@ -636,13 +637,27 @@ end
 -- Short summary used for listings and the welcome comparison. files lists
 -- the file ids the note's pictures show; book is { id, file } of the book
 -- of a book note or page note, page the page number of a page note and
--- layout its layout (flowing books only), empty true when the note has no
--- elements at all (also none it cannot read).
+-- layout its layout (flowing books only), empty as is_empty.
 function Note:summary()
     local book = self.book and { id = self.book.id, file = self.book.file } or nil
     return { id = self.id, name = self.name, created = self.created, updated = self.updated, files = self:file_ids(),
         book = book, page = self.page and self.page.n, layout = self.page and self.page.layout,
-        empty = #self.elements == 0 and #self.unread == 0 }
+        empty = self:is_empty() }
+end
+
+-- True when the note holds nothing of the owner's: no element (also none
+-- it cannot read) but the copy of its page's highlights, which are the
+-- book's (highlights.lua).
+function Note:is_empty()
+    if #self.unread > 0 then
+        return false
+    end
+    for _, el in ipairs(self.elements) do
+        if not Highlights.is(el) then
+            return false
+        end
+    end
+    return true
 end
 
 local function weak_keys()
@@ -992,6 +1007,14 @@ function Ink.change(removed, added, replace, at)
     return { removed = removed or {}, added = added or {}, replace = replace or false, at = at }
 end
 
+-- Runs a change without recording it for undo, without touching the undo
+-- and redo steps: the copy of a page's highlights made equal to
+-- KOReader's (canvas_highlight.lua). Returns the change.
+function Note:apply_quiet(change)
+    run_forward(self, change)
+    return change
+end
+
 -- Applies a change and records it for undo. Inside a group, the change joins
 -- the group's single undo step. Returns the change.
 function Note:apply(change)
@@ -1235,12 +1258,13 @@ function Note:merge_document(t)
 end
 
 -- Removes every element the tablet draws (Ink.DRAWN) as one undo step;
--- what it does not show stays. Returns the change, or nil when nothing
+-- what it does not show stays, and so do the page's highlights (they are
+-- the book's: Remove highlight takes one away). Returns the change, or nil when nothing
 -- shown is left.
 function Note:clear()
     local removed = {}
     for _, el in ipairs(self.elements) do
-        if Ink.DRAWN[el.type] then
+        if Ink.DRAWN[el.type] and not Highlights.is(el) then
             removed[#removed + 1] = el
         end
     end
