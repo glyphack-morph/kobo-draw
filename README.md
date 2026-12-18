@@ -20,10 +20,10 @@ On the Mac, with the Kobo connected over USB if you want the plugin copied too:
 curl -fsSL https://github.com/glyphack-morph/kobo-draw/releases/latest/download/install.sh | bash
 ```
 
-It downloads the latest release and puts the hub at ~/.local/bin/kobodraw-hub, the Spoon in ~/.hammerspoon/Spoons (when Hammerspoon is installed) and the plugin on the Kobo (when it is connected). Run it again to update. Set KOBODRAW_BIN_DIR to put the hub somewhere else. To install another version of the hub, the Spoon and the plugin, a release or a test version, name its tag (the installer itself still comes from the latest release):
+It downloads the latest release and puts the hub at ~/.local/bin/kobodraw-hub, the Spoon in ~/.hammerspoon/Spoons (when Hammerspoon is installed) and the plugin on the Kobo (when it is connected). Run it again to update. Set KOBODRAW_BIN_DIR to put the hub somewhere else. To install another version of the hub, the Spoon and the plugin, a release or a test version, take the installer from that version's own release and name its tag, so the installer and the files it downloads belong together:
 
 ```bash
-curl -fsSL https://github.com/glyphack-morph/kobo-draw/releases/latest/download/install.sh | KOBODRAW_VERSION=v0.14.0-pdf.1 bash
+curl -fsSL https://github.com/glyphack-morph/kobo-draw/releases/download/v0.14.0-pdf.1/install.sh | KOBODRAW_VERSION=v0.14.0-pdf.1 bash
 ```
 
 The plugin needs USB only once. After that it updates from the tablet over Wi-Fi: Draw menu, Update checks GitHub for the newest release, shows the installed and the newest version, and on your tap downloads it, checks it, replaces the plugin and asks to restart KOReader. Other versions there lists every version to install any of them, test versions of feature branches too. See "Update from the tablet" in app/README.md. The hub and the Spoon still update on the Mac, with the installer above.
@@ -32,7 +32,7 @@ To do it by hand, take the files from the [latest release](https://github.com/gl
 
 - kobodraw.koplugin.zip: unzip it into .adds/koreader/plugins on the Kobo and restart KOReader. Its version.lua holds the release's tag, which Draw > Update compares with the latest release.
 - kobodraw.koplugin.zip.sha256: the SHA-256 of that zip (shasum -a 256 -c kobodraw.koplugin.zip.sha256 checks it). Draw > Update checks the download against it.
-- kobodraw-hub-macos.zip: the hub for Apple Silicon and Intel Macs. It is not notarized, so a copy downloaded with a browser needs `xattr -d com.apple.quarantine kobodraw-hub` once. The installer above does not have this problem.
+- kobodraw-hub-macos-arm64.zip: the hub for Apple Silicon Macs. `kobodraw-hub-macos-amd64.zip` is for Intel Macs. Neither is notarized, so a copy downloaded with a browser needs `xattr -d com.apple.quarantine kobodraw-hub` once. The installer above chooses the right one and does not have this problem.
 - KoboDraw.spoon.zip: unzip it and double-click KoboDraw.spoon to install it in Hammerspoon.
 
 Then continue with "Hammerspoon" and "On the Kobo" below.

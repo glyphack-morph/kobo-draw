@@ -81,26 +81,23 @@ jobs:
 
   hub:
     needs: test
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
-      - name: Build the hub for Apple Silicon and Intel as one binary
+      - name: Cross-build the hub for Apple Silicon and Intel
         working-directory: server
         run: |
           version="${GITHUB_REF_NAME}"
+          mkdir -p ../dist
           for arch in arm64 amd64; do
             CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -ldflags "-s -w" \
-              -o "../dist/kobodraw-hub-$arch" ./cmd/kobodraw-hub
+              -o ../dist/kobodraw-hub ./cmd/kobodraw-hub
+            (cd ../dist && zip -q "kobodraw-hub-macos-$arch.zip" kobodraw-hub)
+            rm ../dist/kobodraw-hub
           done
-          cd ../dist
-          lipo -create -output kobodraw-hub kobodraw-hub-arm64 kobodraw-hub-amd64
-          codesign --force --sign - kobodraw-hub
-          rm kobodraw-hub-arm64 kobodraw-hub-amd64
-          zip -q kobodraw-hub-macos.zip kobodraw-hub
-          rm kobodraw-hub
           echo "built $version"
       - uses: actions/upload-artifact@v4
         with:

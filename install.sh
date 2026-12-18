@@ -42,9 +42,18 @@ fetch() {
 }
 
 echo "Installing the hub into $bin_dir"
-fetch kobodraw-hub-macos.zip
+case "$(uname -m)" in
+  arm64|aarch64) hub_asset=kobodraw-hub-macos-arm64.zip ;;
+  x86_64|amd64) hub_asset=kobodraw-hub-macos-amd64.zip ;;
+  *) echo "Unsupported Mac architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+if ! curl -fsSL "$base/$hub_asset" -o "$tmp/$hub_asset"; then
+  # Older releases shipped one universal binary under this name.
+  hub_asset=kobodraw-hub-macos.zip
+  fetch "$hub_asset"
+fi
 mkdir -p "$bin_dir"
-unzip -qo "$tmp/kobodraw-hub-macos.zip" -d "$tmp/hub"
+unzip -qo "$tmp/$hub_asset" -d "$tmp/hub"
 install -m 755 "$tmp/hub/kobodraw-hub" "$bin_dir/kobodraw-hub"
 
 if [ -d "$HOME/.hammerspoon" ]; then
