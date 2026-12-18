@@ -792,14 +792,6 @@ function Store:book_page_ids(book)
     return out
 end
 
--- True when the note `id` holds something of the owner's, as the index
--- knows it (Note:is_empty); a note that cannot be read counts as holding
--- something.
-function Store:holds(id)
-    local s = self.summaries and self.summaries[id]
-    return self.bad_files[id] ~= nil or not (s and s.empty)
-end
-
 --[[
 Autosaver writes a note a fixed delay after the last change, never while the
 pen is down, and on demand when the canvas closes. It waits while the pen is

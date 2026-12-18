@@ -344,7 +344,7 @@ end
 -- two pages side by side (flowing_page.lua): the title of the window that
 -- offers the free sheet or a picture of the page instead.
 function Messages.page_notes_mode()
-    return _("In scroll mode or with two pages side by side, the page cannot show beside your note (to change that: bottom menu, first tab, View Mode page, Two Columns off).")
+    return _("This book is set to scroll, or to two pages side by side, so the page cannot show beside your note. To change that: bottom menu, first tab, View Mode page, Two Columns off.")
 end
 
 -- Draw on this page, asked for while KOReader lays a flowing book out
