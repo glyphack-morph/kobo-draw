@@ -3,6 +3,7 @@ package note_test
 import (
 	"bytes"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -343,11 +344,12 @@ func TestBookCanvasBlocks(t *testing.T) {
 		}
 	}
 
-	// Without own notes the first page reaches up without limit; with an
-	// empty one, that one takes all of the room above the pages.
+	// Without own notes the room above the pages is for one made there;
+	// with an empty one, that one takes all of it.
 	_, alone, _ := note.BookCanvas("book-1", "x", p1.Kobodraw.Book, nil, []note.CanvasColumn{{Pages: note.BookPages([]*note.Note{p1}, false)}}, "")
-	if at := alone.At(50, -1e9); at != "n1" {
-		t.Errorf("no sheets: %q", at)
+	made := note.NewNoteID("book-1", nil)
+	if a, b := alone.At(50, -1e9), alone.At(50, 100); a != made || b != "n1" || alone.New[made].Page != nil || alone.Notes[made].DY != got["label_1"].Y-note.PageGap {
+		t.Errorf("no sheets: %q above, %q on the page, %+v at %+v", a, b, alone.New, alone.Notes[made])
 	}
 	empty := note.New("own", "My book", 0)
 	_, withEmpty, _ := note.BookCanvas("book-1", "x", p1.Kobodraw.Book, []*note.Note{empty}, []note.CanvasColumn{{Pages: note.BookPages([]*note.Note{p1}, false)}}, "")
@@ -361,15 +363,29 @@ func TestBookCanvasBlocks(t *testing.T) {
 }
 
 // TestBookCanvasBlocksAllPages: with every page shown, a page without a
-// note belongs to the nearest page with one.
+// note has a block for the note made there, which lies on its page.
 func TestBookCanvasBlocksAllPages(t *testing.T) {
 	p2, p5 := pageNote("n2", 2, 100, 200, 1, rect("a", 0, 0)), pageNote("n5", 5, 100, 200, 2, rect("a", 0, 0))
-	c, layout, _ := note.BookCanvas("book-1", "x", p2.Kobodraw.Book, nil, []note.CanvasColumn{{Pages: note.BookPages([]*note.Note{p2, p5}, true)}}, "")
+	c, layout, _ := note.BookCanvas("book-1", "x", p2.Kobodraw.Book, nil, []note.CanvasColumn{{Layout: "L", Pages: note.BookPages([]*note.Note{p2, p5}, true)}}, "")
 	got := byID(c.Elements)
-	for page, want := range map[string]string{"page_1": "n2", "page_2": "n2", "page_3": "n2", "page_4": "n5", "page_5": "n5"} {
-		el := got[page]
-		if at := layout.At(el.X+50, el.Y+100); at != want {
-			t.Errorf("%s: %q, want %q", page, at, want)
+	for n := 1; n <= 5; n++ {
+		el := got["page_"+strconv.Itoa(n)]
+		want := note.NewNoteID("book-1", &note.Page{N: n, Layout: "L"})
+		switch n {
+		case 2:
+			want = "n2"
+		case 5:
+			want = "n5"
+		}
+		at := layout.At(el.X+50, el.Y+100)
+		if at != want {
+			t.Errorf("page %d: %q, want %q", n, at, want)
+		}
+		if o := layout.Notes[at]; o.DX != el.X || o.DY != el.Y {
+			t.Errorf("page %d: the note lies at %+v, the page at %g,%g", n, o, el.X, el.Y)
+		}
+		if p := layout.New[at].Page; n != 2 && n != 5 && (p == nil || p.N != n || p.W != 100 || p.H != 200 || p.Layout != "L") {
+			t.Errorf("page %d: new %+v", n, p)
 		}
 	}
 }

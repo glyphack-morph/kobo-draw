@@ -599,3 +599,52 @@ func TestBookMacElementInAnOlderSave(t *testing.T) {
 		t.Errorf("the older save undid the tablet's change or doubled the element: %+v %v", el, elementIDs(n.Elements))
 	}
 }
+
+// TestBookNotesMadeOnTheMac: ink on a page shown without a note
+// (-book-pages=all) makes that page's note, ink above the pages of a book
+// without an own note makes its own note, each in its own coordinates; no
+// tablet is connected, so the hub keeps them for the next one, which gets
+// each whole, once.
+func TestBookNotesMadeOnTheMac(t *testing.T) {
+	p2 := pageInk("n2", 2, "r1")
+	h := bookHub(t, true, p2)
+	h.exporter.allPages = true
+	id := bookFile(p2)
+	path := writeCanvas(t, h, id)
+	got, _ := sceneOf(t, path)
+	page3, page1 := got["page_3"], got["page_1"]
+	editCanvas(t, path, func(els []map[string]any) []map[string]any {
+		return append(els, drawnOnMac(t, els, "n2_r1", "mac3", page3.X+20, page3.Y+30),
+			drawnOnMac(t, els, "n2_r1", "macown", page1.X+5, page1.Y-500))
+	})
+	readCanvas(h, id)
+	pageID := note.NewNoteID(id, &note.Page{N: 3, Layout: p2.PageOf().Layout})
+	ownID := note.NewNoteID(id, nil)
+	n3, own := heldNote(t, h, pageID), heldNote(t, h, ownID)
+	if el, ok := n3.Element("mac3"); !ok || el.X != 20 || el.Y != 30 || len(n3.Elements) != 1 {
+		t.Errorf("page 3: %+v %v", el, elementIDs(n3.Elements))
+	}
+	if p := n3.PageOf(); p == nil || p.N != 3 || p.W != 100 || p.H != 200 || p.Layout != p2.PageOf().Layout ||
+		n3.Kobodraw.Book.ID != p2.Kobodraw.Book.ID || n3.Name() != "Classical Mechanics p. 3" {
+		t.Errorf("page 3's note: %+v %+v %q", n3.Kobodraw.Page, n3.Kobodraw.Book, n3.Name())
+	}
+	if _, ok := own.Element("macown"); !ok || own.PageOf() != nil || own.Kobodraw.Book.ID != p2.Kobodraw.Book.ID {
+		t.Errorf("own note: %+v %v", own.Kobodraw, elementIDs(own.Elements))
+	}
+	if !h.made.ids[pageID] || !h.made.ids[ownID] || len(h.made.ids) != 2 {
+		t.Errorf("kept for the next tablet: %v", h.made.ids)
+	}
+	if again := openMadeNotes(h.made.path); len(again.ids) != 2 {
+		t.Errorf("not kept on disk: %v", again.ids)
+	}
+	if _, err := h.store.Save(pageID); err != nil {
+		t.Fatal(err)
+	}
+	writeCanvas(t, h, id)
+	if got, _ := sceneOf(t, path); got[note.CanvasPrefix(pageID)+"mac3"].X != page3.X+20 || got[note.CanvasPrefix(ownID)+"macown"].ID == "" {
+		t.Errorf("file %v", got)
+	}
+	if m := macEdits(t, filepath.Dir(path)); len(m) != 0 {
+		t.Errorf("kept a copy: %v", m)
+	}
+}

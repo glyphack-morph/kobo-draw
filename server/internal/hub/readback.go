@@ -630,9 +630,9 @@ func noteIDs(n *note.Note, base map[string]uint64) map[string]string {
 // held last is a change, unless the file held that copy before (an app
 // saved an older copy), the note holds it the same already (also when
 // they differ only in what the Obsidian plugin works out again on its
-// own, see filePrint), or the
-// note's copy changed since too (with no record: differs) and is not
-// older, or the note deleted it at or after the element's updated time.
+// own, see filePrint), or the note's copy changed since too (with no
+// record: differs) and is not older, or the note deleted it at or after
+// the element's updated time.
 // An element the file held last and lacks now is a deletion when the
 // note's copy is still that one and came into the file at seen or
 // before. Without a record nothing is deleted. Elements the note gained

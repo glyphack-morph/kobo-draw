@@ -66,9 +66,16 @@ type hubConn struct {
 	denied   chan protocol.Denied
 	bgs      chan protocol.Background
 	reports  chan protocol.ReportSaved
-	// edits are the update and delete lines the hub sends: edits made
+	// edits are the lines the hub sends that change notes: edits made
 	// on the Mac, which a tablet applies to its notes.
-	edits chan protocol.NoteEvent
+	edits chan Edit
+}
+
+// Edit is a line from the hub that changes a note: an update, a delete
+// or a whole note, as sent and as read.
+type Edit struct {
+	Msg  protocol.Message
+	Line []byte
 }
 
 func connect(p pairingState) (*hubConn, error) {
@@ -79,7 +86,7 @@ func connect(p pairingState) (*hubConn, error) {
 	c := &hubConn{pairing: p, conn: conn, reader: bufio.NewReaderSize(conn, 1<<20),
 		welcomed: make(chan protocol.Welcome, 1), denied: make(chan protocol.Denied, 1),
 		bgs: make(chan protocol.Background, backgroundQueue), reports: make(chan protocol.ReportSaved, 1),
-		edits: make(chan protocol.NoteEvent, editQueue)}
+		edits: make(chan Edit, editQueue)}
 	go c.readLoop()
 	return c, nil
 }
@@ -129,9 +136,9 @@ func (c *hubConn) readLoop() {
 			}
 		case protocol.NeedFile, protocol.FileReady:
 			log.Printf("hub says %s", bytes.TrimSpace(line))
-		case protocol.Update, protocol.Delete:
+		case protocol.Update, protocol.Delete, protocol.Snapshot:
 			select {
-			case c.edits <- m.(protocol.NoteEvent):
+			case c.edits <- Edit{Msg: m, Line: line}:
 			default:
 				log.Printf("edit dropped: %s", bytes.TrimSpace(line))
 			}
@@ -180,8 +187,8 @@ func (c *hubConn) Backgrounds() <-chan protocol.Background { return c.bgs }
 // ReportsSaved delivers the hub's answers to reports.
 func (c *hubConn) ReportsSaved() <-chan protocol.ReportSaved { return c.reports }
 
-// Edits returns the update and delete lines the hub sent.
-func (c *hubConn) Edits() <-chan protocol.NoteEvent { return c.edits }
+// Edits returns the update, delete and note lines the hub sent.
+func (c *hubConn) Edits() <-chan Edit { return c.edits }
 
 func (c *hubConn) Close() error {
 	return c.conn.Close()

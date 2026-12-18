@@ -111,6 +111,7 @@ func (h *Hub) addDevice(d *deviceConn, welcome protocol.Welcome) bool {
 		return false
 	}
 	d.send(welcome)
+	h.sendKeptMade(d)
 	h.devices[d] = true
 	return true
 }
