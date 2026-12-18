@@ -414,15 +414,62 @@ T.case("changes from the hub wait while the pen is near and keep their order", f
     T.eq(table.concat(got, ","), "m1,m2")
 end)
 
-T.case("the hub's merged copy of a note that is not open goes to the store", function()
-    local merged = {}
+T.case("changes from the hub to notes that are not open go to the store, one write per note", function()
+    local writes = {}
     local store = fake_store({}, {})
-    store.merge_document = function(_, doc) merged[#merged + 1] = doc.kobodraw.id end
+    store.apply_remote = function(_, id, msgs)
+        local kinds = {}
+        for i, m in ipairs(msgs) do kinds[i] = m.t end
+        writes[#writes + 1] = id .. ":" .. table.concat(kinds, "+")
+    end
     local c, conn, advance = ready_client(nil, store)
     conn.inbox = '{"t":"note","note":{"type":"excalidraw","kobodraw":{"id":"shelved"}}}\n'
+        .. '{"t":"update","note":"other","el":{"id":"m0","type":"rectangle"}}\n'
         .. '{"t":"update","note":"shelved","el":{"id":"m1","type":"rectangle"}}\n'
+        .. '{"t":"delete","note":"shelved","ids":["m1"]}\n'
     advance(0.01); c:waitEvent()
-    T.eq(table.concat(merged, ","), "shelved")
+    T.eq(table.concat(writes, ","), "shelved:note+update+delete,other:update")
+end)
+
+T.case("notes a book canvas shows without opening them are sent at welcome and when they come into view", function()
+    local sock, conn = fake_socket()
+    local raw = {
+        p4 = '{"type":"excalidraw","kobodraw":{"id":"p4"},"elements":[]}',
+        p5 = '{"type":"excalidraw","kobodraw":{"id":"p5"},"elements":[]}',
+    }
+    local live = Ink.new_note{ id = "live", name = "Live", created = 1, updated = 50 }
+    local c, advance = new_client(sock, fake_store({ { id = "live", updated = 50 }, { id = "p4", updated = 1 },
+        { id = "p5", updated = 1 } }, raw), live)
+    c.shown_notes = function() return { "p4" } end
+    c:note_opened(live)
+    c:start()
+    c:waitEvent(); c:waitEvent()
+    conn.inbox = '{"t":"welcome","proto":2,"known":[{"id":"live","updated":50},{"id":"p4","updated":1},'
+        .. '{"id":"p5","updated":1}]}\n'
+    for _ = 1, 4 do advance(0.01); c:waitEvent() end
+    c:ask_merged("p5")
+    c:ask_merged("p5")
+    for _ = 1, 4 do advance(0.01); c:waitEvent() end
+    local sent = {}
+    for _, m in ipairs(sent_lines(conn)) do
+        if m.t == "note" then sent[#sent + 1] = m.note.kobodraw.id end
+    end
+    T.eq(table.concat(sent, ","), "live,p4,p5", "each once, the open note first")
+end)
+
+T.case("changes to a note that is not open wait while the pen is near", function()
+    local writes = 0
+    local store = fake_store({}, {})
+    store.apply_remote = function() writes = writes + 1 end
+    local near = true
+    local c, conn, advance = ready_client(nil, store)
+    c.busy = function() return near end
+    conn.inbox = '{"t":"update","note":"shelved","el":{"id":"m1","type":"rectangle"}}\n'
+    advance(0.01); c:waitEvent()
+    T.eq(writes, 0)
+    near = false
+    advance(0.01); c:waitEvent()
+    T.eq(writes, 1)
 end)
 
 T.case("a cancelled stroke is deleted on the hub only when the hub heard of it", function()
@@ -891,8 +938,8 @@ local function push_store(notes)
     end
     local store = fake_store(notes, raw)
     store.merged = {}
-    store.merge_document = function(self, doc)
-        self.merged[#self.merged + 1] = doc.kobodraw.id
+    store.apply_remote = function(self, id)
+        self.merged[#self.merged + 1] = id
         return true
     end
     return store

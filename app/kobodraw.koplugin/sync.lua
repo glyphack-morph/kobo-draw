@@ -63,11 +63,14 @@ SyncClient.RETRYABLE = { cert_changed = true, unknown_mac = true }
 -- note or nil, busy() true while the pen is down, on_status(status)
 -- optional, log optional.
 -- on_background(msg) is set by the open canvas and receives background lines.
+-- shown_notes() is set by the open canvas: the ids of the notes on disk it
+-- shows without having opened them (ask_merged), asked again at welcome.
 -- on_clip(msg) is set by the open canvas and receives the hub's answers to
 -- clip requests (clip_saved lines).
 -- on_remote(msg) is set by the open canvas and receives changes to its note
 -- that were made on the computer: add, update and delete lines, and a note
--- line holding the hub's merged copy.
+-- line holding the hub's merged copy. Changes to notes that are not open
+-- go to their files (Store:apply_remote).
 -- finder (a Discovery.Finder) optional: asks the network for hubs.
 -- on_address(host) optional: a hub address found on the network worked;
 -- the caller saves it. Called only while the pen is away.
@@ -89,6 +92,10 @@ function SyncClient.new(opts)
         -- Lines with changes from the hub that arrived while the pen was
         -- near, kept until it is away.
         inbox = {},
+        -- Changes from the hub to notes that are not open, by note id, and
+        -- the ids in the order they came (_store_changes).
+        stored = {},
+        stored_order = {},
         log = opts.log or function() end,
         host = nil,
         port = Protocol.DEFAULT_PORT,
@@ -228,6 +235,7 @@ end
 
 function SyncClient:stop()
     self.enabled = false
+    self:_store_changes()
     self:_forget_find()
     if self.seen_due and not self.busy() then
         self:_save_seen()
@@ -420,6 +428,25 @@ function SyncClient:note_opened(note)
     self:send({ t = "active", note = note.id })
 end
 
+-- The tablet shows the note `id` without having opened it (a passive page
+-- or the sheet of a book canvas): its snapshot goes once the pen is away,
+-- and the hub answers with its merged copy when it holds changes made on
+-- the computer while the tablet was not connected, as for an opened note.
+function SyncClient:ask_merged(id)
+    if self.state == "ready" then
+        self:_resend_once(id)
+    end
+end
+
+function SyncClient:_resend_once(id)
+    for _, r in ipairs(self.resend) do
+        if r == id then
+            return
+        end
+    end
+    self.resend[#self.resend + 1] = id
+end
+
 -- Asks for a safety net snapshot of the live note at most every SNAPSHOT_INTERVAL seconds.
 function SyncClient:note_changed()
     self.snapshot_due = true
@@ -507,6 +534,9 @@ function SyncClient:waitEvent()
     end
     if #self.inbox > 0 and not self.busy() then
         self:_drain_inbox()
+    end
+    if #self.stored_order > 0 and not self.busy() then
+        self:_store_changes()
     end
     if self.state == "ready" then
         self:_produce(now)
@@ -807,6 +837,27 @@ function SyncClient:_drain_inbox()
     end
 end
 
+-- Writes the changes kept for notes that are not open into their files,
+-- one load and save per note (Store:apply_remote). A note that opened
+-- meanwhile gets them as an open note does.
+function SyncClient:_store_changes()
+    local order = self.stored_order
+    if #order == 0 then
+        return
+    end
+    local stored = self.stored
+    self.stored, self.stored_order = {}, {}
+    for _, id in ipairs(order) do
+        if self.on_remote and self.live_note(id) then
+            for _, msg in ipairs(stored[id]) do
+                self.on_remote(msg)
+            end
+        else
+            self.store:apply_remote(id, stored[id])
+        end
+    end
+end
+
 function SyncClient:_handle_line(line)
     if HELD_WHILE_BUSY[line_kind(line)] and (#self.inbox > 0 or self.busy()) then
         self.inbox[#self.inbox + 1] = line
@@ -815,8 +866,8 @@ function SyncClient:_handle_line(line)
     self:_apply_line(line)
 end
 
--- Hands a change made on the computer to the open note, or folds a merged
--- copy of another note into its file.
+-- Hands a change made on the computer to the open note (live_note: in a
+-- book canvas any note held), or keeps it for the note's file.
 function SyncClient:_on_note_change(msg)
     local id = msg.note
     if msg.t == "note" then
@@ -829,8 +880,16 @@ function SyncClient:_on_note_change(msg)
         if self.on_remote then
             self.on_remote(msg)
         end
-    elseif msg.t == "note" and self.store then
-        self.store:merge_document(msg.note)
+    elseif self.store then
+        -- Kept for one write per note once the lines at hand are read
+        -- (_store_changes).
+        local list = self.stored[id]
+        if not list then
+            list = {}
+            self.stored[id] = list
+            self.stored_order[#self.stored_order + 1] = id
+        end
+        list[#list + 1] = msg
     end
     -- Fetch the bytes of pictures the change brought that the tablet lacks.
     if msg.t == "note" then
@@ -896,6 +955,9 @@ function SyncClient:_on_welcome(msg)
     -- copy when it holds changes made on the computer.
     if live and self.resend[1] ~= live.id then
         table.insert(self.resend, 1, live.id)
+    end
+    for _, id in ipairs(self.shown_notes and self.shown_notes() or {}) do
+        self:_resend_once(id)
     end
     self.hover_wanted = msg.hover == true
     self.hub_clips = msg.clips == true
@@ -1194,7 +1256,7 @@ local function await_confirmation(link, id, store, clock)
         if msg.t == "note" then
             local nid = snapshot_id(msg)
             if nid and store then
-                store:merge_document(msg.note)
+                store:apply_remote(nid, { msg })
             end
             if nid == id then
                 return "merged"

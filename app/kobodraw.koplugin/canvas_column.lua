@@ -66,6 +66,7 @@ local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local _ = require("gettext")
 
+local Book = require("kobodraw.book")
 local Column = require("kobodraw.page_column")
 local Geometry = require("kobodraw.geometry")
 local Highlights = require("kobodraw.highlights")
@@ -277,7 +278,11 @@ function CanvasColumn.install(Canvas)
             end
         end
         for n in pairs(want) do
-            col.held[n] = self:page_entry(n, true)
+            local e = self:page_entry(n, true)
+            col.held[n] = e
+            if self.sync and e.note and not self.store.reserved[e.note.id] then
+                self.sync:ask_merged(e.note.id)
+            end
         end
         UIManager:unschedule(col.render_fn)
         UIManager:scheduleIn(0, col.render_fn)
@@ -315,6 +320,19 @@ function CanvasColumn.install(Canvas)
             end
         end
         return ok
+    end
+
+    -- The ids of the notes on disk the column shows without having opened
+    -- them: every held one but the active (SyncClient:ask_merged).
+    function Canvas:shown_notes()
+        local col, ids = self.column, {}
+        for n, e in pairs(col.held) do
+            if n ~= col.active and e.note and not self.store.reserved[e.note.id] then
+                ids[#ids + 1] = e.note.id
+            end
+        end
+        table.sort(ids)
+        return ids
     end
 
     -- The note of a held page with this id, or nil.
@@ -625,9 +643,10 @@ function CanvasColumn.install(Canvas)
         UIManager:scheduleIn(0, col.render_fn)
     end
 
-    -- A change from the hub to the note of a passive page: applied to the
-    -- note in memory, which is saved later as the active one is. Returns
-    -- true when the message was for a passive page.
+    -- A change from the hub to the note of a passive page (or the sheet):
+    -- applied to the note in memory (Note:apply_remote), which is saved
+    -- later as the active one is, and drawn again only where it shows.
+    -- Returns true when the message was for a passive page.
     function Canvas:on_remote_page(msg)
         local id = msg.note
         if msg.t == "note" then
@@ -640,21 +659,75 @@ function CanvasColumn.install(Canvas)
         if not note then
             return false
         end
-        local changed
-        if msg.t == "note" then
-            changed = note:merge_document(msg.note)
-        elseif msg.t == "delete" then
-            local removed
-            removed, changed = note:delete_remote(msg.ids)
-        elseif type(msg.el) == "table" then
-            changed = note:put_remote(msg.el)
-        end
+        local changed, box = note:apply_remote(msg)
         if changed then
             e.autosaver = e.autosaver or self:new_autosaver(note)
             e.autosaver:mark_dirty()
-            self:show_canvas(false, self:redraw_all(), "ui")
+            self:show_page_change(e, box)
         end
         return true
+    end
+
+    -- Draws again the part of the screen a change from the hub to a
+    -- passive page touched: its box (in that note's units) or, for a
+    -- whole note, the page (all of the screen for the sheet, whose ink
+    -- may run past it). Nothing when it is off screen or the card screen
+    -- shows.
+    function Canvas:show_page_change(e, box)
+        if not self:in_column() then
+            return
+        end
+        local cv = self:column_view()
+        local x, y, w, h
+        if box then
+            local v = Column.note_view(cv, self:entry_origin(e), e.k)
+            local pad = self.renderer:widest(v.scale) + 2
+            x, y, w, h = v:box_to_screen_rect(box)
+            x, y, w, h = x - pad, y - pad, w + 2 * pad, h + 2 * pad
+        elseif e.n ~= 0 then
+            x, y, w, h = self.column.layout:screen_rect(e.n, cv)
+        else
+            x, y, w, h = 0, 0, self.sw, self.sh
+        end
+        x, y, w, h = self:redraw_rect(x, y, w, h)
+        if x then
+            self:refresh_changed(x, y, w, h)
+        end
+    end
+
+    -- The hub's change made a note on disk that the column holds no copy
+    -- of (Store:apply_remote, a note the tablet lacked): a passive page or
+    -- the sheet that shows it as new and not on disk (no note, or one with
+    -- KOReader's highlights only) takes the stored note instead, so no
+    -- second note of that page is ever made.
+    function Canvas:on_hub_note(note)
+        local col = self.column
+        if not (col and Book.match(note.book, self.pages.book)) or self:live_note(note.id) then
+            return
+        end
+        local n
+        if note.page then
+            local p = self.pages:listed(note.page.n)
+            n = p and p.id == note.id and note.page.n
+        elseif self.store:find_book(self.pages.book) == note.id then
+            n = 0
+        end
+        local e = n and col.held[n]
+        if not e or n == col.active or e.unreadable or (e.note and not self.store.reserved[e.note.id]) then
+            return
+        end
+        local fresh = self.store:load(note.id)
+        if not fresh then
+            return
+        end
+        if e.images then
+            e.images:free()
+        end
+        self:page_note_in(e, fresh)
+        if n ~= 0 then
+            self:show_highlights(fresh)
+        end
+        self:show_page_change(e, nil)
     end
 
     -- A passive page's note was deleted (NotesBrowser.delete_notes): it is

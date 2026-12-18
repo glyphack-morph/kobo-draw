@@ -411,17 +411,86 @@ function Store:save(note)
 end
 
 -- Folds a decoded document from the hub into the stored note with the same
--- id and saves it when that changed anything. Returns true when it saved.
+-- id and saves it when that changed anything (apply_remote). Returns true
+-- when it saved.
 function Store:merge_document(doc)
     local meta = type(doc) == "table" and doc.kobodraw
     if type(meta) ~= "table" or type(meta.id) ~= "string" then
         return false
     end
-    local note = self:load(meta.id)
-    if not note or not note:merge_document(doc) then
-        return false
+    return self:apply_remote(meta.id, { { t = "note", note = doc } }) ~= nil
+end
+
+-- An id the hub gave a note the tablet lacks, used as a file name: letters,
+-- digits, - and _ only.
+local function plain_id(id)
+    return type(id) == "string" and #id <= 80 and id:match("^[%w][%w_%-]*$") ~= nil
+end
+
+-- A note the tablet lacks, made from the hub's whole copy of it (a note
+-- line among msgs): only the note of a book or of one of its pages, and
+-- only when the tablet has no note of that book (its own note) or of that
+-- page yet, so a second note never hides the one the tablet shows.
+-- nil otherwise.
+function Store:_note_from_hub(id, msgs)
+    if not plain_id(id) then
+        return nil
     end
-    return self:save(note) == true
+    for _, msg in ipairs(msgs) do
+        local meta = msg.t == "note" and type(msg.note) == "table" and msg.note.kobodraw
+        if type(meta) == "table" and meta.id == id then
+            local note = Ink.note_from_table(msg.note, self.clock)
+            if not (note and note.book) then
+                return nil
+            end
+            local taken
+            if note.page then
+                taken = self:find_page(note.book, note.page.n, note.page.layout)
+            else
+                taken = self:find_book(note.book)
+            end
+            if taken then
+                return nil
+            end
+            note.id = id
+            return note
+        end
+    end
+    return nil
+end
+
+-- Applies changes the hub sent for a note that is not open, one load and at
+-- most one save for all of them, with Note:apply_remote as for an open
+-- note: what the tablet has and the hub had not seen stays. A note the
+-- tablet lacks is made from a whole copy (_note_from_hub); a file that is
+-- there but does not load is left alone. Calls on_hub_change(note) once
+-- it saved. Returns the note when it saved, else nil.
+function Store:apply_remote(id, msgs)
+    if type(id) ~= "string" then
+        return nil
+    end
+    local note, __, kind = self:load(id)
+    local changed = false
+    if not note then
+        note = kind == "missing" and self:_note_from_hub(id, msgs)
+        if not note then
+            return nil
+        end
+        changed = true
+    end
+    local updated = note.updated
+    for _, msg in ipairs(msgs) do
+        if note:apply_remote(msg) then
+            changed = true
+        end
+    end
+    if not (changed or note.updated ~= updated) or self:save(note) ~= true then
+        return nil
+    end
+    if self.on_hub_change then
+        self.on_hub_change(note)
+    end
+    return note
 end
 
 -- Deletes a note and its pictures, with their stored copies, and the

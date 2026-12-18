@@ -1081,6 +1081,7 @@ function Canvas:attach_sync(later)
     sync.on_background = function(msg) self:on_background(msg) end
     sync.on_clip = function(msg) self:on_clip_saved(msg) end
     sync.on_remote = function(msg) self:on_remote(msg) end
+    sync.shown_notes = function() return self.column and self:shown_notes() or {} end
     sync.files.on_file = function(note_id, file_id) self:on_picture_file(note_id, file_id) end
     sync.files.hold = function()
         local g = self.gesture
@@ -1115,6 +1116,7 @@ function Canvas:detach_sync()
     sync.on_background = nil
     sync.on_clip = nil
     sync.on_remote = nil
+    sync.shown_notes = nil
     sync.files.on_file = nil
     sync.files.hold = nil
     sync.on_status = nil
@@ -4909,24 +4911,15 @@ end
 
 -- Applies a change to this note that was made on the computer: an element
 -- that was added or changed, ids that were deleted, or the hub's merged
--- copy of the whole note. The change is saved and is not part of undo.
+-- copy of the whole note (Note:apply_remote). The change is saved and is
+-- not part of undo. In the column of pages a change to a passive page's
+-- note goes there (on_remote_page).
 function Canvas:on_remote(msg)
     if not self.active or (self.column and self:on_remote_page(msg)) then
         return
     end
     local note = self.note
-    if msg.t == "note" then
-        if not note:merge_document(msg.note) then
-            return
-        end
-        self.autosaver:mark_dirty()
-        if self.selection and self.selection:prune() == 0 then
-            self.selection = nil
-        end
-        self:show_canvas(false, self:redraw_all(), "ui")
-        return
-    end
-    if msg.note ~= note.id then
+    if msg.t ~= "note" and msg.note ~= note.id then
         return
     end
     -- Where the selection frame is before the change moves or removes a
@@ -4934,27 +4927,23 @@ function Canvas:on_remote(msg)
     local fx, fy, fw, fh = self:selection_area()
     -- changed: the note's file has to be written, also for a change to an
     -- element the tablet cannot read (kept apart, never shown).
-    local box, changed
-    if msg.t == "delete" then
-        local removed
-        removed, changed = note:delete_remote(msg.ids)
-        for __, el in ipairs(removed) do
-            box = Geometry.box_union(box, Ink.element_bbox(el, note.measure_text))
-        end
-    elseif type(msg.el) == "table" then
-        local old
-        changed, old = note:put_remote(msg.el)
-        if note.by_id[msg.el.id] == msg.el then
-            box = note:bbox(msg.el)
-        end
-        if old then
-            box = Geometry.box_union(box, Ink.element_bbox(old, note.measure_text))
-        end
-    end
+    local changed, box = note:apply_remote(msg)
     if not changed then
         return
     end
     self.autosaver:mark_dirty()
+    -- On the card screen a remote change may have grown or shrunk the
+    -- card's pinned header.
+    if self.card then
+        self:card_header_changed()
+    end
+    if msg.t == "note" then
+        if self.selection and self.selection:prune() == 0 then
+            self.selection = nil
+        end
+        self:show_canvas(false, self:redraw_all(), "ui")
+        return
+    end
     if not box then
         return
     end
