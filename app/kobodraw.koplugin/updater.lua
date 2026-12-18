@@ -12,7 +12,7 @@ hold no release, only test versions, it also asks for GitHub's latest
 release (releases/latest), so a release can always be offered and
 installed.
 
-A tag with a pre-release part (v0.14.0-pdf.2) is a test version, built
+A tag with a pre-release part (v0.14.0-book.2) is a test version, built
 from a feature branch; a tag without one (v0.13.0) a release. The tag
 alone says which (is_test()). The offered version is the newest release;
 on a tablet with a test version installed, also the test versions of the
@@ -178,7 +178,7 @@ function Updater.compare(a, b)
 end
 
 -- The line of a test version: its pre-release part without a trailing
--- .<digits> (pdf for v0.14.0-pdf.2). nil for a release and for anything
+-- .<digits> (book for v0.14.0-book.2). nil for a release and for anything
 -- that is not a version.
 function Updater.line(tag)
     local v = Updater.parse_version(tag)
