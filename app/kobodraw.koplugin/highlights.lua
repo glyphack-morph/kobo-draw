@@ -474,7 +474,10 @@ local function flowing_highlights(ui, cre, page)
             if cre:getPosFromXPointer(item.pos0) > bottom then
                 break
             end
-            if select(3, cre:getPosFromXPointer(item.pos1)) >= top then
+            -- The bottom of pos1's line; KOReader 2026.07.1 and .2 give
+            -- only its top, which their reader goes by too.
+            local end_top, __, end_bottom = cre:getPosFromXPointer(item.pos1)
+            if (end_bottom or end_top) >= top then
                 local boxes = {}
                 for _, b in ipairs(cre:getWordBoxesFromPositions(item.pos0, item.pos1, true) or {}) do
                     local y0, y1 = math.max(b.y0, 0), math.min(b.y1, page.h)
