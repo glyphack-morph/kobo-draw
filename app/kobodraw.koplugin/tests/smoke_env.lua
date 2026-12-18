@@ -348,6 +348,15 @@ function UIManager:sendEvent(event)
     end
 end
 
+-- Presses the hardware key `name` (such as "RPgFwd"), or with `held` sends
+-- the repeat KOReader sends while it is held, to the top widget, as
+-- KOReader's input loop does. Returns whether a widget took it.
+function Env.press_key(name, held)
+    local handled = UIManager:sendEvent(Event:new(held and "KeyRepeat" or "KeyPress", Env.key(name)))
+    Env.tick()
+    return handled
+end
+
 -- The topmost widget, and whether one is shown.
 function Env.top()
     local top = UIManager._window_stack[#UIManager._window_stack]
@@ -484,27 +493,9 @@ local function new_input()
     return input
 end
 
--- A key as device/key.lua makes it: a table with the key's name set, and
--- match (line 60) for a sequence of names or of groups of names.
+-- A key as KOReader makes it for a key press (device/key.lua).
 function Env.key(name)
-    local key = { [name] = true, modifiers = {} }
-    function key:match(sequence)
-        for _, k in ipairs(sequence) do
-            if type(k) == "table" then
-                local found = false
-                for _, variant in ipairs(k) do
-                    found = found or self[variant] == true
-                end
-                if not found then
-                    return false
-                end
-            elseif not self[k] then
-                return false
-            end
-        end
-        return true
-    end
-    return key
+    return require("device/key"):new(name, {})
 end
 
 -- Pen helpers: raw events through the adjust hooks, then the slot through
@@ -641,7 +632,7 @@ local function setup_modules(opts)
     preload("ui/gesturerange", { new = function(_, o) return o end })
     -- Key presses and repeats go to key_events as in KOReader
     -- (ui/widget/container/inputcontainer.lua, onKeyPress at line 238 and
-    -- onKeyRepeat at line 253).
+    -- onKeyRepeat at line 253); Env.press_key sends them.
     local InputContainer = Widget:extend{}
     function InputContainer:onKeyPress(key)
         for name, seq in pairs(self.key_events or {}) do

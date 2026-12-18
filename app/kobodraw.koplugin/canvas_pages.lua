@@ -24,24 +24,20 @@ the view by one page.
 install(Canvas) adds the methods below to the canvas widget class.
 ]]
 
-local Device = require("device")
 local UIManager = require("ui/uimanager")
-local InputContainer = require("ui/widget/container/inputcontainer")
 
 local Paper = require("kobodraw.paper")
 
 local CanvasPages = {}
 
 function CanvasPages.install(Canvas)
-    -- Sets up a page canvas, once its input is: the page keys, and the
-    -- sync client kept aside while the note is new and empty.
+    -- Sets up a page canvas, once its input is: the sync client is kept
+    -- aside while the note is new and empty. The page keys are the
+    -- canvas's own (Canvas:page_key), which asks book_page_key here.
     function Canvas:setup_pages()
         if not self.pages then
             return
         end
-        local group = Device.input.group
-        self.key_events.NextPageNote = { { group.PgFwd }, event = "TurnPage", args = 1 }
-        self.key_events.PrevPageNote = { { group.PgBack }, event = "TurnPage", args = -1 }
         self.page_sync = self.sync
         if self.store:unwritten(self.note) then
             self.sync = nil
@@ -74,23 +70,17 @@ function CanvasPages.install(Canvas)
         end
     end
 
-    -- The page keys. A held key turns one page: KOReader repeats a held
-    -- page key every 80 ms, and a turn takes longer than that, so the
-    -- repeats would pile up and go on turning after the key is let go.
-    function Canvas:onTurnPage(step)
+    -- The page keys in a page canvas (Canvas:page_key): one page of the
+    -- book forward or back. A held key moves one page: KOReader repeats a
+    -- held page key every 80 ms, and a turn takes longer than that, so the
+    -- repeats would pile up and go on turning after the key is let go
+    -- (Canvas:onKeyRepeat drops them).
+    function Canvas:book_page_key(step)
         if self.column then
             self:scroll_page(step)
         else
             self:turn_page(step)
         end
-        return true
-    end
-
-    function Canvas:onKeyRepeat(key)
-        if self.pages and (key:match({ Device.input.group.PgFwd }) or key:match({ Device.input.group.PgBack })) then
-            return true
-        end
-        return InputContainer.onKeyRepeat(self, key)
     end
 
     -- Shows page n + step. Nothing happens past the first or the last page,

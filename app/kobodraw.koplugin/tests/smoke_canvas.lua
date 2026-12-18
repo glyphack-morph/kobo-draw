@@ -547,9 +547,10 @@ T.case("every toolbar button by finger tap, popups and their values", function()
     T.truthy(c.state.top_open, "top bar open")
     tap(c, 10, 100)
     T.truthy(c.state.side_open, "side bar open")
-    -- Share opens its own dialogs (tests/smoke_share.lua).
+    -- Share and Rename open their own dialogs (tests/smoke_share.lua,
+    -- tests/smoke_sidebar.lua).
     local skip = { close = true, notes = true, clear = true, delete_note = true, rotate = true, menu = true,
-        share = true }
+        share = true, rename_note = true }
     for _, b in ipairs(c.toolbar.buttons) do
         local id = b.def.id
         if not skip[id] then

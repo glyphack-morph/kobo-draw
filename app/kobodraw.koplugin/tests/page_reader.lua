@@ -106,8 +106,7 @@ end
 -- the topmost widget.
 function PageReader.key(name, repeated)
     local Env = PageReader.Env
-    Env.UIManager:sendEvent(Event:new(repeated and "KeyRepeat" or "KeyPress", Env.key(name)))
-    Env.tick()
+    Env.press_key(name, repeated)
     Env.check_errors()
 end
 

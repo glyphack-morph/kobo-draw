@@ -70,15 +70,17 @@ T.case("turned on over an open note, the bars open from the top right corner", f
     T.truthy(c.state.side_open, "the side bar opened")
     T.eq(c:drawable_left(), 0)
     T.eq(c:drawable_right(), c.sw - C)
-    -- The pen draws where the side bar used to be, not under it.
+    -- The pen draws where the side bar used to be, not under it. The
+    -- strokes that start under the bar lift on the page, where the pen
+    -- presses nothing, so they do not depend on which button lies where.
     local n = #c.note.elements
-    Env.stroke({ c.sw - 30, 300, c.sw - 25, 400 })
+    Env.stroke({ c.sw - 30, 300, c.sw - 200, 400 })
     T.eq(#c.note.elements, n, "no ink under the side bar")
     Env.stroke({ 20, 300, 25, 400 })
     T.eq(#c.note.elements, n + 1, "ink where the side bar used to be")
     local ink = last(c)
     -- The eraser end does not reach under the bar either.
-    Env.stroke({ c.sw - 40, 500, c.sw - 35, 560 })
+    Env.stroke({ c.sw - 40, 500, c.sw - 200, 560 })
     Env.pen_tool = 2
     Env.stroke({ 20, 350, 22, 352 })
     Env.pen_tool = 1

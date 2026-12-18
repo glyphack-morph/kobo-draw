@@ -915,6 +915,10 @@ function Canvas:setup_input()
         Close = { { Device.input.group.Back } },
         PenButtonEraser = { { "Eraser" } },
         PenButtonHighlighter = { { "Highlighter" } },
+        -- The page buttons scroll the note, or move by a page of the book
+        -- in a page canvas (page_key).
+        PageKeyBack = { { Device.input.group.PgBack } },
+        PageKeyFwd = { { Device.input.group.PgFwd } },
     }
 end
 
@@ -1627,6 +1631,7 @@ function Canvas:toolbar_state()
     s.mouse_shown = s.connected or s.mouse
     s.can_delete_note = self.on_notes ~= nil and not self.card
     s.can_share = self.on_share ~= nil and not self.card
+    s.can_rename = self:can_rename()
     s.has_selection = self:selection_deletable()
     s.paper = Paper.of(self.note)
     s.paper_on = s.paper ~= "none"
@@ -4452,6 +4457,7 @@ local ACTION_BUTTONS = {
     clear = function(self) self:confirm_clear() end,
     delete_note = function(self) self:confirm_delete_note() end,
     notes = function(self) self:leave_for_notes() end,
+    rename_note = function(self) self:rename_note() end,
     share = function(self) self:share_note() end,
     sync = function(self) self:sync_now() end,
     clean = function(self) self:full_repaint("full") end,
@@ -4567,6 +4573,44 @@ function Canvas:share_note()
     self:open_koreader_ui(function() self.on_share(self.note, nil) end)
 end
 
+-- True when the Rename button renames the open note: not on the card
+-- screen, which shows one card of a book note, nor in a page canvas,
+-- whose note is one page's piece and is in no list.
+function Canvas:can_rename()
+    return not self.card and not self.pages
+end
+
+-- The Rename button: asks for a new name over the note, the way Rename in
+-- the notes list does (NotesBrowser.ask_rename). The note renamed is the
+-- open one in memory, taken when Rename is tapped: it holds every stroke
+-- and every change a sync brought meanwhile, of which its file is only
+-- the last saved copy, so loading the file here would lose ink. It is
+-- saved at once (with what else waits to be saved) and, after a save,
+-- sent to the Mac whole, since no element line carries the name; when the
+-- Mac is not connected the welcome after reconnecting sends it. Not on
+-- the card screen, which shows one card of a book note (see
+-- toolbar_state).
+function Canvas:rename_note()
+    if not self:can_rename() then
+        return
+    end
+    self:open_koreader_ui(function()
+        NotesBrowser.ask_rename{
+            name = self.note.name,
+            get_note = function() return self.active and self.note or nil end,
+            save = function()
+                self.autosaver:mark_dirty()
+                return self.autosaver:flush()
+            end,
+            on_done = function(ok)
+                if ok and self.sync then
+                    self.sync:send_snapshot(self.note)
+                end
+            end,
+        }
+    end)
+end
+
 -- Closes the note and shows the notes list.
 function Canvas:leave_for_notes()
     if not self.on_notes then
@@ -4603,6 +4647,44 @@ function Canvas:page(direction)
     local step = floor((self.sh - self:ink_top()) * PAGE_STEP)
     self.view:pan_screen(0, -direction * step)
     self:gesture_end()
+end
+
+-- The Kobo's page buttons: back scrolls up and forward down, the same
+-- step as Up and Down on the side bar, in every note, on the card screen
+-- (which keeps the pane in its bounds) and in write in box mode. KOReader
+-- swaps the buttons with the screen's rotation as it does for books, and
+-- the step goes along the screen as shown, so forward always goes toward
+-- the bottom of the note as it shows. One step per press: a held button
+-- makes KOReader send repeats, which onKeyRepeat drops, since each step
+-- is a clean refresh of the whole screen. A press while the pen touches
+-- or a finger moves the page does nothing. Lock does not stop the
+-- buttons, only fingers on the page. In a page canvas they move by a
+-- page of the book instead (book_page_key in canvas_pages.lua). The one
+-- place that decides what the buttons do.
+function Canvas:page_key(direction)
+    if self.pages then
+        self:book_page_key(direction)
+        return true
+    end
+    local g = self.gesture
+    if self.active and not self.pen.down and not g.pan_start and not g.zoom_start then
+        self:page(direction)
+    end
+    return true
+end
+
+function Canvas:onPageKeyBack()
+    return self:page_key(-1)
+end
+
+function Canvas:onPageKeyFwd()
+    return self:page_key(1)
+end
+
+-- Held keys: KOReader repeats only the page buttons and the cursor keys,
+-- and the canvas wants neither repeated.
+function Canvas:onKeyRepeat()
+    return true
 end
 
 -- Shows the canvas origin at the top left at zoom 1, the view a new note
