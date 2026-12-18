@@ -864,7 +864,7 @@ function Canvas:make_buffers()
     self:pictures_resized()
     self.canvas_bb = Blitbuffer.new(self.sw, self.sh, Screen.bb:getType())
     self.toolbar = Toolbar.new{ width = self.sw, screen_height = self.sh, renderer = self.renderer,
-        icon_dir = Toolbar.icons_dir() }
+        icon_dir = Toolbar.icons_dir(), right = self.settings:get("bars_right") and true or false }
     if self.diag.enabled then
         self.toolbar.extra_height = DIAG_HEIGHT
     end
@@ -1239,6 +1239,23 @@ function Canvas:apply_diag_setting()
     self:chrome_changed(old)
 end
 
+-- The side the bars are on: the toolbar, and all that keeps clear of it,
+-- moves to the other corner at once.
+function Canvas:apply_bars_setting()
+    self.toolbar.right = self.settings:get("bars_right") and true or false
+    if self.card then
+        self:card_chrome_changed()
+        return
+    end
+    if self.writing then
+        self:fit_write_box()
+        if self.sync then
+            self.sync:send_view(self.note, true)
+        end
+    end
+    self:full_repaint("partial")
+end
+
 -- The defaults new elements get: the toolbar shows them.
 function Canvas:apply_ink_setting(key)
     self.state[key] = self.settings:get(key)
@@ -1251,6 +1268,7 @@ local SETTING_APPLIERS = {
     pen_multiplier = Canvas.apply_width_setting,
     width_multiplier = Canvas.apply_width_setting,
     pen_diagnostics = Canvas.apply_diag_setting,
+    bars_right = Canvas.apply_bars_setting,
     color = Canvas.apply_ink_setting,
     width = Canvas.apply_ink_setting,
     text_size = Canvas.apply_ink_setting,
@@ -1462,9 +1480,15 @@ function Canvas:drawable_top()
     return self.toolbar:top_inset(self.state)
 end
 
--- Left edge of the area the pen may draw into: right of an open side bar.
+-- Left edge of the area the pen may draw into: right of an open side bar
+-- on the left.
 function Canvas:drawable_left()
     return self.toolbar:left_inset(self.state)
+end
+
+-- Right edge of that area: left of an open side bar on the right.
+function Canvas:drawable_right()
+    return self.sw - self.toolbar:right_inset(self.state)
 end
 
 -- Screen distance from a point to the nearest area the pen does not draw
@@ -1502,6 +1526,7 @@ function Canvas:paint_chrome_over(x, y, w, h, to_screen)
         return
     end
     local c = Toolbar.CELL
+    local cx = tb:edge_x(0, c)
     local function show(px, py, pw, ph)
         local cx, cy, cw, ch = Geometry.rect_clip(x, y, w, h, px, py, pw, ph)
         if to_screen and cx then
@@ -1512,11 +1537,11 @@ function Canvas:paint_chrome_over(x, y, w, h, to_screen)
     end
     if top then
         tb:paint_toggle(bb, state, false)
-        show(0, 0, c, c)
+        show(cx, 0, c, c)
     end
     if side then
         tb:paint_toggle(bb, state, true)
-        show(0, c, c, c)
+        show(cx, c, c, c)
     end
     if done then
         tb:paint_done(bb, state)
@@ -1568,14 +1593,14 @@ function Canvas:paint_chrome(bb)
     self.toolbar:paint(bb, self:toolbar_state())
 end
 
--- The space the open bars take: the top strip's height and the left
+-- The space the open bars take: the top strip's height and the side
 -- strip's width, the rect of the Done button, which moves down with the
 -- top bar, and the rect of the selection's menu button, which keeps clear
 -- of the bars.
 function Canvas:chrome_insets()
     local bx, by, bw, bh = self:selection_button()
-    return { top = self:drawable_top(), left = self:drawable_left(), done = self.toolbar:done_rect(self.state),
-        button = bx and { bx, by, bw, bh } or nil }
+    return { top = self:drawable_top(), side = self.toolbar:side_inset(self.state),
+        done = self.toolbar:done_rect(self.state), button = bx and { bx, by, bw, bh } or nil }
 end
 
 -- Repaints the toolbar after it changed: a bar opened or closed, a popup
@@ -1584,17 +1609,17 @@ end
 -- or got smaller.
 function Canvas:chrome_changed(old)
     local now = self:chrome_insets()
-    if self.card and (old.top ~= now.top or old.left ~= now.left) then
+    if self.card and (old.top ~= now.top or old.side ~= now.side) then
         self:card_chrome_changed()
         return
     end
-    local sw, sh = self.sw, self.sh
-    local top, left = max(old.top, now.top), max(old.left, now.left)
+    local sw, sh, tb = self.sw, self.sh, self.toolbar
+    local top, side = max(old.top, now.top), max(old.side, now.side)
     if old.top > now.top then
         self:render(0, 0, sw, old.top)
     end
-    if old.left > now.left then
-        self:render(0, 0, old.left, sh)
+    if old.side > now.side then
+        self:render(tb:edge_x(0, old.side), 0, old.side, sh)
     end
     local done = old.done
     if done and not (now.done and now.done[2] == done[2]) then
@@ -1610,11 +1635,11 @@ function Canvas:chrome_changed(old)
         self:refresh_chrome(0, 0, sw, top)
     end
     self:selection_button_moved(old.button)
-    if left > 0 then
-        self:refresh_chrome(0, 0, left, sh)
+    if side > 0 then
+        self:refresh_chrome(tb:edge_x(0, side), 0, side, sh)
         return
     end
-    self:refresh_chrome(0, 0, Toolbar.CELL, 2 * Toolbar.CELL)
+    self:refresh_chrome(tb:edge_x(0, Toolbar.CELL), 0, Toolbar.CELL, 2 * Toolbar.CELL)
 end
 
 -- Renders a screen rect of the note into the canvas buffer, with the
@@ -1664,13 +1689,16 @@ function Canvas:paint_diag()
     end
     local h = DIAG_HEIGHT
     local y = self:drawable_top() - h
-    self.canvas_bb:paintRect(Toolbar.CELL, y, self.sw - Toolbar.CELL, h, Blitbuffer.COLOR_WHITE)
+    -- The strip beside the toggle column.
+    local w = self.sw - Toolbar.CELL
+    local x0 = self.toolbar:edge_x(Toolbar.CELL, w)
+    self.canvas_bb:paintRect(x0, y, w, h, Blitbuffer.COLOR_WHITE)
     local text = self:diag_text()
     local size = RenderText:sizeUtf8Text(0, nil, d.face, text, true, false)
-    local x = max(0, self.sw - size.x - 6)
+    local x = max(x0, x0 + w - size.x - 6)
     local baseline = y + floor((h + size.y_top - size.y_bottom) / 2)
     RenderText:renderUtf8Text(self.canvas_bb, x, baseline, d.face, text, true, false,
-        Blitbuffer.COLOR_DARK_GRAY, self.sw - x)
+        Blitbuffer.COLOR_DARK_GRAY, x0 + w - x)
     d.drawn = d.version
     return 0, y, self.sw, h
 end
@@ -1720,7 +1748,7 @@ end
 function Canvas:redraw_rect(x, y, w, h)
     local sw, sh = self.sw, self.sh
     local top, left = self:drawable_top(), self:drawable_left()
-    local rx, ry, rw, rh = Geometry.rect_clip(x, y, w, h, left, top, sw - left, sh - top)
+    local rx, ry, rw, rh = Geometry.rect_clip(x, y, w, h, left, top, self:drawable_right() - left, sh - top)
     if not rx then
         return nil
     end
@@ -1767,16 +1795,17 @@ end
 
 -- Repaints the open bars, whose buttons show the undo and sync state.
 function Canvas:repaint_toolbar()
-    local top, left = self:drawable_top(), self:drawable_left()
-    if top == 0 and left == 0 then
+    local tb = self.toolbar
+    local top, side = self:drawable_top(), tb:side_inset(self.state)
+    if top == 0 and side == 0 then
         return
     end
-    self.toolbar:paint(self.canvas_bb, self:toolbar_state())
+    tb:paint(self.canvas_bb, self:toolbar_state())
     if top > 0 then
         self:refresh_chrome(0, 0, self.sw, top)
     end
-    if left > 0 then
-        self:refresh_chrome(0, 0, left, self.sh)
+    if side > 0 then
+        self:refresh_chrome(tb:edge_x(0, side), 0, side, self.sh)
     end
 end
 
@@ -2260,7 +2289,7 @@ function Canvas:ink_segment(x1, y1, x2, y2, now, continued)
     local pen = self.pen
     local w = pen.pixel_w
     local top, left = pen.top, pen.left
-    local cw, ch = self.sw - left, self.sh - top
+    local cw, ch = pen.right - left, self.sh - top
     local ct = Raster.bind(self.ink_canvas, self.canvas_bb, left, top, cw, ch)
     Raster.segment(ct, x1, y1, x2, y2, w, Raster.pack(pen.color), pen.color, continued)
     local ft = Raster.bind(self.ink_fb, Screen.bb, left, top, cw, ch)
@@ -2647,7 +2676,7 @@ function Canvas:start_stroke(sx, sy, p, now)
     end
     pen.pixel_w = self.renderer:pen_width(pen.stroke_width, self.view.scale)
     pen.top = self:ink_top()
-    pen.left = self:drawable_left()
+    pen.left, pen.right = self:drawable_left(), self:drawable_right()
     local cx, cy = self.view:to_canvas(sx, sy)
     self.points:clear()
     self.points:push(cx, cy, p)
@@ -3043,10 +3072,11 @@ function Canvas:preview_element(el)
     end
     local x, y, w, h = self:box_rect(Ink.element_bbox(el))
     local top, left = self:ink_top(), self:drawable_left()
-    self.renderer:set_clip(left, top, self.sw - left, self.sh - top)
+    local iw = self:drawable_right() - left
+    self.renderer:set_clip(left, top, iw, self.sh - top)
     self.renderer:draw_element(self.canvas_bb, el, self.view)
     self:paint_chrome_over(x, y, w, h)
-    local cx, cy, cw, ch = Geometry.rect_clip(x, y, w, h, left, top, self.sw - left, self.sh - top)
+    local cx, cy, cw, ch = Geometry.rect_clip(x, y, w, h, left, top, iw, self.sh - top)
     if cx then
         cx, cy, cw, ch = floor(cx), floor(cy), ceil(cw) + 1, ceil(ch) + 1
         Screen.bb:blitFrom(self.canvas_bb, cx, cy, cx, cy, cw, ch)
@@ -3551,8 +3581,9 @@ function Canvas:fit_write_box()
     if not box then
         return
     end
-    local left, top, w, h = WriteBox.fit_area(self.sw, self.sh, self:drawable_top(), self:drawable_left(),
-        Toolbar.CELL, Toolbar.DONE_STRIP)
+    local tb = self.toolbar
+    local left, top, w, h = WriteBox.fit_area(self.sw, self.sh, self:drawable_top(), tb:side_inset(self.state),
+        Toolbar.CELL, Toolbar.DONE_STRIP, tb.right)
     self.view:fit(self.note:bbox(box), left, top, w, h, WriteBox.MARGIN)
 end
 
@@ -4491,7 +4522,7 @@ function Canvas:fit()
         return self:home()
     end
     local top, left = self:drawable_top(), self:drawable_left()
-    self.view:fit(box, left, top, self.sw - left, self.sh - top, 40)
+    self.view:fit(box, left, top, self:drawable_right() - left, self.sh - top, 40)
     self:gesture_end()
 end
 

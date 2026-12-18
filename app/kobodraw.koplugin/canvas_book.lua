@@ -34,8 +34,9 @@ local CanvasBook = {}
 
 -- How far from a finger tap, in screen pixels, a stamp is still hit.
 CanvasBook.TAP_REACH = 24
--- The mark in the bottom right corner of a header that is cut off: its
--- size and its gap to the corner, in screen pixels.
+-- The mark in the bottom corner of a header that is cut off, the corner
+-- away from the toolbar: its size and its gap to the corner, in screen
+-- pixels.
 CanvasBook.MORE_W = 120
 CanvasBook.MORE_H = 40
 CanvasBook.MORE_GAP = 6
@@ -241,7 +242,8 @@ function CanvasBook.install(Canvas)
     function Canvas:card_relayout()
         local c = self.card
         c.card = Cards.get(self.note, c.id) or c.card
-        local L = Cards.layout(c.card, self.sw, self.sh, self:drawable_top(), self:drawable_left())
+        local tb = self.toolbar
+        local L = Cards.layout(c.card, self.sw, self.sh, self:drawable_top(), tb:side_inset(self.state), tb.right)
         c.layout = L
         c.hview = Geometry.Viewport.new(L.hview.x, L.hview.y, L.hview.scale)
     end
@@ -320,7 +322,7 @@ function CanvasBook.install(Canvas)
             return
         end
         local w, h, gap = CanvasBook.MORE_W, CanvasBook.MORE_H, CanvasBook.MORE_GAP
-        local x, y = self.sw - w - gap, L.sep - h - gap
+        local x, y = self.toolbar:edge_x(self.sw - w - gap, w), L.sep - h - gap
         if not Geometry.rect_clip(x, y, w, h, r.cx, r.cy, r.cw, r.ch) then
             return
         end

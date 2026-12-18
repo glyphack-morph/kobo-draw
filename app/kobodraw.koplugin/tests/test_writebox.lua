@@ -36,6 +36,11 @@ T.case("the box is fitted under the bars, the Done strip and right of the toggle
     T.same({ WriteBox.fit_area(1680, 1264, 152, 76, 76, 84) }, { 76, 236, 1604, 1028 })
 end)
 
+T.case("with the bars on the right the box is fitted left of the toggles", function()
+    T.same({ WriteBox.fit_area(1264, 1680, 0, 0, 76, 84, true) }, { 0, 84, 1188, 1596 })
+    T.same({ WriteBox.fit_area(1680, 1264, 76, 76, 76, 84, true) }, { 0, 160, 1604, 1104 })
+end)
+
 T.case("ink points are the samples of strokes and the corners of other elements", function()
     local s = X.freedraw("s1", "#1e1e1e", 0.5, { 10, 20 }, { 30, 40 }, { 0.5, 0.5 }, 1, 1)
     local r = X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 5, 6, 1, 1)

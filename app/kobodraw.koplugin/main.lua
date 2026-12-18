@@ -1788,6 +1788,9 @@ function KoboDraw:settings_menu()
             help = _("Sends every screen update through KOReader instead of straight to the display driver. Slower; turn it on only if the screen does not show what you did, and tell the developer. With a note open it takes effect there at once."),
         }),
         self:toggle_item(_("Open notes with the toolbar shown"), "show_toolbar"),
+        self:toggle_item(_("Bars on the right (left hand)"), "bars_right", {
+            help = _("The toolbar opens from the top right corner instead of the top left one, so a left hand that holds the pen does not cover it. With a note open it moves at once."),
+        }),
         self:toggle_item(_("Send pen hover to the Mac"), "hover_cursor"),
         self:input_item(_("Export folder"), "export_dir", {
             help = _("Leave empty to use the home folder."),
