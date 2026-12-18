@@ -34,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"io/fs"
 	"log"
 	"maps"
@@ -291,28 +292,63 @@ func (e *exporter) keepMacEdits(c fileChange) error {
 
 // keepCopy keeps the file at path as it is under "<its name> (Mac edits
 // <time>)", which no note and no canvas holds, and returns the new path.
-// It is a second name of the same file: the hub writes a file anew
-// (store.WriteFileIf), never into it, so the copy stays as it is.
+// It is a second name of the same file (the hub writes a file anew,
+// store.WriteFileIf, never into it, so the copy stays as it is), or a
+// copy of its bytes where the file system has no hard links (a network
+// share, some synced folders).
 func (e *exporter) keepCopy(path string) (string, error) {
-	base := strings.TrimSuffix(filepath.Base(path), e.ext())
-	to := e.path(withSuffix(base, " (Mac edits "+time.Now().Format("2006-01-02 15.04.05")+")"))
-	if err := os.Link(path, to); err != nil {
-		return "", fmt.Errorf("keep the Mac edits of %s: %w", path, err)
+	to := e.macEditsPath(path)
+	if err := linkFile(path, to); err != nil {
+		if err := copyNew(path, to); err != nil {
+			return "", fmt.Errorf("keep the Mac edits of %s: %w", path, err)
+		}
 	}
 	return to, nil
+}
+
+// linkFile gives a file a second name; tests make it fail.
+var linkFile = os.Link
+
+// copyNew copies the file at from to to, which must not exist yet.
+func copyNew(from, to string) error {
+	src, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		dst.Close()
+		os.Remove(to)
+		return err
+	}
+	if err := dst.Close(); err != nil {
+		os.Remove(to)
+		return err
+	}
+	return nil
 }
 
 // moveAside moves the file at path to "<its name> (Mac edits <time>)",
 // which no note and no canvas holds, and returns the new path.
 func (e *exporter) moveAside(path string) (string, error) {
-	to, err := e.keepCopy(path)
-	if err != nil {
-		return "", err
+	to := e.macEditsPath(path)
+	if _, err := os.Lstat(to); err == nil {
+		return "", fmt.Errorf("keep the Mac edits of %s: %s is there already", path, to)
 	}
-	if err := os.Remove(path); err != nil {
+	if err := os.Rename(path, to); err != nil {
 		return "", fmt.Errorf("keep the Mac edits of %s: %w", path, err)
 	}
 	return to, nil
+}
+
+// macEditsPath is where keepCopy and moveAside keep the file at path.
+func (e *exporter) macEditsPath(path string) string {
+	base := strings.TrimSuffix(filepath.Base(path), e.ext())
+	return e.path(withSuffix(base, " (Mac edits "+time.Now().Format("2006-01-02 15.04.05")+")"))
 }
 
 // retireOld takes care of the files hubs before one canvas per book wrote

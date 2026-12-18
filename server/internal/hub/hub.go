@@ -104,9 +104,6 @@ type Hub struct {
 	screen  protocol.Screen
 	devices map[*deviceConn]bool
 	viewers map[*viewer]bool
-	// made holds the notes made on the Mac that no tablet got yet
-	// (newnotes.go).
-	made *madeNotes
 
 	// reportsMu makes picking a free report file name and writing it one
 	// step.
@@ -181,7 +178,6 @@ func open(cfg Config, lock *os.File) (*Hub, error) {
 		cancel()
 		return nil, err
 	}
-	h.made = openMadeNotes(filepath.Join(cfg.DataDir, "mac-notes"))
 	h.clipsDir = cfg.ClipsDir
 	if h.clipsDir == "" {
 		h.clipsDir = DefaultClipsDir(cfg.ExportDir)

@@ -6,14 +6,12 @@ package hub
 // note where the hub's last write put it (heldCanvas). What changed is
 // then split into edits of the book's notes (planBook), which go out as
 // Mac edits of each note (applyMacEdit), in the note's own element ids
-// and coordinates, the way edits of a note's own file do. A note made on
-// the Mac goes to the tablets whole, as the tablet sends its notes
-// (newnotes.go).
+// and coordinates, the way edits of a note's own file do. Nothing new
+// goes to the tablets.
 //
 // Which note an element is of says its id in the canvas (see
 // note.CanvasPrefix). An element new on the Mac goes to the note whose
-// block it lies in (note.BookLayout.At), which is made when it does not
-// exist yet. What the hub makes, the pictures
+// block it lies in (note.BookLayout.At). What the hub makes, the pictures
 // and labels of the pages, the labels of the layouts and the copies of
 // the book's highlights, goes nowhere: the hub's next write puts it back.
 //
@@ -46,9 +44,6 @@ type bookEdits struct {
 	// note's ids and coordinates; deletes the ids of the deleted ones.
 	updates map[string][]excalidraw.Element
 	deletes map[string][]string
-	// made holds the notes to make for updates, by id: room the canvas
-	// had for a note that did not exist (note.BookLayout.New).
-	made map[string]note.NewNote
 	// unplaced are the canvas ids of edits no note could take, ignored
 	// those of edits of the book's highlights.
 	unplaced, ignored []string
@@ -123,19 +118,16 @@ func (h *Hub) takeBookEdits(c fileChange) {
 		}
 	}
 	h.mu.Lock()
-	notes := h.bookNotes(c.id)
-	p := planBook(f, rec, notes)
-	for _, id := range slices.Sorted(maps.Keys(p.made)) {
-		if err := h.makeNote(id, p.made[id], notes); err != nil {
-			log.Printf("export: %s: %v", c.path, err)
-		}
-	}
+	p := planBook(f, rec, h.bookNotes(c.id))
 	ids := slices.Sorted(maps.Keys(p.updates))
 	for _, id := range slices.Sorted(maps.Keys(p.deletes)) {
 		if p.updates[id] == nil {
 			ids = append(ids, id)
 		}
 	}
+	// Every update before any delete: ink moved between notes is in its
+	// new note before it leaves the old one, also on a tablet whose
+	// connection drops in between.
 	changed, deleted := 0, 0
 	for _, id := range ids {
 		for _, el := range p.updates[id] {
@@ -143,15 +135,15 @@ func (h *Hub) takeBookEdits(c fileChange) {
 				log.Printf("export: %s: %v", c.path, err)
 			}
 		}
+		changed += len(p.updates[id])
+	}
+	for _, id := range ids {
 		if len(p.deletes[id]) > 0 {
 			if err := h.applyMacEdit(nil, protocol.Delete{Note: id, IDs: p.deletes[id]}); err != nil {
 				log.Printf("export: %s: %v", c.path, err)
 			}
 		}
-		changed, deleted = changed+len(p.updates[id]), deleted+len(p.deletes[id])
-		if _, ok := p.made[id]; ok {
-			h.sendMade(id)
-		}
+		deleted += len(p.deletes[id])
 	}
 	h.mu.Unlock()
 	h.exporter.warnOnce(c.path, " left", p.left)
@@ -337,9 +329,6 @@ func center(els []excalidraw.Element) (x, y float64, ok bool) {
 //     block it lies in (note.BookLayout.At, the one place that decides
 //     it).
 //   - What the hub makes (generated, isHighlight) goes nowhere.
-//   - Where the last write had room for a note that does not exist (a
-//     page without a note, the book's own note), what goes there makes
-//     that note (p.made, newnotes.go).
 //
 // An edit is placed only when the file shows the note it goes to where
 // the last write put it (bookRecord.Gens); else it is unplaced. Which
@@ -355,14 +344,7 @@ func planBook(f *exportFile, rec *written, notes []*note.Note) *bookEdits {
 	cur := heldCanvas(f.id, notes, book.Layout, f.md != nil)
 	els, marked, left := f.elements(cur, rec.els())
 	updates, deletes, seen := fileEdits(els, marked, rec, cur)
-	p := &bookEdits{updates: map[string][]excalidraw.Element{}, deletes: map[string][]string{}, made: map[string]note.NewNote{},
-		els: asHeld(els, cur), seen: seen, left: left}
-	// takes reports whether the note id can take an element: it exists,
-	// or the last write had room for it.
-	takes := func(id string) bool {
-		_, room := book.Layout.New[id]
-		return byID[id] != nil || room
-	}
+	p := &bookEdits{updates: map[string][]excalidraw.Element{}, deletes: map[string][]string{}, els: asHeld(els, cur), seen: seen, left: left}
 
 	// owner returns the note and the note's own id of the element id of
 	// the canvas; direct when the note holds it under that id.
@@ -420,8 +402,8 @@ func planBook(f *exportFile, rec *written, notes []*note.Note) *bookEdits {
 		var out place
 		switch {
 		case from == "":
-			out = place{to: at, ok: takes(at)}
-		case mixed || !plain || at == from || !wasIn || !takes(at):
+			out = place{to: at, ok: byID[at] != nil}
+		case mixed || !plain || at == from || !wasIn || byID[at] == nil:
 			out = place{to: from, ok: true}
 		default:
 			out = place{to: at, moved: true, ok: true}
@@ -495,16 +477,9 @@ func planBook(f *exportFile, rec *written, notes []*note.Note) *bookEdits {
 			el.FrameID = &frame
 		}
 		p.updates[to] = append(p.updates[to], el)
-		if byID[to] == nil {
-			p.made[to] = book.Layout.New[to]
-		}
 	}
 	for to, m := range renames {
-		var held []excalidraw.Element
-		if byID[to] != nil {
-			held = byID[to].Elements
-		}
-		for _, el := range held {
+		for _, el := range byID[to].Elements {
 			if _, ok := m[note.CanvasPrefix(to)+el.ID]; !ok {
 				m[note.CanvasPrefix(to)+el.ID] = el.ID
 			}

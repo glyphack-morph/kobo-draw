@@ -173,49 +173,19 @@ type Block struct {
 }
 
 // BookLayout says where each note of a book canvas lies (Notes, by note
-// id) and which note each place of the canvas belongs to (Blocks). New
-// holds the notes the canvas has room for that do not exist yet, by the
-// id a note made there gets (NewNoteID): a page shown without a note
-// (-book-pages=all) and, for a book without one, the book's own note
-// above the pages. Notes holds where they lie too.
+// id) and which note each place of the canvas belongs to (Blocks).
 type BookLayout struct {
-	Notes  map[string]Offset  `json:"notes"`
-	Blocks []Block            `json:"blocks"`
-	New    map[string]NewNote `json:"new,omitempty"`
-}
-
-// NewNote is a note a book canvas has room for: a page note of Page, or
-// the book's own note when Page is nil.
-type NewNote struct {
-	Page *Page `json:"page,omitempty"`
-}
-
-// NewNoteID is the id of the note made on the Mac in the book canvas id
-// for page (nil for the book's own note): the same every time, so a note
-// is made once however often the canvas is read. Hex and a dash only, as
-// the tablet takes them and note.CanvasPrefix tells them apart.
-func NewNoteID(id string, page *Page) string {
-	key := id + "\x00own"
-	if page != nil {
-		key = id + "\x00" + page.Layout + "\x00" + strconv.Itoa(page.N)
-	}
-	sum := sha256.Sum256([]byte(key))
-	return "mac-" + hex.EncodeToString(sum[:8])
-}
-
-// room records in l the note new, with the id NewNoteID gives it, at o.
-func (l *BookLayout) room(id string, page *Page, o Offset) string {
-	nid := NewNoteID(id, page)
-	l.Notes[nid] = o
-	l.New[nid] = NewNote{Page: page}
-	return nid
+	Notes  map[string]Offset `json:"notes"`
+	Blocks []Block           `json:"blocks"`
 }
 
 // At is the one place that decides which note a place of a book canvas
 // belongs to: the note of the block that holds x, y, else of the nearest
 // block (a page shown without a note, or a column without one, lies
-// between blocks that have one), the first of them on a tie. "" when
-// there is no block at all.
+// between blocks that have one), the first of them on a tie. Nearest is
+// by the distance across plus the distance down to the block's edge. ""
+// when there is no block at all. Only notes that exist have blocks: the
+// Mac never makes a note.
 func (l *BookLayout) At(x, y float64) string {
 	best, far := "", Unbounded
 	for _, b := range l.Blocks {
@@ -257,12 +227,11 @@ func CanvasPrefix(noteID string) string {
 // limit upwards (but in the first column only to half the gap below the
 // sheets when there are any) and the last page's without limit
 // downwards; it belongs to the page's first note. A page shown without a
-// note (-book-pages=all) has a band the same way, for the note made there
-// (BookLayout.New). The sheets share the first column's width, each from
+// note (-book-pages=all) has no block: what lies there belongs to the
+// nearest page with a note (see At). The sheets share the first column's width, each from
 // half the gap above it to half the gap below, the top one without limit;
 // when no sheet holds anything, the first sheet gets all of the room
-// above the pages and lies with its y 0 PageGap above them, and so does
-// the own note made there when the book has none.
+// above the pages and lies with its y 0 PageGap above them.
 //
 // Ids: an element of a note gets CanvasPrefix of its note in front of its
 // id, and its group and frame ids and its references to other elements
@@ -273,7 +242,7 @@ func CanvasPrefix(noteID string) string {
 func BookCanvas(id, name string, book *Book, sheets []*Note, columns []CanvasColumn, pdf string) (*Note, *BookLayout, []excalidraw.EmbeddedFile) {
 	c := New(id, name, 0)
 	c.Kobodraw.Book = book.clone()
-	layout := &BookLayout{Notes: map[string]Offset{}, New: map[string]NewNote{}}
+	layout := &BookLayout{Notes: map[string]Offset{}}
 	var under, labels, ink []excalidraw.Element
 	var links []excalidraw.EmbeddedFile
 	var blocks []Block
@@ -283,7 +252,7 @@ func BookCanvas(id, name string, book *Book, sheets []*Note, columns []CanvasCol
 		if i > 0 {
 			prefix = "c" + strconv.Itoa(i) + "_"
 		}
-		u, l, k, b, bands := column(c, id, prefix, col, pdf != "", layout)
+		u, l, k, b, bands := column(c, id, prefix, col.Pages, pdf != "", layout)
 		dx := 0.0
 		if i == 0 {
 			top = b.y1
@@ -303,13 +272,6 @@ func BookCanvas(id, name string, book *Book, sheets []*Note, columns []CanvasCol
 				o := layout.Notes[n.ID()]
 				o.DX += dx
 				layout.Notes[n.ID()] = o
-			}
-		}
-		for _, band := range bands {
-			if _, ok := layout.New[band.Note]; ok {
-				o := layout.Notes[band.Note]
-				o.DX += dx
-				layout.Notes[band.Note] = o
 			}
 		}
 		if i > 0 {
@@ -342,7 +304,7 @@ func BookCanvas(id, name string, book *Book, sheets []*Note, columns []CanvasCol
 	for _, s := range sheets {
 		c.took(s)
 	}
-	sheetEls, sheetBands := sheetsAbove(id, sheets, top, layout)
+	sheetEls, sheetBands := sheetsAbove(sheets, top, layout)
 	if len(sheetBands) > 0 && firstBands > 0 {
 		blocks[0].Y1 = top - PageGap/2
 	}
@@ -377,9 +339,9 @@ type area struct{ x1, y1, x2, y2 float64 }
 // PageGap below the bottom of the block before it; the first page lies at
 // y 0. The ink of a page note is moved by its page's offset and otherwise
 // copied as it is.
-func column(c *Note, id, prefix string, col CanvasColumn, linked bool, layout *BookLayout) (under, labels, ink []excalidraw.Element, b area, bands []Block) {
+func column(c *Note, id, prefix string, pages []CanvasPage, linked bool, layout *BookLayout) (under, labels, ink []excalidraw.Element, b area, bands []Block) {
 	y := 0.0
-	for i, p := range col.Pages {
+	for i, p := range pages {
 		n := prefix + strconv.Itoa(p.N)
 		label := stampText("label_"+n, "p. "+strconv.Itoa(p.N), int64(p.N))
 		top, bottom := -label.Height-stampGap, p.H
@@ -405,13 +367,9 @@ func column(c *Note, id, prefix string, col CanvasColumn, linked bool, layout *B
 		for _, pn := range p.Notes {
 			layout.Notes[pn.ID()] = Offset{DY: y}
 		}
-		owner := ""
 		if len(p.Notes) > 0 {
-			owner = p.Notes[0].ID()
-		} else {
-			owner = layout.room(id, &Page{N: p.N, W: p.W, H: p.H, Layout: col.Layout}, Offset{DY: y})
+			bands = append(bands, Block{Note: p.Notes[0].ID(), Y1: y + top - PageGap/2, Y2: y + bottom + PageGap/2})
 		}
-		bands = append(bands, Block{Note: owner, Y1: y + top - PageGap/2, Y2: y + bottom + PageGap/2})
 		ink = append(ink, els...)
 		label.Y = y - label.Height - stampGap
 		labels = append(labels, label)
@@ -432,9 +390,8 @@ func column(c *Note, id, prefix string, col CanvasColumn, linked bool, layout *B
 // is none. The first sheet lies right above the pages, each further one
 // above the one before. An empty sheet takes no room. It returns their
 // elements and their bands (see BookCanvas) and puts their offsets into
-// layout, with the room for an own note of the book canvas id when there
-// is no sheet.
-func sheetsAbove(id string, sheets []*Note, top float64, layout *BookLayout) ([]excalidraw.Element, []Block) {
+// layout.
+func sheetsAbove(sheets []*Note, top float64, layout *BookLayout) ([]excalidraw.Element, []Block) {
 	var out []excalidraw.Element
 	var bands []Block
 	below := top
@@ -462,16 +419,8 @@ func sheetsAbove(id string, sheets []*Note, top float64, layout *BookLayout) ([]
 		top = b.y1 + dy
 		out = append(out, els...)
 	}
-	if len(bands) == 0 {
-		// All the room above the pages, for the first sheet or, with none,
-		// for the book's own note made there.
-		owner := ""
-		if len(sheets) > 0 {
-			owner = sheets[0].ID()
-		} else {
-			owner = layout.room(id, nil, Offset{DY: below - PageGap})
-		}
-		bands = append(bands, Block{Note: owner, Y1: -Unbounded, Y2: below - PageGap/2})
+	if len(bands) == 0 && len(sheets) > 0 {
+		bands = append(bands, Block{Note: sheets[0].ID(), Y1: -Unbounded, Y2: below - PageGap/2})
 	}
 	return out, bands
 }
