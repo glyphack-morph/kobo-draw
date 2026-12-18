@@ -465,10 +465,7 @@ end
 -- finds those of its page (drawXPointerSavedHighlight: KOReader keeps them
 -- in book order), on the raw document turned to page n and back. Only the
 -- part of a highlight on this page shows.
-local function flowing_page(ui, page)
-    local cre = ui.document._document
-    local pos = cre:getCurrentPos()
-    cre:gotoPage(page.n)
+local function flowing_highlights(ui, cre, page)
     local top = cre:getCurrentPos()
     local bottom = top + page.h
     local out = {}
@@ -489,7 +486,25 @@ local function flowing_page(ui, page)
             end
         end
     end
+    return out
+end
+
+-- Runs fn(cre, ...) with the raw document of a flowing book turned to page
+-- n, and turns it back whatever happens. Returns pcall's results.
+local function on_flowing_page(ui, n, fn, ...)
+    local cre = ui.document._document
+    local pos = cre:getCurrentPos()
+    cre:gotoPage(n)
+    local ok, out = pcall(fn, cre, ...)
     cre:gotoPos(pos)
+    return ok, out
+end
+
+local function flowing_page(ui, page)
+    local ok, out = on_flowing_page(ui, page.n, function(cre) return flowing_highlights(ui, cre, page) end)
+    if not ok then
+        error(out, 0)
+    end
     return out
 end
 
@@ -699,15 +714,10 @@ pages), boxes } with boxes the line boxes { x, y, w, h } in note units, or
 nil when no point of the stroke lies on a word.
 ]]
 function Highlights.find(ui, page, xs, ys, n)
-    local doc = ui.document
     if not ui.rolling then
         return fixed_words(ui, page, xs, ys, n)
     end
-    local cre = doc._document
-    local pos = cre:getCurrentPos()
-    cre:gotoPage(page.n)
-    local ok, found = pcall(flowing_words, cre, page, xs, ys, n)
-    cre:gotoPos(pos)
+    local ok, found = on_flowing_page(ui, page.n, flowing_words, page, xs, ys, n)
     if not ok then
         require("logger").warn("kobodraw: no words under the highlighter:", found)
         return nil

@@ -334,6 +334,10 @@ local function main(ui)
         local rs = rects(c.note, made)
         T.truthy(#rs >= 3, "a rectangle per line")
         T.eq(#reader_boxes(made, k), #rs, "as many as KOReader's boxes")
+        -- The copy made at the lift is what the reader gives for the page:
+        -- showing the page again replaces nothing (undo keeps its elements).
+        T.eq(c:show_highlights(), nil, "the copy made at the lift differs from the reader's")
+        T.eq(#rects(c.note, made), #rs)
         local all = rects(c.note)
         T.eq(c.note.elements[#all], all[#all], "the rectangles are at the bottom")
         T.truthy(not Highlights.is(c.note.elements[#c.note.elements]), "the ink on top")

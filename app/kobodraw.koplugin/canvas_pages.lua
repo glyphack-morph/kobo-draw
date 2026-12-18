@@ -132,8 +132,9 @@ function CanvasPages.install(Canvas)
         self.renderer.backdrop = self.backdrop
         self:setup_pictures()
         pages:left(old)
-        self:sync_page_note()
+        -- The highlights first: the hub is sent the note as it shows.
         self:show_highlights()
+        self:sync_page_note()
         self:full_repaint("partial")
     end
 

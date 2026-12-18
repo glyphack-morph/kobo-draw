@@ -282,8 +282,10 @@ function CanvasColumn.install(Canvas)
         self.renderer.paper = e.paper
         self.autosaver = e.autosaver or self:new_autosaver()
         e.autosaver = self.autosaver
+        -- The highlights first: the hub is sent the note as it shows.
+        local box = self:show_highlights()
         self:sync_page_note()
-        self:show_box(self:show_highlights())
+        self:show_box(box)
         return true
     end
 

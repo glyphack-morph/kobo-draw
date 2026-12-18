@@ -849,15 +849,16 @@ function Renderer:paint_element(bb, el, view, t)
     local w = t == "freedraw" and self:pen_width(el.strokeWidth, view.scale)
         or self:pixel_width(el.strokeWidth, view.scale)
     local fill = el.backgroundColor
+    local highlight = t == "rectangle" and Highlights.is(el)
     if not rough and fill and fill ~= "transparent" and Style.applies(t, "backgroundColor") then
-        if t == "rectangle" and not self.turning and Highlights.is(el) then
+        if highlight and not self.turning then
             self:multiply_rect(bb, el, view, self:color(fill))
         else
             self:draw_fill(bb, el, view, self:color(fill, el.opacity))
         end
     end
-    -- A shape without outline, as Excalidraw draws a transparent stroke.
-    if el.strokeColor == "transparent" and t ~= "text" then
+    -- A highlight of the book is its fill alone: no outline.
+    if highlight then
         return
     end
     local style = el.strokeStyle
