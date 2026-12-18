@@ -880,7 +880,7 @@ function Canvas:make_buffers()
     self.canvas_bb = Blitbuffer.new(self.sw, self.sh, Screen.bb:getType())
     self.toolbar = Toolbar.new{ width = self.sw, screen_height = self.sh, renderer = self.renderer,
         icon_dir = Toolbar.icons_dir(), right = self.settings:get("bars_right") and true or false,
-        book = self.pages ~= nil }
+        book = self:beside_page() }
     if self.diag.enabled then
         self.toolbar.extra_height = DIAG_HEIGHT
     end
@@ -4575,11 +4575,19 @@ function Canvas:share_note()
     self:open_koreader_ui(function() self.on_share(self.note, nil) end)
 end
 
+-- True when the open note is the note of one page of a book: a page
+-- canvas, or a note of another layout of a flowing book opened on the
+-- picture of its page (PageNotes.open_other). It has the Book button and
+-- no Rename.
+function Canvas:beside_page()
+    return self.note.page ~= nil
+end
+
 -- True when the Rename button renames the open note: not on the card
--- screen, which shows one card of a book note, nor in a page canvas,
--- whose note is one page's piece and is in no list.
+-- screen, which shows one card of a book note, nor beside a page, whose
+-- note is one page's piece and is in no list.
 function Canvas:can_rename()
-    return not self.card and not self.pages
+    return not self.card and not self:beside_page()
 end
 
 -- The Rename button: asks for a new name over the note, the way Rename in

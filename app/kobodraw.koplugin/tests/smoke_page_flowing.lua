@@ -299,6 +299,8 @@ T.case("a note of another layout opens on the picture of its page", function()
     local c = Canvas.current()
     T.eq(c.note.id, first_id)
     T.eq(c.pages, nil, "no page turns: its page is no page of the book as shown")
+    T.eq(c.toolbar:hit(10, 2 * c.toolbar.CELL + 10, c.state), "book", "the Book button goes back to reading here too")
+    T.falsy(c:can_rename(), "no Rename for one page's piece")
     T.truthy(c.backdrop and c.backdrop.picture, "on its picture")
     T.eq((Env.decoded or 0), decoded + 1, "decoded once")
     -- The smoke decoder gives a grey picture.
