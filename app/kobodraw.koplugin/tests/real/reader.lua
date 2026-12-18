@@ -26,7 +26,8 @@ local function main(ui)
     -- same part of the page as the reader renders it.
     local function canvas_shows_page(c, w, h)
         local sx, sy, W, H = c.backdrop:screen_rect(c:shown_view())
-        return D.screen_shows_page(ui, c.note.page.n, sx, sy, W, H, 0, 160, w or SW, (h or SH) - 160)
+        local top = D.below_toolbar(c)
+        return D.screen_shows_page(ui, c.note.page.n, sx, sy, W, H, 0, top, w or SW, (h or SH) - top)
     end
 
     local plugin = ui and ui.kobodraw
@@ -348,6 +349,31 @@ local function main(ui)
         T.eq(Canvas.current(), nil)
         T.eq(ui:getCurrentPage(), stroke_page + 1, "the reader is not on the page the canvas closed on")
         T.eq(plugin.shared.store:find_page(plugin:open_book(), stroke_page + 1), nil, "a page only looked at left a file")
+        ui:handleEvent(Event:new("GotoPage", stroke_page))
+        wait(1)
+    end)
+
+    T.case("the Book button under the corner arrows: a finger tap and a pen tap go back to the reader", function()
+        -- The third cell of the corner column (Toolbar.CELL is 76).
+        local bx, by = 38, 2 * 76 + 38
+        for i, tool in ipairs({ TOOL_FINGER, TOOL_PEN }) do
+            ui:handleEvent(Event:new("GotoPage", stroke_page))
+            wait(1)
+            PageNotes.open(plugin, "right")
+            wait(1.5)
+            local pc = Canvas.current()
+            T.truthy(pc and pc.pages, "no page canvas")
+            T.eq(pc.toolbar:hit(bx, by, pc.state), "book", "no Book button under the arrows")
+            key("RPgFwd")
+            wait(1.5)
+            if i == 1 then
+                shot("06b-canvas-book-button")
+            end
+            contact(tool, tool == TOOL_PEN and 1 or 0, bx, by, bx, by, 1)
+            wait(1.5)
+            T.eq(Canvas.current(), nil, "the Book button did not close the canvas")
+            T.eq(ui:getCurrentPage(), stroke_page + 1, "the reader is not on the page shown")
+        end
         ui:handleEvent(Event:new("GotoPage", stroke_page))
         wait(1)
     end)

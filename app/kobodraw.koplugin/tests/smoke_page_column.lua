@@ -455,6 +455,38 @@ T.case("a save that fails keeps the canvas open and says so", function()
     T.eq(#store:load(store:find_page(book, 4)).elements, 1)
 end)
 
+T.case("the Book button under the toggles closes the column, saved, on the page in the middle", function()
+    -- The third cell of the corner column (Toolbar.CELL is 76).
+    local bx, by = 38, 2 * 76 + 38
+    lefts = {}
+    local c = open(3)
+    T.eq(c.toolbar:corner_cells(), 3, "a Book button in the column of pages")
+    Env.stroke({ 300, 700, 400, 720 }, { after = 0.1 })
+    T.eq(c.note.page.n, 4)
+    local id = c.note.id
+    local count = #c.note.elements
+    key("RPgFwd")
+    -- A finger tap.
+    Env.advance(0.5)
+    c:onTouch()
+    c:onTap(nil, { pos = { x = bx, y = by } })
+    Env.tick()
+    T.eq(Canvas.current(), nil, "a finger tap closed it")
+    T.eq(reader:getCurrentPage(), 4, "the reader on the page in the middle")
+    T.eq(lefts[#lefts], 4)
+    T.eq(#store:load(id).elements, count, "page 4's note saved")
+    -- A pen tap.
+    c = open(3)
+    Env.stroke({ 300, 300, 400, 320 }, { after = 0.1 })
+    local id3, count3 = c.note.id, #c.note.elements
+    Env.advance(0.5)
+    Env.pen_tap(bx, by)
+    T.eq(Canvas.current(), nil, "a pen tap closed it")
+    T.eq(reader:getCurrentPage(), 3)
+    T.eq(#store:load(id3).elements, count3, "page 3's note saved")
+    Env.check_errors()
+end)
+
 T.case("the setting switches between the two ways", function()
     Env.choose_setting(plugin, "Notes beside a page", "One page at a time")
     T.eq(settings:get("page_notes"), "page")

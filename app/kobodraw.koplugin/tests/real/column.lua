@@ -109,7 +109,7 @@ local function main(ui)
         local worst = 0
         local list, cv = rects(c)
         for _, r in ipairs(list) do
-            local x1, y1 = math.max(0, r.x + 1), math.max(160, r.y + 1)
+            local x1, y1 = math.max(0, r.x + 1), math.max(D.below_toolbar(c), r.y + 1)
             local x2, y2 = math.min(SW, r.x + r.w - 1), math.min(SH, r.y + r.h - 1)
             local zoom = cv.scale * c.column.layout.w / ui.document:getNativePageDimensions(r.n).w
             local share = D.screen_shows_page(ui, r.n, r.x, r.y, r.w, r.h, x1, y1, x2 - x1, y2 - y1, zoom)
@@ -175,7 +175,7 @@ local function main(ui)
                 for _, r in ipairs(list) do
                     local x = math.floor((math.max(r.x, 0) + math.min(r.x + r.w, SW)) / 2)
                     for _, y in ipairs({ r.y, r.y + r.h - 1 }) do
-                        if r.n ~= 2 and y >= 160 and y < SH then
+                        if r.n ~= 2 and y >= D.below_toolbar(c) and y < SH then
                             T.truthy(bb:getPixel(x, y):getColor8().a < 0x40, "no outline at page " .. r.n .. ", y " .. y)
                         end
                     end
@@ -267,7 +267,8 @@ local function main(ui)
             pages_right(c, "zoomed out")
             -- Above the first page and below the last: white, no outline.
             local first, last = list[1], list[#list]
-            local above = D.dark(Screen.bb, first.x, 160, first.w, math.max(0, first.y - 162))
+            local top = D.below_toolbar(c)
+            local above = D.dark(Screen.bb, first.x, top, first.w, math.max(0, first.y - top - 2))
             local below = D.dark(Screen.bb, last.x, last.y + last.h + 2, last.w, SH - last.y - last.h - 2)
             note("dark pixels above page 1:", above, "; below page", last.n .. ":", below)
             T.eq(first.n, 1)
