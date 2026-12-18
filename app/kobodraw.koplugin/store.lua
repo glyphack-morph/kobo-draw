@@ -685,18 +685,19 @@ function Autosaver:overdue()
     return self.dirty and self.max_age ~= nil and self.now() - self.last_save > self.max_age and not self.down()
 end
 
--- Saves now if anything changed. Returns true when the note is on disk.
+-- Saves now if anything changed. Returns true when the note is on disk,
+-- else nil and why the save failed (Store:save).
 function Autosaver:flush()
     self.unschedule(self.task)
     if not self.dirty then
         return true
     end
-    local ok = self.store:save(self.note)
+    local ok, err = self.store:save(self.note)
     if ok then
         self.dirty = false
         self.last_save = self.now()
     end
-    return ok
+    return ok, err
 end
 
 -- Forgets unsaved changes and the save that waits for them, for a note

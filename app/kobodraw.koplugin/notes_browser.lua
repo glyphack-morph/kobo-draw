@@ -426,19 +426,22 @@ function NotesBrowser:sync(id, name)
     })
 end
 
--- Asks for a new name and saves the note under it. The note is loaded
--- again when Rename is tapped, so ink a sync stored while the dialog was
--- open stays; a failed save is said, and the note keeps its old name (the
--- file is replaced whole or not at all).
-function NotesBrowser:rename(id)
-    local note = self:load(id)
-    if not note then
-        return
-    end
+-- Asks for a new name for a note and saves it under it: the one rename of
+-- the notes list and of the Rename button of an open note. opts: name
+-- (the name the dialog starts with); get_note(), the note to rename, asked
+-- for when Rename is tapped, so ink a sync stored while the dialog was
+-- open stays (nil: it is gone, which get_note said already); save(note),
+-- which saves it and returns ok, err; on_done(ok), run after a rename was
+-- tried. An empty name changes nothing. A failed save is said, and the
+-- note keeps its old name, in memory too, so no later save writes the new
+-- one (the file is replaced whole or not at all). The dialog is modal, so
+-- it also shows above the canvas.
+function NotesBrowser.ask_rename(opts)
     local dialog
     dialog = InputDialog:new{
         title = _("Rename note"),
-        input = note.name,
+        input = opts.name,
+        modal = true,
         buttons = {
             {
                 {
@@ -455,19 +458,21 @@ function NotesBrowser:rename(id)
                         if not name or name:match("^%s*$") then
                             return
                         end
-                        local now = self:load(id)
-                        if not now then
+                        local note = opts.get_note()
+                        if not note then
                             return
                         end
-                        now.name = name
-                        now:touch(os.time())
-                        local ok, err = self.store:save(now)
+                        local old = note.name
+                        note.name = name
+                        note:touch(os.time())
+                        local ok, err = opts.save(note)
                         if not ok then
+                            note.name = old
                             UIManager:show(InfoMessage:new{
                                 text = T(_("The note could not be renamed: %1\nIt keeps its old name."), tostring(err)),
                             })
                         end
-                        self:reload()
+                        opts.on_done(ok)
                     end,
                 },
             },
@@ -475,6 +480,21 @@ function NotesBrowser:rename(id)
     }
     UIManager:show(dialog)
     dialog:onShowKeyboard()
+end
+
+-- Rename in the list: the note is loaded from its file when Rename is
+-- tapped.
+function NotesBrowser:rename(id)
+    local note = self:load(id)
+    if not note then
+        return
+    end
+    NotesBrowser.ask_rename{
+        name = note.name,
+        get_note = function() return self:load(id) end,
+        save = function(now) return self.store:save(now) end,
+        on_done = function() self:reload() end,
+    }
 end
 
 -- Asks whether to delete the note named `name` from this device and runs

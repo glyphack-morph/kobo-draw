@@ -14,7 +14,10 @@ Covers a picture the Mac adds to the open note (fetched on the files
 connection and drawn, also when it comes while the pen is down, where it
 waits for the pen to lift), and the Mac's changes to a note that is not
 open (dropped while it is closed, then taken from the hub's merged copy
-when it opens, with the new picture fetched and drawn). Run on its own:
+when it opens, with the new picture fetched and drawn). Also a rename of
+the open note with the Rename button: the hub gets the new name at once
+while connected, with the note at the next connection otherwise, and
+nothing after a failed save. Run on its own:
 
   luajit tests/smoke_mac_edits.lua
 
@@ -571,6 +574,63 @@ T.case("Send to Mac never sends a note whose file broke after the notes list che
     T.eq(f:read("*a"), broken, "the file is left as it is")
     f:close()
     store:delete(id)
+    Env.check_errors()
+end)
+
+-- Renames the open note with the Rename button of the side bar, typing
+-- `name`.
+local function rename(c, name)
+    if not c.state.side_open then
+        c:on_button("side")
+    end
+    c:on_button("rename_note")
+    T.eq(Env.top().kind, "input", "the rename dialog is on top")
+    Env.top().typed = name
+    Env.press_top("Rename")
+end
+
+-- The names of note `id` in the snapshots the tablet sent since line
+-- number `from`.
+local function sent_names(id, from)
+    local out = {}
+    for i = from, #Hub.heard do
+        local m = Hub.heard[i].msg
+        if m.t == "note" and type(m.note) == "table" and m.note.kobodraw.id == id then
+            out[#out + 1] = m.note.appState.name
+        end
+    end
+    return out
+end
+
+T.case("a rename of the open note goes to the hub at once, or with the note at the next connection", function()
+    -- Renamed before the tablet connected: the note goes with its new name.
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    local id = c.note.id
+    Env.stroke({ 100, 100, 150, 130, 200, 100 })
+    rename(c, "Before connecting")
+    connect(c)
+    T.eq(Hub.docs[id].appState.name, "Before connecting")
+    -- Renamed while connected: a snapshot goes at once.
+    local from = #Hub.heard + 1
+    rename(c, "While connected")
+    pump(5)
+    T.same(sent_names(id, from), { "While connected" })
+    T.eq(Hub.docs[id].appState.name, "While connected")
+    -- A failed save sends nothing.
+    from = #Hub.heard + 1
+    store.save = function() return nil, "No space left on device" end
+    local ok, err = pcall(rename, c, "Not saved")
+    store.save = nil
+    assert(ok, err)
+    Env.UIManager:close(Env.top())
+    Env.tick()
+    pump(5)
+    T.same(sent_names(id, from), {})
+    T.eq(Hub.docs[id].appState.name, "While connected")
+    Env.UIManager:close(c)
+    Env.tick()
     Env.check_errors()
 end)
 

@@ -1555,6 +1555,7 @@ function Canvas:toolbar_state()
     s.mouse_shown = s.connected or s.mouse
     s.can_delete_note = self.on_notes ~= nil and not self.card
     s.can_share = self.on_share ~= nil and not self.card
+    s.can_rename = not self.card
     s.has_selection = self.selection ~= nil
     s.paper = Paper.of(self.note)
     s.paper_on = s.paper ~= "none"
@@ -4351,6 +4352,7 @@ local ACTION_BUTTONS = {
     clear = function(self) self:confirm_clear() end,
     delete_note = function(self) self:confirm_delete_note() end,
     notes = function(self) self:leave_for_notes() end,
+    rename_note = function(self) self:rename_note() end,
     share = function(self) self:share_note() end,
     sync = function(self) self:sync_now() end,
     clean = function(self) self:full_repaint("full") end,
@@ -4464,6 +4466,37 @@ function Canvas:share_note()
         return
     end
     self:open_koreader_ui(function() self.on_share(self.note, nil) end)
+end
+
+-- The Rename button: asks for a new name over the note, the way Rename in
+-- the notes list does (NotesBrowser.ask_rename). The note renamed is the
+-- open one in memory, taken when Rename is tapped: it holds every stroke
+-- and every change a sync brought meanwhile, of which its file is only
+-- the last saved copy, so loading the file here would lose ink. It is
+-- saved at once (with what else waits to be saved) and, after a save,
+-- sent to the Mac whole, since no element line carries the name; when the
+-- Mac is not connected the welcome after reconnecting sends it. Not on
+-- the card screen, which shows one card of a book note (see
+-- toolbar_state).
+function Canvas:rename_note()
+    if self.card then
+        return
+    end
+    self:open_koreader_ui(function()
+        NotesBrowser.ask_rename{
+            name = self.note.name,
+            get_note = function() return self.active and self.note or nil end,
+            save = function()
+                self.autosaver:mark_dirty()
+                return self.autosaver:flush()
+            end,
+            on_done = function(ok)
+                if ok and self.sync then
+                    self.sync:send_snapshot(self.note)
+                end
+            end,
+        }
+    end)
 end
 
 -- Closes the note and shows the notes list.

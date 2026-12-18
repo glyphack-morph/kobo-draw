@@ -96,14 +96,16 @@ Toolbar.TOP_BUTTONS = {
 -- note holds a Mac screen picture, has_menu when KOReader's top menu can
 -- be opened, connected while the sync client is connected to the Mac
 -- (Mac asks it for a picture of its screen), mouse_shown while connected
--- or while mouse mode is on (so it can always be switched off), and
--- can_delete_note when the open note can be deleted from the canvas (not
--- on the card screen, which shows one card of a book note). Menu opens
+-- or while mouse mode is on (so it can always be switched off),
+-- can_delete_note when the open note can be deleted from the canvas and
+-- can_rename when it can be renamed there (neither on the card screen,
+-- which shows one card of a book note). Menu opens
 -- that menu, which also holds the frontlight and Wi-Fi controls, so the
 -- bar has no buttons of its own for those. Page gives the note its next
 -- page pattern (Paper.NEXT) and shows as pressed while the note has one
--- (state.paper_on). Clear empties the note; Delete deletes it from the
--- device and shows the notes list.
+-- (state.paper_on). Rename asks for a new name for the note, as the notes
+-- list does. Clear empties the note; Delete deletes it from the device
+-- and shows the notes list.
 Toolbar.SIDE_BUTTONS = {
     { id = "sync", label = "" },
     { id = "lock", label = "Lock", icon = "lock", toggle = "pan_lock" },
@@ -121,6 +123,7 @@ Toolbar.SIDE_BUTTONS = {
     { id = "screenshot", label = "Mac", icon = "screen", only_if = "connected" },
     { id = "background_off", label = "Hide", icon = "screen-off", only_if = "has_background" },
     { id = "notes", label = "Notes", icon = "notes" },
+    { id = "rename_note", label = "Rename", icon = "rename", only_if = "can_rename" },
     { id = "share", label = "Share", icon = "mail", only_if = "can_share" },
     { id = "clear", label = "Clear", icon = "clear" },
     { id = "delete_note", label = "Delete", icon = "trash", only_if = "can_delete_note" },

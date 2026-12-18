@@ -1,7 +1,9 @@
 --[[
 Smoke test of the side bar: the Mouse and Mac buttons that show only
 while connected, the Delete button that deletes the open note and shows
-the notes list, finger taps on the page while Lock is on, and pen taps
+the notes list, the Rename button that renames it (the file, the notes
+list and the email subject follow; an empty name, the same name and a
+failed save; none on the card screen), finger taps on the page while Lock is on, and pen taps
 outside the selection frame with every tool. Loads the real main.lua and
 canvas over the stand-ins of tests/smoke_env.lua. Run on its own:
 
@@ -224,6 +226,113 @@ T.case("no Delete without a notes list to go to", function()
     Env.check_errors()
 end)
 
+-- Taps Rename on the side bar (opened first when closed) and returns the
+-- dialog, which must be on top.
+local function open_rename(c)
+    if not c.state.side_open then
+        c:on_button("side")
+    end
+    tap_side(c, "rename_note")
+    local dialog = Env.top()
+    T.eq(dialog and dialog.kind, "input", "the rename dialog is on top of the note")
+    return dialog
+end
+
+-- The notes list's line of a note id, opened with the Notes button; the
+-- list is closed again and the note opened, which is returned.
+local function listed_name(c, id)
+    local name
+    tap_side(c, "notes")
+    T.eq(Env.top().title, "Notes")
+    for _, item in ipairs(Env.top().item_table) do
+        if item.note_id == id then name = item.text end
+    end
+    Env.UIManager:close(Env.top())
+    plugin:open_note(id)
+    Env.tick()
+    return name, canvas()
+end
+
+T.case("Rename sits next to Notes and renames the open note: file, notes list and email follow", function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    local id, old = c.note.id, c.note.name
+    c:on_button("side")
+    T.truthy(side_ids(c):find(",notes,rename_note,share,", 1, true), side_ids(c))
+    Env.stroke({ 150, 300, 200, 320, 260, 330 })
+    T.truthy(c.autosaver.dirty, "a stroke waits to be saved")
+    local dialog = open_rename(c)
+    T.eq(dialog.title, "Rename note")
+    T.eq(dialog.input, old, "the dialog starts with the name")
+    T.truthy(dialog.modal, "the dialog is modal")
+    T.falsy(c.autosaver.dirty, "the note was saved as the dialog opened")
+    -- The Mac adds a stroke while the dialog is open: it stays.
+    c:on_remote({ t = "update", note = id, el = { id = "from-mac", type = "freedraw", x = 10, y = 10,
+        points = { { 0, 0 }, { 20, 20 } }, updated = c.note.clock() + 1000 } })
+    local count = #c.note.elements
+    dialog.typed = "Lecture notes"
+    Env.press_top("Rename")
+    T.eq(c.note.name, "Lecture notes")
+    T.truthy(Env.top() == c, "nothing else is shown")
+    T.falsy(c.autosaver.dirty, "saved at once")
+    local stored = shared.store:load(id)
+    T.eq(stored.name, "Lecture notes", "the file has the new name")
+    T.eq(#stored.elements, count, "with the stroke and the Mac's stroke")
+    T.truthy(stored.by_id["from-mac"])
+    local listed
+    listed, c = listed_name(c, id)
+    T.eq(listed, "Lecture notes", "the notes list shows the new name")
+    -- Share by email takes the subject from the note it is handed.
+    local shared_note
+    c.on_share = function(n) shared_note = n end
+    c:on_button("share")
+    T.eq(require("kobodraw.messages").share_subject(shared_note.name, false), "Lecture notes")
+    clean(c, "after the rename")
+    Env.check_errors()
+end)
+
+T.case("Rename of the open note: an empty name, the same name and a failed save do what the notes list does", function()
+    local c = canvas()
+    local id = c.note.id
+    local name, updated = c.note.name, c.note.updated
+    local shown = #Env.widgets
+    -- An empty name changes nothing.
+    open_rename(c).typed = "   "
+    Env.press_top("Rename")
+    T.eq(c.note.name, name)
+    T.truthy(Env.top() == c, "nothing is said")
+    -- The same name saves again, as in the list, and says nothing.
+    Env.advance(5)
+    open_rename(c).typed = name
+    Env.press_top("Rename")
+    T.eq(c.note.name, name)
+    T.truthy(Env.top() == c, "nothing is said")
+    T.truthy(shared.store:load(id).updated > updated, "saved again")
+    T.eq(#Env.widgets_of("info", shown), 0)
+    -- A failed save says so; the note keeps its old name, in memory too,
+    -- so a later save does not write the new one.
+    Env.stroke({ 150, 500, 200, 520, 260, 530 })
+    open_rename(c).typed = "Never saved"
+    shared.store.save = function() return nil, "No space left on device" end
+    local ok, err = pcall(Env.press_top, "Rename")
+    shared.store.save = nil
+    assert(ok, err)
+    T.eq(Env.top().kind, "info", "the failure is said above the note")
+    T.eq(Env.top().text, "The note could not be renamed: No space left on device\nIt keeps its old name.")
+    Env.UIManager:close(Env.top())
+    Env.tick()
+    T.eq(c.note.name, name, "the open note keeps its old name")
+    T.truthy(c.autosaver.dirty, "the stroke still waits to be saved")
+    -- Closing for the notes list saves it, under the old name.
+    local count = #c.note.elements
+    T.eq(listed_name(c, id), name, "the notes list shows the old name")
+    local stored = shared.store:load(id)
+    T.eq(stored.name, name, "the file keeps the old name")
+    T.eq(#stored.elements, count, "with the stroke")
+    Env.check_errors()
+end)
+
 -- Puts a stroke in the note and selects it; returns the frame rect.
 local function select_stroke(c)
     local el
@@ -360,6 +469,9 @@ T.case("the card screen of a book note shows no Delete", function()
     T.falsy(c.toolbar:side_cell_rect("delete_note"), side_ids(c))
     c:confirm_delete_note()
     T.falsy(Env.top().kind == "confirm", "no confirmation either")
+    T.falsy(c.toolbar:side_cell_rect("rename_note"), "no Rename: " .. side_ids(c))
+    c:rename_note()
+    T.truthy(Env.top() == c, "no rename dialog either")
     clean(c, "card screen with the side bar")
     -- The whole book note, as in the notes list, can be deleted.
     c:leave_card(true)
@@ -367,6 +479,14 @@ T.case("the card screen of a book note shows no Delete", function()
     T.truthy(c.toolbar:side_cell_rect("delete_note"), side_ids(c))
     T.eq(#Cards.list(c.note), 1)
     clean(c, "whole book note")
+    -- And renamed, as in the notes list: it stays the book's note.
+    local book = c.note.book
+    open_rename(c).typed = "My reading notes"
+    Env.press_top("Rename")
+    T.eq(shared.store:load(c.note.id).name, "My reading notes")
+    T.eq(shared.store:find_book(book), c.note.id, "still the book's note")
+    T.eq(#Cards.list(c.note), 1)
+    clean(c, "renamed book note")
     Env.check_errors()
 end)
 
