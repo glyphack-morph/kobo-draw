@@ -41,6 +41,33 @@ func BlockID(noteID, elID string) string {
 	return string(b)
 }
 
+// MarkLegacyTextWrap gives each element with a non-empty boundElements
+// list customData.legacyTextWrap, as the plugin does when it loads a
+// drawing whose source names no plugin version, such as kobo-draw
+// (src/shared/ExcalidrawData.ts:540-543 and 702-718). A file written with
+// it leaves the plugin nothing to add there. An element whose customData
+// is no object is left as it is.
+func MarkLegacyTextWrap(els []Element) {
+	for i := range els {
+		bound, ok := decodeRaw(els[i].BoundElements)
+		if list, isList := bound.([]any); !ok || !isList || len(list) == 0 {
+			continue
+		}
+		v, ok := decodeRaw(els[i].CustomData)
+		custom, isObj := v.(map[string]any)
+		if v == nil {
+			custom, isObj = map[string]any{}, true
+		}
+		if !ok || !isObj || custom["legacyTextWrap"] == true {
+			continue
+		}
+		custom["legacyTextWrap"] = true
+		if b, err := json.Marshal(custom); err == nil {
+			els[i].CustomData = b
+		}
+	}
+}
+
 // TextBlock is one line of the Text Elements section.
 type TextBlock struct {
 	ID   string
