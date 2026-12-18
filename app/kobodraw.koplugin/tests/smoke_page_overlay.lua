@@ -328,16 +328,6 @@ T.case("a failure inside the paint never breaks the reader", function()
     Env.check_errors()
 end)
 
-T.case("a reflowable book gets no overlay and the list says why", function()
-    local epub = Env.new_reader{ epub = true }
-    epub.view = { view_modules = {}, registerViewModule = view.registerViewModule }
-    local p = KoboDraw:new{ ui = epub }
-    T.eq(next(epub.view.view_modules), nil)
-    local items = PageOverlay.menu_items(p:page_notes_opts())
-    T.eq(#items, 1)
-    T.eq(items[1].enabled, false)
-end)
-
 T.case("cost of a page with 300 strokes", function()
     local p20 = assert(store:new_page(os.time() + 4, book, { n = 20, w = 600, h = 800 }))
     local els = {}

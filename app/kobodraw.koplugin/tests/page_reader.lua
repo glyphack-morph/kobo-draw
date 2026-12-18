@@ -4,13 +4,16 @@ smoke_page_column.lua): the fake reader of smoke_env.lua given what
 page_notes.lua reads of KoboDraw's reader:
   - a ReaderView stand-in with state, visible_area and page_scroll
     (vendor/koreader/frontend/apps/reader/modules/readerview.lua, as
-    smoke_page_overlay.lua has it),
-  - the document of tests/fake_document.lua with getPageCount,
+    smoke_page_overlay.lua has it), or view_mode and state for a flowing
+    book (o.epub),
+  - the document of tests/fake_document.lua with getPageCount, a flowing
+    one for o.epub,
   - touch zones as InputContainer:registerTouchZones orders them
     (ui/widget/container/inputcontainer.lua: a zone runs before the ids
     in its overrides) and onGesture walks them (line 266: the first
     handler that returns true keeps the gesture), with readerpaging's
-    "paging_swipe" zone (readerpaging.lua, line 131) turning the page
+    "paging_swipe" zone (readerpaging.lua, line 131), or readerrolling's
+    "rolling_swipe", turning the page
     and the gestures plugin's "multiswipe" zone,
   - pan_scroll(dy), a pan that scrolled the page, put back at
     HandledAsSwipe.
@@ -26,21 +29,29 @@ local PageReader = {}
 function PageReader.new_reader(Env, o)
     PageReader.Env = Env
     local reader = Env.new_reader(o)
+    local doc = reader.paging and FakeDocument.new{ pages = 10 } or FakeDocument.flowing{ pages = 30 }
+    for k, v in pairs(doc) do
+        reader.document[k] = v
+    end
     if reader.paging then
-        local doc = FakeDocument.new{ pages = 10 }
-        for k, v in pairs(doc) do
-            reader.document[k] = v
-        end
         function reader.document:getPageCount() return self.pages end
         reader.document.getNativePageDimensions = doc.getNativePageDimensions
+        -- The page at zoom 1.5: 450 by 630 pixels, 75 from the left and 20
+        -- from the top (ReaderView's state and visible_area).
+        reader.view = {
+            page_scroll = false, page_gap = { height = 8 }, page_states = {},
+            state = { page = o.page or 3, zoom = 1.5, offset = { x = 75, y = 20 }, rotation = 0 },
+            visible_area = { x = 0, y = 0, w = 450, h = 630 },
+        }
+    else
+        -- A flowing book in page mode: the page is the screen
+        -- (readerview.lua drawPageView); rendering_state as ReaderRolling
+        -- has it while it lays the book out again.
+        reader.page = o.page or 3
+        reader.rolling.rendering_state = nil
+        reader.view = { view_mode = "page", state = { page = reader.page, offset = { x = 0, y = 0 } } }
     end
-    -- The page at zoom 1.5: 450 by 630 pixels, 75 from the left and 20
-    -- from the top (ReaderView's state and visible_area).
-    reader.view = {
-        page_scroll = false, page_gap = { height = 8 }, page_states = {},
-        state = { page = o.page or 3, zoom = 1.5, offset = { x = 75, y = 20 }, rotation = 0 },
-        visible_area = { x = 0, y = 0, w = 450, h = 630 },
-    }
+    reader.view.ui, reader.view.document = reader, reader.document
     -- registerTouchZones: a zone runs before the zones it overrides.
     reader.zones = {}
     function reader:registerTouchZones(list)
@@ -70,13 +81,17 @@ function PageReader.new_reader(Env, o)
         if ev.name == "HandledAsSwipe" and self.panned_from then
             self.view.state.offset.y, self.panned_from = self.panned_from, nil
         end
-        return handle(self, ev)
+        local r = handle(self, ev)
+        if ev.name == "GotoPage" then
+            self.view.state.page = ev.args[1]
+        end
+        return r
     end
     -- readerpaging's swipe zone: a swipe to the left turns forward; the
     -- gestures plugin's multiswipe zone (plugins/gestures.koplugin,
     -- setupGesture) keeps every multiswipe.
     reader:registerTouchZones({ {
-        id = "paging_swipe", ges = "swipe",
+        id = reader.paging and "paging_swipe" or "rolling_swipe", ges = "swipe",
         handler = function(ges)
             reader:handleEvent(Event:new("GotoViewRel", ges.direction == "west" and 1 or -1))
             return true

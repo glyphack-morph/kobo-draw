@@ -215,7 +215,7 @@ func (e *exporter) Reserve(notes []*note.Note) {
 		}
 		if id := canvasID(n); !e.books[id] {
 			e.books[id] = true
-			e.names.Assign(id, canvasName(n.Kobodraw.Book))
+			e.names.Assign(id, canvasName(n))
 		}
 	}
 }

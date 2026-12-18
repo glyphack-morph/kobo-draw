@@ -1,0 +1,354 @@
+--[[
+Smoke test of notes beside a page of a flowing book (EPUB and the rest
+crengine opens; flowing_page.lua): the real main.lua and canvas over the
+stand-ins of tests/smoke_env.lua, with the fake reader of
+tests/page_reader.lua showing the flowing document of
+tests/fake_document.lua in page mode.
+
+The pen swipe, the menu entry and the action open the page under the ink;
+the page keys turn pages in both ways of the setting; ink shows over the
+page in the reader; scroll mode, two pages and a book being laid out again
+are refused; after a layout change the old notes are not drawn, are
+listed as of another layout and open on the picture of their page (or on
+white, saying why), a new note of the same page is a note of its own, and
+the old ink shows again once the old layout is back. Run on its own:
+
+  luajit tests/smoke_page_flowing.lua
+]]
+
+local script = debug.getinfo(1, "S").source:sub(2)
+if script:sub(1, 1) ~= "/" then
+    script = io.popen("pwd"):read("*l") .. "/" .. script
+end
+local tests_dir = script:match("^(.*)/[^/]+$")
+local Env = dofile(tests_dir .. "/smoke_env.lua").setup{ w = 600, h = 800 }
+
+local T = require("helper")
+T.file("smoke_page_flowing.lua")
+
+local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
+local Blitbuffer = require("ffi/blitbuffer")
+local Canvas = require("kobodraw.canvas_widget")
+local Event = require("ui/event")
+local FakeDocument = dofile(tests_dir .. "/fake_document.lua")
+local FlowingPage = require("kobodraw.flowing_page")
+local Messages = require("kobodraw.messages")
+local PageNotes = require("kobodraw.page_notes")
+local PageOverlay = require("kobodraw.page_overlay")
+local PageReader = dofile(tests_dir .. "/page_reader.lua")
+
+local book_file = Env.data_dir .. "/Novel.epub"
+io.open(book_file, "wb"):close()
+local reader = PageReader.new_reader(Env, { file = book_file, page = 3, title = "Novel", epub = true })
+Env.ReaderUI.instance = reader
+local doc, cre = reader.document, reader.document._document
+local view = reader.view
+view.view_modules = {}
+function view:registerViewModule(name, widget)
+    widget.view = self
+    widget.ui = reader
+    self.view_modules[name] = widget
+end
+
+local plugin = KoboDraw:new{ ui = reader }
+local store, settings = plugin.shared.store, plugin.shared.settings
+settings:set("page_notes", "page")
+local book = plugin:open_book()
+plugin:onReaderReady()
+local overlay = view.view_modules[PageOverlay.NAME]
+
+local close, key, has_text = PageReader.close, PageReader.key, PageReader.has_text
+
+local function pen_swipe(x1, x2, y, direction)
+    Env.pen_down(x1, y)
+    Env.pen_move((x1 + x2) / 2, y)
+    Env.pen_up(x2, y)
+    local kept = reader:gesture{ ges = "swipe", direction = direction, time = Env.clock,
+        pos = { x = x1, y = y }, end_pos = { x = x2, y = y } }
+    Env.tick()
+    return kept
+end
+
+local function finger_swipe(x1, x2, y, direction)
+    Env.advance(0.2)
+    local kept = reader:gesture{ ges = "swipe", direction = direction, time = Env.clock,
+        pos = { x = x1, y = y }, end_pos = { x = x2, y = y } }
+    Env.tick()
+    return kept
+end
+
+local function go_to(n)
+    reader:handleEvent(Event:new("GotoPage", n))
+end
+
+local function rgb(bb, x, y)
+    local p = bb:getPixel(x, y):getColorRGB32()
+    return { p.r, p.g, p.b }
+end
+
+-- The reader's paint: the page as crengine draws it, then the view
+-- modules (readerview.lua line 258).
+local screen = Blitbuffer.new(600, 800, Blitbuffer.TYPE_BBRGB32)
+local function paint()
+    FlowingPage.draw(doc, view.state.page, screen)
+    for _, m in pairs(view.view_modules) do
+        m:paintTo(screen, 0, 0)
+    end
+end
+
+local function is_ink(bb, x, y)
+    local c = rgb(bb, x, y)
+    return c[1] < 0x40 and c[2] < 0x40 and c[3] < 0x40 and not (c[1] == 0x10 and c[2] == 0x10)
+end
+
+local function page_items()
+    for _, item in ipairs(plugin:book_menu_items()) do
+        if item.text == "Pages with notes" then
+            local items = item.sub_item_table_func()
+            local texts = {}
+            for i, it in ipairs(items) do
+                texts[i] = it.text
+            end
+            return items, texts
+        end
+    end
+end
+
+local function menu_entry()
+    for _, item in ipairs(plugin:book_menu_items()) do
+        if item.text == "Notes beside this page" then
+            return item
+        end
+    end
+end
+
+T.case("the layout names the hash, the page count and the view's size", function()
+    T.eq(FlowingPage.layout(doc), "1012 30 600x800")
+    T.eq(FlowingPage.layout(FakeDocument.new{}), nil, "fixed pages have none")
+end)
+
+T.case("the pen swipe zone runs first; a finger swipe turns the page", function()
+    T.truthy(overlay, "the overlay is a view module")
+    T.eq(reader.zones[1].id, PageNotes.ZONE)
+    local before = #reader.events
+    T.eq(finger_swipe(500, 100, 400, "west"), "rolling_swipe")
+    T.eq(Canvas.current(), nil)
+    T.eq(reader.events[before + 1].name, "GotoViewRel")
+end)
+
+T.case("a pen swipe opens the page as crengine draws it, at zoom 1, beside the canvas", function()
+    local draws = #doc.draws
+    T.eq(pen_swipe(500, 100, 400, "west"), PageNotes.ZONE)
+    local c = Canvas.current()
+    T.truthy(c and c.pages, "a page canvas")
+    T.same({ c.note.page.n, c.note.page.w, c.note.page.h, c.note.page.of, c.note.page.layout },
+        { 3, 600, 800, 30, "1012 30 600x800" }, "the page is the view, with the layout")
+    T.near(c.view.scale, 1, 1e-12)
+    T.near((c.view:to_screen(600, 0)), 200, 1e-9, "the page's right edge at a third")
+    T.eq(#doc.draws, draws + 1, "drawn once")
+    T.same(doc.draws[#doc.draws], { page = 3, w = 600, h = 800, color = true },
+        "the whole view, in colour, straight into the held page")
+    T.eq(cre.page, 1, "crengine is back where it was")
+    -- The red block at (460..580, 740..780) of the page shows 400 pixels
+    -- to the left.
+    T.same(rgb(c.canvas_bb, 100, 760), FakeDocument.RED, "the page under the canvas")
+    close(c)
+    T.eq(next(store:book_pages(book, FlowingPage.layout(doc))), nil, "a page only looked at leaves no file")
+end)
+
+T.case("the menu entry and the action open it too", function()
+    menu_entry().callback()
+    Env.tick()
+    T.truthy(Canvas.current() and Canvas.current().pages)
+    close(Canvas.current())
+    T.truthy(plugin:onKoboDrawPageNotes())
+    Env.tick()
+    T.truthy(Canvas.current() and Canvas.current().pages)
+    close(Canvas.current())
+end)
+
+T.case("scroll mode and two pages: the pen swipe is the reader's, the menu says what to switch", function()
+    for _, mode in ipairs({ "scroll", "two" }) do
+        if mode == "scroll" then
+            view.view_mode = "scroll"
+        else
+            doc.visible = 2
+        end
+        T.eq(pen_swipe(500, 100, 400, "west"), "rolling_swipe", mode)
+        T.eq(Canvas.current(), nil)
+        menu_entry().callback()
+        Env.tick()
+        T.eq(Canvas.current(), nil)
+        T.truthy(has_text(Messages.page_notes_mode()), mode .. ": says what to switch")
+        Env.dismiss("info")
+        view.view_mode, doc.visible = "page", 1
+    end
+end)
+
+T.case("while the book is laid out again nothing opens and the owner is told", function()
+    for _, how in ipairs({ "state", "delayed" }) do
+        if how == "state" then
+            reader.rolling.rendering_state = 1
+        else
+            doc.delayed = true
+        end
+        T.eq(pen_swipe(500, 100, 400, "west"), PageNotes.ZONE, how)
+        T.eq(Canvas.current(), nil)
+        T.truthy(has_text(Messages.page_notes_rendering()), how)
+        Env.dismiss("info")
+        reader.rolling.rendering_state, doc.delayed = nil, false
+    end
+end)
+
+local first_id
+
+T.case("one page at a time: write, turn with the page keys, close; the ink shows over the page", function()
+    go_to(3)
+    pen_swipe(500, 100, 400, "west")
+    local c = Canvas.current()
+    Env.stroke({ 60, 250, 120, 280, 180, 250 })
+    first_id = c.note.id
+    key("RPgFwd")
+    T.eq(c.note.page.n, 4)
+    T.eq(doc.draws[#doc.draws].page, 4, "page 4 drawn")
+    key("RPgFwd")
+    key("RPgBack")
+    key("RPgBack")
+    T.eq(c.note.page.n, 3)
+    T.eq(c.note.id, first_id, "page 3's note again")
+    key("RPgFwd")
+    close(c)
+    T.eq(reader:getCurrentPage(), 4, "the reader on the last page shown")
+    local saved = store:load(first_id)
+    T.eq(#saved.elements, 1)
+    T.eq(saved.page.layout, "1012 30 600x800", "the layout is in the file")
+    -- The picture of page 3 comes after the canvas closed, none of page 4
+    -- or 5, which have no note.
+    T.truthy(not io.open(store:page_picture(first_id), "rb"), "not while the canvas closes")
+    Env.advance(PageNotes.PICTURE_WAIT)
+    Env.tick()
+    Env.advance(PageNotes.PICTURE_WAIT)
+    Env.tick()
+    local f = io.open(store:page_picture(first_id), "rb")
+    T.truthy(f, "the picture of page 3 is written")
+    f:close()
+    T.eq(cre.page, 1, "crengine is back where it was")
+    -- The reader shows the ink at the screen point it was written at:
+    -- the canvas showed the page 400 pixels to the left.
+    go_to(3)
+    paint()
+    T.truthy(is_ink(screen, 520, 280), "the stroke over the page")
+    T.truthy(not is_ink(screen, 120, 280), "nowhere else")
+    go_to(4)
+    paint()
+    T.truthy(not is_ink(screen, 520, 280), "not over page 4")
+end)
+
+T.case("all pages on one canvas: the page keys move by one page, each page drawn when shown", function()
+    settings:set("page_notes", "column")
+    go_to(10)
+    plugin:onKoboDrawPageNotes()
+    Env.tick()
+    Env.advance(1)
+    local c = Canvas.current()
+    T.truthy(c.column, "the column")
+    T.eq(c.column.layout:height(11), 800, "every page is the view's height")
+    key("RPgFwd")
+    Env.advance(1)
+    T.eq(c:middle_page(), 11)
+    local drawn = {}
+    for _, d in ipairs(doc.draws) do
+        drawn[d.page] = true
+    end
+    T.truthy(drawn[11] and not drawn[13], "only pages shown are drawn")
+    close(c)
+    T.eq(reader:getCurrentPage(), 11, "the reader on the page in the middle")
+    settings:set("page_notes", "page")
+end)
+
+local second_id
+
+T.case("another layout: old ink not drawn, listed as such, a new note of the same page is its own", function()
+    doc.size = 16
+    go_to(3)
+    paint()
+    T.truthy(not is_ink(screen, 520, 280), "no old ink over the new text")
+    local items, texts = page_items()
+    T.same(texts, { "p. 3 (other layout)" })
+    pen_swipe(500, 100, 400, "west")
+    local c = Canvas.current()
+    T.truthy(c.note.id ~= first_id, "a new note")
+    T.eq(c.note.page.layout, "1016 30 600x800")
+    T.eq(#c.note.elements, 0)
+    Env.stroke({ 60, 450, 120, 480, 180, 450 })
+    second_id = c.note.id
+    close(c)
+    items, texts = page_items()
+    T.same(texts, { "p. 3", "p. 3 (other layout)" })
+    paint()
+    T.truthy(is_ink(screen, 520, 480), "the new note's ink")
+    T.truthy(not is_ink(screen, 520, 280), "not the old one's")
+end)
+
+T.case("a note of another layout opens on the picture of its page", function()
+    local items, texts = page_items()
+    T.eq(texts[2], "p. 3 (other layout)")
+    local decoded = Env.decoded or 0
+    items[2].callback()
+    Env.tick()
+    local c = Canvas.current()
+    T.eq(c.note.id, first_id)
+    T.eq(c.pages, nil, "no page turns: its page is no page of the book as shown")
+    T.truthy(c.backdrop and c.backdrop.picture, "on its picture")
+    T.eq((Env.decoded or 0), decoded + 1, "decoded once")
+    -- The smoke decoder gives a grey picture.
+    local sx, sy = c.view:to_screen(500, 400)
+    T.same(rgb(c.canvas_bb, math.floor(sx), math.floor(sy)), { 0x80, 0x80, 0x80 }, "the picture under the ink")
+    T.eq(#c.note.elements, 1, "with its ink")
+    close(c)
+    Env.check_errors()
+end)
+
+T.case("without its picture it opens on white and says why", function()
+    os.remove(store:page_picture(first_id))
+    local items = page_items()
+    items[2].callback()
+    Env.tick()
+    local c = Canvas.current()
+    T.eq(c.note.id, first_id)
+    T.eq(c.backdrop, nil)
+    T.eq(Env.top().kind, "info", "the message shows over the canvas")
+    T.truthy(has_text(Messages.no_page_picture()))
+    Env.dismiss("info")
+    close(c)
+end)
+
+T.case("back to the old layout: its ink shows again, the other is listed as of another layout", function()
+    doc.size = 12
+    go_to(3)
+    paint()
+    T.truthy(is_ink(screen, 520, 280), "the old ink again")
+    T.truthy(not is_ink(screen, 520, 480), "not the other layout's")
+    local __, texts = page_items()
+    T.same(texts, { "p. 3", "p. 3 (other layout)" })
+end)
+
+T.case("deleting a note from the list deletes its picture too", function()
+    doc.size = 16
+    local items = page_items()
+    -- Page 3 of this layout has a note; its picture came after it closed.
+    Env.advance(PageNotes.PICTURE_WAIT)
+    Env.tick()
+    local path = store:page_picture(second_id)
+    io.open(path, "wb"):close()
+    items[1].hold_callback({ item_table = items, updateItems = function() end })
+    Env.tick()
+    Env.press("Delete")
+    T.eq(store:load(second_id), nil, "the note is gone")
+    T.eq(io.open(path, "rb"), nil, "and its picture")
+    doc.size = 12
+end)
+
+Env.check_errors()
+Env.done = true
+os.exit(T.report() and 0 or 1)

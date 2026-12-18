@@ -52,12 +52,24 @@ copy.
 The document goes through this object only: document:getNativePageDimensions
 (page) and document._document:openPage(page) with :draw(dc, bb, x, y,
 render_mode) and :close(), so tests pass a fake document.
+
+Pages that cannot zoom. A page of a flowing book (flowing_page.lua) is
+drawn by crengine at the view's size only, and a picture of a page (the
+PNG kept beside a note of a flowing book made with another layout, given
+as `picture`) is a file at one size. Both are the page at zoom 1, w by h
+pixels. At zoom 1 the page of a flowing book is drawn straight into the
+held part, which is then the whole page; at any other zoom the page at
+zoom 1 is made in a buffer of its own (drawn, or decoded from the
+picture), the held part is stretched from it with nearest neighbour
+sampling (stretch.lua) and the buffer is freed at once, so it is held
+only while one page renders.
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
 local ffi = require("ffi")
 local logger = require("logger")
 
+local FlowingPage = require("kobodraw.flowing_page")
 local Raster = require("kobodraw.raster")
 local Stretch = require("kobodraw.stretch")
 
@@ -84,10 +96,11 @@ PageBackdrop.EDGE_ROUGH = Blitbuffer.ColorRGB32(0, 0, 0, 0xFF)
 local uint8pt = ffi.typeof("uint8_t *")
 local uint32pt = ffi.typeof("uint32_t *")
 
--- o: document, page (1 based), w, h (the page rect in note units).
+-- o: document, page (1 based), w, h (the page rect in note units); or
+-- picture (the path of a picture of the page), w, h.
 function PageBackdrop.new(o)
     return setmetatable({
-        document = o.document, page = o.page, w = o.w, h = o.h,
+        document = o.document, page = o.page, w = o.w, h = o.h, picture = o.picture,
         -- The held part: { bb, rough, scale, x, y, w, h }, the part's rect
         -- in page pixels at scale, rough its black and white copy or nil.
         held = nil,
@@ -103,10 +116,19 @@ function PageBackdrop.new(o)
     }, PageBackdrop)
 end
 
+-- The size of page `page` of a document in its own units, { w, h }: its
+-- native size, or the view's for a flowing book.
+function PageBackdrop.size(document, page)
+    if FlowingPage.is(document) then
+        return FlowingPage.size()
+    end
+    return document:getNativePageDimensions(page)
+end
+
 -- The height in note units of page `page` of a document that is `w` note
--- units wide, from its native size.
+-- units wide.
 function PageBackdrop.height(document, page, w)
-    local size = document:getNativePageDimensions(page)
+    local size = PageBackdrop.size(document, page)
     return w * size.h / size.w
 end
 
@@ -182,9 +204,7 @@ function PageBackdrop:hold(bb, scale, W, H, sx, sy)
     -- MuPDF clears what it draws into to white (run_page) and page:draw
     -- writes every pixel of the buffer.
     local part = Blitbuffer.new(w, h, bb:getType())
-    local ok, err = pcall(function()
-        PageBackdrop.render_part(self.document, self.page, scale * self.w / self:native_w(), x, y, part)
-    end)
+    local ok, err = pcall(self.render, self, scale * self.w / self:native_w(), x, y, part)
     self.renders = self.renders + 1
     if not ok then
         part:free()
@@ -196,10 +216,64 @@ function PageBackdrop:hold(bb, scale, W, H, sx, sy)
     return self.held
 end
 
--- The page's native width, asked once.
+-- Renders the part (x, y) of the page at `zoom` into bb, its size.
+function PageBackdrop:render(zoom, x, y, bb)
+    local flowing = not self.picture and FlowingPage.is(self.document)
+    if not (flowing or self.picture) then
+        PageBackdrop.render_part(self.document, self.page, zoom, x, y, bb)
+        return
+    end
+    if flowing and zoom == 1 and x == 0 and y == 0 and bb:getWidth() == self.w and bb:getHeight() == self.h then
+        FlowingPage.draw(self.document, self.page, bb)
+        return
+    end
+    local full = flowing and FlowingPage.bitmap(self.document, self.page, bb:getType()) or PageBackdrop.load(self.picture, bb)
+    local ok, err = pcall(PageBackdrop.stretch_part, full, zoom, x, y, bb)
+    full:free()
+    if not ok then
+        error(err, 0)
+    end
+end
+
+-- The picture at `path` decoded into a new buffer of bb's type.
+function PageBackdrop.load(path, bb)
+    local f = io.open(path, "rb")
+    local data = f and f:read("*a")
+    if f then
+        f:close()
+    end
+    local decoded = data and require("ui/renderimage"):renderImageData(data, #data, false)
+    if not decoded then
+        error("cannot read " .. path, 0)
+    end
+    if decoded:getType() == bb:getType() then
+        return decoded
+    end
+    local out = Blitbuffer.new(decoded:getWidth(), decoded:getHeight(), bb:getType())
+    out:blitFrom(decoded, 0, 0, 0, 0, decoded:getWidth(), decoded:getHeight())
+    decoded:free()
+    return out
+end
+
+-- Paints into bb the part (x, y) at `zoom` of `full`, the page at zoom 1
+-- in a buffer of bb's type: one blit at zoom 1, else stretched.
+function PageBackdrop.stretch_part(full, zoom, x, y, bb)
+    local w, h = bb:getWidth(), bb:getHeight()
+    if zoom == 1 then
+        bb:fill(Blitbuffer.COLOR_WHITE)
+        bb:blitFrom(full, 0, 0, x, y, w, h)
+        return
+    end
+    if not Stretch.can(bb, full) then
+        error("the page cannot be scaled here", 0)
+    end
+    Stretch.blit(bb, 0, 0, w, h, full, -x, -y, 1 / zoom, 1 / zoom)
+end
+
+-- The page's width in its own units, asked once.
 function PageBackdrop:native_w()
     if not self.nw then
-        self.nw = self.document:getNativePageDimensions(self.page).w
+        self.nw = self.picture and self.w or PageBackdrop.size(self.document, self.page).w
     end
     return self.nw
 end

@@ -635,12 +635,14 @@ end
 
 -- Short summary used for listings and the welcome comparison. files lists
 -- the file ids the note's pictures show; book is { id, file } of the book
--- of a book note or page note, page the page number of a page note, empty
--- true when the note has no elements at all (also none it cannot read).
+-- of a book note or page note, page the page number of a page note and
+-- layout its layout (flowing books only), empty true when the note has no
+-- elements at all (also none it cannot read).
 function Note:summary()
     local book = self.book and { id = self.book.id, file = self.book.file } or nil
     return { id = self.id, name = self.name, created = self.created, updated = self.updated, files = self:file_ids(),
-        book = book, page = self.page and self.page.n, empty = #self.elements == 0 and #self.unread == 0 }
+        book = book, page = self.page and self.page.n, layout = self.page and self.page.layout,
+        empty = #self.elements == 0 and #self.unread == 0 }
 end
 
 local function weak_keys()

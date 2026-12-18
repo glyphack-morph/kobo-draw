@@ -106,7 +106,7 @@ function CanvasColumn.install(Canvas)
         local L = col.layout
         local e = { n = n, k = 1, backdrop = PageBackdrop.new{ document = self.pages.ui.document, page = n,
             w = L.w, h = L:height(n), later = true } }
-        local p = load and self.store:book_pages(self.pages.book)[n]
+        local p = load and self.pages:listed(n)
         if p then
             local note, err, kind = self.store:load(p.id)
             if note and note.page then

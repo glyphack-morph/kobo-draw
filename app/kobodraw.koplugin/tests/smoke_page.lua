@@ -440,6 +440,48 @@ T.case("the reader's contrast goes to the render", function()
     close(c)
 end)
 
+T.case("a flowing book's page: drawn straight in at zoom 1, stretched from one draw at another zoom", function()
+    local doc = FakeDocument.flowing{ size = 12 }
+    local b = PageBackdrop.new{ document = doc, page = 3, w = 600, h = 800 }
+    local note = assert(plugin.shared.store:create(os.time()))
+    plugin:open_note(note.id, { backdrop = b })
+    Env.tick()
+    local c = Canvas.current()
+    T.eq(#doc.draws, 1, "one draw when the note opens")
+    T.same(doc.draws[1], { page = 3, w = 600, h = 800, color = true }, "the view's size, in colour")
+    T.eq(b.held.w * b.held.h, 600 * 800, "the whole page held, no second copy")
+    local function shows(x, y)
+        local sx, sy = c:shown_view():to_screen(x, y)
+        return same(rgb(c.canvas_bb, floor(sx), floor(sy)), FakeDocument.flowing_color_at(3, 12, 600, 800, x, y, true))
+    end
+    T.truthy(shows(25, 275) and shows(300, 275) and shows(300, 285) and shows(500, 760), "words, a gap and the block where crengine drew them")
+    T.eq(doc._document.page, 1, "crengine back where it was")
+    c:zoom_by(2)
+    Env.advance(2)
+    T.eq(#doc.draws, 2, "drawn once more for the new zoom")
+    T.same({ doc.draws[2].w, doc.draws[2].h }, { 600, 800 }, "again at the view's size")
+    T.truthy(shows(310, 395) and shows(200, 395) and shows(310, 384), "the page at twice the size")
+    close(c)
+end)
+
+T.case("a picture of a page lies under the ink, decoded at each render", function()
+    local path = Env.data_dir .. "/page.png"
+    local bb = Blitbuffer.new(600, 800, Blitbuffer.TYPE_BB8)
+    bb:writePNG(path)
+    bb:free()
+    local b = PageBackdrop.new{ picture = path, w = 600, h = 800 }
+    local note = assert(plugin.shared.store:create(os.time()))
+    local decoded = Env.decoded or 0
+    plugin:open_note(note.id, { backdrop = b })
+    Env.tick()
+    local c = Canvas.current()
+    T.eq(Env.decoded, decoded + 1)
+    local sx, sy = c:shown_view():to_screen(300, 400)
+    T.same(rgb(c.canvas_bb, floor(sx), floor(sy)), { 0x80, 0x80, 0x80 }, "the smoke decoder's grey")
+    close(c)
+    os.remove(path)
+end)
+
 T.case("part holds the whole page while small enough, else the screen and a margin", function()
     T.same({ PageBackdrop.part(600, 840, 0, 0, 600, 800) }, { 0, 0, 600, 840 })
     local x, y, w, h = PageBackdrop.part(1800, 2520, -600, -800, 600, 800)

@@ -72,6 +72,12 @@ function Store:path(id)
     return self.dir .. "/" .. id .. Store.EXT
 end
 
+-- The picture of the page of a page note of a flowing book, kept beside
+-- it (page_notes.lua).
+function Store:page_picture(id)
+    return self.dir .. "/" .. id .. ".page.png"
+end
+
 -- The errno io.open gives for a file that is not there.
 local ENOENT = 2
 
@@ -418,8 +424,10 @@ function Store:merge_document(doc)
     return self:save(note) == true
 end
 
--- Deletes a note and its pictures, with their stored copies.
+-- Deletes a note and its pictures, with their stored copies, and the
+-- picture of its page.
 function Store:delete(id)
+    os.remove(self:page_picture(id))
     if self.summaries then
         self.summaries[id] = nil
         self.index_dirty = true
@@ -468,6 +476,9 @@ function Store:_load_index()
                 s.book = nil
             end
             s.page = Book.page_number(s.page)
+            if type(s.layout) ~= "string" then
+                s.layout = nil
+            end
             if type(s.modified) ~= "number" then
                 s.modified = nil
             end
@@ -482,7 +493,7 @@ function Store:_save_index()
         t[id] = { name = s.name, created = s.created, updated = s.updated, size = s.size, modified = s.modified,
             files = codec.array(s.files or {}),
             book = s.book and codec.object({ id = s.book.id, file = s.book.file }) or nil,
-            page = s.page, empty = s.empty }
+            page = s.page, layout = s.layout, empty = s.empty }
     end
     if Store.write_atomic(self.dir .. "/" .. Store.INDEX, codec.encode(codec.object(t))) then
         self.index_dirty = false
@@ -645,16 +656,17 @@ function Store:find_book(book)
     return Book.find_note(notes, book) or Book.find_note(broken, book)
 end
 
--- The page notes of a book, from the index without decoding a note:
--- { [n] = { id = note id, empty = true when it has no elements } }. The
--- reader asks at every page turn, so only the first call of a session
--- lists the notes folder (list(): notes changed, added or removed while
--- Draw did not watch); from then on save, merge_document and delete keep
--- the index right and this only walks it. Of two notes of one page the
--- one find_page gives (as Book.find_note: a note that loads first, by the
--- book's id, then by its file); a page note that does not load counts as
--- not empty.
-function Store:book_pages(book)
+-- The page notes of a book, from the index without decoding a note, by
+-- layout ("" for a book with fixed pages, whose notes have none) and page:
+-- { [layout] = { [n] = { id = note id, empty = true when it has no
+-- elements } } }. The reader asks at every page turn, so only the first
+-- call of a session lists the notes folder (list(): notes changed, added
+-- or removed while Draw did not watch); from then on save, merge_document
+-- and delete keep the index right and this only walks it. Of two notes of
+-- one page the one find_page gives (as Book.find_note: a note that loads
+-- first, by the book's id, then by its file); a page note that does not
+-- load counts as not empty.
+function Store:page_notes(book)
     if not self.listed then
         self:list()
     end
@@ -664,25 +676,36 @@ function Store:book_pages(book)
         if how then
             local bad = self.bad_files[id] ~= nil
             local rank = how + (bad and 2 or 0)
-            local b = best[s.page]
+            local layout = s.layout or ""
+            best[layout] = best[layout] or {}
+            local b = best[layout][s.page]
             if not b or rank < b.rank or (rank == b.rank and newest_first(s, b.s)) then
-                best[s.page] = { rank = rank, s = s, bad = bad }
+                best[layout][s.page] = { rank = rank, s = s, bad = bad }
             end
         end
     end
     local out = {}
-    for n, b in pairs(best) do
-        out[n] = { id = b.s.id, empty = not b.bad and b.s.empty == true }
+    for layout, pages in pairs(best) do
+        out[layout] = {}
+        for n, b in pairs(pages) do
+            out[layout][n] = { id = b.s.id, empty = not b.bad and b.s.empty == true }
+        end
     end
     return out
 end
 
--- The id of the note of page n of a book, or nil; like find_book it lists
--- the folder first, and a page note that cannot be read still counts, so
--- it is never replaced by a second one.
-function Store:find_page(book, n)
+-- The page notes of a book shown with `layout` (nil for fixed pages):
+-- { [n] = { id, empty } } as for page_notes.
+function Store:book_pages(book, layout)
+    return self:page_notes(book)[layout or ""] or {}
+end
+
+-- The id of the note of page n of a book shown with `layout`, or nil;
+-- like find_book it lists the folder first, and a page note that cannot
+-- be read still counts, so it is never replaced by a second one.
+function Store:find_page(book, n, layout)
     self:list()
-    local p = self:book_pages(book)[n]
+    local p = self:book_pages(book, layout)[n]
     return p and p.id
 end
 

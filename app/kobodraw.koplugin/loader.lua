@@ -39,6 +39,7 @@ Loader.MODULES = {
     "canvas_widget",
     "excalidraw",
     "file_sync",
+    "flowing_page",
     "geometry",
     "groups",
     "help",

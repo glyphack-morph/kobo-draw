@@ -24,6 +24,13 @@ drawScrollPages (379) draws them. A cropped zoom mode only moves
 visible_area, so it needs nothing more. KOReader no longer turns documents
 (document.lua, line 493); a page whose state is turned is left alone.
 
+A flowing book (flowing_page.lua) shows one page in page mode, drawn at
+(x + offset.x, y + offset.y) the size of the view (drawPageView, 494):
+its place has zoom 1 and its page is the view's size. Only the notes of
+the layout shown are painted (Store:book_pages); in scroll mode, with two
+pages side by side and while KOReader lays the book out again no page
+shows (FlowingPage.unready), so no ink is painted then.
+
 A page note's page lies at x 0..page.w, y 0..page.h in note units, so the
 note shows with the scale zoom * native page width / page.w, its origin on
 the page's top left corner, clipped to the page's rect on screen: ink
@@ -55,11 +62,12 @@ local _ = require("gettext")
 local Book = require("kobodraw.book")
 local BookUI = require("kobodraw.book_ui")
 local CanvasPictures = require("kobodraw.canvas_pictures")
+local FlowingPage = require("kobodraw.flowing_page")
 local Geometry = require("kobodraw.geometry")
 local Images = require("kobodraw.images")
 local Ink = require("kobodraw.ink")
-local Messages = require("kobodraw.messages")
 local NotesBrowser = require("kobodraw.notes_browser")
+local PageBackdrop = require("kobodraw.page_backdrop")
 local Renderer = require("kobodraw.render")
 
 local floor, max = math.floor, math.max
@@ -84,6 +92,14 @@ end
 -- is drawn into.
 function PageOverlay.places(view, x0, y0)
     local out = {}
+    if FlowingPage.is(view.document) then
+        if not FlowingPage.unready(view.ui) then
+            local x, y = x0 + view.state.offset.x, y0 + view.state.offset.y
+            local size = FlowingPage.size()
+            out[1] = { page = view.state.page, zoom = 1, ox = x, oy = y, x = x, y = y, w = size.w, h = size.h }
+        end
+        return out
+    end
     local function add(state, area, top)
         if (state.rotation or 0) ~= 0 then
             return
@@ -165,8 +181,7 @@ Overlay.__index = Overlay
 local attached = setmetatable({}, { __mode = "k" })
 
 --[[
-Shows the page notes of the book in a reader with fixed pages; does
-nothing for a reflowable book. opts:
+Shows the page notes of the book in a reader. opts:
   ui        the ReaderUI
   store     the notes store
   settings  the plugin's settings (pen and shape widths)
@@ -175,7 +190,7 @@ Returns the overlay, or nil.
 ]]
 function PageOverlay.attach(opts)
     local ui = opts.ui
-    if not (ui and ui.paging and ui.view and ui.view.registerViewModule) then
+    if not (ui and (ui.paging or ui.rolling) and ui.view and ui.view.registerViewModule) then
         return nil
     end
     local self = setmetatable({
@@ -235,10 +250,11 @@ end
 
 function Overlay:paint(bb, x, y)
     local book = self.book()
-    local pages = book and self.store:book_pages(book)
+    local places = book and PageOverlay.places(self.view, x, y) or {}
+    local pages = places[1] and self.store:book_pages(book, FlowingPage.layout(self.ui.document))
     local keep = {}
     if pages and next(pages) then
-        for __, place in ipairs(PageOverlay.places(self.view, x, y)) do
+        for __, place in ipairs(places) do
             local p = pages[place.page]
             if p and not p.empty then
                 local entry = self.shown[place.page]
@@ -277,7 +293,7 @@ function Overlay:load(id)
 end
 
 function Overlay:paint_page(bb, place, entry)
-    local native = self.ui.document:getNativePageDimensions(place.page)
+    local native = PageBackdrop.size(self.ui.document, place.page)
     local note = entry.note
     local page = note and note.page or native
     local view, x, y, w, h = PageOverlay.layout(place, native.w, page)
@@ -308,38 +324,57 @@ end
 -- The "Pages with notes" list.
 
 -- The lines of the list: the pages of the open book that have a page
--- note, in page order. A tap goes to the page; a hold deletes the page's
--- note after one question, as the notes list does (NotesBrowser).
+-- note, in page order, then those of a flowing book made with another
+-- layout, marked. A tap goes to the page, or opens a note of another
+-- layout on the picture of its page (opts.open_other(id)); a hold deletes
+-- the note after one question, as the notes list does (NotesBrowser).
 -- opts as for menu_item.
 function PageOverlay.menu_items(opts)
     local ui = opts.ui
-    if not (ui and ui.paging) then
-        return { { text = Messages.fixed_pages_only(), enabled = false } }
-    end
     local book = opts.book()
-    local pages = book and opts.store:book_pages(book) or {}
-    local numbers = {}
-    for n in pairs(pages) do
-        numbers[#numbers + 1] = n
+    local now = ui and FlowingPage.layout(ui.document) or ""
+    local list = {}
+    for layout, pages in pairs(book and opts.store:page_notes(book) or {}) do
+        for n, p in pairs(pages) do
+            list[#list + 1] = { n = n, p = p, other = layout ~= now }
+        end
     end
-    table.sort(numbers)
+    table.sort(list, function(a, b)
+        if a.other ~= b.other then
+            return not a.other
+        end
+        if a.n ~= b.n then
+            return a.n < b.n
+        end
+        return a.p.id < b.p.id
+    end)
     local items = {}
-    for __, n in ipairs(numbers) do
-        local p = pages[n]
+    for __, e in ipairs(list) do
+        local n, p = e.n, e.p
+        local text
+        if e.other then
+            text = p.empty and T(_("p. %1 (other layout, empty)"), n) or T(_("p. %1 (other layout)"), n)
+        else
+            text = p.empty and T(_("p. %1 (empty)"), n) or T(_("p. %1"), n)
+        end
         local item
         item = {
-            text = p.empty and T(_("p. %1 (empty)"), n) or T(_("p. %1"), n),
+            text = text,
             callback = function()
-                BookUI.go_to({ page = n, file = book.file, id = book.id, title = book.title }, book)
+                if e.other then
+                    opts.open_other(p.id)
+                else
+                    BookUI.go_to({ page = n, file = book.file, id = book.id, title = book.title }, book)
+                end
             end,
             hold_callback = function(touchmenu)
                 NotesBrowser.confirm_delete(Book.page_name(book, n), function()
                     NotesBrowser.delete_notes(opts.store, opts.settings, { p.id })
                     PageOverlay.changed(book, n)
-                    local list = touchmenu and touchmenu.item_table
-                    for i = #(list or {}), 1, -1 do
-                        if list[i] == item then
-                            table.remove(list, i)
+                    local list_items = touchmenu and touchmenu.item_table
+                    for i = #(list_items or {}), 1, -1 do
+                        if list_items[i] == item then
+                            table.remove(list_items, i)
                         end
                     end
                     if touchmenu and touchmenu.updateItems then
@@ -357,7 +392,7 @@ function PageOverlay.menu_items(opts)
 end
 
 -- The "Pages with notes" entry of the Draw book menu. opts: ui, store,
--- settings, book() as for attach.
+-- settings, book() as for attach, and open_other(id).
 function PageOverlay.menu_item(opts)
     return {
         text = _("Pages with notes"),
