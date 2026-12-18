@@ -90,6 +90,7 @@ Loader.MODULES = {
     "sync_now",
     "tls",
     "toolbar",
+    "unpainted_taps",
     "update_ui",
     "updater",
     "verified_tls",

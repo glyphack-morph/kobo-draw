@@ -59,6 +59,7 @@ local Stretch = require("kobodraw.stretch")
 local SyncClient = require("kobodraw.sync")
 local SyncNow = require("kobodraw.sync_now")
 local Tls = require("kobodraw.tls")
+local UnpaintedTaps = require("kobodraw.unpainted_taps")
 
 -- Shows text in a message box.
 local function tell(text)
@@ -185,6 +186,7 @@ local KoboDraw = WidgetContainer:extend{
 }
 
 function KoboDraw:init()
+    UnpaintedTaps.install()
     self.shared = shared()
     pin_to_tools()
     self:onDispatcherRegisterActions()

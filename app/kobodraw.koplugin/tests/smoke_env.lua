@@ -683,6 +683,9 @@ local function setup_modules(opts)
     function InputDialog:onShowKeyboard() end
     preload("ui/widget/inputdialog", InputDialog)
     preload("ui/widget/buttondialog", recorded("buttons"))
+    -- Button and IconButton: only the tap handlers unpainted_taps.lua wraps.
+    preload("ui/widget/button", Widget:extend{ onTapSelectButton = function() return true end })
+    preload("ui/widget/iconbutton", Widget:extend{ onTapIconButton = function() return true end })
     preload("ui/widget/textviewer", recorded("textviewer"))
     -- Menu pages through its item table like KOReader's ui/widget/menu.lua:
     -- `perpage` items a page; switchItemTable shows page 1 for no item
