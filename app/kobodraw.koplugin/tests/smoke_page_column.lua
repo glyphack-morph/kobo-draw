@@ -51,7 +51,6 @@ local plugin = KoboDraw:new{ ui = reader }
 local store, settings = plugin.shared.store, plugin.shared.settings
 local sync = plugin.shared.sync
 local book = plugin:open_book()
-plugin:onReaderReady()
 
 -- Counts of what the canvas does: files written, folder listings, page
 -- renders (doc.draws) and what the hub is sent.

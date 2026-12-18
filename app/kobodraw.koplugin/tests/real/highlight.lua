@@ -180,10 +180,10 @@ local function main(ui)
         r:handleEvent(Event:new("AnnotationsModified", { item, nb_highlights_added = -1, nb_notes_added = 1 }))
     end
 
-    -- Opens the page canvas with a pen swipe and moves its view so the
-    -- page shows from its left edge, at the zoom it opened with.
+    -- Opens the page canvas with the Dispatcher action and moves its view
+    -- so the page shows from its left edge, at the zoom it opened with.
     local function open_canvas()
-        contact(TOOL_PEN, 1, SW * 0.8, SH / 2, SW * 0.2, SH / 2)
+        cur_ui():handleEvent(Event:new("KoboDrawPageNotes"))
         wait(1)
         local c = Canvas.current()
         if c then

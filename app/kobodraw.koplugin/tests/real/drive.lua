@@ -167,16 +167,25 @@ end
 local next_id = 100
 -- Contacts that touch together: each { tool, slot, path } (path a list
 -- of { x, y }, all of the same length), one frame 15 ms apart per point,
--- then one frame that lifts them all. Returns the gestures.
-function D.contacts(list)
+-- then one frame that lifts them all. Returns the gestures. With
+-- `after(i)`, it runs after frame i (the lift is frame #path + 1), for
+-- example to let the UIManager loop run (D.wait) between frames, as on
+-- the device; the frames after it are timed from then on.
+function D.contacts(list, after)
     local gestures = {}
     -- From now on: the detector's timers (hold) count from these times.
     clock = math.max(clock, time.now())
+    local n = 0
     local function frame(events)
         clock = clock + 15000
         events[#events + 1] = ev(C.EV_SYN, C.SYN_REPORT, 0)
         for _, g in ipairs(feed(events)) do
             gestures[#gestures + 1] = g
+        end
+        n = n + 1
+        if after then
+            after(n)
+            clock = math.max(clock, time.now())
         end
     end
     for _, c in ipairs(list) do
@@ -208,8 +217,8 @@ function D.contacts(list)
 end
 
 -- One contact of the tool type given in slot `slot` along `path`.
-function D.stroke_path(tool, slot, path)
-    return D.contacts({ { tool, slot, path } })
+function D.stroke_path(tool, slot, path, after)
+    return D.contacts({ { tool, slot, path } }, after)
 end
 
 -- The points of a straight line from (x1, y1) to (x2, y2) in `steps` steps.
@@ -279,7 +288,7 @@ function D.differ(a, ax, ay, b, bx, by, w, h)
 end
 
 -- Opens the page canvas beside the reader's page 5 times with
--- PageNotes.open(plugin, "right"), each time until the screen is
+-- PageNotes.open(plugin), each time until the screen is
 -- repainted, and notes the median and the range of the times in ms
 -- under `what`. The last canvas stays open; returns it and the median.
 function D.time_open(plugin, what)
@@ -292,7 +301,7 @@ function D.time_open(plugin, what)
             D.wait(0.5)
         end
         local t0 = time.monotonic()
-        PageNotes.open(plugin, "right")
+        PageNotes.open(plugin)
         UIManager:forceRePaint()
         times[i] = time.to_s(time.monotonic() - t0) * 1000
     end

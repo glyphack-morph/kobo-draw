@@ -244,21 +244,9 @@ function KoboDraw:onKoboDrawPageNotes()
     if not self:open_book() then
         return false
     end
-    PageNotes.open(self, "right")
+    PageNotes.open(self)
     return true
 end
-
--- The pen swipe that opens notes beside a page (page_notes.lua): only in
--- the reader, and only while it has a document.
-function KoboDraw:onReaderReady()
-    PageNotes.attach(self)
-end
-
-function KoboDraw:onCloseDocument()
-    PageNotes.detach(self)
-end
-
-KoboDraw.onCloseWidget = KoboDraw.onCloseDocument
 
 -- The page canvas left page n of `book` (a page turn or closing), whose
 -- note may have changed: the reader loads that note again at its next
@@ -1217,7 +1205,7 @@ function KoboDraw:book_menu_items()
         },
         {
             text = _("Notes beside this page"),
-            callback = function() PageNotes.open(self, "right") end,
+            callback = function() PageNotes.open(self) end,
         },
         PageOverlay.menu_item(self:page_notes_opts()),
         {
