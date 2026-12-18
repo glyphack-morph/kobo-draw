@@ -436,3 +436,41 @@ func TestBookCanvasPageElements(t *testing.T) {
 		t.Errorf("a PDF page: %+v", p)
 	}
 }
+
+// A change made on the Mac while the tablet was away makes the hub's copy
+// the newer one. The tablet's older document still brings the picture of
+// the page, and never takes one away.
+func TestMergeKeepsPagePictureOfOlderDocument(t *testing.T) {
+	const pic = "0f3a9c1e5b7d2468ace013579bdf2468ace01357"
+	const other = "1f3a9c1e5b7d2468ace013579bdf2468ace01357"
+	page := func(picture string) string {
+		if picture != "" {
+			picture = `,"picture":"` + picture + `"`
+		}
+		return `{"n":68,"w":1264,"h":1680,"layout":"77 120 1264x1680"` + picture + `}`
+	}
+	decode := func(doc string, updated int64) *note.Note {
+		n, err := note.Decode([]byte(pageDoc(doc)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.Kobodraw.Updated = updated
+		return n
+	}
+	hub := decode(page(""), 200)
+	m, err := hub.Merge(decode(page(pic), 100))
+	if err != nil || !m.Changed {
+		t.Fatalf("merge: %v changed %v", err, m.Changed)
+	}
+	if p := hub.PageOf(); p == nil || p.Picture != pic || hub.Kobodraw.Updated != 200 {
+		t.Fatalf("page %+v updated %d", hub.PageOf(), hub.Kobodraw.Updated)
+	}
+	// The hub's own, newer picture stays, and an older document without
+	// one takes nothing away.
+	hub = decode(page(other), 200)
+	for _, older := range []string{page(pic), page("")} {
+		if _, err := hub.Merge(decode(older, 100)); err != nil || hub.PageOf().Picture != other {
+			t.Fatalf("older %s: %v page %+v", older, err, hub.PageOf())
+		}
+	}
+}

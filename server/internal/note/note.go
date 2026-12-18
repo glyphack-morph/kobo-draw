@@ -508,7 +508,8 @@ func (n *Note) forgetOldDeleted(now int64) {
 // element one side deleted at or after the other side's updated time stays
 // deleted. Elements keep the document's order, followed by the ones only the
 // note held. The name, view and kobodraw block come from the document unless
-// it is older than the note.
+// it is older than the note; an older document still gives a page note
+// without a picture of its page the one it names.
 func (n *Note) Merge(snap *Note) (Merged, error) {
 	if snap.ID() != n.ID() {
 		return Merged{}, fmt.Errorf("snapshot id %q does not match note %q", snap.ID(), n.ID())
@@ -573,6 +574,13 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 		head := snap.Clone()
 		head.Elements = nil
 		*n = *head
+	} else if p, sp := n.Kobodraw.Page, snap.Kobodraw.Page; p != nil && sp != nil && p.Picture == "" && sp.Picture != "" {
+		// The picture of the page is the tablet's alone, so an older
+		// document still brings it: a change made on the Mac while the
+		// tablet was away must not leave the page without its picture.
+		page := *p
+		page.Picture = sp.Picture
+		n.Kobodraw.Page = &page
 	}
 	n.Elements = merged
 	n.Files = files
