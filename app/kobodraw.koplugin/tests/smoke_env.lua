@@ -1326,18 +1326,21 @@ end
 
 -- Counts the pixels whose colour differs between two buffers in the rect
 -- x0, y0, w, h. Rows whose bytes are equal are skipped quickly when both
--- buffers are unrotated RGB32 with the same inversion.
+-- buffers are unrotated, of one type with whole bytes per pixel (not 4
+-- bit grey) and of the same inversion: equal bytes are then equal colours.
+-- Other rows go pixel by pixel.
 function Env.differing(a, b, x0, y0, w, h)
+    local bytes = a:getBytesPerPixel()
     local fast = a:getRotation() == 0 and b:getRotation() == 0 and a:getInverse() == b:getInverse()
-        and a:getType() == Env.Blitbuffer.TYPE_BBRGB32 and b:getType() == Env.Blitbuffer.TYPE_BBRGB32
+        and a:getType() == b:getType() and bytes % 1 == 0
     local n = 0
     local fx, fy, lx, ly
     for y = y0, y0 + h - 1 do
         local same = false
         if fast then
-            local pa = ffi.cast("uint8_t *", a.data) + y * a.stride + x0 * 4
-            local pb = ffi.cast("uint8_t *", b.data) + y * b.stride + x0 * 4
-            same = ffi.C.memcmp(pa, pb, w * 4) == 0
+            local pa = ffi.cast("uint8_t *", a.data) + y * a.stride + x0 * bytes
+            local pb = ffi.cast("uint8_t *", b.data) + y * b.stride + x0 * bytes
+            same = ffi.C.memcmp(pa, pb, w * bytes) == 0
         end
         if not same then
             for x = x0, x0 + w - 1 do
