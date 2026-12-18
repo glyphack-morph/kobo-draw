@@ -7,7 +7,8 @@
 # then the Draw menu in the real top menu (menu.lua) on the PDF and the
 # EPUB, then the Highlighter (highlight.lua) on the EPUB, Alice.pdf and a
 # scan, then taps on KOReader dialogs not painted yet (taps.lua) on the
-# EPUB and Alice.pdf, then one note per book (book.lua) on both.
+# EPUB and Alice.pdf, then one note per book (book.lua) on both, then
+# changes from the hub to a book's notes (book_sync.lua) on both.
 # Not part of tests/run.lua. Downloads nothing.
 #
 #   app/kobodraw.koplugin/tests/real/run.sh <KOReader build folder> [out folder]
@@ -98,6 +99,11 @@ make_home "$out/home-book"
 export KO_HOME="$out/home-book"
 reader book.lua book-alice.pdf book-pdf "one note per book, Alice.pdf"
 reader book.lua book.epub book-epub "one note per book, test.epub"
+# Changes from the hub in a home of its own, so no note of book.lua counts.
+make_home "$out/home-book-sync"
+export KO_HOME="$out/home-book-sync"
+reader book_sync.lua book-alice.pdf book-sync-pdf "changes from the hub to a book's notes, Alice.pdf"
+reader book_sync.lua book.epub book-sync-epub "changes from the hub to a book's notes, test.epub"
 
 echo "logs and screenshots: $out"
 [ $status -eq 0 ] && echo PASS || echo FAIL

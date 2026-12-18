@@ -6,17 +6,19 @@ package hub
 // them, a flowing book's earlier layouts in further columns. The notes of
 // a book get no export file of their own (bookFile).
 //
-// The book canvas is written one way. It is never read back: the hub
-// does not watch it (changed passes it over), and no note's record names
-// it. Its record in <data-dir>/exported holds its path, its size and time
-// when the hub wrote it, the pictures it links, and in Meta a hash of its
-// drawing (drawingHash). When the file changed since that write and its
-// drawing is no longer the one the hub wrote, it holds edits made on the
-// Mac: the hub moves it to "<name> (Mac edits <time>)" before it writes
-// the canvas again, so nothing is lost. A file saved back unchanged by an
-// app is written over: the Obsidian plugin does that whenever it opens the
-// file, and what it changes then either is written its way already or is
-// no part of drawingHash (see TestBookCanvasSurvivesPluginSave).
+// The canvas is read back, as a note's own file is: what the owner
+// changes in it reaches the book's notes (bookread.go). Its record in
+// <data-dir>/exported holds, besides what a note's record holds, the
+// layout of the hub's last write (bookRecord): where each note lies and
+// which part of the canvas belongs to which note. The ids of the canvas
+// say which note each element is of (note.CanvasPrefix).
+//
+// A canvas written one way, by 0.14.0 book.8 and before, has a record
+// with the hash of its drawing (drawingHash) instead. When its file
+// changed and shows another drawing, a copy is kept as "<name> (Mac
+// edits <time>)" before the hub writes the canvas over it; from then on
+// it is read back. A save by the Obsidian plugin that changes nothing of
+// the drawing is no edit (see TestBookCanvasSurvivesPluginSave).
 //
 // Hubs before one file per book wrote a book's own note as an ordinary,
 // two way file, and its page notes into one canvas per layout. The first
@@ -32,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"io/fs"
 	"log"
 	"maps"
@@ -57,10 +60,11 @@ const (
 const canvasPrefix = "book-"
 
 // bookFile returns the id of the book canvas a note shows in, "" for a
-// note of no book. This is the one place that decides what is two way: a
-// note of no book has an export file of its own, which the hub reads back
+// note of no book. This is the one place that decides which file a note
+// is read back from: a note of no book has an export file of its own
 // (readback.go); the notes of a book, its own notes and its page notes,
-// show in the book's one canvas only, which is written one way.
+// show in the book's one canvas only, which is read back as a whole and
+// split into edits of each note (bookread.go).
 func bookFile(n *note.Note) string {
 	if n.Kobodraw.Book == nil {
 		return ""
@@ -197,33 +201,67 @@ func unmeasured(el excalidraw.Element) excalidraw.Element {
 	return el
 }
 
+// filePrint is the fingerprint of el without what the Obsidian plugin
+// works out again on its own when it loads a drawing: what unmeasured
+// leaves out, and the customData.legacyTextWrap it gives a shape that
+// holds a text (see excalidraw.MarkLegacyTextWrap). Two copies with the
+// same filePrint differ in nothing the owner changed.
+func filePrint(el excalidraw.Element) uint64 {
+	el = unmeasured(el)
+	var custom map[string]any
+	if json.Unmarshal(el.CustomData, &custom) == nil && custom["legacyTextWrap"] == true {
+		delete(custom, "legacyTextWrap")
+		el.CustomData = nil
+		if len(custom) > 0 {
+			el.CustomData, _ = json.Marshal(custom)
+		}
+	}
+	return el.Fingerprint()
+}
+
 // ExportBook writes the canvas id of the book whose notes are notes: its
 // own notes and its page notes. A book with neither an own note nor a
 // noted page gets no file, unless the hub wrote one before: that one is
 // written again, showing what is left. The files of the book's canvases
-// from before one canvas per book go first (retireOld). A changed file is
-// first kept under another name or found unchanged (keepMacEdits).
+// from before one canvas per book go first (retireOld). A file changed
+// since the hub wrote or read it is read first (takeBookEdits) and
+// ExportBook returns errUnread; one written one way, which cannot be read
+// back, is kept as a copy first when its drawing changed (keepMacEdits).
 func (e *exporter) ExportBook(id string, notes []*note.Note) (string, error) {
 	e.retireOld(notes)
-	for try := 0; ; try++ {
-		if c, ok := e.unreadFile(id); ok {
-			if err := e.keepMacEdits(c); err != nil {
-				return "", err
-			}
+	if c, ok := e.unreadFile(id); ok {
+		if e.twoWay(id) {
+			e.mu.Lock()
+			e.behind[id] = true
+			e.mu.Unlock()
+			return "", errUnread
 		}
-		path, err := e.writeBook(id, notes)
-		if !errors.Is(err, errUnread) || try == 2 {
-			return path, err
+		if err := e.keepMacEdits(c); err != nil {
+			return "", err
 		}
 	}
+	return e.writeBook(id, notes)
 }
 
-// keepMacEdits takes care of a canvas file that changed since the hub
-// wrote it. When it shows the drawing the hub wrote, it counts as the
-// hub's again. When it shows another, it moves to a new name, which no
-// note and no canvas holds. A file that is not the canvas's (it cannot be
-// read, or names another note) is left where it is; the canvas then goes
-// to the next of its names.
+// twoWay reports whether the hub can read back the canvas id's file: it
+// wrote it with the canvas's layout and knows its elements (see
+// takeBookEdits). A canvas written one way, by 0.14.0 book.8 and before,
+// or a file handed over to it (handOver) is not, until the hub writes it.
+func (e *exporter) twoWay(id string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	w := e.written[id]
+	return w != nil && w.Els != nil && w.Book != nil
+}
+
+// keepMacEdits takes care of a canvas file written one way that changed
+// since the hub wrote it. When it shows another drawing than the one the
+// hub wrote, a copy of it is kept under a new name, which no note and no
+// canvas holds; either way it counts as the hub's again, so the hub
+// writes the canvas over it, keeping its properties and the owner's text
+// in it. A file that is not the canvas's (it cannot be read, or names
+// another note) is left where it is; the canvas then goes to the next of
+// its names.
 func (e *exporter) keepMacEdits(c fileChange) error {
 	f, err := e.readBack(c)
 	if f == nil || err != nil {
@@ -233,35 +271,84 @@ func (e *exporter) keepMacEdits(c fileChange) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	w := e.written[c.id]
-	if w != nil && w.Path == c.path && w.Meta == drawingHash(els) {
-		same := *w
-		same.Size, same.Mod = c.st.size, c.st.mod
-		e.keep(c.id, &same)
+	if w == nil || w.Path != c.path {
 		return nil
 	}
 	if err := (look{path: c.path, state: fileOurs, stamp: c.st}).unchanged(); err != nil {
 		return nil // changed again: the next try looks again
 	}
-	to, err := e.moveAside(c.path)
+	if w.Meta != drawingHash(els) {
+		to, err := e.keepCopy(c.path)
+		if err != nil {
+			return err
+		}
+		log.Printf("export: %s changed on the Mac; kept a copy as %s", c.path, to)
+	}
+	same := *w
+	same.Size, same.Mod = c.st.size, c.st.mod
+	e.keep(c.id, &same)
+	return nil
+}
+
+// keepCopy keeps the file at path as it is under "<its name> (Mac edits
+// <time>)", which no note and no canvas holds, and returns the new path.
+// It is a second name of the same file (the hub writes a file anew,
+// store.WriteFileIf, never into it, so the copy stays as it is), or a
+// copy of its bytes where the file system has no hard links (a network
+// share, some synced folders).
+func (e *exporter) keepCopy(path string) (string, error) {
+	to := e.macEditsPath(path)
+	if err := linkFile(path, to); err != nil {
+		if err := copyNew(path, to); err != nil {
+			return "", fmt.Errorf("keep the Mac edits of %s: %w", path, err)
+		}
+	}
+	return to, nil
+}
+
+// linkFile gives a file a second name; tests make it fail.
+var linkFile = os.Link
+
+// copyNew copies the file at from to to, which must not exist yet.
+func copyNew(from, to string) error {
+	src, err := os.Open(from)
 	if err != nil {
 		return err
 	}
-	log.Printf("export: %s changed on the Mac; kept it as %s and writing the book canvas again", c.path, to)
+	defer src.Close()
+	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		dst.Close()
+		os.Remove(to)
+		return err
+	}
+	if err := dst.Close(); err != nil {
+		os.Remove(to)
+		return err
+	}
 	return nil
 }
 
 // moveAside moves the file at path to "<its name> (Mac edits <time>)",
 // which no note and no canvas holds, and returns the new path.
 func (e *exporter) moveAside(path string) (string, error) {
-	base := strings.TrimSuffix(filepath.Base(path), e.ext())
-	to := e.path(withSuffix(base, " (Mac edits "+time.Now().Format("2006-01-02 15.04.05")+")"))
-	if err := os.Link(path, to); err != nil {
-		return "", fmt.Errorf("keep the Mac edits of %s: %w", path, err)
+	to := e.macEditsPath(path)
+	if _, err := os.Lstat(to); err == nil {
+		return "", fmt.Errorf("keep the Mac edits of %s: %s is there already", path, to)
 	}
-	if err := os.Remove(path); err != nil {
+	if err := os.Rename(path, to); err != nil {
 		return "", fmt.Errorf("keep the Mac edits of %s: %w", path, err)
 	}
 	return to, nil
+}
+
+// macEditsPath is where keepCopy and moveAside keep the file at path.
+func (e *exporter) macEditsPath(path string) string {
+	base := strings.TrimSuffix(filepath.Base(path), e.ext())
+	return e.path(withSuffix(base, " (Mac edits "+time.Now().Format("2006-01-02 15.04.05")+")"))
 }
 
 // retireOld takes care of the files hubs before one canvas per book wrote
@@ -362,38 +449,84 @@ func (e *exporter) adopts(id, other, path string) bool {
 	return e.ownNotes[other] == id && w != nil && w.Path == path
 }
 
-// writeBook places, renders and writes the canvas; see ExportBook. A
-// canvas whose name changed takes the properties and the owner's text of
-// its file under the old name along, as a note's file does.
-func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.books[id] = true
-	if len(notes) == 0 {
-		return "", errUpToDate
-	}
+// bookRender is a book's canvas as the hub would write it now.
+type bookRender struct {
+	// canvas is the drawing, in its own ids (before the block ids of an
+	// Obsidian file) and in Obsidian marked as the plugin would mark it.
+	canvas *note.Note
+	layout *note.BookLayout
+	// links link the pictures of the pages to the book's PDF.
+	links []excalidraw.EmbeddedFile
+	// shown are the notes the canvas shows ink of.
+	shown []*note.Note
+	name  string
+}
+
+// renderBook lays out the canvas id from the notes of its book (see
+// note.BookCanvas). The caller holds mu.
+func (e *exporter) renderBook(id string, notes []*note.Note) bookRender {
 	own, layouts := splitBook(notes)
-	shown := slices.Clone(own)
+	r := bookRender{shown: slices.Clone(own), name: bookName(notes)}
 	var columns []note.CanvasColumn
 	for _, ns := range layouts {
 		pages := note.BookPages(ns, e.allPages)
 		for _, p := range pages {
-			shown = append(shown, p.Notes...)
+			r.shown = append(r.shown, p.Notes...)
 		}
 		if len(pages) > 0 {
 			columns = append(columns, note.CanvasColumn{Layout: ns[0].PageOf().Layout, Pages: pages})
 		}
 	}
-	if len(shown) == 0 && e.written[id] == nil {
+	book := newestNote(notes).Kobodraw.Book
+	link := ""
+	if e.obsidian {
+		link = pdfLink(book)
+	}
+	r.canvas, r.layout, r.links = note.BookCanvas(id, r.name, book, own, columns, link)
+	if e.obsidian {
+		// Written the plugin's way where it can be, so a save by the
+		// plugin changes nothing drawingHash sees.
+		excalidraw.MarkLegacyTextWrap(r.canvas.Elements)
+	}
+	return r
+}
+
+// bookDeleted returns the ids the notes list as deleted, as their book's
+// canvas names them (note.CanvasPrefix), with the time of each deletion.
+func bookDeleted(notes []*note.Note) map[string]int64 {
+	out := map[string]int64{}
+	for _, n := range notes {
+		for id, at := range n.Kobodraw.Deleted {
+			out[note.CanvasPrefix(n.ID())+id] = at
+		}
+	}
+	return out
+}
+
+// writeBook places, renders and writes the canvas; see ExportBook. A
+// canvas whose name changed takes the properties and the owner's text of
+// its file under the old name along, as a note's file does. The record
+// keeps what the file holds and the canvas's layout, so the file can be
+// read back (takeBookEdits).
+func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.books[id] = true
+	delete(e.behind, id) // written now, found up to date, or failed (tried again)
+	if len(notes) == 0 {
 		return "", errUpToDate
 	}
+	r := e.renderBook(id, notes)
+	if len(r.shown) == 0 && e.written[id] == nil {
+		return "", errUpToDate
+	}
+	own, _ := splitBook(notes)
 	for _, n := range own {
 		e.ownNotes[n.ID()] = id
 	}
-	book := newestNote(notes).Kobodraw.Book
-	name := bookName(notes)
-	want, previous := e.names.Assign(id, name)
-	base, target, err := e.place(id, SafeName(name), want)
+	c := r.canvas
+	want, previous := e.names.Assign(id, r.name)
+	base, target, err := e.place(id, SafeName(r.name), want)
 	if err != nil {
 		return "", err
 	}
@@ -407,28 +540,19 @@ func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
 			prev = l.parsed
 		}
 	}
-	link := ""
-	if e.obsidian {
-		link = pdfLink(book)
-	}
-	c, files := note.BookCanvas(id, name, book, own, columns, link)
-	drawn := c.Elements
 	var data []byte
 	var pictures []string
 	if e.obsidian {
-		pics := e.canvasPictures(shown)
+		pics := e.canvasPictures(r.shown)
 		for _, f := range pics {
 			pictures = append(pictures, f.ID)
 		}
-		// Written the plugin's way where it can be, so a save by the
-		// plugin changes nothing drawingHash sees.
-		excalidraw.MarkLegacyTextWrap(c.Elements)
-		drawn = slices.Clone(c.Elements)
+		drawn := slices.Clone(c.Elements)
 		excalidraw.RenameIDs(drawn, c.BlockIDs())
-		data, err = c.Obsidian(prev, note.ObsidianOptions{Files: slices.Concat(pics, files), Erased: erasedFrom(prev, drawn), Compact: true})
+		data, err = c.Obsidian(prev, note.ObsidianOptions{Files: slices.Concat(pics, r.links), Erased: erasedFrom(prev, drawn), Compact: true})
 	} else {
 		docFiles := map[string]note.FileData{}
-		for _, n := range shown {
+		for _, n := range r.shown {
 			for fid, fd := range e.files.documentFiles(n) {
 				docFiles[fid] = fd
 			}
@@ -439,7 +563,7 @@ func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if previous == "" && e.knows(id, path, target.stamp) {
+	if previous == "" && e.knows(id, path, target.stamp) && e.written[id].Book != nil {
 		if have, err := os.ReadFile(path); err == nil && bytes.Equal(have, data) {
 			return path, errUpToDate
 		}
@@ -447,8 +571,10 @@ func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
 	if err := store.WriteFileIf(path, data, target.unchanged); err != nil {
 		return "", err
 	}
-	st, _ := statFile(path)
-	e.keep(id, &written{Path: path, Size: st.size, Mod: st.mod, Meta: drawingHash(drawn), Files: fileList(pictures)})
+	// Recorded with the deletions of its notes, so the record keeps the
+	// copies of what they deleted, as a note's does (see fileEdits).
+	c.Kobodraw.Deleted = bookDeleted(notes)
+	e.wrote(c, path, pictures, r.layout)
 	e.shown[id] = pictures
 	if e.obsidian {
 		e.cleanPictures()
@@ -556,7 +682,7 @@ func (h *Hub) saveCanvas(id string) error {
 		notes = append(notes, n)
 	}
 	path, err := h.exporter.ExportBook(id, notes)
-	if errors.Is(err, errUpToDate) {
+	if errors.Is(err, errUpToDate) || errors.Is(err, errUnread) {
 		return nil
 	}
 	if err != nil {

@@ -394,7 +394,7 @@ T.case("a picture the Mac adds while the pen is down waits for the pen to lift, 
     Env.check_errors()
 end)
 
-T.case("a closed note drops the Mac's changes, then takes them from the hub's merged copy when it opens", function()
+T.case("a closed note takes the Mac's changes into its file while another note is open", function()
     -- Note A, with ink, closed before any connection.
     plugin:new_note()
     Env.tick()
@@ -421,55 +421,37 @@ T.case("a closed note drops the Mac's changes, then takes them from the hub's me
     moved.x = moved.x + 40
     moved.version = (moved.version or 1) + 1
     moved.updated = ink.updated + 5000
-    local said = #Hub.said
+    local said, gets_before = #Hub.said, #Hub.gets + 1
     Hub.mac_update(a_id, moved)
     Hub.mac_update(a_id, pic, Fakes.png(280, 180))
     T.eq(#Hub.said, said + 3, "file and update lines went out")
     pump(20)
-    -- Dropped while A is closed: its file is as it was.
+    -- Taken while A is closed: its file holds both, once the pen is away,
+    -- with the tablet's own ink; the picture's bytes are fetched for it.
+    pump_until(function() return store:has_file(a_id, PIC3) end, "the picture's bytes are stored for A")
     local closed = assert(store:load(a_id))
-    T.falsy(closed.by_id[pic.id], "the closed note did not take the picture")
-    T.near(closed.by_id[ink.id].x, ink.x, 1e-9, "nor the move")
-    T.falsy(b.note.by_id[pic.id], "nor did the open one")
+    T.truthy(closed.by_id[pic.id], "the closed note took the picture")
+    T.near(closed.by_id[ink.id].x, ink.x + 40, 1e-9, "and the move")
+    T.falsy(b.note.by_id[pic.id], "the open one did not")
+    local gets = Hub.gets_for(PIC3, gets_before)
+    T.truthy(#gets >= 1 and gets[#gets].note == a_id, "fetched for A")
     Env.UIManager:close(b)
     Env.tick()
-    -- A opens: its snapshot goes to the hub, which answers with its merged
-    -- copy; the tablet takes it and fetches the picture.
-    local heard_from, gets_from, said_from = #Hub.heard + 1, #Hub.gets + 1, #Hub.said + 1
+    -- A opens with them; its snapshot goes to the hub, nothing is lost.
     plugin:open_note(a_id)
     Env.tick()
     local c = canvas()
     T.eq(c.note.id, a_id)
-    pump_until(function() return c.note.by_id[pic.id] ~= nil and store:has_file(a_id, PIC3) end,
-        "the picture is in the open note and its bytes are stored")
     pump(5)
-    local snapshot
-    for i = heard_from, #Hub.heard do
-        local m = Hub.heard[i].msg
-        if m.t == "note" and m.note.kobodraw.id == a_id then
-            snapshot = snapshot or m.note
-        end
-    end
-    T.truthy(snapshot, "the tablet sent A's snapshot")
-    T.falsy(by_id(snapshot.elements)[pic.id], "without the picture")
-    local answered = false
-    for i = said_from, #Hub.said do
-        local m = Hub.said[i].msg
-        answered = answered or (m.t == "note" and m.note.kobodraw.id == a_id)
-    end
-    T.truthy(answered, "the hub answered with its merged copy")
     T.near(c.note.by_id[ink.id].x, ink.x + 40, 1e-9, "the Mac's move is in")
     T.eq(c.note.by_id[pic.id].fileId, PIC3)
-    local gets = Hub.gets_for(PIC3, gets_from)
-    T.truthy(#gets >= 1, "the picture was fetched after the note opened")
-    T.eq(gets[#gets].note, a_id)
     T.truthy(c.note.files[PIC3], "the note lists the picture's file")
     T.truthy(shows_picture(c, c.note.by_id[pic.id]), "the picture is drawn")
-    Env.shows_full_render(c, "after the merged copy")
+    pump_until(function() return hub_has(a_id, ink.id) end, "the hub still holds A's ink")
     Env.advance(3)
     local saved = assert(store:load(a_id))
     T.truthy(saved.by_id[pic.id], "the saved note holds the picture")
-    T.near(saved.by_id[ink.id].x, ink.x + 40, 1e-9, "and the move")
+    T.truthy(saved.by_id[ink.id], "and the tablet's ink")
     Env.UIManager:close(c)
     Env.tick()
     Env.check_errors()

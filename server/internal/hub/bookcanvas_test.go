@@ -13,6 +13,7 @@ import (
 
 	"kobodraw/internal/excalidraw"
 	"kobodraw/internal/note"
+	"kobodraw/internal/protocol"
 )
 
 // mechanics is the book of the page notes in these tests.
@@ -117,7 +118,7 @@ func TestBookCanvasObsidian(t *testing.T) {
 			t.Errorf("page element %d: %+v", i, el)
 		}
 	}
-	if got["3_0_i1"].FileID != picID || got["41_0_r2"].ID == "" {
+	if got["n3_i1"].FileID != picID || got["n41_r2"].ID == "" {
 		t.Errorf("ink %v", got)
 	}
 
@@ -139,7 +140,7 @@ func TestBookCanvasPlain(t *testing.T) {
 		t.Fatalf("path %s", path)
 	}
 	got, _ := sceneOf(t, path)
-	if el := got["page_1"]; el.Type != excalidraw.Rectangle || !el.Locked || got["label_1"].Text != "p. 1" || got["1_0_r1"].ID == "" {
+	if el := got["page_1"]; el.Type != excalidraw.Rectangle || !el.Locked || got["label_1"].Text != "p. 1" || got["n1_r1"].ID == "" {
 		t.Errorf("plain canvas %v", got)
 	}
 	if !strings.Contains(readString(t, path), `"id":"`+bookFile(p)+`"`) {
@@ -191,43 +192,6 @@ func TestBookCanvasNeverOverwrites(t *testing.T) {
 	}
 }
 
-// TestBookCanvasKeepsMacEdits saves the canvas unchanged, as the plugin
-// does, and then with an edit: the first is written over, the second is
-// kept under a new name.
-func TestBookCanvasKeepsMacEdits(t *testing.T) {
-	for _, obsidian := range []bool{true, false} {
-		dir := t.TempDir()
-		ex, _ := newExporter(dir, obsidian, nil)
-		p := pageNoteOf("n1", 1, "r1")
-		path := exportBook(t, ex, p)
-		// The plugin adds the PDF's view to a page it loads.
-		viewed := strings.Replace(readString(t, path), `"customData":{"kobodraw":true}`,
-			`"customData":{"kobodraw":true,"pdfPageViewProps":{"left":0,"bottom":0,"right":612,"top":792,"rotate":0}}`, 1)
-		if obsidian && !strings.Contains(viewed, "pdfPageViewProps") {
-			t.Fatal("no page element to view")
-		}
-		writeString(t, path, viewed)
-		later := time.Now().Add(time.Minute)
-		os.Chtimes(path, later, later)
-		p.Elements = append(p.Elements, pageNoteOf("x", 1, "r2").Elements...)
-		exportBook(t, ex, p)
-		if m, _ := filepath.Glob(filepath.Join(dir, "*Mac edits*")); len(m) != 0 {
-			t.Fatalf("obsidian %v: an unchanged save was kept: %v", obsidian, m)
-		}
-		edited := strings.Replace(readString(t, path), `"1_0_r2"`, `"mac1"`, 1)
-		writeString(t, path, edited)
-		p.Elements = p.Elements[:1]
-		exportBook(t, ex, p)
-		m, _ := filepath.Glob(filepath.Join(dir, "*Mac edits*"))
-		if len(m) != 1 || readString(t, m[0]) != edited {
-			t.Fatalf("obsidian %v: the edited file was not kept: %v", obsidian, m)
-		}
-		if got, _ := sceneOf(t, path); got["mac1"].ID != "" || got["1_0_r2"].ID != "" || got["1_0_r1"].ID == "" {
-			t.Errorf("obsidian %v: canvas %v", obsidian, got)
-		}
-	}
-}
-
 // TestBookCanvasWhenTheLastNoteEmpties: a book that never had ink gets
 // no file; a canvas the hub wrote stays and is written again empty.
 func TestBookCanvasWhenTheLastNoteEmpties(t *testing.T) {
@@ -251,7 +215,7 @@ func TestBookCanvasWhenTheLastNoteEmpties(t *testing.T) {
 
 // TestHubBuildsTheBookCanvas sends page notes from a tablet: the canvas
 // follows each change, page notes get no file of their own, and an edit
-// in the canvas does not reach the notes.
+// in the canvas reaches the note and the tablet.
 func TestHubBuildsTheBookCanvas(t *testing.T) {
 	exportDir := t.TempDir()
 	h := startHubWith(t, Config{DataDir: t.TempDir(), ExportDir: exportDir, Obsidian: true})
@@ -259,29 +223,35 @@ func TestHubBuildsTheBookCanvas(t *testing.T) {
 	p := pageNoteOf("20261217-100000-p041", 41, "f1")
 	sendNote(t, d, p)
 	path := filepath.Join(exportDir, "Classical Mechanics.excalidraw.md")
-	waitFor(t, func() bool { b, _ := os.ReadFile(path); return strings.Contains(string(b), `"41_0_f1"`) })
+	canvasID := func(el string) string { return `"` + p.ID() + "_" + el + `"` }
+	waitFor(t, func() bool { b, _ := os.ReadFile(path); return strings.Contains(string(b), canvasID("f1")) })
 
 	d.send(`{"t":"add","note":"` + p.ID() + `","el":` + rectJSON("f2", 5, time.Now().UnixMilli()) + `}`)
-	waitFor(t, func() bool { b, _ := os.ReadFile(path); return strings.Contains(string(b), `"41_0_f2"`) })
+	waitFor(t, func() bool { b, _ := os.ReadFile(path); return strings.Contains(string(b), canvasID("f2")) })
 	if m, _ := filepath.Glob(filepath.Join(exportDir, "*p. 41*")); len(m) != 0 {
 		t.Errorf("a page note has its own file: %v", m)
 	}
 
-	// An edit in the canvas is never read back.
-	writeString(t, path, strings.Replace(readString(t, path), `"41_0_f2"`, `"41_0_f9"`, 1))
-	time.Sleep(5 * h.cfg.Quiet)
-	n, _ := h.store.Get(p.ID())
-	if _, ok := n.Element("f2"); !ok || len(n.Elements) != 2 {
-		t.Fatalf("the canvas edit reached the note: %v", elementIDs(n.Elements))
+	// An edit in the canvas reaches the note and the tablet: f2 restyled.
+	editCanvas(t, path, func(els []map[string]any) []map[string]any {
+		r := elByID(t, els, p.ID()+"_f2")
+		r["strokeColor"] = "#e03131"
+		changedOnMac(r)
+		return els
+	})
+	for {
+		if m, ok := d.read().(protocol.Update); ok && m.Note == p.ID() {
+			if m.El.ID != "f2" || m.El.StrokeColor != "#e03131" || m.El.X != 5 {
+				t.Fatalf("the tablet got %+v", m.El)
+			}
+			break
+		}
+	}
+	if n, _ := h.store.Get(p.ID()); len(n.Elements) != 2 {
+		t.Fatalf("note %v", elementIDs(n.Elements))
 	}
 	if w := h.exporter.known(p.ID(), path); w != nil {
 		t.Error("a note has a record of the canvas")
-	}
-	// The next change keeps the edited canvas under a new name.
-	d.send(`{"t":"add","note":"` + p.ID() + `","el":` + rectJSON("f3", 5, time.Now().UnixMilli()) + `}`)
-	waitFor(t, func() bool { b, _ := os.ReadFile(path); return strings.Contains(string(b), `"41_0_f3"`) })
-	if m, _ := filepath.Glob(filepath.Join(exportDir, "*Mac edits*")); len(m) != 1 || !strings.Contains(readString(t, m[0]), `"41_0_f9"`) {
-		t.Errorf("edited canvas %v", m)
 	}
 }
 
@@ -362,7 +332,7 @@ func TestBookCanvasLayouts(t *testing.T) {
 		ex, _ := newExporter(dir, obsidian, nil)
 		path := exportBook(t, ex, small, large)
 		els, _ := sceneOf(t, path)
-		if els["68_0_large"].ID == "" || els["c1_68_0_small"].ID == "" || els["page_68"].X != 0 || els["page_c1_68"].X <= 1264 ||
+		if els["l_large"].ID == "" || els["s_small"].ID == "" || els["page_68"].X != 0 || els["page_c1_68"].X <= 1264 ||
 			els["layout_1"].Text != "Earlier layout "+note.LayoutTag(small.PageOf().Layout) {
 			t.Errorf("obsidian %v: %v", obsidian, els)
 		}
@@ -371,7 +341,7 @@ func TestBookCanvasLayouts(t *testing.T) {
 		}
 		// Writing in the small layout again makes it the main column.
 		small.Kobodraw.Updated = 30
-		if els, _ := sceneOf(t, exportBook(t, ex, small, large)); els["68_0_small"].ID == "" || els["c1_68_0_large"].ID == "" {
+		if els, _ := sceneOf(t, exportBook(t, ex, small, large)); els["s_small"].ID == "" || els["l_large"].ID == "" {
 			t.Errorf("obsidian %v: after writing in the small layout: %v", obsidian, els)
 		}
 		small.Kobodraw.Updated = 10
@@ -396,7 +366,7 @@ func TestBookCanvasKeepsHighlights(t *testing.T) {
 			el.Locked, el.GroupIDs, el.Roundness, el.CustomData = true, []string{"hl1"}, nil, json.RawMessage(data)
 		}
 		got, order := sceneOf(t, exportBook(t, ex, p))
-		for _, id := range []string{"1_0_r1", "1_0_r2"} {
+		for _, id := range []string{"n1_r1", "n1_r2"} {
 			el := got[id]
 			var custom map[string]any
 			if err := json.Unmarshal(el.CustomData, &custom); err != nil {
@@ -405,7 +375,7 @@ func TestBookCanvasKeepsHighlights(t *testing.T) {
 			hl, _ := custom["kobodraw_highlight"].(map[string]any)
 			pos0, _ := hl["pos0"].(map[string]any)
 			if el.BackgroundColor != "#FFFF33" || el.FillStyle != "solid" || el.Opacity != 40 || el.StrokeColor != "transparent" ||
-				!el.Locked || len(el.GroupIDs) != 1 || el.GroupIDs[0] != "1_0_hl1" || hl["text"] != "two words" ||
+				!el.Locked || len(el.GroupIDs) != 1 || el.GroupIDs[0] != "n1_hl1" || hl["text"] != "two words" ||
 				pos0["page"] != float64(1) || hl["pboxes"] == nil {
 				t.Errorf("obsidian %v: %s: %+v customData %s", obsidian, id, el, el.CustomData)
 			}
@@ -414,7 +384,7 @@ func TestBookCanvasKeepsHighlights(t *testing.T) {
 		for i, el := range order {
 			at[el.ID] = i
 		}
-		if !(at["1_0_r1"] < at["1_0_s1"] && at["1_0_r2"] < at["1_0_s1"]) {
+		if !(at["n1_r1"] < at["n1_s1"] && at["n1_r2"] < at["n1_s1"]) {
 			t.Errorf("obsidian %v: the highlight is not under the ink: %v", obsidian, at)
 		}
 	}

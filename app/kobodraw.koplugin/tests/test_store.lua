@@ -636,3 +636,88 @@ T.case("a note file is read again when its size or its modification time changes
     s.load = nil
     os.execute('rm -rf "' .. fresh_dir .. '"')
 end)
+
+-- Changes from the hub to notes that are not open (Store:apply_remote) and
+-- the copies of KOReader highlights, which the hub never changes.
+
+local function hl_rect(id, updated)
+    local el = X.box(id, "rectangle", "transparent", 1, 0, 0, 50, 10, 1, updated)
+    el.locked = true
+    el.customData = { kobodraw = true, kobodraw_highlight = { pos0 = "a", pos1 = "b", datetime = "x" } }
+    return el
+end
+
+local function ink(id, updated)
+    return X.freedraw(id, "#1e1e1e", 2, { 0, 50 }, { 0, 50 }, { 0.5, 0.5 }, 1, updated)
+end
+
+T.case("a change from the hub never adds, changes or deletes a copy of a KOReader highlight", function()
+    local note = Ink.new_note{ id = "n1", name = "P", created = 1, updated = 1 }
+    note:apply(Ink.change({}, { hl_rect("h1", 5), ink("s1", 5) }))
+    local moved = hl_rect("h1", 99)
+    moved.x = 400
+    T.eq(note:apply_remote({ t = "update", note = "n1", el = moved }), false, "a change to the tablet's copy")
+    T.eq(note.by_id.h1.x, 0)
+    T.eq(note:apply_remote({ t = "update", note = "n1", el = hl_rect("h2", 99) }), false, "a copy from the hub")
+    T.eq(note.by_id.h2, nil)
+    T.eq(note:apply_remote({ t = "delete", note = "n1", ids = { "h1" } }), false, "a deletion")
+    T.truthy(note.by_id.h1)
+    -- A whole copy without the highlight that says it was deleted, with a
+    -- highlight of its own and a new stroke.
+    local doc = { type = "excalidraw", kobodraw = { id = "n1", updated = 2, deleted = { h1 = 1000 } },
+        elements = { ink("s1", 5), hl_rect("h3", 50), ink("m1", 60) } }
+    T.eq(note:apply_remote({ t = "note", note = doc }), true)
+    T.truthy(note.by_id.h1, "the tablet's copy stays")
+    T.eq(note.by_id.h3, nil, "the hub's copy is left out")
+    T.truthy(note.by_id.m1, "the stroke from the Mac comes in")
+    T.eq(note.deleted.h1, nil)
+    -- Ordinary elements still follow the hub.
+    local changed, box = note:apply_remote({ t = "delete", note = "n1", ids = { "m1" } })
+    T.eq(changed, true)
+    T.truthy(box, "the box of what went")
+end)
+
+T.case("a change to a stored note is written once; a note the tablet does not have is never made", function()
+    os.execute('rm -rf "' .. dir .. '"')
+    make_dir(dir)
+    local s = Store.new{ dir = dir, list_dir = list_dir, make_dir = make_dir, clock = function() return 1 end }
+    local saved = {}
+    s.on_hub_change = function(note) saved[#saved + 1] = note.id end
+    local book = { title = "Mechanics", file = "/books/mech.pdf", id = "md5" }
+    local p2 = assert(s:new_page(1762700000, book, { n = 2, w = 600, h = 840 }, function() return 2 end))
+    p2:apply(Ink.change({}, { ink("own", 5) }))
+    assert(s:save(p2))
+    local writes = 0
+    local real_save = s.save
+    s.save = function(self, n) writes = writes + 1 return real_save(self, n) end
+    T.truthy(s:apply_remote(p2.id, { { t = "update", note = p2.id, el = ink("m1", 10) },
+        { t = "update", note = p2.id, el = ink("m2", 10) }, { t = "delete", note = p2.id, ids = { "m1" } } }))
+    T.eq(writes, 1, "one write for three lines")
+    local back = s:load(p2.id)
+    T.truthy(back.by_id.own, "the tablet's ink stays")
+    T.truthy(back.by_id.m2)
+    T.eq(back.by_id.m1, nil)
+    T.eq(table.concat(saved, ","), p2.id)
+    -- The hub only changes notes the tablet has: a line for a note that is
+    -- not here makes nothing, also a whole note of a page without one.
+    local doc = { type = "excalidraw", elements = { ink("mac5", 20) },
+        kobodraw = { id = "hub-p5", name = "Mechanics p. 5", created = 3, updated = 3, book = book,
+            page = { n = 5, w = 600, h = 840 } } }
+    T.eq(s:apply_remote("hub-p5", { { t = "update", note = "hub-p5", el = ink("x", 1) },
+        { t = "delete", note = "hub-p5", ids = { "x" } }, { t = "note", note = doc } }), nil)
+    T.falsy(s:exists("hub-p5"), "no file")
+    T.eq(s:find_page(book, 5), nil)
+    -- The same whole note again on a note the tablet has changes nothing.
+    local copy = { type = "excalidraw", elements = { ink("own", 5), ink("m2", 10) },
+        kobodraw = { id = p2.id, updated = back.updated } }
+    writes = 0
+    T.eq(s:apply_remote(p2.id, { { t = "note", note = copy } }), nil, "nothing to write")
+    T.eq(writes, 0)
+    -- A file that does not load is left as it is.
+    local f = io.open(s:path("broken"), "wb")
+    f:write("{not json")
+    f:close()
+    T.eq(s:apply_remote("broken", { { t = "update", note = "broken", el = ink("y", 1) } }), nil)
+    T.eq(s:read_raw("broken"), "{not json")
+    os.execute('rm -rf "' .. dir .. '"')
+end)

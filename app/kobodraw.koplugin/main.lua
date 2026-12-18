@@ -121,6 +121,13 @@ local function shared()
         clock = now_ms,
         modified = function(path) return lfs.attributes(path, "modification") end,
     }
+    -- A change from the hub was written into a note that is not open: the
+    -- reader loads that page's note again at its next paint.
+    store.on_hub_change = function(note)
+        if note.page then
+            PageOverlay.changed(note.book, note.page.n)
+        end
+    end
     local ssl, ssl_err = Tls.load_ssl()
     if not ssl then
         logger.warn("kobodraw: LuaSec cannot be loaded, the hub cannot be reached:", ssl_err)

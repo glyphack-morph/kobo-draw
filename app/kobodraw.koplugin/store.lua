@@ -411,17 +411,45 @@ function Store:save(note)
 end
 
 -- Folds a decoded document from the hub into the stored note with the same
--- id and saves it when that changed anything. Returns true when it saved.
+-- id and saves it when that changed anything (apply_remote). Returns true
+-- when it saved.
 function Store:merge_document(doc)
     local meta = type(doc) == "table" and doc.kobodraw
     if type(meta) ~= "table" or type(meta.id) ~= "string" then
         return false
     end
-    local note = self:load(meta.id)
-    if not note or not note:merge_document(doc) then
-        return false
+    return self:apply_remote(meta.id, { { t = "note", note = doc } }) ~= nil
+end
+
+-- Applies changes the hub sent for a note that is not open, one load and at
+-- most one save for all of them, with Note:apply_remote as for an open
+-- note: what the tablet has and the hub had not seen stays. The hub only
+-- changes notes the tablet has: for a note that is not here, or a file
+-- that does not load, nothing is made or written. Calls
+-- on_hub_change(note) once it saved. Returns the note when it saved, else
+-- nil.
+function Store:apply_remote(id, msgs)
+    if type(id) ~= "string" then
+        return nil
     end
-    return self:save(note) == true
+    local note = self:load(id)
+    if not note then
+        return nil
+    end
+    local changed = false
+    local updated = note.updated
+    for _, msg in ipairs(msgs) do
+        if note:apply_remote(msg) then
+            changed = true
+        end
+    end
+    if not (changed or note.updated ~= updated) or self:save(note) ~= true then
+        return nil
+    end
+    if self.on_hub_change then
+        self.on_hub_change(note)
+    end
+    return note
 end
 
 -- Deletes a note and its pictures, with their stored copies, and the

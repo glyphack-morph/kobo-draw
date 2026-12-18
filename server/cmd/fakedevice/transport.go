@@ -20,8 +20,12 @@ import (
 // dialWait is how long connecting and the TLS handshake may take.
 const dialWait = 5 * time.Second
 
-// backgroundQueue is how many background messages wait for a reader.
-const backgroundQueue = 8
+// backgroundQueue is how many background messages wait for a reader,
+// editQueue how many edits from the Mac.
+const (
+	backgroundQueue = 8
+	editQueue       = 64
+)
 
 // errPinMismatch says the hub's certificate is not the one pinned at
 // pairing.
@@ -62,6 +66,16 @@ type hubConn struct {
 	denied   chan protocol.Denied
 	bgs      chan protocol.Background
 	reports  chan protocol.ReportSaved
+	// edits are the lines the hub sends that change notes: edits made
+	// on the Mac, which a tablet applies to its notes.
+	edits chan Edit
+}
+
+// Edit is a line from the hub that changes a note: an update, a delete
+// or a whole note, as sent and as read.
+type Edit struct {
+	Msg  protocol.Message
+	Line []byte
 }
 
 func connect(p pairingState) (*hubConn, error) {
@@ -71,7 +85,8 @@ func connect(p pairingState) (*hubConn, error) {
 	}
 	c := &hubConn{pairing: p, conn: conn, reader: bufio.NewReaderSize(conn, 1<<20),
 		welcomed: make(chan protocol.Welcome, 1), denied: make(chan protocol.Denied, 1),
-		bgs: make(chan protocol.Background, backgroundQueue), reports: make(chan protocol.ReportSaved, 1)}
+		bgs: make(chan protocol.Background, backgroundQueue), reports: make(chan protocol.ReportSaved, 1),
+		edits: make(chan Edit, editQueue)}
 	go c.readLoop()
 	return c, nil
 }
@@ -86,7 +101,7 @@ func offer(ch chan protocol.Background, m protocol.Background) {
 }
 
 // readLoop logs acks and hover_on, hands welcome and denied to Hello and
-// queues background and report_saved messages.
+// queues background and report_saved messages and the Mac's edits.
 func (c *hubConn) readLoop() {
 	for {
 		line, err := c.reader.ReadBytes('\n')
@@ -121,6 +136,12 @@ func (c *hubConn) readLoop() {
 			}
 		case protocol.NeedFile, protocol.FileReady:
 			log.Printf("hub says %s", bytes.TrimSpace(line))
+		case protocol.Update, protocol.Delete, protocol.Snapshot:
+			select {
+			case c.edits <- Edit{Msg: m, Line: line}:
+			default:
+				log.Printf("edit dropped: %s", bytes.TrimSpace(line))
+			}
 		}
 	}
 }
@@ -165,6 +186,9 @@ func (c *hubConn) Backgrounds() <-chan protocol.Background { return c.bgs }
 
 // ReportsSaved delivers the hub's answers to reports.
 func (c *hubConn) ReportsSaved() <-chan protocol.ReportSaved { return c.reports }
+
+// Edits returns the update, delete and note lines the hub sent.
+func (c *hubConn) Edits() <-chan Edit { return c.edits }
 
 func (c *hubConn) Close() error {
 	return c.conn.Close()

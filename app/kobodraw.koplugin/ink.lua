@@ -1103,10 +1103,12 @@ end
 -- the note deleted that id at or after the element's updated time, or
 -- when the note's copy beats it. An element the tablet cannot read is
 -- kept apart (note.unread), never shown; a readable copy it beats leaves
--- the drawing. Returns true when it was stored, and the shown element it
--- replaced.
+-- the drawing. A copy of a KOReader highlight (Highlights.is) is the
+-- book's, not the hub's: one from the hub is ignored, and so is a change
+-- to the tablet's own copy (Note:highlight_copy). Returns true when it was
+-- stored, and the shown element it replaced.
 function Note:put_remote(el)
-    if not keepable(el) then
+    if not keepable(el) or Highlights.is(el) or self:highlight_copy(el.id) then
         return false
     end
     local at = self.deleted[el.id]
@@ -1154,14 +1156,18 @@ function Note:put_remote(el)
     return true
 end
 
--- Removes the elements the hub says were deleted and remembers their ids.
--- Returns the removed elements the tablet showed, and true when anything
+-- Removes the elements the hub says were deleted and remembers their ids,
+-- but never a copy of a KOReader highlight. Returns the removed elements the tablet showed, and true when anything
 -- was removed (also an element it could not read).
 function Note:delete_remote(ids)
     local removed, changed = {}, false
     for _, id in ipairs(type(ids) == "table" and ids or {}) do
         local el = self.by_id[id]
         local unread = self.unread_by_id[id]
+        if self:highlight_copy(id) then
+            -- KOReader decides whether a highlight goes.
+            el, unread = nil, nil
+        end
         if el then
             remove_element(self, id)
             self:mark_deleted(el)
@@ -1176,21 +1182,67 @@ function Note:delete_remote(ids)
     return removed, changed
 end
 
+-- True when the tablet's element `id` is a copy of a KOReader highlight
+-- (shown or kept apart): changes from the hub never reach it.
+function Note:highlight_copy(id)
+    local el = self.by_id[id]
+    local unread = self.unread_by_id[id]
+    return (el ~= nil and Highlights.is(el)) or (unread ~= nil and Highlights.is(unread.el))
+end
+
+-- Applies one change the hub sent for this note, a line of the protocol:
+-- an add or update with an element (put_remote), a delete with ids
+-- (delete_remote) or a note with the hub's merged copy (merge_document).
+-- The one place a change from the hub reaches a note, open or stored.
+-- Returns true when the note changed (its file has to be written), and
+-- the box in note units of what changed on screen for add, update and
+-- delete (nil for a whole note: all of it may have).
+function Note:apply_remote(msg)
+    if msg.t == "note" then
+        return self:merge_document(msg.note), nil
+    end
+    if msg.note ~= self.id then
+        return false
+    end
+    local box, changed
+    if msg.t == "delete" then
+        local removed
+        removed, changed = self:delete_remote(msg.ids)
+        for __, el in ipairs(removed) do
+            box = Geometry.box_union(box, Ink.element_bbox(el, self.measure_text))
+        end
+    elseif (msg.t == "add" or msg.t == "update") and type(msg.el) == "table" then
+        local old
+        changed, old = self:put_remote(msg.el)
+        if self.by_id[msg.el.id] == msg.el then
+            box = self:bbox(msg.el)
+        end
+        if old then
+            box = Geometry.box_union(box, Ink.element_bbox(old, self.measure_text))
+        end
+    end
+    return changed == true, box
+end
+
 -- Folds a decoded document of this note into it, element by element. Of
 -- two copies of an element the one that beats the other stays (the later
 -- updated time, the readable one on a tie), and this note's copy when
 -- neither does. An element one side deleted at or after the other side's
 -- updated time stays deleted. Elements take the document's order,
 -- followed by the ones only this note holds; elements the tablet cannot
--- read are kept apart (note.unread) by the same rules. Returns true when
--- the elements changed.
+-- read are kept apart (note.unread) by the same rules. The copies of
+-- KOReader highlights stay the tablet's own (Note:highlight_copy): the
+-- document's are left out and its deletions do not reach them. Returns
+-- true when the elements changed.
 function Note:merge_document(t)
     local meta = type(t) == "table" and t.kobodraw
     if type(meta) ~= "table" or meta.id ~= self.id then
         return false
     end
     for id, at in pairs(Ink.deleted_times(meta.deleted)) do
-        self.deleted[id] = math.max(self.deleted[id] or 0, at)
+        if not self:highlight_copy(id) then
+            self.deleted[id] = math.max(self.deleted[id] or 0, at)
+        end
     end
     -- The tablet knows the book best; a copy from elsewhere only fills in a
     -- book block this note lacks, and the page with it, so a book's own
@@ -1221,16 +1273,23 @@ function Note:merge_document(t)
     end
     for _, item in ipairs(Ink.read_elements(t.elements)) do
         local id = item.el.id
-        seen[id] = true
-        local old, entry = self.by_id[id], self.unread_by_id[id]
-        local own = old or (entry and entry.el)
-        if own and not beats(item.el, item.ok, own, old ~= nil) then
-            if not gone(own) then
-                keep(own, old ~= nil, entry)
+        if Highlights.is(item.el) or self:highlight_copy(id) then
+            -- The highlight copies are KOReader's: the tablet's own stay
+            -- as they are (below), the document's are left out.
+            id = nil
+        end
+        if id then
+            seen[id] = true
+            local old, entry = self.by_id[id], self.unread_by_id[id]
+            local own = old or (entry and entry.el)
+            if own and not beats(item.el, item.ok, own, old ~= nil) then
+                if not gone(own) then
+                    keep(own, old ~= nil, entry)
+                end
+            elseif not gone(item.el) then
+                keep(item.ok and Excalidraw.complete(item.el) or item.el, item.ok,
+                    { el = item.el, after = item.after, before = item.before })
             end
-        elseif not gone(item.el) then
-            keep(item.ok and Excalidraw.complete(item.el) or item.el, item.ok,
-                { el = item.el, after = item.after, before = item.before })
         end
     end
     for _, own in ipairs(self.elements) do
