@@ -96,13 +96,20 @@ end
 
 -- The topmost picture at a canvas point that a selection may hold
 -- (Selection.picture), or nil; also nil when a card header lies on it
--- there, which no tap goes through. A tap with Select picks it, and the
--- eraser held on it removes it (canvas_pictures.lua).
-function Tools:picture_at(cx, cy)
+-- there, which no tap goes through. With `reach` (canvas units), a locked
+-- element (Selection.locked) within reach of the point counts as well,
+-- whichever of the two is on top: a tap with Select picks it, the only
+-- way to select a locked element. The eraser held on a picture removes it
+-- (canvas_pictures.lua) and never asks for locked elements.
+function Tools:picture_at(cx, cy, reach)
     local note = self.note
-    local hits = note:elements_in_box({ cx, cy, cx, cy })
+    local r = reach or 0
+    local hits = note:elements_in_box({ cx - r, cy - r, cx + r, cy + r })
     for i = #hits, 1, -1 do
         local el = hits[i]
+        if reach and Selection.locked(el) and Ink.element_hit(el, cx, cy, r, note.measure_text, true) then
+            return el
+        end
         local picture = Selection.picture(el)
         if (picture or Selection.header(el)) and Ink.frame_holds(el, cx, cy, note.measure_text) then
             return picture and el or nil
@@ -169,7 +176,8 @@ end
 
 -- Ends the lasso when the pen lifts: wipes it and selects what it went
 -- around. A tap or a tiny loop selects the element under the pen, within
--- `reach` screen pixels, else the picture under it, or nothing.
+-- `reach` screen pixels, else the picture or locked element under it, or
+-- nothing.
 function Tools:lasso_end(reach)
     self:flush_refresh(now_s())
     local l = self:lasso_cancel()
@@ -179,7 +187,8 @@ function Tools:lasso_end(reach)
     local ids
     if l.x2 - l.x1 < LASSO_TINY and l.y2 - l.y1 < LASSO_TINY then
         local cx, cy = l.xs[1], l.ys[1]
-        local el = self:element_at(cx, cy, reach / self.view.scale) or self:picture_at(cx, cy)
+        local r = reach / self.view.scale
+        local el = self:element_at(cx, cy, r) or self:picture_at(cx, cy, r)
         ids = el and { el.id } or {}
     else
         local view = self.view
@@ -192,12 +201,19 @@ function Tools:lasso_end(reach)
     end
 end
 
+-- True when Delete may remove the selection: there is one and it is not
+-- locked (Selection:is_locked). Delete on the top bar is greyed out
+-- otherwise, and the menu leaves it out.
+function Tools:selection_deletable()
+    return self.selection ~= nil and not self.selection:is_locked()
+end
+
 -- Removes the selected elements and the texts inside them as one undo
 -- step. A Mac screen picture among them takes Hide screen off the side
 -- bar.
 function Tools:delete_selection()
     local sel = self.selection
-    if not sel or self.pen.down then
+    if not self:selection_deletable() or self.pen.down then
         return
     end
     local doomed = sel:with_text()

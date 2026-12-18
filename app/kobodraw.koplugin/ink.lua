@@ -1327,11 +1327,12 @@ end
 -- its outline, or its inside when it has a fill.
 -- Only what Ink.touchable takes is ever hit: erasing and a resting pen
 -- pass through pictures, locked elements and the kinds the tablet does not
--- draw (a frame, an embedded web page).
+-- draw (a frame, an embedded web page). With `any`, every kind the tablet
+-- draws is hit, locked or not (a tap with Select on a locked element).
 -- A turned element is tested in its own frame: the circle turns back
 -- with it, the same circle there.
-function Ink.element_hit(el, cx, cy, r, measure_text)
-    if not Ink.touchable(el) then
+function Ink.element_hit(el, cx, cy, r, measure_text, any)
+    if not (Ink.touchable(el) or any and Ink.DRAWN[el.type]) then
         return false
     end
     local t = el.type

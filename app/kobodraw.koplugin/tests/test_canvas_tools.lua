@@ -270,8 +270,8 @@ T.case("a tap with Select picks the picture under the pen when no item is there"
     T.same(tap(150, 175), { ink.id }, "a shape on the picture wins")
     T.eq(tap(700, 700), nil, "empty space")
     local header = picture(700, 100, 100, 100, { kobodraw_card = { id = "c1", part = "picture" } })
-    T.eq(tap(750, 150), nil, "a card header picture is never picked")
-    T.truthy(header)
+    T.same(tap(750, 150), { header.id }, "a card header picture is picked itself, locked")
+    T.eq(c:picture_at(750, 150), nil, "but never found by the held eraser")
 end)
 
 T.case("a card header blocks a tap like an opaque thing: nothing under it is picked, what lies on it is", function()
@@ -295,19 +295,59 @@ T.case("a card header blocks a tap like an opaque thing: nothing under it is pic
     end
     local below = picture(50, 50, 500, 400)
     local ink_below = add(X.box(note:next_id("rectangle"), "rectangle", "#1e1e1e", 2, 380, 120, 420, 160, 1, 1))
-    picture(100, 100, 300, 200, { kobodraw_card = card })
+    local head = picture(100, 100, 300, 200, { kobodraw_card = card })
     local label = add(X.text(note:next_id("text"), "#868e96", 100, 320, "Ch. One, p. 4", 20, 1, 1))
     label.locked = true
     label.customData = { kobodraw_card = { id = "c1", x = 0, w = 600, part = "label" } }
-    T.eq(tap(200, 200), nil, "a tap on the header picture picks no picture under it")
+    T.same(tap(200, 200), { head.id }, "a tap on the header picture picks it, no picture under it")
     T.eq(c:picture_at(200, 200), nil, "nor does a held eraser find one")
-    T.eq(tap(399, 140), nil, "nor a shape under its edge")
+    T.same(tap(399, 140), { head.id }, "nor a shape under its edge")
     T.eq(c:element_at(399, 140, 24), nil, "nor does a resting pen")
-    T.eq(tap(120, 330), nil, "the label blocks the same way")
+    T.same(tap(120, 330), { label.id }, "the label blocks the same way")
     T.same(tap(480, 400), { below.id }, "beside the header the picture under it is picked")
     local ink_above = add(X.box(note:next_id("rectangle"), "rectangle", "#1e1e1e", 2, 180, 180, 220, 220, 1, 1))
     T.same(tap(180, 200), { ink_above.id }, "a shape drawn on the header is picked")
     T.truthy(ink_below)
+end)
+
+T.case("a tap with Select picks a locked element, the topmost of it and a picture; nothing else finds it", function()
+    local c = fake_canvas()
+    local note = c.note
+    local function tap(x, y)
+        c.log = {}
+        c:lasso_begin(x, y)
+        c:lasso_end(24)
+        local call = called(c, "select")
+        return call and call[2]
+    end
+    local pic = X.image(note:next_id("image"), "0123456789abcdef0123456789abcdef01234567", 100, 100, 400, 300, 1,
+        1762700500123)
+    local rect = X.box(note:next_id("rectangle"), "rectangle", "#1e1e1e", 2, 150, 150, 250, 250, 1, 1)
+    rect.locked = true
+    local ink = X.freedraw(note:next_id("freedraw"), "#1e1e1e", 2, { 600, 700 }, { 600, 600 }, { 0.5, 0.5 }, 1, 1)
+    ink.locked = true
+    note:apply(Ink.change({}, { pic, rect, ink }))
+    T.same(tap(150, 200), { rect.id }, "the locked shape's outline, over a picture")
+    T.same(tap(200, 200), { pic.id }, "inside an unfilled locked shape the picture under it")
+    T.same(tap(650, 610), { ink.id }, "a locked stroke within reach of the pen")
+    T.eq(tap(650, 700), nil, "empty space")
+    T.eq(c:element_at(150, 200, 24), nil, "a resting pen never finds it")
+    T.eq(c:picture_at(150, 200), pic, "nor does the held eraser, which finds the picture")
+    T.eq(c:picture_at(650, 610), nil)
+end)
+
+T.case("Delete leaves a locked selection", function()
+    local Selection = require("kobodraw.selection")
+    local c = fake_canvas{ pen = { down = false } }
+    local note = c.note
+    local a = X.box(note:next_id("rectangle"), "rectangle", "#1e1e1e", 2, 0, 0, 10, 10, 1, 1)
+    a.locked = true
+    note:apply(Ink.change({}, { a }))
+    c.selection = Selection.new(note, { a.id })
+    T.falsy(c:selection_deletable())
+    c:delete_selection()
+    T.eq(#note.elements, 1)
+    T.truthy(c.selection, "the selection stays")
 end)
 
 T.case("Delete removes the selection and its texts as one undo step", function()

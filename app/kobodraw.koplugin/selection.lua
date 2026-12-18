@@ -6,9 +6,9 @@ corner, and the drag that moves or resizes them.
 While nothing is dragged, a small button with three dots sits beside the
 frame, above its top right corner or, without room there, below its bottom
 right corner. It opens the menu of the selection (Send to computer, Share
-by email, Delete; canvas_clip.lua). Where it may go depends on the screen:
-the caller passes the drawable area and the rects to keep clear of as
-`bounds` (see Selection:button).
+by email, Unlock or Lock, Delete; canvas_clip.lua). Where it may go
+depends on the screen: the caller passes the drawable area and the rects
+to keep clear of as `bounds` (see Selection:button).
 
 A shape and the text inside it act as one: the selection holds the shape,
 and its text follows every move, resize and new colour, opacity or text
@@ -23,10 +23,16 @@ kind of element the tablet does not draw, such as a frame
 (Selection.selectable). The lasso may pick a picture (Selection.picture:
 any image element outside a card header, locked or not), and the
 selection keeps it, also when it comes along with its group
-(Selection.keeps). While the selection holds a picture or an element
-turned on the computer, a corner drag scales everything evenly from the
-opposite corner, so the picture keeps its proportions and the turned
-element its shape (scaled_box).
+(Selection.keeps). A locked element (Selection.locked: a card header
+part, or anything locked on the computer) is selected only by a tap with
+Select, with its group. Such a selection is locked: no handles, no drag,
+no new style, no Delete; its menu has Unlock, and the menu of a selection
+without a locked element has Lock (Selection:lock_changes).
+
+While the selection holds a picture or an element turned on the computer,
+a corner drag scales everything evenly from the opposite corner, so the
+picture keeps its proportions and the turned element its shape
+(scaled_box).
 
 While a drag runs, `preview` holds moved or resized copies of the selected
 elements and their texts, and the box around them. The note itself changes
@@ -78,13 +84,21 @@ end
 -- draws but a picture and a locked element.
 Selection.selectable = Ink.touchable
 
--- True for an element of the header of a book card (cards.lua): its
--- label, quote or picture. A header is never selected, and it is opaque
--- to a tap or a resting pen: nothing under it is picked (canvas_tools.lua,
--- Tools:element_at and Tools:picture_at).
-function Selection.header(el)
+-- True for an element made as part of the header of a book card
+-- (cards.lua): it carries customData.kobodraw_card.
+local function card_part(el)
     local data = el.customData
     return type(data) == "table" and data.kobodraw_card ~= nil
+end
+
+-- True for an element of the header of a book card (cards.lua): its
+-- label, quote or picture, while it is locked. A header is opaque to a
+-- tap or a resting pen: nothing under it is picked (canvas_tools.lua,
+-- Tools:element_at and Tools:picture_at). Unlocked, a part is an ordinary
+-- text or picture that only keeps its card data, so Lock makes it a header
+-- part again.
+function Selection.header(el)
+    return el.locked == true and card_part(el)
 end
 
 -- True for a picture (an image element) that a selection may hold: any
@@ -102,17 +116,37 @@ function Selection.keeps(el)
     return Selection.selectable(el) or Selection.picture(el)
 end
 
+-- True for a locked element the tablet draws, such as a card header part
+-- or anything locked in Excalidraw on the computer; not a picture, whose
+-- locked flag the tablet leaves aside (Selection.picture). Only a tap with
+-- Select picks one (Tools:picture_at), and a selection that holds one is
+-- locked (Selection:is_locked).
+function Selection.locked(el)
+    return el.locked == true and Ink.DRAWN[el.type] == true and not Selection.picture(el)
+end
+
+-- True for an element that Lock in the menu locks: one that is
+-- Selection.locked once its flag is set. A picture outside a card header
+-- is not: the tablet moves it either way.
+function Selection.lockable(el)
+    return el.locked ~= true and Ink.DRAWN[el.type] == true and (el.type ~= "image" or card_part(el))
+end
+
 -- The ids of the elements with the given ids and of every other member of
 -- their outermost groups. The id of a text inside a shape stands for the
 -- shape. Elements a selection may not hold (Selection.keeps) are left out,
--- also when their group is selected. Each element is kept once; ids not in
--- the note are kept as they are.
+-- also when their group is selected; but when one of the given elements is
+-- locked (a tap with Select on it), the locked members of its groups come
+-- along, as Excalidraw locks a group as a whole. Each element is kept once;
+-- ids not in the note are kept as they are.
 function Selection.expand(note, ids)
     local found, missing = {}, {}
+    local locked = false
     for __, id in ipairs(ids) do
         local el = note.by_id[id]
         if el then
             found[#found + 1] = el
+            locked = locked or Selection.locked(BoundText.owner(note, el))
         else
             missing[#missing + 1] = id
         end
@@ -126,7 +160,7 @@ function Selection.expand(note, ids)
     end
     for __, el in ipairs(Groups.expand(note, found)) do
         local owner = BoundText.owner(note, el)
-        if Selection.keeps(owner) then
+        if Selection.keeps(owner) or (locked and Selection.locked(owner)) then
             add(owner.id)
         end
     end
@@ -179,6 +213,36 @@ function Selection:pictures_only()
         end
     end
     return #elements > 0
+end
+
+-- True when the selection holds a locked element (Selection.locked). A
+-- locked selection shows its frame without corner handles and never moves,
+-- resizes, takes a new style or goes with Delete: only its menu button
+-- acts, and its menu offers Unlock.
+function Selection:is_locked()
+    for __, el in ipairs(self:elements()) do
+        if Selection.locked(el) then
+            return true
+        end
+    end
+    return false
+end
+
+-- The changes that Unlock (`lock` false) or Lock (`lock` true) in the menu
+-- makes: a list of { old, new } with a newer copy of each selected element
+-- and each text inside a selected shape whose locked flag it turns, for
+-- Canvas:replace_elements. Pictures outside a card header are left as
+-- they are (Selection.lockable).
+function Selection:lock_changes(lock, now_ms)
+    local out = {}
+    for __, el in ipairs(self:with_text()) do
+        if (lock and Selection.lockable(el)) or (not lock and Selection.locked(el)) then
+            local copy = Excalidraw.revised(el, now_ms)
+            copy.locked = lock
+            out[#out + 1] = { old = el, new = copy }
+        end
+    end
+    return out
 end
 
 -- Forgets ids that left the note. Returns how many are still selected.
@@ -285,10 +349,10 @@ function Selection:button(view, bounds)
 end
 
 -- The handles as a list of { name, x, y } with the screen point each one
--- is centred on.
+-- is centred on; none while the selection is locked.
 function Selection:handles(view)
     local x, y, w, h = self:frame(view)
-    if not x then
+    if not x or self:is_locked() then
         return {}
     end
     local out = {}
@@ -300,7 +364,9 @@ end
 
 -- What lies at a screen point: "menu" on the menu button (only looked
 -- for with `bounds`, see Selection:button), the name of the nearest handle
--- within reach, "inside" for the rest of the frame, or nil outside it.
+-- within reach, "inside" for the rest of the frame, or nil outside it. A
+-- locked selection has only its menu button: the rest is nil, as outside,
+-- so the pen never drags it and a touch there drops it.
 function Selection:part_at(view, sx, sy, bounds)
     local x, y, w, h = self:frame(view)
     if not x then
@@ -309,6 +375,9 @@ function Selection:part_at(view, sx, sy, bounds)
     local bx, by, bw, bh = self:button(view, bounds)
     if bx and sx >= bx and sx < bx + bw and sy >= by and sy < by + bh then
         return "menu"
+    end
+    if self:is_locked() then
+        return nil
     end
     local inside = sx >= x and sx < x + w and sy >= y and sy < y + h
     local reach = Selection.REACH

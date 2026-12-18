@@ -3,8 +3,12 @@ The menu button of the selection and what its menu does: Send to
 computer, which asks the hub to save the selected elements as an SVG
 picture and an Excalidraw file on the Mac, Share by email, which sends
 them as an email with a PNG picture and an Excalidraw file (share_ui.lua,
-through the canvas's on_share), and Delete, which does what Delete on the
-top bar does (Tools:delete_selection in canvas_tools.lua).
+through the canvas's on_share), Unlock or Lock, which turns the locked
+flag of the selected elements (Selection:lock_changes), and Delete, which
+does what Delete on the top bar does (Tools:delete_selection in
+canvas_tools.lua). A locked selection gets Unlock and no Delete; one
+that holds something Lock would lock gets Lock; one of pictures only
+gets neither, since the tablet moves its pictures whatever their flag.
 
 install(Canvas, helpers) adds the methods below to the canvas widget class.
 helpers: toast(text, timeout), pen_wait (seconds to wait while the pen is
@@ -114,34 +118,66 @@ function CanvasClip.install(Canvas, helpers)
                 end,
             } }
         end
-        buttons[#buttons + 1] = { {
-            text = _("Delete"),
-            callback = function()
-                UIManager:close(dialog)
-                self:delete_from_menu(sel)
-            end,
-        } }
+        local function entry(text, act)
+            buttons[#buttons + 1] = { {
+                text = text,
+                callback = function()
+                    UIManager:close(dialog)
+                    self:from_menu(sel, act)
+                end,
+            } }
+        end
+        local locked = sel:is_locked()
+        if locked then
+            entry(_("Unlock"), function() self:lock_selection(false) end)
+        elseif #sel:lock_changes(true) > 0 then
+            entry(_("Lock"), function() self:lock_selection(true) end)
+        end
+        if not locked then
+            entry(_("Delete"), function() self:delete_selection() end)
+        end
         dialog = ButtonDialog:new{ modal = true, buttons = buttons }
         UIManager:show(dialog)
     end
 
-    -- Delete in the menu: removes the selection the menu was opened for,
-    -- as Delete on the top bar does. A lifted pen's samples go to the
-    -- dialog while it is on top, so a pen that presses Delete is up. A
-    -- finger can press it while the pen still touches the note, though,
-    -- when the pen went down again before the menu showed (the menu opens
-    -- on the tick after the pen lifts from the button). Delete on the top
-    -- bar does nothing while the pen is down; this one waits until the pen
-    -- lifts (pen_up), unless the selection changed meanwhile.
-    function Canvas:delete_from_menu(sel)
+    -- An entry of the menu that changes the note (Unlock, Lock, Delete):
+    -- runs `act` on the selection the menu was opened for. A lifted pen's
+    -- samples go to the dialog while it is on top, so a pen that presses
+    -- an entry is up. A finger can press one while the pen still touches
+    -- the note, though, when the pen went down again before the menu
+    -- showed (the menu opens on the tick after the pen lifts from the
+    -- button). Then `act` waits until the pen lifts and a drag it was
+    -- making has landed (pen_up), and is dropped when the selection
+    -- changed meanwhile.
+    function Canvas:from_menu(sel, act)
         if self.selection ~= sel then
             return
         end
         if self.pen.down then
-            self.pen.delete_on_lift = sel
+            self.pen.menu_on_lift = { sel = sel, act = act }
             return
         end
-        self:delete_selection()
+        act()
+    end
+
+    -- Unlock (`lock` false) or Lock (`lock` true) in the menu: gives the
+    -- selected elements their new locked flag as one undo step that syncs
+    -- like a new style. The frame loses or gets back its corner handles,
+    -- Delete on the top bar turns off or on, and on the card screen a
+    -- header part locked again rejoins the pinned header.
+    function Canvas:lock_selection(lock)
+        local sel = self.selection
+        if not sel then
+            return
+        end
+        local changed = sel:lock_changes(lock, self.note:now_ms())
+        if #changed == 0 then
+            return
+        end
+        self:replace_elements(changed)
+        self:show_rect(self:selection_area())
+        self:selection_changed()
+        self:card_header_changed()
     end
 
     -- Shares the selected elements, with the texts inside selected shapes,

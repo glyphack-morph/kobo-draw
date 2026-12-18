@@ -305,3 +305,39 @@ T.case("a stored picture is read back only when it is whole", function()
     T.eq(Cards.pic("img:1:x"), nil)
     T.eq(Cards.pic(nil), nil)
 end)
+
+T.case("an unlocked header part keeps the card and its link, the header follows the locked parts only", function()
+    local note = new_note()
+    local hl = { datetime = "2026-12-08 10:00:00", page = "/body/p[3]", pos0 = "/body/p[3]/text().0",
+        pos1 = "/body/p[3]/text().50" }
+    local id = add_card(note, { quote = "Stat rosa pristina nomine, nomina nuda tenemus.", hl = hl })
+    local before = Cards.get(note, id)
+    local function set_locked(el, locked)
+        local copy = X.revised(el, 10)
+        copy.locked = locked
+        note:apply(Ink.change({ el }, { copy }, true))
+        return copy
+    end
+    local quote = set_locked(before.quote, false)
+    local card = Cards.get(note, id)
+    T.truthy(card, "the card stays")
+    T.same(card.hl, hl, "and its link")
+    T.eq(Cards.find_link(Cards.list(note), hl).id, id, "the highlight finds it")
+    T.eq(Cards.title(card, 12), "Stat rosa...", "and its title")
+    T.near(card.bottom, before.label.y + before.label.height + Cards.PAD / 2, 1e-9, "the header is the label only")
+    T.truthy(card.bottom < before.bottom)
+    -- Every part unlocked: still a card, with a header of padding only.
+    set_locked(card.label, false)
+    card = Cards.get(note, id)
+    T.truthy(card)
+    T.truthy(Cards.find_link(Cards.list(note), hl), "the highlight still finds it")
+    T.eq(card.bottom, Cards.PAD / 2)
+    T.eq(Cards.header_at(Cards.list(note), 10, 100), nil, "no header to tap")
+    -- Locked again: the card is as it was.
+    set_locked(card.label, true)
+    set_locked(quote, true)
+    card = Cards.get(note, id)
+    T.eq(card.bottom, before.bottom)
+    T.eq(card.top, before.top)
+    T.same(Cards.layout(card, 1264, 1680, 0, 0), Cards.layout(before, 1264, 1680, 0, 0))
+end)

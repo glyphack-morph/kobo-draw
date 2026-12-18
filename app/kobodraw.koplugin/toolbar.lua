@@ -70,7 +70,8 @@ Toolbar.DISABLED_LIGHTEN = 0.6
 
 -- Buttons of the top bar right of its toggle, in display order. `tool` buttons select a drawing tool and `only_with` buttons show
 -- only while that tool is selected. Delete removes the selection and is
--- shown disabled while nothing is selected (state.has_selection).
+-- shown disabled while nothing is selected or the selection is locked
+-- (state.has_selection).
 Toolbar.TOP_BUTTONS = {
     { id = "pen", label = "Pen", icon = "pen", tool = true },
     { id = "select", label = "Select", icon = "select", tool = true },
