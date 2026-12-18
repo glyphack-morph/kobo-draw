@@ -29,6 +29,7 @@ local Screen = require("device").screen
 
 local Arrowhead = require("kobodraw.arrowhead")
 local Geometry = require("kobodraw.geometry")
+local Highlights = require("kobodraw.highlights")
 local Ink = require("kobodraw.ink")
 local Raster = require("kobodraw.raster")
 local Style = require("kobodraw.style")
@@ -430,6 +431,19 @@ function Renderer:draw_fill(bb, el, view, color)
         if sx and len >= 1 then
             raster_fill(t, floor(sx), row, floor(len + 0.5), 1, v, color)
         end
+    end
+end
+
+-- Fills a rectangle element the way KOReader paints a highlight: its
+-- colour multiplied into what lies under it, so the text shows through.
+-- Clipped to the clip rect.
+function Renderer:multiply_rect(bb, el, view, color)
+    local x, y = view:to_screen(el.x, el.y)
+    local x1, y1 = max(floor(x), self.cx), max(floor(y), self.cy)
+    local x2 = min(floor(x + el.width * view.scale + 0.5), self.cx + self.cw)
+    local y2 = min(floor(y + el.height * view.scale + 0.5), self.cy + self.ch)
+    if x2 > x1 and y2 > y1 then
+        bb:multiplyRectRGB(x1, y1, x2 - x1, y2 - y1, color)
     end
 end
 
@@ -836,7 +850,15 @@ function Renderer:paint_element(bb, el, view, t)
         or self:pixel_width(el.strokeWidth, view.scale)
     local fill = el.backgroundColor
     if not rough and fill and fill ~= "transparent" and Style.applies(t, "backgroundColor") then
-        self:draw_fill(bb, el, view, self:color(fill, el.opacity))
+        if t == "rectangle" and not self.turning and Highlights.is(el) then
+            self:multiply_rect(bb, el, view, self:color(fill))
+        else
+            self:draw_fill(bb, el, view, self:color(fill, el.opacity))
+        end
+    end
+    -- A shape without outline, as Excalidraw draws a transparent stroke.
+    if el.strokeColor == "transparent" and t ~= "text" then
+        return
     end
     local style = el.strokeStyle
     if (style == "dashed" or style == "dotted") and Style.applies(t, "strokeStyle") then

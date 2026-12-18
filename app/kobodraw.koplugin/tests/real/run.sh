@@ -4,7 +4,8 @@
 # headless (reader.lua, with drive.lua), then with all pages in one
 # column (column.lua) on the test PDF render.lua writes and on Alice.pdf,
 # then a flowing book (flowing.lua) on the EPUB make_epub.lua writes,
-# then the Draw menu in the real top menu (menu.lua).
+# then the Draw menu in the real top menu (menu.lua), then the
+# Highlighter (highlight.lua) on the EPUB, Alice.pdf and a scan.
 # Not part of tests/run.lua. Downloads nothing.
 #
 #   app/kobodraw.koplugin/tests/real/run.sh <KOReader build folder> [out folder]
@@ -33,8 +34,12 @@ rm -rf "$home" && mkdir -p "$home/plugins" "$home/patches"
 ln -s "$plugin" "$home/plugins/kobodraw.koplugin"
 printf 'dofile(os.getenv("KOBODRAW_REAL_DRIVER"))\n' > "$home/patches/2-kobodraw-real.lua"
 cp "$alice" "$out/Alice.pdf"
-rm -rf "$out/test.epub" "$out/test.sdr"
+rm -rf "$out/test.epub" "$out/test.sdr" "$out"/hl-*
 "$build/luajit" "$plugin/tests/real/make_epub.lua" "$out/test.epub" || exit 2
+# Fresh copies for the Highlighter, untouched by the drivers before it.
+cp "$out/test.epub" "$out/hl-book.epub"
+cp "$alice" "$out/hl-alice.pdf"
+cp "$(dirname "$alice")/2col.jbig2.pdf" "$out/hl-scan.pdf"
 
 # The Libra Colour's screen: its size and dpi (the gesture thresholds scale with it).
 export KO_HOME="$home" SDL_VIDEO_DRIVER=dummy EMULATE_READER_W=1264 EMULATE_READER_H=1680 EMULATE_READER_DPI=300
@@ -60,6 +65,12 @@ reader column.lua test.pdf column-mixed "all pages in one column, the mixed-size
 reader column.lua Alice.pdf column-alice "all pages in one column, Alice.pdf"
 reader flowing.lua test.epub flowing "a flowing book, test.epub"
 reader menu.lua Alice.pdf menu "the Draw menu in the real TouchMenu, upright and sideways"
+export KOBODRAW_HL=epub
+reader highlight.lua hl-book.epub highlight-epub "the Highlighter on test.epub"
+export KOBODRAW_HL=pdf
+reader highlight.lua hl-alice.pdf highlight-pdf "the Highlighter on Alice.pdf"
+export KOBODRAW_HL=scan
+reader highlight.lua hl-scan.pdf highlight-scan "the Highlighter on a scan without text (2col.jbig2.pdf from vendor/koreader)"
 
 echo "logs and screenshots: $out"
 [ $status -eq 0 ] && echo PASS || echo FAIL

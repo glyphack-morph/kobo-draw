@@ -335,6 +335,11 @@ function Messages.no_page_picture()
     return _("This note was made with another layout of the book (font, margins or the like), and no picture of its page was kept, so it shows on white.")
 end
 
+-- The Highlighter (canvas_highlight.lua): the stroke went over no text.
+function Messages.no_text_to_highlight()
+    return _("No text under the stroke, so nothing was highlighted.")
+end
+
 -- Share by email.
 
 -- The subject of a shared note: its name, marked when only a selection

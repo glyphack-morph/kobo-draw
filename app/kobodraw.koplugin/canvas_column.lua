@@ -269,6 +269,7 @@ function CanvasColumn.install(Canvas)
         self.autosaver = e.autosaver or self:new_autosaver()
         e.autosaver = self.autosaver
         self:sync_page_note()
+        self:show_box(self:highlights_opened())
         return true
     end
 
@@ -440,6 +441,7 @@ function CanvasColumn.install(Canvas)
         if changed then
             e.autosaver = e.autosaver or self:new_autosaver(note)
             e.autosaver:mark_dirty()
+            self:keep_highlights(note)
             self:show_canvas(false, self:redraw_all(), "ui")
         end
         return true

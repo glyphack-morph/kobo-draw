@@ -8,7 +8,9 @@ flag of the selected elements (Selection:lock_changes), and Delete, which
 does what Delete on the top bar does (Tools:delete_selection in
 canvas_tools.lua). A locked selection gets Unlock and no Delete; one
 that holds something Lock would lock gets Lock; one of pictures only
-gets neither, since the tablet moves its pictures whatever their flag.
+gets neither, since the tablet moves its pictures whatever their flag. A
+highlight of the Highlighter gets Remove highlight and Show the text
+instead of Unlock (canvas_highlight.lua).
 
 install(Canvas, helpers) adds the methods below to the canvas widget class.
 helpers: toast(text, timeout), pen_wait (seconds to wait while the pen is
@@ -128,7 +130,12 @@ function CanvasClip.install(Canvas, helpers)
             } }
         end
         local locked = sel:is_locked()
-        if locked then
+        if self:selected_highlight() then
+            -- A highlight of the Highlighter (canvas_highlight.lua): no
+            -- Unlock, it stays a highlight.
+            entry(_("Remove highlight"), function() self:remove_highlight() end)
+            entry(_("Show the text"), function() self:show_highlight_text() end)
+        elseif locked then
             entry(_("Unlock"), function() self:lock_selection(false) end)
         elseif #sel:lock_changes(true) > 0 then
             entry(_("Lock"), function() self:lock_selection(true) end)

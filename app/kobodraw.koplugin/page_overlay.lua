@@ -64,6 +64,7 @@ local BookUI = require("kobodraw.book_ui")
 local CanvasPictures = require("kobodraw.canvas_pictures")
 local FlowingPage = require("kobodraw.flowing_page")
 local Geometry = require("kobodraw.geometry")
+local Highlights = require("kobodraw.highlights")
 local Images = require("kobodraw.images")
 local Ink = require("kobodraw.ink")
 local NotesBrowser = require("kobodraw.notes_browser")
@@ -288,7 +289,9 @@ function Overlay:load(id)
     local screen = Device.screen
     -- The pictures as the canvas paints them, with its stored copies;
     -- without want_copy no copy is made here.
-    return { id = id, note = note, left = left, right = right,
+    -- The rectangles of the Highlighter's highlights are left out:
+    -- KOReader paints its own highlight there (highlights.lua).
+    return { id = id, note = note, left = left, right = right, hidden = Highlights.ids(note),
         images = Images.new(CanvasPictures.copy_options(store, id, screen:getWidth(), screen:getHeight())) }
 end
 
@@ -303,7 +306,9 @@ function Overlay:paint_page(bb, place, entry)
     local r = self.renderer
     if note then
         r.images = entry.images
+        r:hide(entry.hidden)
         r:draw(bb, note, view, x, y, w, h, Renderer.KEEP)
+        r:hide(nil)
         r.images = nil
     else
         r:set_clip(x, y, w, h)

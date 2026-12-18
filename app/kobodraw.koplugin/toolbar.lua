@@ -84,7 +84,8 @@ Toolbar.DISABLED_LIGHTEN = 0.6
 -- Buttons of the top bar beside its toggle, from the corner outward. `tool` buttons select a drawing tool and `only_with` buttons show
 -- only while that tool is selected. Delete removes the selection and is
 -- shown disabled while nothing is selected or the selection is locked
--- (state.has_selection).
+-- (state.has_selection). The Highlighter shows only beside a page the
+-- reader shows (state.can_highlight, canvas_highlight.lua).
 Toolbar.TOP_BUTTONS = {
     { id = "pen", label = "Pen", icon = "pen", tool = true },
     { id = "select", label = "Select", icon = "select", tool = true },
@@ -96,6 +97,7 @@ Toolbar.TOP_BUTTONS = {
     { id = "line", glyph = "line", icon = "line", tool = true },
     { id = "arrow", glyph = "arrow", icon = "arrow", tool = true },
     { id = "text", label = "Text", icon = "text", tool = true },
+    { id = "highlighter", label = "Mark", icon = "highlighter", tool = true, only_if = "can_highlight" },
     { id = "color", glyph = "color" },
     { id = "width", glyph = "width" },
     { id = "style", label = "Style", icon = "style" },

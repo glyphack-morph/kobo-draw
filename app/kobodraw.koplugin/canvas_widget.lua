@@ -1633,6 +1633,7 @@ function Canvas:toolbar_state()
     s.can_delete_note = self.on_notes ~= nil and not self.card
     s.can_share = self.on_share ~= nil and not self.card
     s.can_rename = self:can_rename()
+    s.can_highlight = self:can_highlight()
     s.has_selection = self:selection_deletable()
     s.paper = Paper.of(self.note)
     s.paper_on = s.paper ~= "none"
@@ -2612,7 +2613,7 @@ function Canvas:pen_down(sx, sy, p, wanted, now)
     -- Live ink and the lasso line go out with AUTO where they land on a
     -- picture (over_pictures): where the pictures are is taken here, for
     -- the view and the note of this contact.
-    local live = pen.mode == "draw" or pen.mode == "lasso"
+    local live = pen.mode == "draw" or pen.mode == "lasso" or pen.mode == "highlight"
     pen.picture_count = live and self:picture_rects(pen.pictures) or 0
     self:begin_pen_mode(sx, sy, p, now)
     UIManager:unschedule(self.hold_fn)
@@ -2626,7 +2627,7 @@ end
 
 -- What a pen that touches down at a screen point does: "pan", "scroll",
 -- "erase", "toolbar", "none", "menu", "move", "resize", "deselect",
--- "lasso", "draw", "text" or "shape". `wanted` is what the pen keys and the eraser end ask for. The
+-- "lasso", "highlight", "draw", "text" or "shape". `wanted` is what the pen keys and the eraser end ask for. The
 -- key that pans scrolls the computer instead while mouse mode is on. The
 -- eraser end erases anywhere the pen draws (in_ink_area), never under an
 -- open bar; the eraser tool leaves the toolbar and its
@@ -2685,6 +2686,9 @@ function Canvas:pen_mode_at(sx, sy, wanted)
     if tool == "text" then
         return "text"
     end
+    if tool == "highlighter" then
+        return self:can_highlight() and "highlight" or "none"
+    end
     return "shape"
 end
 
@@ -2714,7 +2718,7 @@ function Canvas:begin_pen_mode(sx, sy, p, now)
         self:begin_drag(sx, sy)
     elseif mode == "deselect" then
         self:deselect()
-    elseif mode == "lasso" then
+    elseif mode == "lasso" or mode == "highlight" then
         self:lasso_begin(sx, sy)
     end
 end
@@ -2804,7 +2808,7 @@ function Canvas:pen_move(sx, sy, p, now)
             pen.last_redraw = now
             self:preview_drag(sx, sy)
         end
-    elseif mode == "lasso" then
+    elseif mode == "lasso" or mode == "highlight" then
         self:lasso_move(sx, sy, now)
     end
     pen.last_sx, pen.last_sy = sx, sy
@@ -2912,6 +2916,9 @@ function Canvas:pen_up(now)
     elseif mode == "lasso" then
         self:lasso_end(HOLD_REACH)
         self:schedule_cleanup()
+    elseif mode == "highlight" then
+        self:highlight_end()
+        self:schedule_cleanup()
     elseif mode == "toolbar" then
         -- Like a button: it acts when the pen lifts on the bars; lifted on
         -- the page it presses nothing.
@@ -2992,6 +2999,7 @@ end
 -- Marks the note changed: autosave, sync safety net and the undo buttons.
 function Canvas:after_change()
     self.note:touch(os.time())
+    self:keep_highlights()
     self.autosaver:mark_dirty()
     if self.sync then
         self.sync:note_changed()
@@ -4435,7 +4443,8 @@ CHROME_BUTTONS.width = CHROME_BUTTONS.color
 CHROME_BUTTONS.style = CHROME_BUTTONS.color
 -- Picking a tool other than Select drops a selection of pictures only
 -- (Selection:pictures_only).
-for __, tool in ipairs({ "pen", "select", "eraser", "rectangle", "diamond", "ellipse", "line", "arrow", "text" }) do
+for __, tool in ipairs({ "pen", "select", "eraser", "rectangle", "diamond", "ellipse", "line", "arrow", "text",
+        "highlighter" }) do
     CHROME_BUTTONS[tool] = function(self, id)
         self.state.tool = id
         self.toolbar:close_popup()
@@ -4845,6 +4854,7 @@ function Canvas:on_remote(msg)
             return
         end
         self.autosaver:mark_dirty()
+        self:keep_highlights()
         if self.selection and self.selection:prune() == 0 then
             self.selection = nil
         end
@@ -4880,6 +4890,7 @@ function Canvas:on_remote(msg)
         return
     end
     self.autosaver:mark_dirty()
+    self:keep_highlights()
     if not box then
         return
     end
@@ -5024,5 +5035,6 @@ end
 require("kobodraw.canvas_tools").install(Canvas)
 require("kobodraw.canvas_book").install(Canvas)
 require("kobodraw.canvas_pages").install(Canvas)
+require("kobodraw.canvas_highlight").install(Canvas)
 
 return Canvas

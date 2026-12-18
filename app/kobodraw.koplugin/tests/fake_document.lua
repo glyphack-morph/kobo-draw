@@ -99,7 +99,67 @@ function FakeDocument.new(opts)
             return setmetatable({ n = n }, page_mt)
         end,
     }
+    -- The text layer: the dark words, unless the document is a scan.
+    doc.scan = opts.scan == true
+    function doc:getPageTextBoxes(n)
+        assert(n >= 1 and n <= self.pages, "no page " .. tostring(n))
+        return not self.scan and FakeDocument.text_lines() or {}
+    end
+    function doc:getTextFromPositions(p0, p1)
+        return FakeDocument.text_between(p0, p1)
+    end
     return doc
+end
+
+-- The text layer of every page of FakeDocument.new, as
+-- PdfDocument:getPageTextBoxes gives it: lines with x0, y0, x1, y1 of
+-- words with x0, y0, x1, y1 and word ("k.j", line k and word j from 0).
+function FakeDocument.text_lines()
+    local lines = {}
+    for k = 0, 11 do
+        local y0 = 30 + 30 * k
+        local line = { x0 = 20, y0 = y0, x1 = 280, y1 = y0 + 10 }
+        for j = 0, 3 do
+            line[#line + 1] = { x0 = 20 + 70 * j, y0 = y0, x1 = 70 + 70 * j, y1 = y0 + 10, word = k .. "." .. j }
+        end
+        lines[#lines + 1] = line
+    end
+    return lines
+end
+
+-- What KoptInterface:getTextFromNativePositions gives for two page points:
+-- the words from the one nearest p0 to the one nearest p1 in reading
+-- order, a pbox per line, and p0, p1 as they came.
+function FakeDocument.text_between(p0, p1)
+    local lines = FakeDocument.text_lines()
+    local function nearest(p)
+        local best, bi, bj
+        for i, line in ipairs(lines) do
+            for j, w in ipairs(line) do
+                local dx, dy = (w.x0 + w.x1) / 2 - p.x, (w.y0 + w.y1) / 2 - p.y
+                local d = dx * dx + dy * dy
+                if not best or d < best then
+                    best, bi, bj = d, i, j
+                end
+            end
+        end
+        return bi, bj
+    end
+    local i0, j0 = nearest(p0)
+    local i1, j1 = nearest(p1)
+    if i1 < i0 or (i1 == i0 and j1 < j0) then
+        i0, j0, i1, j1 = i1, j1, i0, j0
+    end
+    local words, boxes = {}, {}
+    for i = i0, i1 do
+        local a, b = i == i0 and j0 or 1, i == i1 and j1 or 4
+        local line = lines[i]
+        for j = a, b do
+            words[#words + 1] = line[j].word
+        end
+        boxes[#boxes + 1] = { x = line[a].x0, y = line.y0, w = line[b].x1 - line[a].x0, h = line.y1 - line.y0 }
+    end
+    return { text = table.concat(words, " "), pos0 = p0, pos1 = p1, pboxes = boxes, sboxes = boxes }
 end
 
 --[[
@@ -159,6 +219,79 @@ function FakeDocument.flowing(opts)
     function cre:getCurrentPos() return self.page * 1000 end
     function cre:gotoPage(n) self.page = n end
     function cre:gotoPos(pos) self.page = math.floor(pos / 1000) end
+    -- Text, as base/cre.cpp gives it for the page crengine is on: the
+    -- words are the dark rects of a line, xpointer "/p[n]/l[i]/w[j].0"
+    -- at the start of word j of line i of page n and ".1" at its end.
+    local function words()
+        local list = {}
+        local screen = require("device").screen
+        local rs = FakeDocument.flowing_rects(cre.page, doc.size, screen:getWidth(), screen:getHeight())
+        for k = 1, #rs - 1 do
+            local r = rs[k]
+            list[#list + 1] = { x0 = r[1], y0 = r[2], x1 = r[1] + r[3], y1 = r[2] + r[4],
+                i = math.floor((k + 1) / 2), j = (k + 1) % 2 + 1 }
+        end
+        return list
+    end
+    local function at(x, y)
+        for _, w in ipairs(words()) do
+            if x >= w.x0 and x < w.x1 and y >= w.y0 and y < w.y1 then
+                return w
+            end
+        end
+    end
+    local function xp(w, e)
+        return string.format("/p[%d]/l[%d]/w[%d].%d", cre.page, w.i, w.j, e)
+    end
+    local function parse(p)
+        local n, i, j, e = tostring(p):match("^/p%[(%d+)%]/l%[(%d+)%]/w%[(%d+)%]%.(%d)$")
+        return tonumber(n), tonumber(i), tonumber(j), tonumber(e)
+    end
+    doc.text_calls = 0
+    function cre:getTextFromPositions(x0, y0, x1, y1)
+        doc.text_calls = doc.text_calls + 1
+        local a, b = at(x0, y0), at(x1, y1)
+        if not (a and b) then
+            return nil
+        end
+        if b.i < a.i or (b.i == a.i and b.j < a.j) then
+            a, b = b, a
+        end
+        local text = {}
+        for _, w in ipairs(words()) do
+            local k, ka, kb = w.i * 10 + w.j, a.i * 10 + a.j, b.i * 10 + b.j
+            if k >= ka and k <= kb then
+                text[#text + 1] = string.format("p%dl%dw%d", cre.page, w.i, w.j)
+            end
+        end
+        return { text = table.concat(text, " "), pos0 = xp(a, 0), pos1 = xp(b, 1) }
+    end
+    function cre:compareXPointers(p1, p2)
+        local n1, i1, j1, e1 = parse(p1)
+        local n2, i2, j2, e2 = parse(p2)
+        if not (n1 and n2) then
+            return nil
+        end
+        local a, b = ((n1 * 1000 + i1) * 10 + j1) * 2 + e1, ((n2 * 1000 + i2) * 10 + j2) * 2 + e2
+        return a == b and 0 or (a < b and 1 or -1)
+    end
+    function cre:getWordBoxesFromPositions(p0, p1)
+        local n0, i0, j0 = parse(p0)
+        local n1, i1, j1 = parse(p1)
+        assert(n0 == cre.page and n1 == cre.page, "word boxes of another page than the one crengine is on")
+        local out = {}
+        for i = i0, i1 do
+            local line
+            for _, w in ipairs(words()) do
+                if w.i == i and (i > i0 or w.j >= j0) and (i < i1 or w.j <= j1) then
+                    line = line and { x0 = line.x0, y0 = line.y0, x1 = w.x1, y1 = w.y1 }
+                        or { x0 = w.x0, y0 = w.y0, x1 = w.x1, y1 = w.y1 }
+                end
+            end
+            out[#out + 1] = line
+        end
+        return out
+    end
     function cre:drawCurrentPage(bb, color)
         local n, w, h = self.page, bb:getWidth(), bb:getHeight()
         assert(n >= 1 and n <= doc.pages, "no page " .. tostring(n))

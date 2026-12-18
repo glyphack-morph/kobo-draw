@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -382,5 +383,47 @@ func TestBookCanvasPerLayout(t *testing.T) {
 	}
 	if files, _ := filepath.Glob(filepath.Join(dir, "*")); len(files) != 2 {
 		t.Errorf("files %v", files)
+	}
+}
+
+// TestBookCanvasKeepsHighlights: the rectangles of a highlight made with
+// the Highlighter on the tablet (app/kobodraw.koplugin/highlights.lua)
+// keep their fill, opacity, missing outline, lock, group, place under the
+// ink and customData on the book canvas.
+func TestBookCanvasKeepsHighlights(t *testing.T) {
+	const data = `{"kobodraw":true,"kobodraw_highlight":{"text":"two words","pos0":{"x":30,"y":95,"page":1},` +
+		`"pos1":{"x":100,"y":95,"page":1},"chapter":"One","page":1,"datetime":"2026-12-18 10:00:00","color":"yellow",` +
+		`"pboxes":[{"x":20,"y":90,"w":120,"h":10}]}}`
+	for _, obsidian := range []bool{true, false} {
+		dir := t.TempDir()
+		ex, _ := newExporter(dir, obsidian, nil)
+		p := pageNoteOf("n1", 1, "r1", "r2", "s1")
+		for i := range p.Elements[:2] {
+			el := &p.Elements[i]
+			el.BackgroundColor, el.FillStyle, el.Opacity, el.StrokeColor = "#FFFF33", "solid", 40, "transparent"
+			el.Locked, el.GroupIDs, el.Roundness, el.CustomData = true, []string{"hl1"}, nil, json.RawMessage(data)
+		}
+		got, order := sceneOf(t, exportBook(t, ex, p))
+		for _, id := range []string{"1_0_r1", "1_0_r2"} {
+			el := got[id]
+			var custom map[string]any
+			if err := json.Unmarshal(el.CustomData, &custom); err != nil {
+				t.Fatalf("obsidian %v: %s customData %s: %v", obsidian, id, el.CustomData, err)
+			}
+			hl, _ := custom["kobodraw_highlight"].(map[string]any)
+			pos0, _ := hl["pos0"].(map[string]any)
+			if el.BackgroundColor != "#FFFF33" || el.FillStyle != "solid" || el.Opacity != 40 || el.StrokeColor != "transparent" ||
+				!el.Locked || len(el.GroupIDs) != 1 || el.GroupIDs[0] != "1_0_hl1" || hl["text"] != "two words" ||
+				pos0["page"] != float64(1) || hl["pboxes"] == nil {
+				t.Errorf("obsidian %v: %s: %+v customData %s", obsidian, id, el, el.CustomData)
+			}
+		}
+		at := map[string]int{}
+		for i, el := range order {
+			at[el.ID] = i
+		}
+		if !(at["1_0_r1"] < at["1_0_s1"] && at["1_0_r2"] < at["1_0_s1"]) {
+			t.Errorf("obsidian %v: the highlight is not under the ink: %v", obsidian, at)
+		}
 	}
 }

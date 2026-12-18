@@ -212,11 +212,18 @@ end
 -- step. A Mac screen picture among them takes Hide screen off the side
 -- bar.
 function Tools:delete_selection()
-    local sel = self.selection
     if not self:selection_deletable() or self.pen.down then
         return
     end
-    local doomed = sel:with_text()
+    self:remove_selected(self.selection:with_text())
+end
+
+-- Drops the selection and removes `doomed`, elements of it, as one undo
+-- step (Delete, Remove highlight).
+function Tools:remove_selected(doomed)
+    if not self.selection or self.pen.down then
+        return
+    end
     local x, y, w, h = self:selection_area()
     self.selection = nil
     self.renderer:hide(nil)

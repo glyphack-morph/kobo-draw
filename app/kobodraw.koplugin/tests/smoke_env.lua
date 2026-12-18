@@ -1103,7 +1103,7 @@ function Env.new_reader(o)
         -- time, in seconds, of the fake clock.
         local item = { pos0 = sel.pos0, pos1 = sel.pos1, text = sel.text,
             datetime = sel.datetime or os.date("!%Y-%m-%d %H:%M:%S", os.time()),
-            chapter = "Chapter One", drawer = "lighten" }
+            chapter = "Chapter One", drawer = sel.drawer or "lighten", color = sel.color }
         if reader.paging then
             item.page = sel.pos0.page
             item.pboxes = sel.pboxes

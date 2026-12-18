@@ -52,6 +52,13 @@ function PageReader.new_reader(Env, o)
         reader.view = { view_mode = "page", state = { page = reader.page, offset = { x = 0, y = 0 } } }
     end
     reader.view.ui, reader.view.document = reader, reader.document
+    -- ReaderBookmark:removeItemByIndex, which ReaderHighlight:deleteHighlight
+    -- calls (readerbookmark.lua line 457).
+    reader.bookmark = { removed = 0 }
+    function reader.bookmark:removeItemByIndex(i)
+        self.removed = self.removed + 1
+        return table.remove(reader.annotation.annotations, i)
+    end
     -- registerTouchZones: a zone runs before the zones it overrides.
     reader.zones = {}
     function reader:registerTouchZones(list)
