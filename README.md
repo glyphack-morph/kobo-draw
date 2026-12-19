@@ -23,7 +23,7 @@ curl -fsSL https://github.com/glyphack-morph/kobo-draw/releases/latest/download/
 It downloads the latest release and puts the hub at ~/.local/bin/kobodraw-hub, the Spoon in ~/.hammerspoon/Spoons (when Hammerspoon is installed) and the plugin on the Kobo (when it is connected). Run it again to update. Set KOBODRAW_BIN_DIR to put the hub somewhere else. To install another version of the hub, the Spoon and the plugin, a release or a test version, take the installer from that version's own release and name its tag, so the installer and the files it downloads belong together:
 
 ```bash
-curl -fsSL https://github.com/glyphack-morph/kobo-draw/releases/download/v0.14.0-book.5/install.sh | KOBODRAW_VERSION=v0.14.0-book.5 bash
+curl -fsSL https://github.com/glyphack-morph/kobo-draw/releases/download/v0.13.1/install.sh | KOBODRAW_VERSION=v0.13.1 bash
 ```
 
 The plugin needs USB only once. After that it updates from the tablet over Wi-Fi: Draw menu, Update checks GitHub for the newest release, shows the installed and the newest version, and on your tap downloads it, checks it, replaces the plugin and asks to restart KOReader. Other versions there lists every version to install any of them, test versions of feature branches too. See "Update from the tablet" in app/README.md. The hub and the Spoon still update on the Mac, with the installer above.
