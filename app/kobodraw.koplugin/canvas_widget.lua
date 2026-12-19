@@ -3278,16 +3278,18 @@ function Canvas:paint_selection(bb, view)
     local r = self.renderer
     view = view or self.view
     local colored = false
-    if sel.preview then
+    local preview = sel.preview
+    if preview then
         -- A moved or resized picture is a box until the pen lifts
-        -- (images.lua).
-        local boxes = r.boxes
-        r.boxes = true
-        for __, el in ipairs(sel.preview.elements) do
+        -- (images.lua), and the texts of a selection with much text are
+        -- a bar per line (Selection.TEXT_BARS).
+        local boxes, text_bars = r.boxes, r.text_bars
+        r.boxes, r.text_bars = true, preview.text_bars
+        for __, el in ipairs(preview.elements) do
             r:draw_element(bb, el, view)
             colored = colored or Style.has_color(el)
         end
-        r.boxes = boxes
+        r.boxes, r.text_bars = boxes, text_bars
     end
     local x, y, w, h = sel:frame(view)
     if not x then
@@ -3496,15 +3498,15 @@ function Canvas:finish_drag()
     if not sel then
         return
     end
-    local moved = sel.preview ~= nil
     local changed = sel:end_drag()
     self.renderer:hide(nil)
     if changed then
         self:replace_elements(changed)
-    end
-    -- The menu button left with the first preview and shows again.
-    if moved then
-        self:show_rect(self:selection_area())
+        -- The menu button left with the first preview and shows again.
+        -- replace_elements redrew the elements, the frame and its
+        -- handles, so only the button's place is drawn, not the whole
+        -- selection a second time.
+        self:show_rect(sel:button(self.view, self:button_bounds()))
     end
 end
 
