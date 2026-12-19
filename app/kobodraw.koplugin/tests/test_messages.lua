@@ -86,9 +86,12 @@ T.case("sync now says which notes could not be read and did not go", function()
     T.falsy(none:find("already has", 1, true), none)
 end)
 
+T.case("a sync that finds no Mac asks where, naming the Mac expected", function()
+    T.eq(Messages.sync_where(WHERE), "Home Mac at 10.0.0.2 does not answer. Sync with which Mac?")
+    T.eq(Messages.sync_where({ host = "10.0.0.2" }), "Nothing answers at 10.0.0.2. Sync with which Mac?")
+end)
+
 T.case("sync now says why nothing or not everything went", function()
-    has(Messages.sync_result({ ok = false, kind = "connect", error = "timeout" }, WHERE), "Could not reach Home Mac at 10.0.0.2:8788")
-    has(Messages.sync_result({ ok = false, kind = "connect", error = "timeout" }, { host = "10.0.0.2", port = 8788 }), "Could not reach the Mac")
     has(Messages.sync_result({ ok = false, kind = "lost", error = "closed", total = 5, sent = 2, mac = { hub = "Office Mac" } }, WHERE),
         "broke after 2 of 5 notes")
     has(Messages.sync_result({ ok = false, kind = "lost", error = "closed", total = 5, sent = 0 }, WHERE), "stopped answering")

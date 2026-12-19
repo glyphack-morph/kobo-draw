@@ -5,8 +5,10 @@ certificate and token as the stroke connection.
 
 With more than one paired Mac it first asks which one to send to, and the
 Mac picked becomes the hub address in use, as picking it under Hub address
-does. Wi-Fi is only turned on by the tap that started it, as the sync cell
-on the canvas does, under the same waiting dialog with Cancel as Share by
+does. When the Mac does not answer, the same question comes up, so another
+Mac, one found on the network or a typed address can be tried at once.
+Wi-Fi is only turned on by the tap that started it, as the sync cell on
+the canvas does, under the same waiting dialog with Cancel as Share by
 email. The screen waits while the notes go, with a message that says to
 which Mac and how many.
 ]]
@@ -39,23 +41,26 @@ local function now_s()
 end
 
 -- opts: shared (the plugin's shared state: settings, store, sync, net,
--- macs, pair_run), use_hub(host) switches the hub address in use.
+-- macs, pair_run), use_hub(host) switches the hub address in use,
+-- find_mac(after) and type_address(after) are the Hub address menu's
+-- Find the Mac on this network and Type an address, which call after()
+-- once the address in use changed.
 function SyncNow.new(opts)
-    return setmetatable({ shared = opts.shared, use_hub = opts.use_hub }, SyncNow)
+    return setmetatable({ shared = opts.shared, use_hub = opts.use_hub, find_mac = opts.find_mac,
+        type_address = opts.type_address }, SyncNow)
 end
 
--- With more than one paired Mac, shows them by name and address, the one
--- in use first (or the address in use when no paired Mac is known there),
--- and returns true. Picking one makes its address the hub address in use
--- and then calls after(). Returns false and shows nothing with one paired
--- Mac or none.
-function SyncNow:pick_mac(title, after)
+-- The one question "which Mac": shows the paired Macs by name and address,
+-- the one in use first and marked (or the address in use when no paired
+-- Mac is known there), then Find the Mac on this network and Type an
+-- address, and returns true. Picking a Mac makes its address the hub
+-- address in use and then calls after(); the other two call after() once
+-- they changed the address. Unless `always`, it returns false and shows
+-- nothing with one paired Mac or none.
+function SyncNow:pick_mac(title, after, always)
     local s = self.shared
-    if s.macs:count() < 2 then
-        return false
-    end
     local choices = s.macs:choices(s.settings:get("hub_host"))
-    if #choices < 2 then
+    if not always and (s.macs:count() < 2 or #choices < 2) then
         return false
     end
     local dialog
@@ -83,14 +88,36 @@ function SyncNow:pick_mac(title, after)
             },
         }
     end
+    local function then_close(fn)
+        return function()
+            UIManager:close(dialog)
+            fn(after)
+        end
+    end
+    buttons[#buttons + 1] = {
+        { text = _("Find the Mac on this network"), callback = then_close(self.find_mac) },
+    }
+    buttons[#buttons + 1] = {
+        { text = _("Type an address"), callback = then_close(self.type_address) },
+    }
     buttons[#buttons + 1] = {
         { text = _("Cancel"), callback = function() UIManager:close(dialog) end },
     }
     -- Modal, so it shows above the canvas when asked from there (a long
-    -- press on the sync cell) instead of under it.
+    -- press on the sync cell, or a tap on it that found no Mac) instead
+    -- of under it.
     dialog = ButtonDialog:new{ title = title, title_align = "center", modal = true, buttons = buttons }
     UIManager:show(dialog)
     return true
+end
+
+-- Asks "which Mac" after the Mac in use did not answer, with its name
+-- and address in the title, even with a single paired Mac.
+function SyncNow:ask_where(after)
+    local s = self.shared
+    local host = s.settings:get("hub_host")
+    local mac = s.macs:at_host(host)
+    self:pick_mac(Messages.sync_where({ host = host, hub = mac and mac.hub }), after, true)
 end
 
 -- Where to send, as { host, port, hub }: the hub address in use and the
@@ -147,14 +174,19 @@ function SyncNow:run(opts)
         return
     end
     local function go()
-        local where = self:target()
-        if where then
-            self:when_connected(where, function() self:send(where, opts) end)
-        end
+        self:go(opts)
     end
     local title = opts.note_name and _("Send this note to which Mac?") or _("Send notes to which Mac?")
     if not self:pick_mac(title, go) then
         go()
+    end
+end
+
+-- Sends to the hub address in use, once Wi-Fi is on. opts as for run.
+function SyncNow:go(opts)
+    local where = self:target()
+    if where then
+        self:when_connected(where, function() self:send(where, opts) end)
     end
 end
 
@@ -201,7 +233,13 @@ function SyncNow:send(where, opts)
     if result.kind == "denied" then
         s.sync:pairings_changed()
     end
-    tell(Messages.sync_result(result, where, opts.note_name))
+    if result.kind == "connect" then
+        -- Nobody answered: ask where to send instead. Nothing was sent, so
+        -- every note still waits for the next sync.
+        self:ask_where(function() self:go(opts) end)
+    else
+        tell(Messages.sync_result(result, where, opts.note_name))
+    end
     if opts.on_done then
         opts.on_done(result)
     end
