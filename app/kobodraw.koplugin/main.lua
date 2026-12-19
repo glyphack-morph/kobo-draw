@@ -959,6 +959,7 @@ function KoboDraw:open_note(id, opts)
         on_menu = self:menu_opener(),
         on_share = function(shared_note, ids) self:share(shared_note, ids) end,
         pick_mac = function(after) return self:sync_now_runner():pick_mac(_("Sync with which Mac?"), after) end,
+        ask_where = function(after) self:sync_now_runner():ask_where(after) end,
         stamp_ref = opts.stamp_ref,
         card_id = opts.card,
         backdrop = opts.backdrop,
@@ -1311,16 +1312,18 @@ function KoboDraw:book_menu_items()
     }
 end
 
--- Menu item that edits a setting through an InputDialog. A number
--- setting (Settings.NUMBERS) takes only the numbers its rule allows:
--- anything else is said and the dialog stays. opts: help (text under the
--- title), apply (called with the new value instead of storing it under
--- `key`).
-function KoboDraw:input_item(label, key, opts)
+-- Edits a setting through an InputDialog. A number setting
+-- (Settings.NUMBERS) takes only the numbers its rule allows: anything else
+-- is said and the dialog stays. opts: help (text under the title), apply
+-- (called with the new value instead of storing it under `key`). The
+-- dialog is modal, so it also shows above an open note; it closes before
+-- the value applies, and then touchmenu, when given, is drawn again.
+function KoboDraw:edit_setting(label, key, opts, touchmenu)
     opts = opts or {}
     local settings = self.shared.settings
     local rule = Settings.NUMBERS[key]
-    local function save(dialog, touchmenu)
+    local dialog
+    local function save()
         local value = dialog:getInputText()
         if rule then
             value = Settings.number(key, value)
@@ -1329,17 +1332,37 @@ function KoboDraw:input_item(label, key, opts)
                 return
             end
         end
+        UIManager:close(dialog)
         if opts.apply then
             opts.apply(value)
         else
             settings:set(key, value)
             self:setting_changed(key)
         end
-        UIManager:close(dialog)
         if touchmenu then
             touchmenu:updateItems()
         end
     end
+    dialog = InputDialog:new{
+        title = label,
+        input = tostring(settings:get(key) or ""),
+        input_type = rule and "number" or nil,
+        description = opts.help,
+        modal = true,
+        buttons = {
+            {
+                { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
+                { text = _("Save"), is_enter_default = true, callback = save },
+            },
+        },
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+end
+
+-- Menu item that edits a setting with edit_setting; opts as there.
+function KoboDraw:input_item(label, key, opts)
+    local settings = self.shared.settings
     return {
         text_func = function()
             local v = settings:get(key)
@@ -1347,27 +1370,7 @@ function KoboDraw:input_item(label, key, opts)
             return T("%1: %2", label, tostring(v))
         end,
         keep_menu_open = true,
-        callback = function(touchmenu)
-            local dialog
-            dialog = InputDialog:new{
-                title = label,
-                input = tostring(settings:get(key) or ""),
-                input_type = rule and "number" or nil,
-                description = opts.help,
-                buttons = {
-                    {
-                        { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
-                        {
-                            text = _("Save"),
-                            is_enter_default = true,
-                            callback = function() save(dialog, touchmenu) end,
-                        },
-                    },
-                },
-            }
-            UIManager:show(dialog)
-            dialog:onShowKeyboard()
-        end,
+        callback = function(touchmenu) self:edit_setting(label, key, opts, touchmenu) end,
     }
 end
 
@@ -1511,6 +1514,23 @@ function KoboDraw:find_mac(after)
     end)
 end
 
+-- What Type an address does: the address typed becomes the hub address in
+-- use, and after() runs then.
+function KoboDraw:hub_input_opts(after)
+    return {
+        help = _("IP address of the computer running the hub, for example 192.168.1.20. A name also works, but it is looked up once each time a note opens and the screen waits for that lookup; an IP address avoids it."),
+        apply = function(value)
+            self:use_hub(util.trim(value))
+            after()
+        end,
+    }
+end
+
+-- Type an address of the Hub address menu, from elsewhere ("which Mac").
+function KoboDraw:type_address(after)
+    self:edit_setting(_("Type an address"), "hub_host", self:hub_input_opts(after))
+end
+
 -- Fills `items` with the hub address sub menu: a line to type an address,
 -- one to find the Mac, one line per address used before and, when there
 -- are others than the one in use, a line that removes those.
@@ -1519,14 +1539,8 @@ function KoboDraw:fill_hub_items(items)
     for i = #items, 1, -1 do
         items[i] = nil
     end
-    local typed = self:input_item(_("Type an address"), "hub_host", {
-        help = _("IP address of the computer running the hub, for example 192.168.1.20. A name also works, but it is looked up once each time a note opens and the screen waits for that lookup; an IP address avoids it."),
-        apply = function(value)
-            self:use_hub(util.trim(value))
-            self:fill_hub_items(items)
-        end,
-    })
-    items[1] = typed
+    items[1] = self:input_item(_("Type an address"), "hub_host",
+        self:hub_input_opts(function() self:fill_hub_items(items) end))
     items[2] = {
         text = _("Find the Mac on this network"),
         keep_menu_open = true,
@@ -1638,6 +1652,8 @@ function KoboDraw:sync_now_runner()
     return SyncNow.new{
         shared = self.shared,
         use_hub = function(host) self:use_hub(host) end,
+        find_mac = function(after) self:find_mac(after) end,
+        type_address = function(after) self:type_address(after) end,
     }
 end
 

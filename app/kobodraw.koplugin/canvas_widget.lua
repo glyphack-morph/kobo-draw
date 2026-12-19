@@ -92,6 +92,9 @@ local GESTURE_GAP = 1
 -- seen in that time cancels the undo (onTwoFingerTap).
 local TAP_UNDO_DELAY = 0.5
 local LOOKUP_BACKOFF = { 5, 15, 60 }
+-- Seconds after a tap on the sync cell in which an attempt that finds no
+-- Mac asks where to sync: time for Wi-Fi to come on and for the attempt.
+local SYNC_TAP_WAIT = 60
 local STALE_SAVE = 30
 local DIAG_INTERVAL = 0.5
 local DIAG_LOG_INTERVAL = 2
@@ -418,10 +421,16 @@ local Canvas = InputContainer:extend{
     -- by email (share_ui.lua); nil hides Share on the side bar and in the
     -- selection's menu.
     on_share = nil,
-    -- pick_mac(after): with more than one paired Mac, asks which one to use,
-    -- calls after() once picked and returns true; false otherwise. A long
-    -- press on the sync cell uses it.
+    -- pick_mac(after): with more than one paired Mac, asks which one to use
+    -- (SyncNow:pick_mac, which also offers to find a Mac or type an
+    -- address), calls after() once picked and returns true; false
+    -- otherwise. A long press on the sync cell uses it.
     pick_mac = nil,
+    -- ask_where(after): asks the same question after a tap on the sync
+    -- cell found no Mac answering, even with a single paired Mac, and
+    -- calls after() once another Mac or address was chosen. nil asks
+    -- nothing.
+    ask_where = nil,
     -- The place in the book the note was opened from (book.lua), when it
     -- was opened from a book: the first element drawn gets a page stamp
     -- with it. nil otherwise.
@@ -623,6 +632,7 @@ function Canvas:bind_tasks()
     self.frame_fn = function() self:due_frame() end
     self.lookup_fn = function() self:run_lookup() end
     self.block_fn = function() self:tell_block() end
+    self.where_fn = function() self:tell_unreachable() end
     self.clip_timeout_fn = function() self:clip_timeout() end
     self.buried_fn = function() self:check_buried() end
     self.covered_fn = function() self.autosaver:flush() end
@@ -1141,6 +1151,7 @@ function Canvas:deactivate()
     UIManager:unschedule(self.settle_fn)
     UIManager:unschedule(self.lookup_fn)
     UIManager:unschedule(self.block_fn)
+    UIManager:unschedule(self.where_fn)
     UIManager:unschedule(self.clip_timeout_fn)
     UIManager:unschedule(self.covered_fn)
     UIManager:unschedule(self.diag_fn)
@@ -1458,6 +1469,8 @@ function Canvas:run_lookup()
         self.sync:connect_now()
         return
     end
+    -- The name of the Mac in use does not resolve: nobody to answer.
+    self:check_sync_tap({ unreachable = true })
     self.lookup_attempt = (self.lookup_attempt or 0) + 1
     self:schedule_lookup(LOOKUP_BACKOFF[min(self.lookup_attempt, #LOOKUP_BACKOFF)])
 end
@@ -4999,6 +5012,7 @@ function Canvas:sync_now()
         self:toast_block(reason)
         return
     end
+    self:watch_sync_tap()
     local NetworkMgr = require("ui/network/manager")
     self.autosaver:flush()
     if NetworkMgr:isConnected() then
@@ -5022,6 +5036,49 @@ function Canvas:choose_mac()
     self:sync_now()
 end
 
+-- After a tap on the sync cell, the end of the next attempt decides: a
+-- Mac that does not answer asks where to sync (check_sync_tap); being
+-- connected, or stopped for a reason told on its own, ends the watch.
+-- Automatic attempts in the background never ask.
+function Canvas:watch_sync_tap()
+    local state = self.sync.state
+    if self.ask_where and state ~= "ready" and state ~= "waiting" then
+        self.sync_tap_until = now_s() + SYNC_TAP_WAIT
+    end
+end
+
+-- A new sync status, or a name lookup that failed, while a tap is watched.
+-- At most one question per tap, and none once SYNC_TAP_WAIT went by.
+function Canvas:check_sync_tap(status)
+    local until_s = self.sync_tap_until
+    if not until_s then
+        return
+    end
+    if status.unreachable then
+        self.sync_tap_until = nil
+        if now_s() <= until_s then
+            UIManager:unschedule(self.where_fn)
+            UIManager:nextTick(self.where_fn)
+        end
+    elseif status.state ~= "offline" and status.state ~= "connecting" then
+        self.sync_tap_until = nil
+    end
+end
+
+-- Asks where to sync, once the pen is away. Whatever is picked, nothing is
+-- lost: the notes are saved on the tablet, and the Mac the next connection
+-- reaches gets every note it lacks at its welcome.
+function Canvas:tell_unreachable()
+    if not self.active then
+        return
+    end
+    if self:pen_near() then
+        UIManager:scheduleIn(PEN_NEAR, self.where_fn)
+        return
+    end
+    self.ask_where(function() self:sync_now() end)
+end
+
 -- What holding a toolbar button for half a second does, with the pen or a
 -- finger. It runs after the stylus callback or gesture handler returned.
 function Canvas:long_press(id)
@@ -5037,6 +5094,7 @@ function Canvas:on_sync_status(status)
     local was = is_connected(self.state.sync)
     self.state.sync = status
     self:note_block(status)
+    self:check_sync_tap(status)
     if self.pen.down then
         self.toolbar_dirty = true
         return

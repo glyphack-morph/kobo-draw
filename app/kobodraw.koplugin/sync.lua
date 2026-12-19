@@ -111,6 +111,9 @@ function SyncClient.new(opts)
         -- at this address but answered with another certificate),
         -- unknown_mac (no paired Mac is known at this address) or denied.
         block = nil,
+        -- True after the last attempt found nobody answering (no TCP
+        -- connection, or it timed out) and no other address is left to try.
+        unreachable = false,
         -- The connection being opened, then the open Link.
         connector = nil,
         link = nil,
@@ -312,9 +315,11 @@ end
 
 -- Status for the toolbar: state is off, offline, connecting, waiting,
 -- ready or blocked; queued counts messages not yet written to the socket;
--- reason says why while blocked.
+-- reason says why while blocked; unreachable is true while offline after
+-- an attempt that found nobody answering.
 function SyncClient:status()
-    return { state = self.state, queued = #self.queue + self.out:count(), reason = self.block }
+    return { state = self.state, queued = #self.queue + self.out:count(), reason = self.block,
+        unreachable = self.state == "offline" and self.unreachable }
 end
 
 function SyncClient:_set_state(state)
@@ -624,6 +629,7 @@ function SyncClient:_maybe_connect(now)
             pins = self.macs,
         }
     end
+    self.unreachable = false
     self:_set_state("connecting")
     self:_poll_connect(now)
 end
@@ -704,14 +710,14 @@ function SyncClient:_poll_connect(now)
         -- Only a hint: whatever went wrong there, the saved address stays
         -- and nothing stops connecting.
         self:_fail(now, "suggested address " .. hint.ip .. ": " .. connector.failure.kind .. ": "
-            .. connector.failure.error)
+            .. connector.failure.error, connector.failure.kind == "connect")
         return
     end
     if connector.failure.kind == "pin" then
         self:_block(SyncClient.unknown_certificate(self.macs, self.host))
         return
     end
-    self:_fail(now, connector.failure.kind .. ": " .. connector.failure.error)
+    self:_fail(now, connector.failure.kind .. ": " .. connector.failure.error, connector.failure.kind == "connect")
 end
 
 function SyncClient:_on_connected()
@@ -747,7 +753,10 @@ function SyncClient:_save_seen()
     self.macs:mark_seen(due.fingerprint, due.host)
 end
 
-function SyncClient:_fail(now, err)
+-- unreachable: nobody answered at the address (the TCP connect failed or
+-- timed out); it counts only when no address the network suggested is
+-- left to try.
+function SyncClient:_fail(now, err, unreachable)
     self.log("sync: connect failed:", err)
     self:_close_socket()
     self.attempt = self.attempt + 1
@@ -756,6 +765,7 @@ function SyncClient:_fail(now, err)
     if self.hint then
         self.next_try = now
     end
+    self.unreachable = unreachable == true and not self.hint
     self:_set_state("offline")
 end
 

@@ -213,6 +213,15 @@ function Messages.sync_no_wifi()
     return _("Wi-Fi did not connect, so no notes were sent. Check Wi-Fi and try again.")
 end
 
+-- The title of "which Mac" after a sync found no Mac answering at the
+-- address in use. `where` as for sync_connecting.
+function Messages.sync_where(where)
+    if where.hub then
+        return T(_("%1 at %2 does not answer. Sync with which Mac?"), where.hub, where.host)
+    end
+    return T(_("Nothing answers at %1. Sync with which Mac?"), where.host)
+end
+
 -- How many notes came back from the hub with changes made on the Mac.
 local function merged_text(result)
     if result.merged == 1 and result.sent == 1 then
@@ -265,10 +274,8 @@ function Messages.sync_result(result, where, note_name)
     if BLOCK[result.kind] then
         return Messages.block(result.kind, where.host)
     end
-    if result.kind == "connect" then
-        return T(_("Could not reach %1 at %2:%3. Check that the Mac is awake, that the hub runs on it and that both are on the same Wi-Fi.\n%4"),
-            name, where.host, where.port, tostring(result.error))
-    end
+    -- Nobody answering (kind connect) is asked as a question instead
+    -- (sync_where).
     if (result.sent or 0) > 0 then
         return T(_("The connection to %1 broke after %2 of %3 notes. Tap Sync notes now again to send the rest.\n%4"),
             name, result.sent, result.total, tostring(result.error))
