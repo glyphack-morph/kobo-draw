@@ -10,7 +10,8 @@ With `rough` set the picture is pure black and white for the fast drag
 frames: every stroke and text is black, fills and the page pattern are
 left out, and the document page under a page note is its black and
 white copy (page_backdrop.lua). With `boxes` set, picture elements are
-drawn as black and white boxes (images.lua).
+drawn as black and white boxes (images.lua). With `text_bars` set, texts
+are drawn as a black bar per line (draw_text_bars), without a glyph.
 
 An element turned on the computer (Excalidraw's angle) is painted turned
 around its pivot (Ink.pivot): its screen points are turned before they
@@ -93,6 +94,12 @@ function Renderer.new(opts)
         -- of a selection are painted: the picture painter draws a box
         -- where each picture goes instead of the picture.
         boxes = false,
+        -- True while the moved or resized copies of a selection with much
+        -- text are painted (Selection.TEXT_BARS): each text is a bar per
+        -- line instead of its letters.
+        text_bars = false,
+        -- Reused corners of one turned bar.
+        bar = {},
         -- Clip rect: x, y, w, h. clip_seq counts changes, so the raster
         -- target knows when to pick it up.
         cx = 0, cy = 0, cw = 0, ch = 0, clip_seq = 0,
@@ -763,7 +770,65 @@ function Renderer:blit_glyph(bb, glyph, gx, gy, color, rgb)
     bb:colorblitFrom(glyph.bb, cx, cy, cx - gx, cy - gy, cw, ch, color)
 end
 
+-- Paints a text the way a drag of a selection with much text shows it
+-- (text_bars): each line a black bar a third of a font size thick in the
+-- middle of its row, from its first letter that is not a space or tab to
+-- its end. Lengths go by bytes: the longest line spans the text's
+-- measured width. Nothing is looked up per letter, so a text costs a fill
+-- per line whatever its length. Turned with the text.
+function Renderer:draw_text_bars(bb, el, view)
+    local scale = view.scale
+    local text = el.text
+    local n = #text
+    local longest, i = 1, 1
+    while i <= n + 1 do
+        local e = find(text, "\n", i, true) or n + 1
+        longest = max(longest, e - i)
+        i = e + 1
+    end
+    local px = el.fontSize * scale
+    local line_h = px * (el.lineHeight or 1.25)
+    local thick = max(1, floor(px / 3 + 0.5))
+    local per_byte = self:measure_text(el) * scale / longest
+    local x, y = view:to_screen(el.x, el.y)
+    local align = el.textAlign
+    local share = align == "center" and 0.5 or align == "right" and 1 or 0
+    x = x + (tonumber(el.width) or 0) * scale * share
+    local turning = self.turning
+    local top, bottom = self.cy - line_h, self.cy + self.ch
+    if turning then
+        top, bottom = -math.huge, math.huge
+    end
+    local black = Renderer.BLACK
+    local line = 0
+    i = 1
+    while i <= n + 1 do
+        local e = find(text, "\n", i, true) or n + 1
+        local by = floor(y + line * line_h + (line_h - thick) / 2 + 0.5)
+        local first = find(text, "[^ \t]", i)
+        if first and first < e and by > top and by < bottom then
+            local x1 = x + ((first - i) - (e - i) * share) * per_byte
+            local w = (e - first) * per_byte
+            if turning then
+                local f = self.bar
+                f[1], f[2], f[3], f[4] = x1, by, x1 + w, by
+                f[5], f[6], f[7], f[8] = x1 + w, by + thick, x1, by + thick
+                self:turn(f, 4)
+                self:fill_polygon(bb, f, black)
+            else
+                local bx = floor(x1 + 0.5)
+                self:fill(bb, bx, by, max(1, floor(x1 + w + 0.5) - bx), thick, black)
+            end
+        end
+        i, line = e + 1, line + 1
+    end
+end
+
 function Renderer:draw_text(bb, el, view, color)
+    if self.text_bars then
+        self:draw_text_bars(bb, el, view)
+        return
+    end
     local px = el.fontSize * view.scale
     if px < 3 then
         return

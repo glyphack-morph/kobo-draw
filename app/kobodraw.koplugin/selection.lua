@@ -37,6 +37,10 @@ picture keeps its proportions and the turned element its shape
 While a drag runs, `preview` holds moved or resized copies of the selected
 elements and their texts, and the box around them. The note itself changes
 only when the caller applies the pairs that end_drag returns.
+
+Drawing text costs for every letter, so a drag whose texts hold more than
+Selection.TEXT_BARS bytes together shows them as bars, one per line
+(preview.text_bars, Renderer:draw_text_bars), until the pen lifts.
 ]]
 
 local BoundText = require("kobodraw.boundtext")
@@ -61,6 +65,10 @@ Selection.HANDLE = 28
 Selection.REACH = 40
 -- The shortest side, in screen pixels, a resize shrinks the selection to.
 Selection.MIN_SIDE = 16
+-- Bytes of text a drag draws as letters: more, and its texts show as
+-- bars. Every letter costs a glyph lookup and blit, about 5 microseconds
+-- on the tablet, so this many take about 5 ms a frame.
+Selection.TEXT_BARS = 1000
 -- Side of the menu button in screen pixels: about 4.7 mm, a touch target
 -- for a finger as well as the pen.
 Selection.BUTTON = 56
@@ -446,14 +454,17 @@ function Selection:begin_drag(part, cx, cy)
     local from, start_box
     local followers = {}
     local uniform = false
+    local letters = 0
     for i, el in ipairs(originals) do
         uniform = uniform or el.type == "image" or Ink.angle(el) ~= nil
         from = Geometry.box_union(from, Ink.turned_frame(el, note.measure_text))
         start_box = Geometry.box_union(start_box, note:bbox(el))
+        letters = letters + (el.type == "text" and #el.text or 0)
         local text = BoundText.text_of(note, el)
         if text then
             followers[#followers + 1] = { text = text, index = i }
             start_box = Geometry.box_union(start_box, note:bbox(text))
+            letters = letters + #text.text
         end
     end
     -- `from` is the box around the geometry of the elements as it shows
@@ -464,7 +475,8 @@ function Selection:begin_drag(part, cx, cy)
     -- Excalidraw does for a turned one: the picture never stretches, and a
     -- turned element scaled evenly stays the same shape at the same angle.
     self.drag = { part = part, cx = cx, cy = cy, from = from, start_box = start_box,
-        originals = originals, followers = followers, now_ms = nil, uniform = uniform }
+        originals = originals, followers = followers, now_ms = nil, uniform = uniform,
+        text_bars = letters > Selection.TEXT_BARS }
     self.preview = nil
 end
 
@@ -553,7 +565,7 @@ function Selection:drag_to(cx, cy, min_side, now_ms)
         local b = drag.start_box
         box = { b[1] + dx, b[2] + dy, b[3] + dx, b[4] + dy }
     end
-    self.preview = { elements = elements, box = box }
+    self.preview = { elements = elements, box = box, text_bars = drag.text_bars }
 end
 
 -- Ids of the elements the preview stands in for, as a set, or nil while

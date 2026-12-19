@@ -226,6 +226,33 @@ T.case("a stroke keeps its shape when resized and text scales its font", functio
     T.eq(half.version, t.version + 1)
 end)
 
+T.case("a drag shows texts as bars once the selection's texts hold more than TEXT_BARS bytes", function()
+    local BoundText = require("kobodraw.boundtext")
+    local half = string.rep("a", Selection.TEXT_BARS / 2)
+    local note = new_note()
+    local t1 = X.text(note:next_id("text"), "#1e1e1e", 0, 0, half, 20, 1, clock())
+    local box = X.box(note:next_id("rectangle"), "rectangle", "#1e1e1e", 2, 0, 100, 200, 160, 1, clock())
+    local t2 = BoundText.new_text(note:next_id("text"), box, half .. "b", 20, "#1e1e1e", 1, clock())
+    box.boundElements = BoundText.links(box, t2.id)
+    local stroke = X.freedraw(note:next_id("freedraw"), "#1e1e1e", 2, { 0, 10 }, { 300, 310 }, { 0.5, 0.5 }, 1,
+        clock())
+    note:apply(Ink.change({}, { t1, box, t2, stroke }))
+    local function bars(ids, part)
+        local sel = Selection.new(note, ids)
+        sel:begin_drag(part or "inside", 50, 50)
+        sel:drag_to(60, 70, 1, clock())
+        local on = sel.preview.text_bars
+        sel:end_drag()
+        return on
+    end
+    T.eq(bars({ t1.id, stroke.id }), false, "half the bytes alone: letters")
+    T.eq(bars({ box.id }), false, "the text in a box alone: letters")
+    -- The text inside the box counts with it, in a move and a resize.
+    T.eq(bars({ t1.id, box.id }), true, "together over the limit: bars")
+    T.eq(bars({ t1.id, box.id }, "se"), true, "and in a resize")
+    T.eq(bars({ stroke.id }), false, "no text: nothing to bar")
+end)
+
 T.case("pruning forgets elements that left the note", function()
     local note, el = note_with_box()
     local sel = Selection.new(note, { el.id, "gone" })
