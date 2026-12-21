@@ -23,6 +23,7 @@ local Canvas = require("kobodraw.canvas_widget")
 local ImageFiles = require("kobodraw.image_files")
 local Paper = require("kobodraw.paper")
 local Excalidraw = require("kobodraw.excalidraw")
+local Toolbar = require("kobodraw.toolbar")
 
 local plugin = KoboDraw:new{}
 local shared = plugin.shared
@@ -632,16 +633,21 @@ T.case("the Page button on the side bar steps plain, lined, millimetre paper, pl
     -- An empty part of the page, right of the side bar.
     local x, y, w, h = 200, 300, 400, 300
     T.same({ ink_and_grey(c.canvas_bb, x, y, w, h) }, { 0, 0 }, "a plain page")
-    local plain_cell = ink_and_grey(c.canvas_bb, cell[1] + 2, cell[2] + 2, cell[3] - 4, cell[4] - 4)
+    -- The inverted part of the cell, less the rows the next cell's icon
+    -- covers: on this small test screen the cells are shorter than the
+    -- 40 pixel icons, so each icon reaches into its neighbours.
+    local spill = math.max(0, math.ceil((Toolbar.ICON_SIZE - cell[4]) / 2))
+    local iw, ih = cell[3] - 4, cell[4] - 4 - spill
+    local plain_cell = ink_and_grey(c.canvas_bb, cell[1] + 2, cell[2] + 2, iw, ih)
 
     tap(c, bx, by)
     T.eq(Paper.of(c.note), "lined")
     local black, grey = ink_and_grey(c.canvas_bb, x, y, w, h)
     T.truthy(black == 0 and grey > 0, "lined paper is grey: " .. black .. " black, " .. grey .. " grey")
     T.truthy(c:toolbar_state().paper_on)
-    local on_cell = ink_and_grey(c.canvas_bb, cell[1] + 2, cell[2] + 2, cell[3] - 4, cell[4] - 4)
+    local on_cell = ink_and_grey(c.canvas_bb, cell[1] + 2, cell[2] + 2, iw, ih)
     -- A pressed cell is the plain one inverted.
-    T.eq(on_cell, (cell[3] - 4) * (cell[4] - 4) - plain_cell, "the button shows as pressed")
+    T.eq(on_cell, iw * ih - plain_cell, "the button shows as pressed")
     T.truthy(on_cell ~= plain_cell)
     screen_equals_canvas(c, "lined paper is on the screen")
 

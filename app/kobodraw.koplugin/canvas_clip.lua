@@ -129,15 +129,12 @@ function CanvasClip.install(Canvas, helpers)
                 end,
             } }
         end
-        local place_box = sel:box()
-        if place_box and self:can_use_places() and not sel:is_locked() and not sel:pictures_only() then
-            local place = {
-                place_box[1] - 12, place_box[2] - 12,
-                place_box[3] + 12, place_box[4] + 12,
-            }
-            entry(_("Name this place"), function() self:name_place(place) end)
-        end
         local locked = sel:is_locked()
+        -- A place around the selection (canvas_places.lua); a locked one
+        -- offers Unlock only, as below.
+        if self:can_use_places() and not locked then
+            entry(_("Name this place"), function() self:name_place_around(sel) end)
+        end
         if self:selected_highlight() then
             -- A highlight of the book (canvas_highlight.lua): no Unlock,
             -- it stays a highlight; Remove highlight only beside a live page.

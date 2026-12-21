@@ -92,6 +92,15 @@ T.case("the list adds places, rejects duplicate and invalid names, and jumps wit
     input.typed = "Reading"
     Env.press_top("Add")
     T.eq(#Places.list(c.note), 2)
+    local strip
+    for _, place in ipairs(Places.list(c.note)) do
+        if place.name == "Reading" then strip = place end
+    end
+    local ex, ey = c.view:to_canvas(c:drawable_left() + 12, c:drawable_top() + 12)
+    T.near(strip.x, ex, 0.001, "Add a place here starts at the top left of the screen")
+    T.near(strip.y, ey, 0.001)
+    T.eq(strip.w, 400)
+    T.eq(strip.h, 80)
 
     c.view.scale = 2.5
     c.view.x, c.view.y = -30, -40
@@ -150,6 +159,51 @@ T.case("a frame received from the Mac is listed, including an unnamed one", func
     T.truthy(Env.menu_item("From Mac"), "the named remote frame is listed")
     T.truthy(Env.menu_item("Frame"), "the unnamed remote frame is listed as Frame")
     Env.UIManager:close(Env.top())
+    Env.check_errors()
+end)
+
+T.case("the pen, both erasers, a resting pen and the lasso never touch a place", function()
+    local c = fresh()
+    c.note:apply(Ink.change({}, { Places.frame("marker", "Marker", { 100, 200, 400, 300 }, c.note:now_ms(), 7) }))
+    c:gesture_end()
+    local before = c.note.by_id.marker
+    local function sx(x) return (x - c.view.x) * c.view.scale end
+    local function sy(y) return (y - c.view.y) * c.view.scale end
+    -- Strokes along and across the outline, with each kind of eraser.
+    local across = { sx(250), sy(150), sx(250), sy(250), sx(250), sy(350) }
+    local along = { sx(120), sy(200), sx(250), sy(201), sx(380), sy(200) }
+    for _, mode in ipairs({ "stroke", "pixel" }) do
+        c.state.eraser_mode = mode
+        Env.pen_tool = 2
+        Env.stroke(across)
+        Env.stroke(along)
+        Env.pen_tool = 1
+        T.eq(c.note.by_id.marker, before, mode .. " eraser end: the frame stays as it was")
+        c:on_button("eraser")
+        Env.stroke(across)
+        c:on_button("pen")
+        T.eq(c.note.by_id.marker, before, mode .. " eraser tool: the frame stays as it was")
+    end
+    T.eq(#c.note.elements, 1, "the erasers made nothing")
+    -- A resting pen on the outline selects nothing (it leaves a dot).
+    Env.pen_down(sx(250), sy(200), 1000)
+    Env.advance(0.7)
+    Env.pen_up(sx(250), sy(200))
+    Env.advance(1.5)
+    T.falsy(c.selection, "a resting pen does not pick the frame")
+    c:on_button("undo")
+    T.eq(#c.note.elements, 1)
+    -- A lasso around the whole frame picks nothing.
+    c:on_button("select")
+    Env.stroke({ sx(80), sy(170), sx(430), sy(170), sx(430), sy(330), sx(80), sy(330), sx(80), sy(170) })
+    T.falsy(c.selection, "the lasso does not pick the frame")
+    c:on_button("pen")
+    -- Ink written inside stays out of the frame: a marker, not a container.
+    Env.stroke({ sx(200), sy(250), sx(260), sy(255), sx(300), sy(250) })
+    local ink = c.note.elements[#c.note.elements]
+    T.eq(ink.type, "freedraw")
+    T.truthy(ink.frameId == nil or require("kobodraw.jsoncodec").is_null(ink.frameId), "new ink keeps frameId null")
+    T.eq(c.note.by_id.marker, before)
     Env.check_errors()
 end)
 

@@ -1,6 +1,7 @@
--- Named frames in the open note: making a place around a selection or at
--- the current view, listing and editing them, and jumping without changing
--- the zoom.
+-- Places in the open note (places.lua has the rules): naming a place
+-- around a selection or at the top left of the screen, the modal list of
+-- places, Rename and Remove place, and going to a place at the zoom the
+-- note shows at. Every dialog is modal, since the canvas is.
 
 local ButtonDialog = require("ui/widget/buttondialog")
 local InfoMessage = require("ui/widget/infomessage")
@@ -14,11 +15,23 @@ local Places = require("kobodraw.places")
 
 local CanvasPlaces = {}
 
+-- Room in screen pixels between a place and the top left corner of the
+-- drawable area, after a jump and for Add a place here.
+CanvasPlaces.MARGIN = 12
+-- Note units a place made from a selection reaches past its box.
+CanvasPlaces.GROW = 12
+-- The size of the strip Add a place here makes, in note units.
+CanvasPlaces.STRIP_W, CanvasPlaces.STRIP_H = 400, 80
+
 function CanvasPlaces.install(Canvas)
+    -- Places are in ordinary notes, a book's note and the column of a
+    -- book canvas (the active note), not on the card screen and not in a
+    -- canvas of one page at a time.
     function Canvas:can_use_places()
         return not self.card and (not self.pages or self.column ~= nil)
     end
 
+    -- The one change path of places: undo, autosave, sync and the redraw.
     local function apply(self, change)
         local effect = self.note:apply(change)
         self:sync_effects({ effect })
@@ -26,41 +39,27 @@ function CanvasPlaces.install(Canvas)
         self:show_box(self.note:effect_box(effect))
     end
 
-    -- Asks for the name of a marker frame. `frame_id` makes this a rename;
-    -- `box` stays in the active note's own coordinates.
-    function Canvas:name_place(box, frame_id)
-        if not self:can_use_places() then
-            return
-        end
+    -- Asks for a name, checked by Places.valid_name; a refused one is
+    -- explained and the dialog stays. `done(name)` runs on the note the
+    -- dialog was opened on, and only while it is still the open one.
+    local function ask_name(self, initial, button, except_id, done)
         local note = self.note
-        local current = frame_id and note.by_id[frame_id]
-        if frame_id and not (current and current.type == "frame") then
-            return
-        end
         local dialog
         local function commit()
-            local ok, name = Places.valid_name(self.note, dialog:getInputText(), frame_id)
+            local ok, name = Places.valid_name(note, dialog:getInputText(), except_id)
             if not ok then
                 UIManager:show(InfoMessage:new{ text = name, modal = true })
                 return
             end
             UIManager:close(dialog)
-            local open_note = self.note
-            if frame_id then
-                local frame = open_note.by_id[frame_id]
-                if frame and frame.type == "frame" then
-                    apply(self, Places.rename(frame, name, open_note:now_ms()))
-                end
-                return
+            if self.note == note then
+                done(name)
             end
-            local el = Places.frame(open_note:next_id("frame"), name, box,
-                open_note:now_ms(), open_note:next_seed())
-            apply(self, Ink.change({}, { el }))
         end
         self.autosaver:flush()
         dialog = InputDialog:new{
             title = _("Name of this place"),
-            input = current and type(current.name) == "string" and current.name or "",
+            input = initial or "",
             modal = true,
             enter_callback = commit,
             buttons = { { {
@@ -68,7 +67,7 @@ function CanvasPlaces.install(Canvas)
                 id = "close",
                 callback = function() UIManager:close(dialog) end,
             }, {
-                text = frame_id and _("Rename") or _("Add"),
+                text = button,
                 is_enter_default = true,
                 callback = commit,
             } } },
@@ -77,22 +76,51 @@ function CanvasPlaces.install(Canvas)
         dialog:onShowKeyboard()
     end
 
-    function Canvas:add_place_here()
-        local x, y = self.view:to_canvas(self:drawable_left() + 12, self:drawable_top() + 20)
-        self:name_place({ x, y, x + 400, y + 80 })
+    -- Asks the name and adds a place with the box { x1, y1, x2, y2 }, in
+    -- the open note's units.
+    function Canvas:name_place(box)
+        if not self:can_use_places() then
+            return
+        end
+        ask_name(self, "", _("Add"), nil, function(name)
+            local note = self.note
+            apply(self, Ink.change({}, { Places.frame(note:next_id("frame"), name, box,
+                note:now_ms(), note:next_seed()) }))
+        end)
     end
 
-    function Canvas:go_to_place_frame(id)
+    -- The place around a selection's box (Name this place in its menu).
+    function Canvas:name_place_around(sel)
+        local b = sel:box()
+        if b then
+            local g = CanvasPlaces.GROW
+            self:name_place({ b[1] - g, b[2] - g, b[3] + g, b[4] + g })
+        end
+    end
+
+    -- A strip at the top left of what the screen shows now, so a place can
+    -- be made before anything is written there.
+    function Canvas:add_place_here()
+        local m = CanvasPlaces.MARGIN
+        local x, y = self.view:to_canvas(self:drawable_left() + m, self:drawable_top() + m)
+        self:name_place({ x, y, x + CanvasPlaces.STRIP_W, y + CanvasPlaces.STRIP_H })
+    end
+
+    function Canvas:rename_place(id)
         local frame = self.note.by_id[id]
         if not (frame and frame.type == "frame") then
             return
         end
-        local margin = 12 / self.view.scale
-        self.view.x = frame.x - self:drawable_left() / self.view.scale - margin
-        self.view.y = frame.y - self:drawable_top() / self.view.scale - margin
-        self:gesture_end()
+        ask_name(self, type(frame.name) == "string" and frame.name or "", _("Rename"), id, function(name)
+            local now = self.note.by_id[id]
+            if now and now.type == "frame" and now.name ~= name then
+                apply(self, Places.rename(now, name, self.note:now_ms()))
+            end
+        end)
     end
 
+    -- Removes the frame only; ink bound to it is unbound in the same
+    -- change, so one Undo brings both back.
     function Canvas:remove_place(id)
         local change = Places.remove(self.note, id)
         if change then
@@ -100,6 +128,21 @@ function CanvasPlaces.install(Canvas)
         end
     end
 
+    -- Puts the frame's top left corner at the top left of the drawable
+    -- area, MARGIN pixels in. The zoom never changes: a frame wider than
+    -- the screen only has its corner aligned.
+    function Canvas:go_to_place_frame(id)
+        local frame = self.note.by_id[id]
+        if not (frame and frame.type == "frame") then
+            return
+        end
+        local v, m = self.view, CanvasPlaces.MARGIN
+        v.x = frame.x - (self:drawable_left() + m) / v.scale
+        v.y = frame.y - (self:drawable_top() + m) / v.scale
+        self:gesture_end()
+    end
+
+    -- What a hold on a place in the list offers.
     function Canvas:place_actions(place)
         local dialog
         local function row(text, fn)
@@ -107,7 +150,7 @@ function CanvasPlaces.install(Canvas)
                 text = text,
                 callback = function()
                     UIManager:close(dialog)
-                    fn()
+                    if fn then fn() end
                 end,
             } }
         end
@@ -115,21 +158,16 @@ function CanvasPlaces.install(Canvas)
             title = place.name,
             modal = true,
             buttons = {
-                row(_("Rename"), function()
-                    local frame = self.note.by_id[place.id]
-                    if frame then
-                        self:name_place({ frame.x, frame.y, frame.x + frame.width, frame.y + frame.height }, frame.id)
-                    end
-                end),
+                row(_("Rename"), function() self:rename_place(place.id) end),
                 row(_("Remove place"), function() self:remove_place(place.id) end),
-                row(_("Cancel"), function() end),
+                row(_("Cancel")),
             },
         }
         UIManager:show(dialog)
     end
 
-    -- The modal place list. A hold opens the actions for that frame; a tap
-    -- closes the list before adding a place or jumping to its frame.
+    -- The list (the Places button): Add a place here, then every place in
+    -- reading order. A tap goes there, a hold offers Rename and Remove.
     function Canvas:places_menu()
         if not self:can_use_places() then
             return
@@ -142,12 +180,10 @@ function CanvasPlaces.install(Canvas)
                 self:add_place_here()
             end,
         } }
-        local by_id = {}
-        for _, place in ipairs(Places.list(self.note)) do
-            by_id[place.id] = place
+        for __, place in ipairs(Places.list(self.note)) do
             items[#items + 1] = {
                 text = place.name,
-                place_id = place.id,
+                place = place,
                 callback = function()
                     UIManager:close(menu)
                     self:go_to_place_frame(place.id)
@@ -160,11 +196,10 @@ function CanvasPlaces.install(Canvas)
             modal = true,
             covers_fullscreen = true,
             is_borderless = true,
-            onMenuHold = function(_, item)
-                local place = item.place_id and by_id[item.place_id]
-                if place then
+            onMenuHold = function(__, item)
+                if item.place then
                     UIManager:close(menu)
-                    self:place_actions(place)
+                    self:place_actions(item.place)
                 end
                 return true
             end,

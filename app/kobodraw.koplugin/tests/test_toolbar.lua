@@ -451,17 +451,18 @@ T.case("Menu shows when offered, there is no Light or Wi-Fi button, and the side
         T.truthy(final.y + final.h <= c[2] and final.h >= Toolbar.ICON_SIZE + 2, "ends at " .. final.y + final.h)
     end
     -- Beside a page alone (one page at a time, another layout's note: no
-    -- Rename, no Sheet, the Book button in the corner): 22 cells, 66 high
-    -- upright and 47 sideways; without the Book button they are 69 and 50.
-    s.can_rename, s.has_sheet = false, false
+    -- Rename, no Sheet, no Places, the Book button in the corner): 21
+    -- cells, 69 high upright and 49 sideways, with 4 or 5 pixels of room
+    -- around the icons; 52 sideways without the Book button.
+    s.can_rename, s.has_sheet, s.has_places = false, false, false
     s.connected, s.mouse_shown, s.has_background = true, true, true
-    for __, c in ipairs({ { 1264, 1680, true, 66 }, { 1680, 1264, true, 47 }, { 1680, 1264, false, 50 } }) do
+    for __, c in ipairs({ { 1264, 1680, true, 69 }, { 1680, 1264, true, 49 }, { 1680, 1264, false, 52 } }) do
         local bar = Toolbar.new{ width = c[1], screen_height = c[2], book = c[3] }
         bar:layout(s)
-        T.eq(#bar.side_cells, 22)
+        T.eq(#bar.side_cells, 21)
         T.eq(bar.side_cells[1].h, c[4], c[1] .. " wide")
         local final = bar.side_cells[#bar.side_cells]
-        T.truthy(final.y + final.h <= c[2] and final.h >= Toolbar.ICON_SIZE + 6, "ends at " .. final.y + final.h)
+        T.truthy(final.y + final.h <= c[2] and final.h >= Toolbar.ICON_SIZE + 8, "ends at " .. final.y + final.h)
     end
 end)
 

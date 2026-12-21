@@ -232,7 +232,8 @@ T.case("a card header part: Unlock takes it out of the header, Lock on the card 
     T.truthy(my > c.card.layout.pane[2], "the quote shows in the pane")
     Env.hold_select(c, mx + 5, my + mh / 2)
     T.same(ids(c.selection:elements()), { quote.id }, "a resting pen selects the unlocked quote")
-    T.same(menu_entries(c), { "Send to computer", "Share by email", "Name this place", "Lock", "Delete" })
+    -- No Name this place on the card screen: places are not offered there.
+    T.same(menu_entries(c), { "Send to computer", "Share by email", "Lock", "Delete" })
     press_top("Lock")
     Env.advance(1)
     T.eq(note.by_id[quote.id].locked, true)

@@ -122,7 +122,9 @@ Toolbar.TOP_BUTTONS = {
 -- (state.paper_on). Zoom reset (1:1) goes back to the zoom the canvas
 -- starts with, around the middle of the screen. Sheet (has_sheet, only in
 -- a book canvas) jumps to the free sheet with the book's own note above
--- page 1 and back to the page it was pressed on. Rename asks for a new
+-- page 1 and back to the page it was pressed on. Places (has_places, not
+-- on the card screen nor beside a page alone) lists the note's named
+-- frames (canvas_places.lua). Rename asks for a new
 -- name for the note, as the notes list does. Clear empties the note;
 -- Delete deletes it from the device and shows the notes list.
 Toolbar.SIDE_BUTTONS = {
