@@ -44,6 +44,7 @@ Loader.MODULES = {
     "geometry",
     "groups",
     "help",
+    "highlight_pages",
     "highlights",
     "https_get",
     "image_files",

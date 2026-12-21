@@ -174,6 +174,12 @@ local function fnv(p, from, to, h)
     return h
 end
 
+-- The FNV-1a 32 hash of a whole string in hex: a short name of a longer
+-- text (highlight_pages.lua keeps one per page).
+function BookPictures.hash(s)
+    return bit.tohex(fnv(ffi.cast("const uint8_t *", s), 0, #s, bit.tobit(2166136261)))
+end
+
 -- The key of a picture of a reflowable book: "img:<size>:<hash>", with
 -- the FNV-1a 32 hash of its first and last KEY_PART bytes in hex. Cheap
 -- for a picture of several megabytes, and the same picture always gets

@@ -13,9 +13,12 @@ overlay leaves the rectangles out. A highlight made by hand in the reader
 shows in the canvas like one of the tool, follows a colour changed in the
 reader, goes when deleted there, and Remove highlight in the canvas
 removes it from KOReader, undo gives it back with its note. A page only
-looked at or only highlighted writes no file. A note of another layout
-shows its copy as it was, with no tool and no Remove. A reader without
-highlights gets no tool and the note keeps its copy. Run on its own:
+looked at or only highlighted writes no file from the canvas; a moment
+after it closed the pages with highlights (highlight_pages.lua) write the
+note of a highlighted page and bring a written copy in step. A note of
+another layout shows its copy as it was, with no tool and no Remove. A
+reader without highlights gets no tool and the note keeps its copy. Run
+on its own:
 
   luajit tests/smoke_highlight.lua
 ]]
@@ -34,6 +37,7 @@ local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
 local Blitbuffer = require("ffi/blitbuffer")
 local Canvas = require("kobodraw.canvas_widget")
 local FlowingPage = require("kobodraw.flowing_page")
+local HighlightPages = require("kobodraw.highlight_pages")
 local Highlights = require("kobodraw.highlights")
 local Messages = require("kobodraw.messages")
 local PageBackdrop = require("kobodraw.page_backdrop")
@@ -403,9 +407,15 @@ T.case("EPUB: a highlight deleted in the reader leaves the copy when the page sh
     T.falsy(c.note:can_undo(), "no undo step")
     T.eq(#reader.annotation.annotations, count, "nothing made or deleted in KOReader")
     close(c)
-    -- Only looked at: the file is as it was, its copy older, which costs
-    -- nothing (the next look goes by KOReader again).
-    T.eq(#rects(store:load(note_id)), 4)
+    -- Only looked at: the canvas leaves the file as it was, and a moment
+    -- later the pages with highlights (highlight_pages.lua) bring its
+    -- copy in step with KOReader, for the Mac.
+    T.eq(#rects(store:load(note_id)), 4, "the canvas wrote nothing")
+    Env.advance(HighlightPages.WAIT)
+    for __ = 1, 20 do
+        Env.advance(HighlightPages.STEP)
+    end
+    T.eq(#rects(store:load(note_id)), 3, "the pass did")
 end)
 
 T.case("EPUB: a note of another layout shows its copy as it was, with no tool and no Remove", function()
@@ -420,7 +430,7 @@ T.case("EPUB: a note of another layout shows its copy as it was, with no tool an
     local c = Canvas.current()
     T.truthy(c and not c.pages, "opened without the book's pages")
     T.falsy(c:toolbar_state().can_highlight)
-    T.eq(#rects(c.note), 4, "the copy in its file, as it was")
+    T.eq(#rects(c.note), 3, "the copy in its file, as it was")
     c:on_button("select")
     local sx, sy = c.view:to_screen(300, 180)
     Env.pen_tap(sx, sy)
@@ -474,6 +484,14 @@ T.case("EPUB: a page only highlighted with the tool writes no file either", func
     close(c)
     T.falsy(store:exists(id), "no file")
     T.eq(store:book_pages(book, FlowingPage.layout(doc))[4], nil, "not a page with notes")
+    -- A moment later the pass writes the page's note for the Mac: empty,
+    -- so listed nowhere.
+    Env.advance(HighlightPages.WAIT)
+    for __ = 1, 20 do
+        Env.advance(HighlightPages.STEP)
+    end
+    local p4 = store:book_pages(book, FlowingPage.layout(doc))[4]
+    T.truthy(p4 and p4.empty, "an empty note of page 4")
     -- It is there at the next look, from KOReader.
     reader.page = 4
     c = open_canvas(plugin)

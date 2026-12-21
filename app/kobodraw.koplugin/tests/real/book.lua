@@ -305,8 +305,11 @@ local function main(ui)
     end)
 
     T.case(tag .. ": Delete of the book's line deletes its note and its page notes, exactly", function()
-        local pages = store:book_page_ids(book)
-        T.eq(#pages, 2, "pages 1 and 2 have notes")
+        -- Pages 1 and 2 were written on; the pages with highlights only
+        -- (highlight_pages.lua) have notes too, empty, not counted.
+        local pages, written = store:book_page_ids(book)
+        T.eq(written, 2, "pages 1 and 2 have notes")
+        T.truthy(#pages >= 2)
         local others = 0
         for _, s in ipairs(store:list()) do
             if not (s.book and (s.id == own or s.page)) then others = others + 1 end
@@ -334,7 +337,7 @@ local function main(ui)
         local q = confirm_box()
         T.truthy(q, "the question")
         note("question:", q.text)
-        T.truthy(q.text:find("the notes of " .. #pages .. " pages", 1, true), q.text)
+        T.truthy(q.text:find("the notes of " .. written .. " pages", 1, true), q.text)
         bshot("delete-confirm")
         T.truthy(store:exists(own), "nothing deleted before the answer")
         UIManager:close(q)

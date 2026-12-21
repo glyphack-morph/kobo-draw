@@ -15,8 +15,9 @@ KOReader lays the book out again they say to wait. A note of another
 layout opens from Notes in this book (open_other) on the picture of
 its page that was kept when it was written: after the canvas closed,
 never while a canvas is open, the page of each note left that is on disk
-and has no picture yet is drawn in grey into the note's pictures folder
-and its page block names it (Store:set_page_picture; about 75 ms on this
+and has no picture yet, and of each note the pages with highlights wrote
+(highlight_pages.lua), is drawn in grey into the note's pictures folder
+and its page block names it (Store:fill_page; about 75 ms on this
 machine). That is a change of the note, sent to the hub with the
 picture's bytes, and the Mac's file of the book shows the picture under
 the page's ink. A note that has none opens on white and says why.
@@ -123,6 +124,7 @@ end
 
 local Pages = {}
 Pages.__index = Pages
+PageNotes.Pages = Pages
 
 -- layout: the layout shown (FlowingPage.layout), nil for fixed pages.
 -- left: the pages the canvas left, for their pictures and anchors.
@@ -159,22 +161,27 @@ function Pages:note(n, listed)
         end
         return note
     end
-    -- A flowing book's page is the view (flowing_page.lua); a fixed page
-    -- is as wide as the screen's short side.
-    local screen = Device.screen
+    local note, err = store:new_page(os.time(), self.book, self:page_block(n))
+    if not note then
+        tell(Messages.note_not_made(err))
+    end
+    return note
+end
+
+-- The page block of a new note of page n, the one place that decides the
+-- size of a new page note: a flowing book's page is the view
+-- (flowing_page.lua); a fixed page is as wide as the screen's short side.
+function Pages:page_block(n)
     local w, h
     if self.layout then
         local size = FlowingPage.size()
         w, h = size.w, size.h
     else
+        local screen = Device.screen
         w = min(screen:getWidth(), screen:getHeight())
         h = PageBackdrop.height(self.ui.document, n, w)
     end
-    local note, err = store:new_page(os.time(), self.book, { n = n, w = w, h = h, of = self.of, layout = self.layout })
-    if not note then
-        tell(Messages.note_not_made(err))
-    end
-    return note
+    return { n = n, w = w, h = h, of = self.of, layout = self.layout }
 end
 
 -- A new note of `book` that is not on disk until it is saved: named after
@@ -238,7 +245,8 @@ end
 -- The canvas closed on page n: the reader goes there when the canvas
 -- turned to it, then hears that the page was left. Closed on the free
 -- sheet (0), the reader stays where it is. The pictures of the pages left
--- are written after that, one at a time.
+-- are written after that, one at a time, and the pages with highlights
+-- are brought up to date (highlight_pages.lua).
 function Pages:closed(n)
     local ui = self.ui
     if n >= 1 and n ~= self.first and ui.document and ui:getCurrentPage() ~= n then
@@ -253,6 +261,9 @@ function Pages:closed(n)
         table.sort(todo)
         self:fill_pages(todo, true)
     end
+    if self.plugin.highlight_pages then
+        self.plugin.highlight_pages:soon()
+    end
 end
 
 -- How long after the canvas closed the first picture is written, and
@@ -261,25 +272,58 @@ end
 -- shown again (fill_anchors).
 PageNotes.PICTURE_WAIT = 1
 
+-- The pages waiting to be filled in, { pages, n, pictures } each, in one
+-- queue for every caller, so that at most one is done per PICTURE_WAIT.
+local queue = {}
+
+-- Fills in the first page of the queue that can be done now and comes
+-- back after PICTURE_WAIT while any is left. An entry whose reader no
+-- longer shows its book in its layout is dropped; while a canvas is
+-- open, which may hold the note, it waits.
+local function next_page()
+    while queue[1] do
+        local e = queue[1]
+        local ui = e.pages.ui
+        if ui.document and not FlowingPage.unready(ui) and FlowingPage.layout(ui.document) == e.pages.layout then
+            if not Canvas.current() then
+                table.remove(queue, 1)
+                e.pages:fill_page(e.n, e.pictures)
+            end
+            break
+        end
+        table.remove(queue, 1)
+    end
+    if queue[1] then
+        UIManager:scheduleIn(PageNotes.PICTURE_WAIT, next_page)
+    end
+end
+
 -- Gives the notes of the pages in `todo` that are on disk what their page
 -- block lacks (fill_page), one per PICTURE_WAIT, while the reader still
 -- shows this book in this layout: the anchor, and with `pictures` the
 -- picture of the page. While a canvas is open, which may hold the note,
--- it waits.
+-- it waits. A page already waiting is not added twice (it gets the
+-- picture when either caller asked for it); the next page is done
+-- PICTURE_WAIT after the last call.
 function Pages:fill_pages(todo, pictures)
-    local function next_one()
-        local ui = self.ui
-        if not (todo[1] and ui.document and not FlowingPage.unready(ui) and FlowingPage.layout(ui.document) == self.layout) then
-            return
+    for __, n in ipairs(todo) do
+        local there
+        for __, e in ipairs(queue) do
+            if e.n == n and e.pages.layout == self.layout and e.pages.ui == self.ui then
+                there = e
+                break
+            end
         end
-        if not Canvas.current() then
-            self:fill_page(table.remove(todo, 1), pictures)
-        end
-        if todo[1] then
-            UIManager:scheduleIn(PageNotes.PICTURE_WAIT, next_one)
+        if there then
+            there.pictures = there.pictures or pictures
+        else
+            queue[#queue + 1] = { pages = self, n = n, pictures = pictures }
         end
     end
-    UIManager:scheduleIn(PageNotes.PICTURE_WAIT, next_one)
+    if queue[1] then
+        UIManager:unschedule(next_page)
+        UIManager:scheduleIn(PageNotes.PICTURE_WAIT, next_page)
+    end
 end
 
 -- Gives the note of page n, shown in its own layout, where its page is in

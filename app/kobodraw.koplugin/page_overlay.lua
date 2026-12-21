@@ -413,15 +413,17 @@ function Overlay:paint_page(bb, place, entry, others)
 end
 
 -- The pages with notes, for Notes in this book (main.lua): the pages of
--- the open book that have a page note, in page order, with those of a
--- flowing book written in another layout that have an anchor at the page
--- that holds it now (moved), marked; then the other notes of another
--- layout, marked. A tap goes to the page, or opens a note of another
--- layout on the picture of its page (opts.open_other(id)). Nothing here
--- deletes: the notes of a book go only with the whole note of the book
--- (NotesBrowser.delete_book). While KOReader lays the book out again no
--- note is placed. opts: ui, store, book() as for attach, and
--- open_other(id).
+-- the open book that have a page note holding something of the owner's,
+-- in page order, with those of a flowing book written in another layout
+-- that have an anchor at the page that holds it now (moved), marked; then
+-- the other notes of another layout, marked. An empty page note
+-- (Note:is_empty: a page with only highlights, which highlight_pages.lua
+-- writes for the Mac, or one wiped clean) is left out. A tap goes to the
+-- page, or opens a note of another layout on the picture of its page
+-- (opts.open_other(id)). Nothing here deletes: the notes of a book go
+-- only with the whole note of the book (NotesBrowser.delete_book). While
+-- KOReader lays the book out again no note is placed. opts: ui, store,
+-- book() as for attach, and open_other(id).
 function PageOverlay.page_items(opts)
     local ui = opts.ui
     local book = opts.book()
@@ -441,8 +443,10 @@ function PageOverlay.page_items(opts)
     local list = {}
     for layout, pages in pairs(notes) do
         for n, p in pairs(pages) do
-            local rank = layout == now and 1 or (at[p.id] and 2 or 3)
-            list[#list + 1] = { n = n, p = p, rank = rank, shown = rank == 2 and at[p.id] or n }
+            if not p.empty then
+                local rank = layout == now and 1 or (at[p.id] and 2 or 3)
+                list[#list + 1] = { n = n, p = p, rank = rank, shown = rank == 2 and at[p.id] or n }
+            end
         end
     end
     table.sort(list, function(a, b)
@@ -465,12 +469,11 @@ function PageOverlay.page_items(opts)
         local n, p = e.n, e.p
         local text
         if e.rank == 2 then
-            text = p.empty and T(_("p. %1 (written in another layout, empty)"), e.shown)
-                or T(_("p. %1 (written in another layout)"), e.shown)
+            text = T(_("p. %1 (written in another layout)"), e.shown)
         elseif e.rank == 3 then
-            text = p.empty and T(_("p. %1 (other layout, empty)"), n) or T(_("p. %1 (other layout)"), n)
+            text = T(_("p. %1 (other layout)"), n)
         else
-            text = p.empty and T(_("p. %1 (empty)"), n) or T(_("p. %1"), n)
+            text = T(_("p. %1"), n)
         end
         items[#items + 1] = {
             text = text,

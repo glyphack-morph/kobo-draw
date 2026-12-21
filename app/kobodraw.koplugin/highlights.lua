@@ -18,17 +18,19 @@ their colour into the page, as KOReader paints a highlight (render.lua);
 on the Mac they are rectangles, the fills at OPACITY. The reader's page
 notes overlay leaves them out (page_overlay.lua): KOReader paints its own
 highlights there. A note holding nothing else counts as empty
-(Note:is_empty): it is not written and not listed in Notes in this book.
+(Note:is_empty): the canvas does not write it and no list shows it; the
+pages with highlights (highlight_pages.lua) write it for the Mac.
 
 A highlight's identity (id): its pos0, pos1 and creation time. KOReader
 keeps the time when the owner moves the start or end of a highlight, so
 reconcile keeps the group (its group id) of a highlight changed that way.
 
 Keeping both in step, in one place each way:
-- KOReader to the note (reconcile, from Canvas:show_highlights) when a
-  page shows in the canvas: the copy is made equal to KOReader's
-  highlights of the page (on_page), not as an undo step and without
-  marking the note changed.
+- KOReader to the note (update, with reconcile): when a page shows in
+  the canvas (Canvas:show_highlights) the copy is made equal to
+  KOReader's highlights of the page (on_page), not as an undo step and
+  without marking the note changed; with no canvas open the notes on
+  disk are made equal and saved (highlight_pages.lua).
 - The note to KOReader (Canvas:highlight_effects) for each change the
   owner makes in the canvas (the tool, Remove highlight, undo, redo): a
   highlight whose last rectangle went is deleted in KOReader (remove), one
@@ -410,6 +412,23 @@ function Highlights.reconcile(note, wanted, now_ms, random)
     return removed, added
 end
 
+-- Makes the copy in `note` equal to `wanted` (reconcile) without an undo
+-- step: the removed rectangles go and the added ones go under all the ink
+-- (place). Returns removed, added. The one place the copy is changed
+-- from KOReader's side, for the canvas and for highlight_pages.lua.
+function Highlights.update(note, wanted, now_ms, random)
+    -- ink.lua needs this module first, so it is asked for here.
+    local Ink = require("kobodraw.ink")
+    local removed, added = Highlights.reconcile(note, wanted, now_ms, random)
+    if removed[1] then
+        note:apply_quiet(Ink.change(removed, {}))
+    end
+    if added[1] then
+        note:apply_quiet(Ink.change({}, added, false, Highlights.place(note)))
+    end
+    return removed, added
+end
+
 -- KOReader.
 
 -- True when the reader `ui` keeps highlights the canvas can show and
@@ -513,7 +532,9 @@ end
 
 -- KOReader's highlights on the page of a page note (`page`, its page
 -- block), as reconcile wants them: { data, shapes, fill } in KOReader's
--- order. Empty when the reader keeps none.
+-- order. Empty when the reader keeps none; nil when they could not be
+-- read, so that no caller takes a failure for a page without highlights
+-- and removes the copy.
 function Highlights.on_page(ui, page)
     if not (page and Highlights.supported(ui)) then
         return {}
@@ -521,7 +542,7 @@ function Highlights.on_page(ui, page)
     local ok, out = pcall(ui.rolling and flowing_page or fixed_page, ui, page)
     if not ok then
         require("logger").warn("kobodraw: cannot read the highlights of page", page.n, out)
-        return {}
+        return nil
     end
     return out
 end

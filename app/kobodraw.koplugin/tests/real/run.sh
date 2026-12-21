@@ -7,8 +7,9 @@
 # then the Draw menu in the real top menu (menu.lua) on the PDF and the
 # EPUB, then the Highlighter (highlight.lua) on the EPUB, Alice.pdf and a
 # scan, then taps on KOReader dialogs not painted yet (taps.lua) on the
-# EPUB and Alice.pdf, then one note per book (book.lua) on both, then
-# changes from the hub to a book's notes (book_sync.lua) on both.
+# EPUB and Alice.pdf, then the pages with highlights (highlight_pages.lua)
+# on both, then one note per book (book.lua) on both, then changes from
+# the hub to a book's notes (book_sync.lua) on both.
 # Not part of tests/run.lua. Downloads nothing.
 #
 #   app/kobodraw.koplugin/tests/real/run.sh <KOReader build folder> [out folder]
@@ -44,7 +45,7 @@ make_home() {
     printf 'dofile(os.getenv("KOBODRAW_REAL_DRIVER"))\n' > "$1/patches/2-kobodraw-real.lua"
 }
 cp "$alice" "$out/Alice.pdf"
-rm -rf "$out/test.epub" "$out/test.sdr" "$out"/hl-* "$out"/taps-* "$out"/book-* "$out"/book.*
+rm -rf "$out/test.epub" "$out/test.sdr" "$out"/hl-* "$out"/hlp-* "$out"/taps-* "$out"/book-* "$out"/book.*
 "$build/luajit" "$plugin/tests/real/make_epub.lua" "$out/test.epub" || exit 2
 # Copies for the Highlighter, which runs in a KOReader home of its own.
 cp "$out/test.epub" "$out/hl-book.epub"
@@ -53,6 +54,9 @@ cp "$(dirname "$alice")/2col.jbig2.pdf" "$out/hl-scan.pdf"
 # And for the taps, which make highlights too.
 cp "$out/test.epub" "$out/taps-book.epub"
 cp "$alice" "$out/taps-alice.pdf"
+# And for the pages with highlights.
+cp "$out/test.epub" "$out/hlp-book.epub"
+cp "$alice" "$out/hlp-alice.pdf"
 # And for one note per book.
 cp "$out/test.epub" "$out/book.epub"
 cp "$alice" "$out/book-alice.pdf"
@@ -106,6 +110,12 @@ chain_taps() {
     export KO_HOME="$out/home-taps"
     reader taps.lua taps-book.epub taps-epub "taps on KOReader dialogs not painted yet, test.epub"
     reader taps.lua taps-alice.pdf taps-pdf "taps on KOReader dialogs not painted yet, Alice.pdf"
+    make_home "$out/home-hlp"
+    export KO_HOME="$out/home-hlp"
+    export KOBODRAW_HLP=epub
+    reader highlight_pages.lua hlp-book.epub highlight-pages-epub "the pages with highlights on test.epub"
+    export KOBODRAW_HLP=pdf
+    reader highlight_pages.lua hlp-alice.pdf highlight-pages-pdf "the pages with highlights on Alice.pdf"
 }
 # One note per book in a KOReader home of its own, on copies of the books.
 # Then changes from the hub in a home of its own, so no note of book.lua

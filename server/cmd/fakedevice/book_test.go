@@ -437,3 +437,68 @@ func TestFakeTabletPagePicture(t *testing.T) {
 		t.Errorf("not linked from the vault (%v):\n%s", err, md)
 	}
 }
+
+// TestFakeTabletHighlightOnlyPage: a page note holding only the copy of a
+// KOReader highlight (app/kobodraw.koplugin/highlight_pages.lua) shows
+// its page in the book's file in page order with the pages written on,
+// with nothing new in the hub. When the tablet takes the copy out (the
+// last highlight of the page went), the page leaves the file and nothing
+// else of it changes.
+func TestFakeTabletHighlightOnlyPage(t *testing.T) {
+	export := t.TempDir()
+	_, d := startPairedWith(t, hub.Config{ExportDir: export, Obsidian: true, Quiet: 50 * time.Millisecond},
+		fakeBook("Dune", []string{"Frank Herbert"}))
+	if err := d.add(d.box(excalidraw.Rectangle, "#1e1e1e", 10, 10, 40, 20)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.snapshot(); err != nil {
+		t.Fatal(err)
+	}
+	page := func(n int, suffix string) *note.Note {
+		p := note.New(newNoteID()+suffix, "Dune p. "+string(rune('0'+n)), time.Now().Unix())
+		p.Kobodraw.Book, p.Kobodraw.Page = d.book, &note.Page{N: n, W: 600, H: 800, Of: 10}
+		return p
+	}
+	inked := page(7, "p7")
+	ink := d.newElement(excalidraw.Rectangle, "r1")
+	ink.X, ink.Y, ink.Width, ink.Height = 20, 20, 30, 30
+	inked.Elements = append(inked.Elements, ink)
+	only := page(3, "p3")
+	hl := d.newElement(excalidraw.Rectangle, "r1")
+	hl.X, hl.Y, hl.Width, hl.Height, hl.Locked = 20, 90, 240, 20, true
+	hl.BackgroundColor, hl.FillStyle, hl.Opacity, hl.StrokeColor = "#FFFF33", "solid", 40, "transparent"
+	hl.GroupIDs = []string{"g1"}
+	hl.CustomData = json.RawMessage(`{"kobodraw":true,"kobodraw_highlight":{"text":"two words","page":3,` +
+		`"pos0":{"x":30,"y":95,"page":3},"pos1":{"x":100,"y":95,"page":3},"datetime":"2026-12-20 10:00:00","color":"yellow","drawer":"lighten"}}`)
+	only.Elements = append(only.Elements, hl)
+	for _, p := range []*note.Note{inked, only} {
+		if err := d.t.PutNote(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(export, "Pictures.excalidraw.md")
+	els := waitScene(t, path, func(els map[string]excalidraw.Element) bool {
+		return els[only.ID()+"_r1"].ID != "" && els[inked.ID()+"_r1"].ID != ""
+	})
+	p3, p7 := els["page_3"], els["page_7"]
+	if p3.ID == "" || p7.ID == "" || !(p3.Y < p7.Y) || els[only.ID()+"_r1"].Y != p3.Y+90 {
+		t.Fatalf("pages 3 and 7 not in page order with the copy on page 3: %+v %+v", p3, p7)
+	}
+	before := els[inked.ID()+"_r1"]
+
+	// The last highlight of page 3 went: the tablet sends the note without
+	// the copy, its deletion recorded.
+	only.Elements = nil
+	only.Kobodraw.Deleted = map[string]int64{"r1": time.Now().UnixMilli() + 1000}
+	only.Kobodraw.Updated = time.Now().Unix() + 1
+	if err := d.t.PutNote(only); err != nil {
+		t.Fatal(err)
+	}
+	els = waitScene(t, path, func(els map[string]excalidraw.Element) bool { return els["page_3"].ID == "" })
+	if els[only.ID()+"_r1"].ID != "" || els["page_7"].ID == "" {
+		t.Errorf("after the copy went: %v", slices.Collect(maps.Keys(els)))
+	}
+	if after := els[inked.ID()+"_r1"]; after.X != before.X || after.Width != before.Width {
+		t.Errorf("the page written on changed: %+v, was %+v", after, before)
+	}
+}

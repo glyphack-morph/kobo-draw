@@ -678,10 +678,11 @@ local function newest_first(a, b)
     return a.id > b.id
 end
 
--- Summaries {id, name, created, updated, files, book, page} of every note
--- that loads, newest first; files lists the file ids its pictures show,
--- book is { id, file } for the note of a book or of one of its pages, page
--- the page number of a page note. A note file is only decoded when the
+-- Summaries {id, name, created, updated, files, book, page, empty} of
+-- every note that loads, newest first; files lists the file ids its
+-- pictures show, book is { id, file } for the note of a book or of one of
+-- its pages, page the page number of a page note, empty as
+-- Note:is_empty. A note file is only decoded when the
 -- index has no entry for it or its size or modification time changed, so
 -- listing many notes stays quick.
 -- Second: the note files that do not load, newest first, as { id, name,
@@ -699,7 +700,7 @@ function Store:list()
             local s, bad = self:_summary(id)
             if s then
                 out[#out + 1] = { id = id, name = s.name, created = s.created, updated = s.updated,
-                    files = s.files or {}, book = s.book, page = s.page }
+                    files = s.files or {}, book = s.book, page = s.page, empty = s.empty == true }
             elseif bad.kind ~= "missing" then
                 local old = self.summaries[id] or {}
                 broken[#broken + 1] = { id = id, name = old.name or id, updated = old.updated, book = old.book,
@@ -815,6 +816,21 @@ function Store:page_notes(book)
     return out
 end
 
+-- True when a book has a file on the Mac: its own note (empty or not),
+-- or a page note holding something of the owner's (Note:is_empty; one
+-- that cannot be read counts). From the index, as page_notes.
+function Store:has_book_notes(book)
+    if not self.listed then
+        self:list()
+    end
+    for id, s in pairs(self.summaries) do
+        if Book.match(s.book, book) and (not s.page or s.empty ~= true or self.bad_files[id]) then
+            return true
+        end
+    end
+    return false
+end
+
 -- The page notes of a book shown with `layout` (nil for fixed pages):
 -- { [n] = { id, empty, picture, anchor } } as for page_notes.
 function Store:book_pages(book, layout)
@@ -858,8 +874,9 @@ end
 -- True for a note made by new_page that was never saved and holds
 -- nothing (Note:is_empty: the copy of its page's highlights alone counts
 -- as nothing): there is nothing to write, and the hub is not told of it,
--- so a page only looked at, or only highlighted, leaves no file and sends
--- nothing.
+-- so a page only looked at, or only highlighted, in the canvas leaves no
+-- file and sends nothing. The note of a page with highlights is written
+-- by highlight_pages.lua alone, after the canvas closed.
 function Store:unwritten(note)
     return self.reserved[note.id] == true and note:is_empty()
 end
@@ -900,17 +917,22 @@ end
 
 -- The ids of every page note of a book, of every layout, also those that
 -- cannot be read and a second note of one page: all the files Delete of
--- the book's note removes. Lists the notes folder first.
+-- the book's note removes. Lists the notes folder first. Second: how many
+-- of them hold something of the owner's (not empty, as Note:is_empty; a
+-- note that cannot be read counts), the pages the owner wrote on.
 function Store:book_page_ids(book)
     self:list()
-    local out = {}
+    local out, written = {}, 0
     for id, s in pairs(self.summaries) do
         if s.page and Book.match(s.book, book) then
             out[#out + 1] = id
+            if s.empty ~= true or self.bad_files[id] then
+                written = written + 1
+            end
         end
     end
     table.sort(out)
-    return out
+    return out, written
 end
 
 --[[
