@@ -5,10 +5,12 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 
 	"kobodraw/internal/excalidraw"
 )
@@ -47,12 +49,36 @@ func (b *Book) Key() string {
 // CanvasPage is one page a book canvas shows: page N at the size W by H,
 // with the notes written on it (none for a page without notes). Picture is
 // the file id of a picture of the page to show under them, "" for none
-// (see pageElement).
+// (see pageElement). Anchor is where the page is in the book's text, the
+// zero Anchor for none (see PageAnchor).
 type CanvasPage struct {
 	N       int
 	W, H    float64
 	Notes   []*Note
 	Picture string
+	Anchor  Anchor
+}
+
+// PageAnchor returns the anchor of a page that its notes give, the first
+// one's that has one; the zero Anchor for none.
+func PageAnchor(notes []*Note) Anchor {
+	for _, n := range notes {
+		if a := n.PageOf().Anchor; a != (Anchor{}) {
+			return a
+		}
+	}
+	return Anchor{}
+}
+
+// pageLabel is the text of the label above page p: "p. N", and its
+// chapter after a comma when its anchor names one, so the Mac shows and
+// finds the chapter of a page.
+func pageLabel(p CanvasPage) string {
+	label := "p. " + strconv.Itoa(p.N)
+	if ch := strings.Join(strings.Fields(p.Anchor.Chapter), " "); ch != "" {
+		label += ", " + ch
+	}
+	return label
 }
 
 // noted reports whether the note holds an element that is not deleted.
@@ -333,8 +359,8 @@ type area struct{ x1, y1, x2, y2 float64 }
 // their labels, the ink, the box all of it covers and the bands of the
 // pages with notes (their x left to the caller), and puts the offset of
 // each page note into layout. Each page is a locked element at its page
-// rect (pageElement). Above it is a locked label "p. N" in the look of the
-// tablet's page stamps.
+// rect (pageElement). Above it is a locked label (pageLabel) in the look
+// of the tablet's page stamps.
 //
 // x stays as in the page notes, so ink on, left and right of a page stays
 // there. Each page's block (its rect, its label and all of its ink) starts
@@ -345,7 +371,7 @@ func column(c *Note, id, prefix string, pages []CanvasPage, linked bool, layout 
 	y := 0.0
 	for i, p := range pages {
 		n := prefix + strconv.Itoa(p.N)
-		label := stampText("label_"+n, "p. "+strconv.Itoa(p.N), int64(p.N))
+		label := stampText("label_"+n, pageLabel(p), int64(p.N))
 		top, bottom := -label.Height-stampGap, p.H
 		var els []excalidraw.Element
 		for _, pn := range p.Notes {
@@ -448,7 +474,11 @@ func minTime(a, b int64) int64 {
 // at y, n being its number with the column's prefix, the one place that
 // decides what shows under a page's ink: with linked an image of file id
 // PageFileID, which the caller links to the PDF page; else the picture of
-// the page (p.Picture) when it has one; else a grey rectangle outline.
+// the page (p.Picture) when it has one; else a grey rectangle outline. A
+// page with an anchor keeps it in the element's customData as
+// kobodraw_page (from, to, text, chapter): where the page is in the book
+// and its text, for whoever reads the file, without a text block over the
+// canvas. Excalidraw and the Obsidian plugin keep customData as it is.
 func pageElement(id, n string, p CanvasPage, y float64, linked bool) excalidraw.Element {
 	file := p.Picture
 	if linked {
@@ -464,6 +494,11 @@ func pageElement(id, n string, p CanvasPage, y float64, linked bool) excalidraw.
 		el.FileID = file
 	} else {
 		el.StrokeColor, el.StrokeWidth, el.Roughness, el.Roundness = stampColor, 1, 0, nil
+	}
+	if p.Anchor != (Anchor{}) {
+		if b, err := json.Marshal(map[string]any{"kobodraw": true, "kobodraw_page": p.Anchor}); err == nil {
+			el.CustomData = b
+		}
 	}
 	return el
 }

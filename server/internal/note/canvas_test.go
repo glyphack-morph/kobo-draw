@@ -2,6 +2,7 @@ package note_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -472,5 +473,107 @@ func TestMergeKeepsPagePictureOfOlderDocument(t *testing.T) {
 		if _, err := hub.Merge(decode(older, 100)); err != nil || hub.PageOf().Picture != other {
 			t.Fatalf("older %s: %v page %+v", older, err, hub.PageOf())
 		}
+	}
+}
+
+// A flowing book's page block keeps its anchor through a round trip, a
+// clone and Equal; a broken one is left out or cut short as the tablet
+// does (Book.anchor in book.lua).
+func TestPageAnchorRoundTrip(t *testing.T) {
+	const a = `{"from":"/body/DocFragment[3]/body/p[12]/text().57","to":"/body/DocFragment[3]/body/p[15]/text().8","text":"It was the best of times","chapter":"Book the First"}`
+	n, err := note.Decode([]byte(pageDoc(`{"n":68,"w":1264,"h":1680,"layout":"77 120 1264x1680","anchor":` + a + `}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := note.Anchor{From: "/body/DocFragment[3]/body/p[12]/text().57", To: "/body/DocFragment[3]/body/p[15]/text().8",
+		Text: "It was the best of times", Chapter: "Book the First"}
+	if p := n.PageOf(); p == nil || p.Anchor != want {
+		t.Fatalf("page %+v", n.PageOf())
+	}
+	b, _ := n.Encode()
+	back, err := note.Decode(b)
+	if err != nil || !bytes.Contains(b, []byte(`"anchor":`+a)) || !back.Kobodraw.Equal(n.Kobodraw) {
+		t.Fatalf("read back: %v %s", err, b)
+	}
+	c := n.Clone()
+	c.Kobodraw.Page.Anchor.Text = "other"
+	if c.Kobodraw.Equal(n.Kobodraw) || n.PageOf().Anchor.Text != want.Text {
+		t.Error("Equal ignores the anchor, or the clone shares it")
+	}
+	// None: nothing is written.
+	plain, _ := note.Decode([]byte(pageDoc(`{"n":3,"w":10,"h":20,"layout":"L"}`)))
+	if b, _ := plain.Encode(); bytes.Contains(b, []byte(`"anchor"`)) {
+		t.Errorf("an empty anchor is written: %s", b)
+	}
+	for _, bad := range []string{`3`, `{}`, `{"from":"p[3]"}`, `{"from":5}`, `{"from":"/` + strings.Repeat("x", 1024) + `"}`} {
+		n, err := note.Decode([]byte(pageDoc(`{"n":3,"w":10,"h":20,"anchor":` + bad + `}`)))
+		if err != nil || n.PageOf() == nil || n.PageOf().Anchor != (note.Anchor{}) {
+			t.Errorf("anchor %s: %v %+v", bad, err, n.Kobodraw.Page)
+		}
+	}
+	long := strings.Repeat("é", 4096)
+	n, _ = note.Decode([]byte(pageDoc(`{"n":3,"w":10,"h":20,"anchor":{"from":"/a","to":7,"text":"x` + long + `"}}`)))
+	if got := n.PageOf().Anchor; got.To != "" || len(got.Text) != 4095 || !strings.HasSuffix(got.Text, "é") {
+		t.Errorf("cut: to %q, %d bytes", got.To, len(got.Text))
+	}
+}
+
+// An older document from the tablet still brings the anchor of the page,
+// as the picture, and never takes one away.
+func TestMergeKeepsPageAnchorOfOlderDocument(t *testing.T) {
+	page := func(from string) string {
+		anchor := ""
+		if from != "" {
+			anchor = `,"anchor":{"from":"` + from + `","text":"words"}`
+		}
+		return `{"n":68,"w":1264,"h":1680,"layout":"77 120 1264x1680"` + anchor + `}`
+	}
+	decode := func(doc string, updated int64) *note.Note {
+		n, err := note.Decode([]byte(pageDoc(doc)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.Kobodraw.Updated = updated
+		return n
+	}
+	hub := decode(page(""), 200)
+	if m, err := hub.Merge(decode(page("/a"), 100)); err != nil || !m.Changed || hub.PageOf().Anchor.From != "/a" {
+		t.Fatalf("merge: %v %+v", err, hub.PageOf())
+	}
+	hub = decode(page("/b"), 200)
+	for _, older := range []string{page("/a"), page("")} {
+		if _, err := hub.Merge(decode(older, 100)); err != nil || hub.PageOf().Anchor.From != "/b" {
+			t.Fatalf("older %s: %v %+v", older, err, hub.PageOf())
+		}
+	}
+}
+
+// A page with an anchor names its chapter in its label and keeps the
+// anchor in its page element's customData; a page without one is as
+// before.
+func TestBookCanvasPageAnchor(t *testing.T) {
+	a, b := pageNote("a", 1, 100, 200, 1, rect("r", 0, 0)), pageNote("b", 2, 100, 200, 2, rect("r", 0, 0))
+	a.Kobodraw.Page.Anchor = note.Anchor{From: "/body/p[1]", To: "/body/p[9]", Text: "Call me Ishmael.", Chapter: " Loomings\n"}
+	pages := note.BookPages([]*note.Note{a, b}, false)
+	for i := range pages {
+		pages[i].Anchor = note.PageAnchor(pages[i].Notes)
+	}
+	c, _, _ := note.BookCanvas("book-1", "Mechanics", a.Kobodraw.Book, nil, []note.CanvasColumn{{Pages: pages}}, "")
+	els := byID(c.Elements)
+	if l := els["label_1"]; l.Text != "p. 1, Loomings" {
+		t.Errorf("label 1: %q", l.Text)
+	}
+	if l := els["label_2"]; l.Text != "p. 2" {
+		t.Errorf("label 2: %q", l.Text)
+	}
+	var custom struct {
+		Kobodraw bool        `json:"kobodraw"`
+		Page     note.Anchor `json:"kobodraw_page"`
+	}
+	if err := json.Unmarshal(els["page_1"].CustomData, &custom); err != nil || !custom.Kobodraw || custom.Page != a.Kobodraw.Page.Anchor {
+		t.Errorf("page 1 customData %s: %v", els["page_1"].CustomData, err)
+	}
+	if bytes.Contains(els["page_2"].CustomData, []byte("kobodraw_page")) {
+		t.Errorf("page 2 customData %s", els["page_2"].CustomData)
 	}
 }
