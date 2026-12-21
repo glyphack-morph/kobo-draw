@@ -12,7 +12,11 @@ free sheet or a picture of the page, and a book being laid out again is
 refused; after a layout change the old notes are not drawn, are
 listed as of another layout and open on the picture of their page (or on
 white, saying why), a new note of the same page is a note of its own, and
-the old ink shows again once the old layout is back. Run on its own:
+the old ink shows again once the old layout is back. A note's anchor
+(where its page is in the text) places it in another layout: a grey flag
+on the page that holds its start, listed at that page, Draw on this page
+there asks which note to open; a note without one gets it when its
+layout shows again. Run on its own:
 
   luajit tests/smoke_page_flowing.lua
 ]]
@@ -287,7 +291,7 @@ T.case("one page at a time: write, turn with the page keys, close; the ink shows
         loads = loads + 1
         return load(...)
     end
-    again.pages:write_picture(3)
+    again.pages:fill_page(3, true)
     store.load = load
     T.eq(loads, 0, "a page with its picture is not read again")
     T.eq(cre.page, 1, "crengine is back where it was")
@@ -332,7 +336,7 @@ T.case("another layout: old ink not drawn, listed as such, a new note of the sam
     paint()
     T.truthy(not is_ink(screen, 520, 280), "no old ink over the new text")
     local items, texts = page_items()
-    T.same(texts, { "p. 3 (other layout)" })
+    T.same(texts, { "p. 4 (written in another layout)" })
     local c = open_page()
     T.truthy(c.note.id ~= first_id, "a new note")
     T.eq(c.note.page.layout, "1016 30 600x800")
@@ -341,7 +345,7 @@ T.case("another layout: old ink not drawn, listed as such, a new note of the sam
     second_id = c.note.id
     close(c)
     items, texts = page_items()
-    T.same(texts, { "p. 3", "p. 3 (other layout)" })
+    T.same(texts, { "p. 3", "p. 4 (written in another layout)" })
     paint()
     T.truthy(is_ink(screen, 520, 480), "the new note's ink")
     T.truthy(not is_ink(screen, 520, 280), "not the old one's")
@@ -351,7 +355,7 @@ T.case("Notes in this book: the sheet, the drawings, the pages, those of another
     local note, cards = plugin:book_cards(true)
     plugin:add_card(note, cards, { quote = "A quote", ref = { page = 3 } })
     local items, texts = book_list()
-    T.same(texts, { "Free sheet", "A quote (p. 3)", "p. 3", "p. 3 (other layout)", "Picture of this page" })
+    T.same(texts, { "Free sheet", "A quote (p. 3)", "p. 3", "p. 4 (written in another layout)", "Picture of this page" })
     T.truthy(items[4].separator, "a line above Picture of this page")
     T.falsy(items[1].separator or items[2].separator or items[3].separator)
     store:delete(note.id)
@@ -359,7 +363,7 @@ end)
 
 T.case("a note of another layout opens on the picture of its page", function()
     local items, texts = page_items()
-    T.eq(texts[2], "p. 3 (other layout)")
+    T.eq(texts[2], "p. 4 (written in another layout)")
     local decoded = Env.decoded or 0
     items[2].callback()
     Env.tick()
@@ -410,9 +414,125 @@ T.case("back to the old layout: its ink shows again, the other is listed as of a
     T.same(texts, { "p. 3", "p. 3 (other layout)" })
 end)
 
+-- The grey flag of notes written in another layout: under the right flag,
+-- at the right edge (PageOverlay.moved_flag_rect).
+local function moved_flag()
+    local scr = require("device").screen
+    local mm = (scr.getDPI and scr:getDPI() or 300) / 25.4
+    local fx, fy, fw, fh = PageOverlay.moved_flag_rect(0, 0, 600, 0, mm)
+    local c = rgb(screen, fx + math.floor(fw / 2), fy + math.floor(fh / 2))
+    return c[1] == 0x86 and c[2] == 0x8e and c[3] == 0x96
+end
+
+T.case("another layout: an old note with an anchor shows a grey flag on the page that holds its text, never its ink", function()
+    doc.size = 16
+    go_to(3)
+    paint()
+    T.falsy(moved_flag(), "page 3 holds no old note's text")
+    go_to(4)
+    local calls = doc.anchor_calls
+    paint()
+    T.truthy(moved_flag(), "page 4 holds the start of the old page 3")
+    T.truthy(not is_ink(screen, 520, 280), "no old ink over the new text")
+    paint()
+    paint()
+    T.truthy(doc.anchor_calls - calls <= 1, "crengine asked at most once per anchor and layout, not per paint")
+    -- The page the anchor gives really starts the old page's text.
+    local anchor = store:load(first_id).page.anchor
+    T.eq(anchor.from, "/body/w[66]")
+    T.eq(anchor.text:match("^(%S+)"), "w66", "the text of the page")
+    T.eq(anchor.chapter, "Chapter One", "and its chapter")
+    T.falsy(doc.selected, "crengine keeps no selection")
+    T.eq(FlowingPage.anchor_page(doc, FlowingPage.layout(doc), anchor.from), 4)
+    T.eq(cre.page, 1, "crengine is back where it was")
+    -- Being laid out again: nothing.
+    reader.rolling.rendering_state = 1
+    paint()
+    T.falsy(moved_flag(), "no flag while KOReader lays the book out")
+    reader.rolling.rendering_state = nil
+    doc.size = 12
+end)
+
+T.case("Draw on this page where an old note lies asks: the page's own note, the old one on its picture, or Cancel", function()
+    doc.size = 16
+    go_to(4)
+    menu_entry().callback()
+    Env.tick()
+    T.eq(Canvas.current(), nil, "asks first")
+    local dialog = Env.top()
+    T.eq(dialog.title, Messages.page_notes_moved())
+    local texts = {}
+    for _, row in ipairs(dialog.buttons) do
+        for _, b in ipairs(row) do texts[#texts + 1] = b.text end
+    end
+    T.same(texts, { "Draw on this page", "Note of p. 3 in the other layout", "Cancel" })
+    Env.press_top("Note of p. 3 in the other layout")
+    local c = Canvas.current()
+    T.eq(c and c.note.id, first_id, "the old note")
+    T.eq(c.pages, nil, "on its picture, as from Notes in this book")
+    close(c)
+    open_page()
+    Env.press_top("Draw on this page")
+    c = Canvas.current()
+    T.truthy(c and c.pages and c.note.page.n == 4 and c.note.page.layout == "1016 30 600x800",
+        "the note of page 4 of this layout")
+    close(c)
+    go_to(5)
+    T.truthy(open_page(), "a page without old notes opens at once")
+    close(Canvas.current())
+    doc.size = 12
+    Env.check_errors()
+end)
+
+T.case("an old note without an anchor gets one when its layout shows again, without a picture", function()
+    doc.size = 12
+    local layout = FlowingPage.layout(doc)
+    local old = assert(store:new_page(os.time(), book, { n = 6, w = 600, h = 800, of = 30, layout = layout }))
+    old:apply(require("kobodraw.ink").change({}, { require("kobodraw.excalidraw").box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 1) }))
+    assert(store:save(old))
+    T.eq(store:book_pages(book, layout)[6].anchor, nil)
+    local sent, send_saved = {}, plugin.shared.sync.send_saved
+    plugin.shared.sync.send_saved = function(self, id)
+        sent[#sent + 1] = id
+        return send_saved(self, id)
+    end
+    -- Not while a canvas is open (one on page 7, which has no note).
+    go_to(7)
+    overlay.layout_told = nil
+    paint()
+    local c = open_page()
+    Env.advance(PageNotes.PICTURE_WAIT)
+    Env.tick()
+    T.eq(store:load(old.id).page.anchor, nil, "not while a canvas is open")
+    close(c)
+    Env.advance(PageNotes.PICTURE_WAIT)
+    Env.tick()
+    Env.advance(PageNotes.PICTURE_WAIT)
+    Env.tick()
+    local got = store:load(old.id)
+    T.eq(got.page.anchor and got.page.anchor.from, "/body/w[165]", "where page 6 starts")
+    T.eq(got.page.picture, nil, "no picture: that comes only after the canvas left the page")
+    T.eq(#got.elements, 1, "the ink as it was")
+    T.truthy(sent[1] == old.id, "sent to the hub")
+    plugin.shared.sync.send_saved = send_saved
+    doc.size = 16
+    go_to(10)
+    paint()
+    local _, texts = page_items()
+    local found = false
+    for _, t in ipairs(texts) do
+        found = found or t == "p. 10 (written in another layout)"
+    end
+    T.truthy(found, "listed at the page that holds it now: " .. table.concat(texts, ", "))
+    doc.size = 12
+    store:delete(old.id)
+end)
+
 T.case("deleting the whole note of the book deletes the notes of every layout and their pictures", function()
     doc.size = 16
-    -- Page 3 of this layout has a note; its picture came after it closed.
+    -- Page 3 of this layout has a note; its picture comes after it closed.
+    go_to(3)
+    close(open_page())
     Env.advance(PageNotes.PICTURE_WAIT)
     Env.tick()
     local path = store:page_picture(store:load(second_id))

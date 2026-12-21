@@ -34,6 +34,24 @@ doubt they differ: a hash that changed for nothing makes the old notes
 "another layout" (they stay, listed, and come back when it does), never
 ink over other text.
 
+Anchor. What holds in every layout is the text: anchor() names where
+page n starts and where the next page starts by crengine's xpointers
+(getPageXPointer, a position in the book's DOM that no font size or
+margin changes), and anchor_page() finds the page of the layout shown
+that holds an anchor's start (getPageFromXPointer). The anchor also keeps
+the page's text (getTextFromXPointers), so the note says what part of
+the book it is about even where no xpointer is found any more (another
+edition of the book): such a note is then listed as of another layout,
+as before; a search of the whole book for the text is not done, it is
+neither cheap nor free of crengine state (findText marks its hits). Both only read
+crengine's page list and its DOM: they neither go to a page nor draw,
+so the reader's position stays as it was. Both are in KOReader for years
+(the stable 2026.07.1 the Kobo runs has them) and are called on the raw
+document, without CreDocument's call cache; a crengine without them, or
+an xpointer crengine does not find in the book (isXPointerInDocument),
+gives nil. anchor_page() keeps what it found per document and layout, so
+the reader's paint asks crengine once per anchor and layout.
+
 While KOReader is still laying the book out again after a change (partial
 rerendering, on by default: the hash is a temporary one and the page
 numbers are not final until it reloads the book, readerrolling.lua
@@ -81,6 +99,71 @@ function FlowingPage.unready(ui)
         return "rendering"
     end
     return nil
+end
+
+-- Where page n of the layout shown is in the book's text: { from = the
+-- xpointer of its start, to = that of the next page's start, text = the
+-- page's text from one to the other (both nil on the last page) }, the
+-- anchor of a page block (Book.anchor, which cuts the text short); nil
+-- when crengine cannot say. getTextFromXPointers makes the range
+-- crengine's selection, so it is cleared again: the reader keeps no
+-- crengine selection of its own while it only shows a page (KOReader
+-- draws its highlights itself).
+function FlowingPage.anchor(document, n)
+    local cre = document._document
+    if not (cre and cre.getPageXPointer) then
+        return nil
+    end
+    local function at(m)
+        local ok, xp = pcall(cre.getPageXPointer, cre, m)
+        return ok and type(xp) == "string" and xp ~= "" and xp or nil
+    end
+    local from = at(n)
+    if not from then
+        return nil
+    end
+    local to = n < document:getPageCount() and at(n + 1) or nil
+    local text
+    if to and cre.getTextFromXPointers then
+        local ok, got = pcall(cre.getTextFromXPointers, cre, from, to, false)
+        text = ok and type(got) == "string" and got or nil
+        if cre.clearSelection then
+            pcall(cre.clearSelection, cre)
+        end
+    end
+    return { from = from, to = to, text = text }
+end
+
+-- What anchor_page found, by document (weak): { layout, pages = {
+-- [xpointer] = page or false } }.
+local found = setmetatable({}, { __mode = "k" })
+
+-- The page of the layout shown, named `layout` (FlowingPage.layout), that
+-- holds the xpointer `xp`, the start of an anchor; nil when crengine does
+-- not find it. Asks crengine once per xpointer and layout.
+function FlowingPage.anchor_page(document, layout, xp)
+    local cache = found[document]
+    if not cache or cache.layout ~= layout then
+        cache = { layout = layout, pages = {} }
+        found[document] = cache
+    end
+    local page = cache.pages[xp]
+    if page == nil then
+        page = false
+        local cre = document._document
+        if cre and cre.getPageFromXPointer then
+            local ok, inside = true, true
+            if cre.isXPointerInDocument then
+                ok, inside = pcall(cre.isXPointerInDocument, cre, xp)
+            end
+            if ok and inside then
+                local got, n = pcall(cre.getPageFromXPointer, cre, xp)
+                page = got and type(n) == "number" and n >= 1 and n or false
+            end
+        end
+        cache.pages[xp] = page
+    end
+    return page or nil
 end
 
 -- Draws page n into bb, a buffer of the view's size, 32 bit for colour

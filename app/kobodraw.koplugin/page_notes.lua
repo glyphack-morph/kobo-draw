@@ -21,6 +21,18 @@ machine). That is a change of the note, sent to the hub with the
 picture's bytes, and the Mac's file of the book shows the picture under
 the page's ink. A note that has none opens on white and says why.
 
+Its place in the text. With the picture the page block gets an anchor
+(book.lua): the xpointers of the page's start and end, its text and its
+chapter (Pages:fill_page, the one place that writes it), which hold in
+every layout. A note made before gets it the first time its own layout
+shows again (fill_anchors, from the reader's paint, one note per
+PICTURE_WAIT and never while a canvas is open). In another layout such a
+note is placed at the page that holds its start (PageOverlay.moved): the
+reader shows a grey flag there, never its ink, Notes in this book lists
+it at that page, and Draw on this page there first asks whether to open
+the page's own note of this layout or the old note on its picture
+(ask_moved).
+
 One note per book. With all pages on one canvas (the default) the page
 canvas is the book canvas: the book's own note lies above page 1 as a
 free sheet (canvas_column.lua), so the Free sheet of Notes in this book,
@@ -50,6 +62,7 @@ local PageOverlay = require("kobodraw.page_overlay")
 local Pairing = require("kobodraw.pairing")
 local Paper = require("kobodraw.paper")
 local util = require("util")
+local T = require("ffi/util").template
 
 local min = math.min
 
@@ -112,7 +125,7 @@ local Pages = {}
 Pages.__index = Pages
 
 -- layout: the layout shown (FlowingPage.layout), nil for fixed pages.
--- left: the pages the canvas left, for their pictures.
+-- left: the pages the canvas left, for their pictures and anchors.
 function Pages.new(plugin, book)
     local ui = plugin.ui
     return setmetatable({ plugin = plugin, ui = ui, store = plugin.shared.store, book = book,
@@ -238,28 +251,29 @@ function Pages:closed(n)
             todo[#todo + 1] = m
         end
         table.sort(todo)
-        self:write_pictures(todo)
+        self:fill_pages(todo, true)
     end
 end
 
 -- How long after the canvas closed the first picture is written, and
 -- between two, in seconds: the reader shows first, and a tap or a key
--- gets in between two.
+-- gets in between two. The same for the anchors of the notes of a layout
+-- shown again (fill_anchors).
 PageNotes.PICTURE_WAIT = 1
 
--- Gives the notes of the pages in `todo` that are on disk the picture of
--- their page where they have none yet (Store:set_page_picture), one per
--- PICTURE_WAIT, while the reader still shows this book in this layout.
--- While a canvas is open, which may hold the note, it waits. A picture
--- that cannot be written is left out.
-function Pages:write_pictures(todo)
+-- Gives the notes of the pages in `todo` that are on disk what their page
+-- block lacks (fill_page), one per PICTURE_WAIT, while the reader still
+-- shows this book in this layout: the anchor, and with `pictures` the
+-- picture of the page. While a canvas is open, which may hold the note,
+-- it waits.
+function Pages:fill_pages(todo, pictures)
     local function next_one()
         local ui = self.ui
         if not (todo[1] and ui.document and not FlowingPage.unready(ui) and FlowingPage.layout(ui.document) == self.layout) then
             return
         end
         if not Canvas.current() then
-            self:write_picture(table.remove(todo, 1))
+            self:fill_page(table.remove(todo, 1), pictures)
         end
         if todo[1] then
             UIManager:scheduleIn(PageNotes.PICTURE_WAIT, next_one)
@@ -268,31 +282,71 @@ function Pages:write_pictures(todo)
     UIManager:scheduleIn(PageNotes.PICTURE_WAIT, next_one)
 end
 
--- Gives the note of page n the picture of its page; see write_pictures.
--- A note whose picture is there, by the store's index, is not read.
-function Pages:write_picture(n)
+-- Gives the note of page n, shown in its own layout, where its page is in
+-- the text with the page's text and chapter (FlowingPage.anchor) and, with `picture`, the picture of its
+-- page, where it has none yet (Store:fill_page). A note that lacks
+-- neither, by the store's index, is not read. The one place a page block
+-- gets its anchor; a picture that cannot be written is left out.
+function Pages:fill_page(n, picture)
     local p = self:listed(n)
-    if not p or (p.picture and self.store:has_file(p.id, p.picture)) then
+    if not p then
+        return
+    end
+    local document = self.ui.document
+    local add = {}
+    if not p.anchor then
+        add.anchor = FlowingPage.anchor(document, n)
+        if add.anchor then
+            add.anchor.chapter = BookUI.chapter(self.ui, add.anchor.from)
+        end
+    end
+    if picture and not (p.picture and self.store:has_file(p.id, p.picture)) then
+        add.picture = { id = ImageFiles.new_id(Pairing.random_bytes),
+            write = function(path) return FlowingPage.write_picture(document, n, path) end }
+    end
+    if not (add.anchor or add.picture) then
         return
     end
     local note = self.store:load(p.id)
     if not note then
         return
     end
-    local document = self.ui.document
-    local changed, err = self.store:set_page_picture(note, ImageFiles.new_id(Pairing.random_bytes),
-        function(path) return FlowingPage.write_picture(document, n, path) end, os.time())
+    local changed, err = self.store:fill_page(note, add, os.time())
     if changed then
         self.plugin.shared.sync:send_saved(note.id)
-    elseif changed == nil then
-        logger.warn("kobodraw: the picture of page", n, "was not written:", err)
+    end
+    if err then
+        logger.warn("kobodraw: the page block of page", n, "was not filled in:", err)
+    end
+end
+
+-- The reader shows `layout` of the open book (page_overlay.lua tells it
+-- once per layout and reader): the notes of its pages that have no
+-- anchor yet get one (Pages:fill_page), as after a canvas closed.
+function PageNotes.fill_anchors(plugin, layout)
+    local book = plugin:open_book()
+    local ui = plugin.ui
+    if not (book and ui.document and FlowingPage.layout(ui.document) == layout) then
+        return
+    end
+    local pages = Pages.new(plugin, book)
+    local todo = {}
+    for n, p in pairs(pages.store:book_pages(book, layout)) do
+        if not p.anchor then
+            todo[#todo + 1] = n
+        end
+    end
+    if todo[1] then
+        table.sort(todo)
+        pages:fill_pages(todo, false)
     end
 end
 
 -- Opens the canvas beside the page the reader shows in the middle of the
 -- screen. how (optional): sheet (open at the free sheet instead: the
 -- canvas is placed for that page first, so the sheet shows at the zoom
--- the page would, then jumps there), card (the id of a drawing of a
+-- the page would, then jumps there), asked (the owner already chose the
+-- page's own note over notes of another layout lying there, ask_moved), card (the id of a drawing of a
 -- highlight in the sheet, whose card screen opens), stamp_ref (the
 -- reader's place, for the page stamp of the sheet's first new element).
 function PageNotes.open(plugin, how)
@@ -321,6 +375,14 @@ function PageNotes.open(plugin, how)
     if not place then
         return
     end
+    if not (how.sheet or how.asked) then
+        local layout = FlowingPage.layout(ui.document)
+        local moved = layout and PageOverlay.moved(ui.document, layout, plugin.shared.store:page_notes(book))[place.page]
+        if PageOverlay.any_ink(moved) then
+            PageNotes.ask_moved(plugin, moved, how)
+            return
+        end
+    end
     local pages = Pages.new(plugin, book)
     local note = pages:note(place.page)
     if not note then
@@ -333,6 +395,33 @@ function PageNotes.open(plugin, how)
         PageNotes.side(plugin.shared.settings)))
     plugin:open_note(note.id, { note = note, backdrop = pages:backdrop(note), pages = pages, from_book = true,
         card = how.card, stamp_ref = how.stamp_ref })
+end
+
+-- Draw on this page on a page where notes written in another layout now
+-- lie (PageOverlay.moved, the notes with ink): a window offers the page's
+-- note of this layout as always, or one of them on the picture of its
+-- page (open_other), or Cancel. how as for open.
+function PageNotes.ask_moved(plugin, moved, how)
+    local dialog
+    local function pick(action)
+        return function()
+            UIManager:close(dialog)
+            if action then action() end
+        end
+    end
+    local buttons = { { { text = _("Draw on this page"), callback = pick(function()
+        PageNotes.open(plugin, { card = how.card, stamp_ref = how.stamp_ref, asked = true })
+    end) } } }
+    for __, m in ipairs(moved) do
+        if not m.empty then
+            buttons[#buttons + 1] = { { text = T(_("Note of p. %1 in the other layout"), m.n),
+                callback = pick(function() PageNotes.open_other(plugin, m.id) end) } }
+        end
+    end
+    buttons[#buttons + 1] = { { text = _("Cancel"), callback = pick(nil) } }
+    dialog = ButtonDialog:new{ title = Messages.page_notes_moved(), title_align = "center", modal = true,
+        buttons = buttons }
+    UIManager:show(dialog)
 end
 
 -- Draw on this page in a reading mode where the page cannot show (scroll

@@ -341,7 +341,7 @@ T.case("the picture of a flowing page: named by the page block once written, kep
     local pdf = assert(s:new_page(1762700001, BOOK, PAGE, random))
     assert(s:save(pdf))
     local w, calls = writer("png")
-    T.eq(s:set_page_picture(assert(s:load(pdf.id)), PIC, w, 1762700100), false)
+    T.eq(s:fill_page(assert(s:load(pdf.id)), { picture = { id = PIC, write = w } }, 1762700100), false)
     T.eq(calls(), 0)
     T.eq(assert(s:load(pdf.id)).page.picture, nil)
 
@@ -352,7 +352,7 @@ T.case("the picture of a flowing page: named by the page block once written, kep
     local before = assert(s:load(p.id))
     T.eq(s:page_picture(before), nil, "none yet")
     w, calls = writer("page bytes")
-    T.eq(s:set_page_picture(before, PIC, w, 1762700100), true)
+    T.eq(s:fill_page(before, { picture = { id = PIC, write = w } }, 1762700100), true)
     local loaded = assert(s:load(p.id))
     T.eq(loaded.page.picture, PIC, "the page block names it")
     T.eq(loaded.updated, 1762700100, "a change like any other")
@@ -360,7 +360,7 @@ T.case("the picture of a flowing page: named by the page block once written, kep
     T.eq(s:page_picture(loaded), s:files_dir(p.id) .. "/" .. PIC .. ".png")
     T.same({ s:read_file(p.id, PIC) }, { "page bytes", "image/png" }, "sent as a picture of the note")
     T.same(loaded:file_ids(), {}, "no element shows it")
-    T.eq(s:set_page_picture(loaded, PIC2, w, 1762700200), false, "once")
+    T.eq(s:fill_page(loaded, { picture = { id = PIC2, write = w } }, 1762700200), false, "once")
     T.eq(calls(), 1)
     T.eq(s:book_pages(BOOK, "L")[3].picture, PIC, "the index knows it, so the note need not be read")
     T.eq(new_store(dir):book_pages(BOOK, "L")[3].picture, PIC, "also from the index file")
@@ -385,7 +385,7 @@ T.case("the picture of a flowing page: named by the page block once written, kep
     -- Deleted on the tablet: written again under a new id.
     os.remove(s:files_dir(p.id) .. "/" .. PIC .. ".png")
     T.eq(s:page_picture(loaded), nil)
-    T.eq(s:set_page_picture(loaded, PIC2, w, 1762700400), true)
+    T.eq(s:fill_page(loaded, { picture = { id = PIC2, write = w } }, 1762700400), true)
     T.eq(assert(s:load(p.id)).page.picture, PIC2)
 
     -- One kept beside the note by book.10 and before is moved, not drawn.
@@ -395,7 +395,7 @@ T.case("the picture of a flowing page: named by the page block once written, kep
     write(s:old_page_picture(old.id), "old bytes")
     old = assert(s:load(old.id))
     T.eq(s:page_picture(old), s:old_page_picture(old.id), "opens on the old one")
-    T.eq(s:set_page_picture(old, PIC, w, 1762700500), true)
+    T.eq(s:fill_page(old, { picture = { id = PIC, write = w } }, 1762700500), true)
     T.eq(calls(), 2, "not drawn again")
     T.eq(io.open(s:old_page_picture(old.id), "rb"), nil, "moved")
     T.same({ s:read_file(old.id, PIC) }, { "old bytes", "image/png" })
@@ -405,7 +405,7 @@ T.case("the picture of a flowing page: named by the page block once written, kep
     bad:apply(Ink.change({}, { box("r1") }))
     assert(s:save(bad))
     bad = assert(s:load(bad.id))
-    local changed, err = s:set_page_picture(bad, PIC, function() return false, "no room" end, 1762700600)
+    local changed, err = s:fill_page(bad, { picture = { id = PIC, write = function() return false, "no room" end } }, 1762700600)
     T.eq(changed, nil)
     T.eq(err, "no room")
     T.eq(bad.page.picture, nil)
@@ -414,5 +414,85 @@ T.case("the picture of a flowing page: named by the page block once written, kep
     -- Deleted with the note.
     s:delete(p.id)
     T.eq(io.open(s:files_dir(p.id) .. "/" .. PIC2 .. ".png", "rb"), nil)
+    os.execute('rm -rf "' .. dir .. '"')
+end)
+
+T.case("the anchor of a flowing page: checked, written once with the picture or alone, kept, indexed without its text", function()
+    local A = { from = "/body/DocFragment[3]/body/p[12]/text().57", to = "/body/DocFragment[3]/body/p[15]/text().8",
+        text = "It was the best of times", chapter = "Book the First" }
+    T.same(Book.page({ n = 3, w = 6, h = 8, layout = "L", anchor = A }).anchor, A)
+    T.eq(Book.page({ n = 3, w = 6, h = 8, anchor = { from = "p[3]" } }).anchor, nil, "no xpointer")
+    T.eq(Book.page({ n = 3, w = 6, h = 8, anchor = "x" }).anchor, nil)
+    T.same(Book.anchor({ from = "/a", to = 5, text = "", chapter = {} }), { from = "/a" }, "the rest is left out")
+    T.eq(Book.anchor({ from = "/" .. string.rep("x", Book.XPOINTER_MAX) }), nil, "too long")
+    -- The text is cut short, never inside a character.
+    local long = string.rep("é", Book.ANCHOR_TEXT_MAX)
+    local cut = Book.anchor({ from = "/a", text = long }).text
+    T.eq(#cut, Book.ANCHOR_TEXT_MAX)
+    cut = Book.anchor({ from = "/a", text = "x" .. long }).text
+    T.eq(#cut, Book.ANCHOR_TEXT_MAX - 1, "a character that does not fit is left out whole")
+    T.eq(cut:sub(-2), "é")
+
+    local dir = fresh("anchor")
+    local s = new_store(dir)
+    local random = letters()
+    -- A PDF page never gets one.
+    local pdf = assert(s:new_page(1762700001, BOOK, PAGE, random))
+    assert(s:save(pdf))
+    T.eq(s:fill_page(assert(s:load(pdf.id)), { anchor = A }, 1762700100), false)
+
+    -- Alone: saved with a new time, in the file, in the index without its
+    -- text.
+    local p = assert(s:new_page(1762700001, BOOK, { n = 3, w = 600, h = 800, layout = "L" }, random))
+    p:apply(Ink.change({}, { box("r1") }))
+    assert(s:save(p))
+    T.eq(s:book_pages(BOOK, "L")[3].anchor, nil, "none yet")
+    T.eq(s:fill_page(assert(s:load(p.id)), { anchor = A }, 1762700100), true)
+    local loaded = assert(s:load(p.id))
+    T.same(loaded.page.anchor, A)
+    T.eq(loaded.updated, 1762700100)
+    T.same(roundtrip(loaded).page.anchor, A, "kept in the file")
+    T.eq(s:book_pages(BOOK, "L")[3].anchor, A.from, "the index knows where")
+    T.eq(new_store(dir):book_pages(BOOK, "L")[3].anchor, A.from, "also from the index file")
+    T.falsy(read(dir .. "/" .. Store.INDEX):find("best of times", 1, true), "the index holds no text")
+    T.eq(s:fill_page(loaded, { anchor = { from = "/other" } }, 1762700200), false, "once, never replaced")
+    T.same(assert(s:load(p.id)).page.anchor, A)
+    -- Exported as the note's document.
+    T.same(Book.page(codec.decode((s:export_document(p.id))).kobodraw.page).anchor, A, "in the export")
+
+    -- Merged from the hub: the tablet's page block stays.
+    local doc = codec.decode(codec.encode(loaded:to_table()))
+    doc.kobodraw.page.anchor = nil
+    doc.kobodraw.updated = 1762700300
+    local mine = assert(s:load(p.id))
+    mine:merge_document(doc)
+    T.same(mine.page.anchor, A, "a hub copy without it takes nothing away")
+
+    -- With the picture in one save; a picture that fails still leaves
+    -- the anchor.
+    local PIC = string.rep("c", 40)
+    local q = assert(s:new_page(1762700001, BOOK, { n = 4, w = 600, h = 800, layout = "L" }, random))
+    q:apply(Ink.change({}, { box("r1") }))
+    assert(s:save(q))
+    local saves, save = 0, s.save
+    s.save = function(...) saves = saves + 1 return save(...) end
+    T.eq(s:fill_page(assert(s:load(q.id)), { anchor = A, picture = { id = PIC, write = function(path)
+        write(path, "png")
+        return true
+    end } }, 1762700400), true)
+    T.eq(saves, 1, "one save")
+    s.save = save
+    local both = assert(s:load(q.id))
+    T.eq(both.page.picture, PIC)
+    T.same(both.page.anchor, A)
+    local r = assert(s:new_page(1762700001, BOOK, { n = 5, w = 600, h = 800, layout = "L" }, random))
+    r:apply(Ink.change({}, { box("r1") }))
+    assert(s:save(r))
+    local changed, err = s:fill_page(assert(s:load(r.id)), { anchor = A,
+        picture = { id = PIC, write = function() return false, "no room" end } }, 1762700500)
+    T.eq(changed, true)
+    T.eq(err, "no room")
+    T.same(assert(s:load(r.id)).page.anchor, A)
+    T.eq(assert(s:load(r.id)).page.picture, nil)
     os.execute('rm -rf "' .. dir .. '"')
 end)

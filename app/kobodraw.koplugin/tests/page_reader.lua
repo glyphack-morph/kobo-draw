@@ -31,6 +31,7 @@ function PageReader.new_reader(Env, o)
     for k, v in pairs(doc) do
         reader.document[k] = v
     end
+    doc._document.owner = reader.document
     if reader.paging then
         function reader.document:getPageCount() return self.pages end
         reader.document.getNativePageDimensions = doc.getNativePageDimensions
