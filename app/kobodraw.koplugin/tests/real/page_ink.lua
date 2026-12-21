@@ -1,0 +1,276 @@
+--[[
+Pen writes on the page (page_ink.lua, a test version) in the real
+KOReader reader, on a PDF and on an EPUB (KOBODRAW_INK=pdf or epub),
+driven through the real input path (drive.lua). With the setting on (the
+default, so this driver sets D.ink): no stroke changes nothing; a pen
+stroke keeps no gesture for KOReader, shows at once, lands in the page's
+note at the right page coordinates, and after the clean refresh the
+screen is exactly the reader's own repaint; the ink shows after a full
+repaint and after a page turn and back, where it belongs and nowhere
+else; a finger swipe still turns the page; a page turn during a stroke
+saves the stroke on its own page first. Then with the setting off (the
+Draw book menu entry) a pen swipe opens the page canvas as before, with
+the ink in it. On the EPUB, scroll mode leaves the pen to the reader.
+]]
+
+local D = dofile(os.getenv("KOBODRAW_REAL") .. "/tests/real/drive.lua")
+D.ink = true
+local Device = require("device")
+local Event = require("ui/event")
+local UIManager = require("ui/uimanager")
+
+local T = D.T
+local Screen = Device.screen
+local note, shot, wait, contact, key = D.note, D.shot, D.wait, D.contact, D.key
+local TOOL_FINGER, TOOL_PEN = D.TOOL_FINGER, D.TOOL_PEN
+local kind = os.getenv("KOBODRAW_INK") or "pdf"
+
+local START = kind == "epub" and 12 or 2
+
+local function count(t)
+    local n = 0
+    for _ in pairs(t) do n = n + 1 end
+    return n
+end
+
+local function main(ui)
+    local SW, SH = Screen:getWidth(), Screen:getHeight()
+    local plugin = ui.kobodraw
+    local Canvas = require("kobodraw.canvas_widget")
+    local FlowingPage = require("kobodraw.flowing_page")
+    local Messages = require("kobodraw.messages")
+    local PageNotes = require("kobodraw.page_notes")
+    local PageOverlay = require("kobodraw.page_overlay")
+    local PagePoint = require("kobodraw.page_point")
+    local settings, store = plugin.shared.settings, plugin.shared.store
+    settings:set("page_notes", "page")
+    if kind == "pdf" then
+        ui:handleEvent(Event:new("SetZoomMode", "pagewidth"))
+        wait(1)
+        D.clear_popups(ui)
+        wait(0.5)
+    end
+    local book = plugin:open_book()
+    local layout = FlowingPage.layout(ui.document)
+    local overlay = ui.view.view_modules[PageOverlay.NAME]
+    local function pages()
+        return store:book_pages(book, layout)
+    end
+    local function place_of(n)
+        for _, pl in ipairs(PageOverlay.places(ui.view, 0, 0)) do
+            if pl.page == n then return pl end
+        end
+    end
+    local function native_w(n)
+        return FlowingPage.is(ui.document) and FlowingPage.size().w or ui.document:getNativePageDimensions(n).w
+    end
+    -- A stroke across the middle of the page shown, as points { x, y }.
+    local function path_on(pl, y, steps)
+        local path = {}
+        for i = 0, steps do
+            path[#path + 1] = { math.floor(pl.x + pl.w * (0.3 + 0.3 * i / steps)), math.floor(y + 30 * math.sin(i)) }
+        end
+        return path
+    end
+
+    -- How many points of a pen path the stored ink covers on the screen
+    -- now: the reader repainted with and without the overlay, compared
+    -- around each point where the pen was.
+    local function ink_under(path)
+        overlay.failed = true
+        UIManager:setDirty(ui, "full")
+        local without = D.grab()
+        overlay.failed = false
+        UIManager:setDirty(ui, "full")
+        local with = D.grab()
+        local n = 0
+        for _, p in ipairs(path) do
+            if D.differ(with, p[1] - 3, p[2] - 3, without, p[1] - 3, p[2] - 3, 7, 7) > 0 then n = n + 1 end
+        end
+        with:free()
+        without:free()
+        return n
+    end
+
+    T.case("on by default: the reader's pen callback is in, and the overlay", function()
+        T.truthy(settings:get("pen_on_page"))
+        T.truthy(PageNotes.ink_on(plugin))
+        T.truthy(D.input.stylus_callback ~= nil, "no stylus callback")
+        T.truthy(overlay, "no overlay")
+        T.eq(ui:getCurrentPage(), START)
+    end)
+
+    T.case("without a stroke nothing changes: no note, nothing held", function()
+        wait(2.5)
+        T.eq(count(pages()), 0, "a page note exists")
+        T.eq(next(overlay.held), nil)
+    end)
+
+    local pl = place_of(START)
+    local path = path_on(pl, SH * 0.45, 12)
+    T.case("a pen stroke on the page: no gesture for KOReader, at once on the screen, in the page's note in page units", function()
+        local gs = D.stroke_path(TOOL_PEN, 1, path)
+        T.eq(D.names(gs), "", "KOReader saw gestures")
+        local mid = path[7]
+        T.truthy(D.dark(Screen.bb, mid[1] - 3, mid[2] - 3, 7, 7) > 0, "no live ink under the pen")
+        wait(0.2)
+        shot("ink-" .. kind .. "-live")
+        T.eq(ui:getCurrentPage(), START, "the reader moved")
+        wait(3.5)
+        local listed = pages()[START]
+        T.truthy(listed, "no page note on disk")
+        local n = store:load(listed.id)
+        T.eq(n.page.n, START)
+        T.eq(#n.elements, 1)
+        local el = n.elements[1]
+        local px, py = PagePoint.to_page(pl, native_w(START), n.page, path[1][1], path[1][2])
+        local qx, qy = PagePoint.to_page(pl, native_w(START), n.page, path[#path][1], path[#path][2])
+        note("first point in page units:", el.x, el.y, "want", px, py, "; page", n.page.w, "x", n.page.h)
+        T.near(el.x, px, 1, "first point x")
+        T.near(el.y, py, 1, "first point y")
+        local last = el.points[#el.points]
+        T.near(el.x + last[1], qx, 1, "last point x")
+        T.near(el.y + last[2], qy, 1, "last point y")
+        T.eq(next(overlay.held), nil, "the overlay still holds the note")
+        T.eq(ink_under(path), #path, "the stored ink is not where the pen was")
+    end)
+
+    T.case("after the clean refresh the screen is exactly the reader's repaint: no ghost", function()
+        local now = D.grab()
+        UIManager:setDirty(ui, "full")
+        local fresh = D.grab()
+        local d = D.differ(now, 0, 0, fresh, 0, 0, SW, SH)
+        note("share of pixels the clean refresh left different from a full repaint:", d)
+        T.eq(d, 0, "the screen differs from the reader's repaint")
+        now:free()
+        fresh:free()
+    end)
+
+    -- Where the stored ink shows; on a PDF also that the overlay paints
+    -- nothing anywhere else (D.check_overlay reads PDF page sizes).
+    local function check_shown(label, file)
+        T.eq(ink_under(path), #path, label .. ": the ink is not where the pen was")
+        if kind == "pdf" then
+            D.check_overlay(ui, label, file, { store:load(pages()[START].id) })
+        else
+            shot(file)
+        end
+    end
+
+    T.case("the ink shows after a full repaint and after a page turn and back, where it belongs", function()
+        check_shown("after the stroke", "ink-" .. kind .. "-repaint")
+        key("RPgFwd")
+        wait(1)
+        T.eq(ui:getCurrentPage(), START + 1)
+        T.eq(ink_under(path), 0, "the ink shows on the next page")
+        key("RPgBack")
+        wait(1)
+        T.eq(ui:getCurrentPage(), START)
+        check_shown("after a page turn and back", "ink-" .. kind .. "-back")
+    end)
+
+    T.case("a finger swipe still turns the page and writes nothing", function()
+        local gs = contact(TOOL_FINGER, 0, SW * 0.8, SH / 2, SW * 0.2, SH / 2)
+        wait(0.5)
+        T.eq(ui:getCurrentPage(), START + 1, "the finger swipe did not turn the page: " .. D.names(gs))
+        T.eq(Canvas.current(), nil)
+        T.eq(pages()[START + 1], nil, "a note of the next page")
+        ui:handleEvent(Event:new("GotoPage", START))
+        wait(0.5)
+        T.eq(#store:load(pages()[START].id).elements, 1)
+    end)
+
+    T.case("a page turn during a stroke: the stroke is saved on its own page first, the rest of the contact is no stroke", function()
+        local p2 = path_on(place_of(START), SH * 0.6, 12)
+        D.stroke_path(TOOL_PEN, 1, p2, function(i)
+            if i == 5 then
+                ui:handleEvent(Event:new("GotoPage", START + 1))
+            end
+        end)
+        T.eq(#store:load(pages()[START].id).elements, 2, "the stroke is not on disk at once")
+        wait(3.5)
+        T.eq(pages()[START + 1], nil, "the rest of the contact made a note on the next page")
+        ui:handleEvent(Event:new("GotoPage", START))
+        wait(0.5)
+    end)
+
+    T.case("off from the Draw book menu: a pen swipe opens the page canvas as before, with the ink", function()
+        local entry = plugin:book_menu_items()[3]
+        T.eq(entry.text, "Pen writes on the page")
+        T.truthy(entry.checked_func())
+        entry.callback()
+        T.falsy(PageNotes.ink_on(plugin))
+        T.falsy(settings:get("pen_on_page"))
+        contact(TOOL_PEN, 1, SW * 0.8, SH / 2, SW * 0.2, SH / 2)
+        wait(1)
+        local c = Canvas.current()
+        T.truthy(c and c.pages, "no page canvas")
+        T.eq(c and c.note.page.n, START)
+        T.eq(c and #c.note.elements, 2, "the canvas lacks the ink")
+        shot("ink-" .. kind .. "-canvas")
+        if c then
+            c:onClose()
+            wait(1)
+        end
+        entry.callback()
+        T.truthy(PageNotes.ink_on(plugin), "not on again")
+    end)
+
+    if kind == "pdf" then
+        T.case("single page mode zoomed to the content width (page offset and scaled): a stroke lands at the right page point", function()
+            ui:handleEvent(Event:new("SetScrollMode", false))
+            wait(1)
+            ui:handleEvent(Event:new("SetZoomMode", "contentwidth"))
+            wait(1)
+            D.clear_popups(ui)
+            wait(0.5)
+            local zpl = place_of(START)
+            note("place:", zpl.zoom, zpl.ox, zpl.oy, zpl.x, zpl.y, zpl.w, zpl.h)
+            local p3 = path_on(zpl, zpl.y + zpl.h * 0.3, 10)
+            D.stroke_path(TOOL_PEN, 1, p3)
+            T.truthy(PageNotes.flush_ink(plugin) == nil)
+            local n = store:load(pages()[START].id)
+            T.eq(#n.elements, 3)
+            local el = n.elements[3]
+            local px, py = PagePoint.to_page(zpl, native_w(START), n.page, p3[1][1], p3[1][2])
+            note("first point in page units:", el.x, el.y, "want", px, py)
+            T.near(el.x, px, 1, "first point x")
+            T.near(el.y, py, 1, "first point y")
+            wait(2)
+            T.eq(ink_under(p3), #p3, "the stored ink is not where the pen was")
+            D.check_overlay(ui, "zoomed to the content width", "ink-pdf-zoomed", { n })
+            ui:handleEvent(Event:new("SetZoomMode", "pagewidth"))
+            ui:handleEvent(Event:new("SetScrollMode", true))
+            wait(1)
+        end)
+    end
+
+    if kind == "epub" then
+        T.case("scroll mode: said once, the pen is the reader's, nothing written", function()
+            ui:handleEvent(Event:new("SetViewMode", "scroll"))
+            wait(1.5)
+            local before = #store:load(pages()[START].id).elements
+            D.stroke_path(TOOL_PEN, 1, path_on({ x = 0, w = SW }, SH * 0.5, 8))
+            wait(0.5)
+            local said
+            for i = #UIManager._window_stack, 1, -1 do
+                local w = UIManager._window_stack[i].widget
+                if w.text == Messages.page_ink_unready() then
+                    said = true
+                    UIManager:close(w)
+                end
+            end
+            T.truthy(said, "not said")
+            wait(3)
+            T.eq(#store:load(pages()[START].id).elements, before)
+            ui:handleEvent(Event:new("SetViewMode", "page"))
+            wait(1.5)
+        end)
+    end
+
+    T.case("no plugin errors were logged", function()
+        T.same(D.plugin_errors(), {})
+    end)
+end
+
+D.run("page_ink.lua (" .. kind .. ")", START, main)
