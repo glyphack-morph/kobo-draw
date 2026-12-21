@@ -109,9 +109,14 @@ func commandHelpText(name string) (string, bool) {
 		return quickstart, true
 	}
 	for _, command := range commandHelps {
-		if command.name == name {
-			return formatCommandHelp(command), true
+		if command.name != name {
+			continue
 		}
+		text := formatCommandHelp(command)
+		if name == "run" {
+			text += "\n" + optionTable()
+		}
+		return text, true
 	}
 	return "", false
 }
@@ -128,6 +133,14 @@ func allHelpText() string {
 		b.WriteString(formatCommandHelp(command))
 		b.WriteByte('\n')
 	}
+	b.WriteString(optionTable())
+	return b.String()
+}
+
+// optionTable lists every hub option with its default and help, for help
+// all and run -h.
+func optionTable() string {
+	var b strings.Builder
 	b.WriteString("Options\n\n")
 	fmt.Fprintf(&b, "%-16s %-24s %s\n", "name", "default", "help")
 	for _, o := range options {

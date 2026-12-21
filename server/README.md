@@ -58,6 +58,8 @@ kobodraw-hub -export "$HOME/Documents/Kobo notes" -open
 
 For all flags, defaults and saved settings, run `kobodraw-hub help all` or `kobodraw-hub config`.
 
+One hub at a time runs with a data folder: a second one, also with other ports, refuses to start and says which process holds the folder, since both would write the notes and the export files. The hub holds a lock on <data-dir>/hub.lock (which holds its process id); the system lets go of it when the hub exits or dies. Up to 0.12.5 there was no lock, and a hub from then still takes none. The subcommands take no lock and work beside a running hub.
+
 On start the hub prints the Mac's network addresses, like this:
 
 ```
@@ -155,9 +157,11 @@ Things to know about synced folders:
 
 ## Places (frames)
 
-A place is an Excalidraw frame. The hub stores and exports its name with the frame, reads named and unnamed frames from edited files, and routes a frame in a book canvas to the note whose page or sheet band contains it. A tablet-made place is a marker: it does not assign `frameId` to the ink inside it. The hub preserves `frameId` references already present in files edited on the computer.
+A place is an Excalidraw frame. The tablet draws it as a thin grey outline with its name above it and lists the places of a note. The hub stores and exports its name with the frame, reads named and unnamed frames from edited files, and routes a frame in a book canvas to the note whose page or sheet band contains it. A tablet-made place is a marker: it does not assign `frameId` to the ink inside it. The hub preserves `frameId` references already present in files edited on the computer.
 
 It uses Excalidraw's normal element fields, with `type: "frame"`, `name: string | null`, `frameId: null`, `locked: false`, and `customData: { "kobodraw": true }`. Empty frames are valid. The hub's SVG output skips frames. Existing Obsidian `excalidraw-anchors` properties stay in place when the hub rewrites a file.
+
+welcome carries "frames":true. A hub from before places refuses a note with a frame in it, so the tablet remembers for each paired Mac whether its last welcome said so, and while the Mac at the hub address has a hub without it, Name this place and Add a place here say to update kobo-draw on the Mac first. With no Mac paired, or none heard yet, places work.
 
 ## Edits made on the Mac
 
@@ -283,7 +287,7 @@ When you rename a note on the tablet, the file under the new name takes over you
 
 ### Known limits
 
-- Changes to the drawing in Obsidian reach the tablet (see Edits made on the Mac), but only what a note can hold. Frames reach the tablet and are kept out of view there. Embedded notes and web pages, and pictures that are not PNG, JPEG, GIF, WebP or BMP files (SVG, a URL, a LaTeX formula) do not reach the tablet. The elements of other types are left out the next time the hub writes the file; the Embedded Files lines of pictures you pasted stay.
+- Changes to the drawing in Obsidian reach the tablet (see Edits made on the Mac), but only what a note can hold. Frames reach the tablet, which draws them with their names and lists them as places. Embedded notes and web pages, and pictures that are not PNG, JPEG, GIF, WebP or BMP files (SVG, a URL, a LaTeX formula) do not reach the tablet. The elements of other types are left out the next time the hub writes the file; the Embedded Files lines of pictures you pasted stay.
 - Text edited only in the Text Elements section counts once the plugin saves the drawing, since the hub reads the Drawing section.
 - An app that saves an older copy of the file over one the hub just wrote loses nothing on the tablet (see Edits made on the Mac), but the drawing in that app goes back to its copy until the hub writes the file again, about a second later.
 - Deleting in excalidraw.com, or another app that keeps no deleted elements in the file, only the elements the hub wrote last and nothing else of that write: the deletion is not taken, since the file cannot show that the app had them. Delete them on the tablet, on the live page or in Obsidian.

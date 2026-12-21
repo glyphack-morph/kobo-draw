@@ -65,7 +65,7 @@ dir = "{{config_root}}"
 run = "python3 scripts/update-docs.py"
 
 [tasks.setup]
-description = "Set this checkout's pre-commit hook to regenerate README documentation"
+description = "Set this checkout's pre-commit hook, which stops a commit while the generated parts of README.md are out of date"
 dir = "{{config_root}}"
 run = "git config core.hooksPath .githooks"
 

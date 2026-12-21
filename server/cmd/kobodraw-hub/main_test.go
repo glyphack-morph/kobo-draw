@@ -258,9 +258,20 @@ func TestHelpAllContainsEveryOption(t *testing.T) {
 		}
 	}
 	for _, command := range commandHelps {
-		got, ok := commandHelpText(command.name)
-		if !ok || got != formatCommandHelp(command) || !strings.Contains(text, got) {
+		if !strings.Contains(text, formatCommandHelp(command)) {
 			t.Errorf("help all does not contain help for %q", command.name)
+		}
+	}
+}
+
+func TestRunHelpListsEveryOption(t *testing.T) {
+	text, _ := commandHelpText("run")
+	if !strings.HasPrefix(text, "Usage: kobodraw-hub run") {
+		t.Errorf("run help starts with %q", text)
+	}
+	for _, o := range options {
+		if !strings.Contains(text, o.help) {
+			t.Errorf("run -h does not list option %q", o.name)
 		}
 	}
 }

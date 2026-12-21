@@ -21,19 +21,22 @@ const (
 )
 
 var pairFailures = map[string]string{
-	resultPaired:    "Paired.",
-	resultWrongCode: "The code did not match. Start again on the tablet.",
-	resultDeclined:  "Declined.",
-	resultTimeout:   "The request timed out. Start again on the tablet.",
-	resultGone:      "The tablet went away.",
+	resultWrongCode: "the code did not match. Start again on the tablet.",
+	resultDeclined:  "declined.",
+	resultTimeout:   "the request timed out. Start again on the tablet.",
+	resultGone:      "the tablet went away.",
 }
 
-// PairResultText returns the user-facing text for a pairing result.
-func PairResultText(result string) string {
-	if text, ok := pairFailures[result]; ok {
-		return text
+// PairResultText returns the user-facing text for how pairing with the
+// tablet called name ended.
+func PairResultText(result, name string) string {
+	if result == resultPaired {
+		return "Paired with " + name + "."
 	}
-	return "Pairing ended."
+	if text, ok := pairFailures[result]; ok {
+		return "Not paired with " + name + ": " + text
+	}
+	return "Pairing with " + name + " ended."
 }
 
 // reasonNotArmed refuses a pair request that arrives while pairing is not
@@ -367,7 +370,7 @@ func (p *pairing) finish(req *pairRequest, result string) {
 	req.result = result
 	close(req.done)
 	p.mu.Unlock()
-	p.h.broadcast(protocol.PairDone{ID: req.id, Name: req.name, Result: result, Text: PairResultText(result)})
+	p.h.broadcast(protocol.PairDone{ID: req.id, Name: req.name, Result: result, Text: PairResultText(result, req.name)})
 }
 
 // answer passes the Mac user's answer to the open request with this id. A

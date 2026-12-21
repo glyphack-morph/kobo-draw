@@ -588,10 +588,13 @@ type status struct {
 }
 
 func (h *Hub) status() status {
+	// The ready text looks up the network addresses: before the lock, so
+	// it never holds up the tablets.
+	ready := h.ReadyText()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s := status{Proto: protocol.Proto, DeviceConnected: len(h.devices) > 0,
-		Viewers: len(h.viewers), Hover: h.hover, Ready: h.ReadyText(),
+		Viewers: len(h.viewers), Hover: h.hover, Ready: ready,
 		Version: Version, Export: h.cfg.ExportDir}
 	if h.active != "" {
 		a := h.active

@@ -227,11 +227,11 @@ func pairCommand(args []string) error {
 		if err := json.Unmarshal(resp, &out); err != nil {
 			return err
 		}
-		text := hub.PairResultText(out.Result)
+		text := hub.PairResultText(out.Result, req.Name)
 		if out.Result != "paired" {
 			return errors.New(text)
 		}
-		fmt.Printf("%s %s.\n", strings.TrimSuffix(text, "."), req.Name)
+		fmt.Println(text)
 		return nil
 	}
 }

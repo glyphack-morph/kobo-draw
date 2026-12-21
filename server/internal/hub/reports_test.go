@@ -191,8 +191,19 @@ func TestReportsCustomFolderAndPruneOnlyHubFiles(t *testing.T) {
 		os.Chtimes(path, old, old.Add(time.Duration(i)*time.Second))
 	}
 	foreign := filepath.Join(dir, "keep-me.txt")
-	if err := os.WriteFile(foreign, []byte("keep"), 0o600); err != nil {
-		t.Fatal(err)
+	lookAlikes := []string{
+		"speed-20260101-000000-my notes.txt",
+		"speed-20260101-000000-draft.v2.txt",
+		"speed-20260101-000000-" + strings.Repeat("a", 40) + ".txt",
+		"speed-20260101-000000-Kobo (2).txt",
+		"speed-20260101-000000-.txt",
+	}
+	for _, name := range append([]string{"keep-me.txt"}, lookAlikes...) {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		os.Chtimes(path, old.Add(-time.Hour), old.Add(-time.Hour))
 	}
 
 	path, err := h.writeReport("log", "Kobo", []byte("new"))
@@ -207,6 +218,16 @@ func TestReportsCustomFolderAndPruneOnlyHubFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(foreign); err != nil {
 		t.Errorf("pruning removed a file the hub did not write: %v", err)
+	}
+	for _, name := range lookAlikes {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("pruning removed %q, which the hub did not write: %v", name, err)
+		}
+	}
+	for _, name := range []string{"log-20260101-000000-Kobo.txt", "log-20260101-000000-Kobo-2.txt", "log-20260101-000000-My_Kobo-3-12.txt"} {
+		if _, _, _, ok := ParseReportName(name); !ok {
+			t.Errorf("ParseReportName(%q) does not know a name the hub writes", name)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, "speed-20260101-000000-old100.txt")); !os.IsNotExist(err) {
 		t.Errorf("oldest hub report was kept: %v", err)

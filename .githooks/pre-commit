@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
+# Regenerates the hub help and the Hammerspoon snippet in README.md, and
+# stops the commit when README.md then differs from what is staged. It
+# never stages anything itself, so unrelated README edits stay unstaged.
 set -euo pipefail
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 mise run docs
-git add README.md
+if ! git diff --quiet -- README.md; then
+    echo "README.md differs from what is staged (the hub help or the snippet changed)." >&2
+    echo "Check it, stage it with git add README.md, and commit again." >&2
+    exit 1
+fi

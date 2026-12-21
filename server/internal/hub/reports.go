@@ -28,7 +28,10 @@ const (
 	maxReportSource = 32
 )
 
-var reportFileName = regexp.MustCompile(`^([A-Za-z0-9_-]{1,32})-(\d{8}-\d{6})-(.*)\.txt$`)
+// reportFileName matches exactly the names writeReport makes: kind, UTC
+// time, the tablet part (reportSource) and the -N it adds when a name is
+// taken, so other files in a folder the user chose are never pruned.
+var reportFileName = regexp.MustCompile(`^([A-Za-z0-9_-]{1,32})-(\d{8}-\d{6})-([A-Za-z0-9_-]{1,32}(?:-\d+)?)\.txt$`)
 
 // ParseReportName recognizes only names the hub writes and returns their
 // kind, UTC time and tablet name.

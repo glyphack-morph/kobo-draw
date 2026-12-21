@@ -444,7 +444,14 @@ func TestPairDoneTextForEveryResult(t *testing.T) {
 	h := startHub(t)
 	v := dialViewer(t, h)
 	v.expect("hover_on")
-	for result, text := range pairFailures {
+	want := map[string]string{
+		resultPaired:    "Paired with Kobo.",
+		resultWrongCode: "Not paired with Kobo: the code did not match. Start again on the tablet.",
+		resultDeclined:  "Not paired with Kobo: declined.",
+		resultTimeout:   "Not paired with Kobo: the request timed out. Start again on the tablet.",
+		resultGone:      "Not paired with Kobo: the tablet went away.",
+	}
+	for result, text := range want {
 		req := &pairRequest{id: result, name: "Kobo", done: make(chan struct{}), limits: defaultPairLimits()}
 		h.pairing.mu.Lock()
 		h.pairing.open = req
