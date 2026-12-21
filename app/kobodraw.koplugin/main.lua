@@ -1319,11 +1319,14 @@ end
 -- The Draw submenu, built each time it opens: the book entries, the notes,
 -- then Settings, Help and Update, most used first. KOReader's TouchMenu
 -- shows 10 entries per page unless the table asks for more, and never more
--- than the screen fits: 12 keeps the whole menu (9 entries in a book) on
--- one page upright on the Libra Colour (13 fit) and sideways (9 fit)
+-- than the screen fits: 12 keeps the menu on one page upright on the Libra
+-- Colour (13 fit); sideways (9 fit), its 10 book entries use two pages
 -- (tests/smoke_menu.lua, tests/real/menu.lua).
 function KoboDraw:draw_menu()
-    local items = self:book_menu_items()
+    local items = {}
+    local draw_entry = self:book_entry("draw")
+    local notes_entry = self:book_entry("notes")
+    if draw_entry then items[#items + 1] = draw_entry end
     local rest = {
         {
             text = _("New note"),
@@ -1332,10 +1335,16 @@ function KoboDraw:draw_menu()
         {
             text = _("Open last note"),
             callback = function() self:open_last() end,
+            separator = true,
         },
+    }
+    for __, item in ipairs(rest) do items[#items + 1] = item end
+    if notes_entry then items[#items + 1] = notes_entry end
+    rest = {
         {
             text = _("Notes"),
             callback = function() self:show_browser() end,
+            separator = true,
         },
         {
             text = _("Sync notes now"),
@@ -1357,7 +1366,15 @@ function KoboDraw:draw_menu()
             callback = function() self:update() end,
         },
     }
-    for __, item in ipairs(rest) do
+    for i, item in ipairs(rest) do
+        if i == 3 and draw_entry then
+            items[#items + 1] = {
+                text = _("Pen writes on the page"),
+                checked_func = function() return self.shared.settings:get("pen_on_page") == true end,
+                keep_menu_open = true,
+                callback = function() self:toggle_page_ink() end,
+            }
+        end
         items[#items + 1] = item
     end
     items.max_per_page = 12
@@ -1388,28 +1405,22 @@ function KoboDraw:safe_menu(build)
     }
 end
 
--- The entries of the Draw menu that only show while a book is open.
-function KoboDraw:book_menu_items()
+-- Each book-only Draw entry is decided here, in its menu position.
+function KoboDraw:book_entry(which)
     if not self:open_book() then
-        return {}
+        return nil
     end
-    return {
-        {
+    if which == "draw" then
+        return {
             text = _("Draw on this page"),
             callback = function() self:draw_on_page() end,
-        },
-        {
+        }
+    elseif which == "notes" then
+        return {
             text = _("Notes in this book"),
             sub_item_table_func = function() return self:book_notes_menu() end,
-        },
-        {
-            text = _("Pen writes on the page"),
-            checked_func = function() return self.shared.settings:get("pen_on_page") == true end,
-            keep_menu_open = true,
-            callback = function() self:toggle_page_ink() end,
-            separator = true,
-        },
-    }
+        }
+    end
 end
 
 -- Edits a setting through an InputDialog. A number setting

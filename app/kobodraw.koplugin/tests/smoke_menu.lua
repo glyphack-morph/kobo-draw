@@ -1,5 +1,5 @@
 --[[
-Smoke test of the Draw menu's shape: the first level fits one page, the
+Smoke test of the Draw menu's shape: the first level fits the upright screen, the
 settings sit in groups of at most 10 entries, every entry of the flat
 settings list of before is reachable exactly once and still changes its
 setting, and a group that fails to build says so without taking the rest
@@ -145,21 +145,20 @@ T.case("Settings and each of its groups fit one page of 10", function()
     end
 end)
 
-T.case("the first level of the Draw menu: in a book the two book entries, then the general ones", function()
+T.case("the first level of the Draw menu: in a book, grouped in the requested order", function()
     local items = with_book:draw_menu()
     T.eq(texts(items), list({
-        "Draw on this page", "Notes in this book", "Pen writes on the page",
-        "New note", "Open last note", "Notes", "Sync notes now",
-        "Settings", "Help", "Update",
+        "Draw on this page", "New note", "Open last note", "Notes in this book",
+        "Notes", "Sync notes now", "Pen writes on the page", "Settings", "Help", "Update",
     }))
     T.truthy(items.max_per_page >= #items, "one page where the screen has room")
-    T.truthy(items[3].separator and items[7].separator, "lines under the book entries and the notes")
+    T.truthy(items[3].separator and items[5].separator and items[6].separator, "lines under the book entries and the notes")
     local without = plugin:draw_menu()
     T.eq(texts(without), list({ "New note", "Open last note", "Notes", "Sync notes now", "Settings", "Help", "Update" }))
 end)
 
 T.case("Notes in this book with nothing in the book: the sheet, a hint, the picture of the page", function()
-    local items = with_book:book_menu_items()[2].sub_item_table_func()
+    local items = with_book:book_entry("notes").sub_item_table_func()
     T.eq(texts(items), list({
         "Free sheet",
         "Nothing here yet. Write beside a page, or select text and tap Draw note.",

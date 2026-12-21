@@ -9,7 +9,7 @@ Help.SECTIONS = {
     {
         "How to start drawing",
         [[
-Draw is in the top menu: tap the top of the screen, go to the tools tab, then Draw.
+Draw is in the top menu: tap the top of the screen, go to the tools tab, then Draw. The menu starts with New note, Open last note and Notes, with book actions in their groups when a book is open; Sync notes now comes before Settings, Help and Update.
 
 Your own notes: Draw > New note, or pick one under Draw > Notes.
 
