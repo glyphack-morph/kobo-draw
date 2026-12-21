@@ -39,6 +39,7 @@ local CropScreen = require("kobodraw.crop_ui")
 local Discovery = require("kobodraw.discovery")
 local Excalidraw = require("kobodraw.excalidraw")
 local Help = require("kobodraw.help")
+local HighlightPages = require("kobodraw.highlight_pages")
 local ImageFiles = require("kobodraw.image_files")
 local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
@@ -203,7 +204,43 @@ function KoboDraw:init()
         self:hook_highlights(self.ui.highlight)
         self:hook_picture_hold(self.ui.highlight)
     end
+    if self.ui and self.ui.document then
+        self.highlight_pages = HighlightPages.new(self)
+    end
     PageOverlay.attach(self:page_notes_opts())
+end
+
+-- The moments the pages with highlights are brought up to date
+-- (highlight_pages.lua). None of them stops the event.
+function KoboDraw:onReaderReady()
+    if self.highlight_pages then
+        self.highlight_pages:soon()
+    end
+end
+
+function KoboDraw:onAnnotationsModified()
+    if self.highlight_pages then
+        self.highlight_pages:soon()
+    end
+end
+
+KoboDraw.onDocumentRerendered = KoboDraw.onAnnotationsModified
+KoboDraw.onChangeViewMode = KoboDraw.onAnnotationsModified
+
+-- KOReader saves the book's settings while it is open (sleep, its
+-- timer): the pass runs at once for a short moment, so its record is
+-- saved with them. At closing KOReader saves them once the document is
+-- gone, so the pass runs when the book closes (CloseDocument), before.
+function KoboDraw:onSaveSettings()
+    if self.highlight_pages then
+        self.highlight_pages:now()
+    end
+end
+
+function KoboDraw:onCloseDocument()
+    if self.highlight_pages then
+        self.highlight_pages:closing()
+    end
 end
 
 -- What the page notes of the reader (page_overlay.lua) work with.
