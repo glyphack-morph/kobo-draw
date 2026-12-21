@@ -111,6 +111,13 @@ func (e *Element) drawWidth() float64 {
 // from, usually a data URL; a picture without one is drawn as a thin grey
 // frame.
 func SVG(elements []Element, images map[string]string) []byte {
+	drawn := make([]Element, 0, len(elements))
+	for _, el := range elements {
+		if el.Type != Frame {
+			drawn = append(drawn, el)
+		}
+	}
+	elements = drawn
 	b := box{0, 0, 100, 100}
 	for i := range elements {
 		if i == 0 {
@@ -205,6 +212,8 @@ func (e *Element) svg() string {
 		return e.svgArrow()
 	case Text:
 		return e.svgText()
+	case Frame:
+		return ""
 	}
 	return ""
 }

@@ -3,6 +3,8 @@ package protocol
 import (
 	"strings"
 	"testing"
+
+	"kobodraw/internal/note"
 )
 
 func TestParseKinds(t *testing.T) {
@@ -33,6 +35,29 @@ func TestParseKinds(t *testing.T) {
 		if m.Kind() != kind {
 			t.Errorf("%s parsed as %s", kind, m.Kind())
 		}
+	}
+}
+
+func TestTabletAddFrameName(t *testing.T) {
+	line := []byte(`{"t":"add","note":"n1","el":{"id":"f1","type":"frame","x":0,"y":0,"width":0,"height":0,"strokeWidth":1,"name":"Budget"}}`)
+	m, err := Parse(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add, ok := m.(Add)
+	if !ok || add.El.Name == nil || *add.El.Name != "Budget" {
+		t.Fatalf("parsed frame: %#v", m)
+	}
+	n := note.New("n1", "Note", 1)
+	if err := add.ApplyTo(n); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := n.Element("f1"); !ok || got.Name == nil || *got.Name != "Budget" {
+		t.Fatalf("applied frame: %+v, held %v", got, ok)
+	}
+	b, err := Encode(add)
+	if err != nil || !strings.Contains(string(b), `"name":"Budget"`) {
+		t.Fatalf("encoded tablet line %s: %v", b, err)
 	}
 }
 

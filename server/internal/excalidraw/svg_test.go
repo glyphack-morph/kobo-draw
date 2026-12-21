@@ -36,6 +36,17 @@ func TestSVGDrawsFillDashesAndOpacity(t *testing.T) {
 	}
 }
 
+func TestSVGSkipsFrames(t *testing.T) {
+	name := "Budget"
+	frame := Defaults(Frame)
+	frame.ID, frame.X, frame.Y, frame.Width, frame.Height, frame.Name = "f1", 10000, 20000, 500, 300, &name
+	plain := string(SVG(nil, nil))
+	withFrame := string(SVG([]Element{frame}, nil))
+	if withFrame != plain || strings.Contains(withFrame, name) {
+		t.Errorf("frame affected SVG output:\n%s", withFrame)
+	}
+}
+
 // TestSVGDrawsTurnedElementsTurned: Excalidraw's angle is in radians,
 // clockwise around the middle of the element's box, for strokes, lines
 // and arrows the middle of their points' box. The picture is cropped to

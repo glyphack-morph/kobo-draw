@@ -173,6 +173,36 @@ func TestMergeKeepsTheNewerCopyOfEachElement(t *testing.T) {
 	}
 }
 
+func TestMergeKeepsNamedFrame(t *testing.T) {
+	hub := note.New(noteID, "Places", 100)
+	name := "Budget"
+	frame := excalidraw.Defaults(excalidraw.Frame)
+	frame.ID, frame.Name, frame.Updated = "f1", &name, 100
+	hub.Elements = append(hub.Elements, frame)
+
+	older := hub.Clone()
+	staleName := "Old title"
+	older.Elements[0].Name = &staleName
+	older.Elements[0].Updated = 50
+	if _, err := hub.Merge(older); err != nil {
+		t.Fatal(err)
+	}
+	if got := hub.Elements[0].Name; got == nil || *got != "Budget" {
+		t.Fatalf("older frame replaced the name: %v", got)
+	}
+
+	newer := hub.Clone()
+	newName := "Next budget"
+	newer.Elements[0].Name = &newName
+	newer.Elements[0].Updated = 200
+	if _, err := hub.Merge(newer); err != nil {
+		t.Fatal(err)
+	}
+	if got := hub.Elements[0].Name; got == nil || *got != newName {
+		t.Fatalf("newer frame name was lost: %v", got)
+	}
+}
+
 func TestMergeKeepsDeletedElementsDeleted(t *testing.T) {
 	now := time.Now().UnixMilli()
 	hub := note.New(noteID, "n", 100)

@@ -58,6 +58,19 @@ type ownedImage struct {
 	CustomData json.RawMessage `json:"customData"`
 }
 
+type ownedFrame struct {
+	ID          string  `json:"id"`
+	Type        Kind    `json:"type"`
+	X           float64 `json:"x"`
+	Y           float64 `json:"y"`
+	Width       float64 `json:"width"`
+	Height      float64 `json:"height"`
+	StrokeColor string  `json:"strokeColor"`
+	StrokeWidth float64 `json:"strokeWidth"`
+	Updated     int64   `json:"updated"`
+	Name        *string `json:"name"`
+}
+
 // MarshalJSON writes the device owned fields of the element's type.
 func (o Owned) MarshalJSON() ([]byte, error) {
 	e := o.El
@@ -72,6 +85,8 @@ func (o Owned) MarshalJSON() ([]byte, error) {
 			e.TextAlign, e.VerticalAlign, e.LineHeight, e.AutoResize, nil})
 	case Image:
 		return json.Marshal(ownedImage{b, e.FileID, e.Locked, orNull(e.CustomData)})
+	case Frame:
+		return json.Marshal(ownedFrame{e.ID, e.Type, e.X, e.Y, e.Width, e.Height, e.StrokeColor, e.StrokeWidth, e.Updated, e.Name})
 	}
 	return json.Marshal(b)
 }

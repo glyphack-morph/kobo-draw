@@ -253,6 +253,8 @@ func bookRoundTrip(t *testing.T) string {
 			"points": [][2]float64{{0, 0}, {30, 5}}, "pressures": []float64{}, "simulatePressure": true,
 			"updated": time.Now().UnixMilli() + 1000, "version": 1, "groupIds": []string{}}
 	}
+	frame := map[string]any{"id": "macplace", "type": "frame", "x": page2.X + 10, "y": page2.Y + 20, "width": float64(40), "height": float64(30),
+		"strokeWidth": float64(1), "name": "Budget", "updated": time.Now().UnixMilli() + 1000, "version": 1}
 	editScene(t, path, func(scene []map[string]any) []map[string]any {
 		var out []map[string]any
 		for _, el := range scene {
@@ -266,7 +268,7 @@ func bookRoundTrip(t *testing.T) string {
 			out = append(out, el)
 		}
 		return append(out, stroke("macbeside", page5.X+page5.Width+40, page5.Y+30), stroke("macsheet", sheet.X+40, sheet.Y),
-			stroke("macp3", page3.X+50, page3.Y+60))
+			stroke("macp3", page3.X+50, page3.Y+60), frame)
 	})
 
 	want := map[string]func(m protocol.Message) bool{
@@ -277,6 +279,10 @@ func bookRoundTrip(t *testing.T) string {
 		"stroke on the own note": func(m protocol.Message) bool {
 			u, ok := m.(protocol.Update)
 			return ok && u.Note == d.note.ID() && u.El.ID == "macsheet" && u.El.X == 50 && u.El.Y == 10
+		},
+		"named frame on page 2": func(m protocol.Message) bool {
+			u, ok := m.(protocol.Update)
+			return ok && u.Note == p2.ID() && u.El.ID == "macplace" && u.El.Name != nil && *u.El.Name == "Budget" && u.El.X == 10 && u.El.Y == 20
 		},
 		"stroke on page 3 in page 2's note": func(m protocol.Message) bool {
 			u, ok := m.(protocol.Update)

@@ -288,6 +288,58 @@ func TestObsidianExportKeepsTheUsersParts(t *testing.T) {
 	}
 }
 
+func TestNamedFrameExportsInBothFormats(t *testing.T) {
+	for _, obsidian := range []bool{false, true} {
+		dir := t.TempDir()
+		ex, err := newExporter(dir, obsidian, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := "Budget"
+		frame := excalidraw.Defaults(excalidraw.Frame)
+		frame.ID, frame.X, frame.Y, frame.Width, frame.Height, frame.Name = "f1", 20, 30, 400, 80, &name
+		n := note.New("n1", "Places", 1)
+		n.Elements = append(n.Elements, frame)
+		path := export(t, ex, n)
+
+		data := []byte(readString(t, path))
+		if obsidian {
+			f, err := excalidraw.ParseObsidian(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err = f.Scene()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		scene, err := excalidraw.ParseScene(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		els, failed := scene.DecodeElements()
+		if failed != 0 || len(els) != 1 || els[0].Type != excalidraw.Frame || els[0].Name == nil || *els[0].Name != name {
+			t.Errorf("obsidian %v frame export: %+v, failed %d", obsidian, els, failed)
+		}
+	}
+}
+
+func TestObsidianRewriteKeepsExcalidrawAnchors(t *testing.T) {
+	dir := t.TempDir()
+	ex, _ := newExporter(dir, true, nil)
+	n := note.New("n1", "Places", 1)
+	path := export(t, ex, n)
+	first := readString(t, path)
+	withAnchors := strings.Replace(first, "excalidraw-plugin: parsed\n", "excalidraw-plugin: parsed\nexcalidraw-anchors: Budget\n", 1)
+	writeString(t, path, withAnchors)
+	readFile(t, ex, n, path)
+	n.Kobodraw.Updated++
+	export(t, ex, n)
+	if got := readString(t, path); !strings.Contains(got, "excalidraw-anchors: Budget\n") {
+		t.Fatalf("hub rewrite lost excalidraw-anchors:\n%s", got)
+	}
+}
+
 func TestExportNeverWritesOverOtherFiles(t *testing.T) {
 	dir := t.TempDir()
 	ex, _ := newExporter(dir, true, nil)

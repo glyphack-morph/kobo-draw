@@ -27,6 +27,7 @@ const (
 	Arrow     Kind = "arrow"
 	Text      Kind = "text"
 	Image     Kind = "image"
+	Frame     Kind = "frame"
 )
 
 // MaxFileID is the longest file id of an image element accepted.
@@ -73,6 +74,7 @@ type Element struct {
 	Link            *string         `json:"link"`
 	Locked          bool            `json:"locked"`
 	CustomData      json.RawMessage `json:"customData"`
+	Name            *string         `json:"name"`
 
 	Points             []Point         `json:"points"`
 	Pressures          []float64       `json:"pressures"`
@@ -117,7 +119,7 @@ func ValidID(s string) bool {
 // Known reports whether k is one of the element types a note may hold.
 func (k Kind) Known() bool {
 	switch k {
-	case Freedraw, Rectangle, Ellipse, Diamond, Line, Arrow, Text, Image:
+	case Freedraw, Rectangle, Ellipse, Diamond, Line, Arrow, Text, Image, Frame:
 		return true
 	}
 	return false
@@ -182,6 +184,10 @@ func (e Element) Clone() Element {
 	e.GroupIDs = append([]string{}, e.GroupIDs...)
 	e.Points = append([]Point(nil), e.Points...)
 	e.Pressures = append([]float64(nil), e.Pressures...)
+	if e.Name != nil {
+		name := *e.Name
+		e.Name = &name
+	}
 	return e
 }
 
@@ -225,6 +231,8 @@ func (e *Element) Validate() error {
 		return e.validateBox()
 	case Image:
 		return e.validateImage()
+	case Frame:
+		return nil
 	}
 	return e.validateText()
 }

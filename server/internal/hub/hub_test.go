@@ -306,6 +306,23 @@ func TestDeviceToViewerAndExport(t *testing.T) {
 	}
 }
 
+func TestTabletAddStoresNamedFrame(t *testing.T) {
+	h := startHub(t)
+	d := dialDevice(t, h)
+	d.send(snapshotLine("Places", 100))
+	d.read()
+	d.send(`{"t":"add","note":"` + testNote + `","el":{"id":"f1","type":"frame","x":10,"y":20,"width":400,"height":80,"strokeColor":"#868e96","strokeWidth":1,"updated":101,"name":"Budget"}}`)
+	d.sync()
+	n, ok := h.store.Get(testNote)
+	if !ok {
+		t.Fatal("note missing after frame add")
+	}
+	frame, ok := n.Element("f1")
+	if !ok || frame.Type != excalidraw.Frame || frame.Name == nil || *frame.Name != "Budget" {
+		t.Fatalf("stored frame: %+v, found %v", frame, ok)
+	}
+}
+
 func TestDeviceReconnectKeepsViewers(t *testing.T) {
 	h := startHub(t)
 	v := dialViewer(t, h)

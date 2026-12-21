@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"kobodraw/internal/excalidraw"
 	"kobodraw/internal/note"
 )
 
@@ -48,6 +49,33 @@ func TestSaveLoadAndList(t *testing.T) {
 	n, ok := again.Get("b")
 	if !ok || n.Name() != "note b" {
 		t.Errorf("get b: %v %+v", ok, n)
+	}
+}
+
+func TestNamedFrameSurvivesStorage(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "Budget"
+	n := note.New("n1", "Places", 1)
+	frame := excalidraw.Defaults(excalidraw.Frame)
+	frame.ID, frame.Width, frame.Height, frame.Name = "f1", 0, 0, &name
+	n.Elements = append(n.Elements, frame)
+	if err := s.Modify(n.ID(), func() *note.Note { return n }, func(*note.Note) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Save(n.ID()); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := again.Get(n.ID())
+	if !ok || len(got.Elements) != 1 || got.Elements[0].Name == nil || *got.Elements[0].Name != name {
+		t.Fatalf("stored frame: %+v, found %v", got, ok)
 	}
 }
 

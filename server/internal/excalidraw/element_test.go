@@ -78,7 +78,7 @@ func TestTextNormalize(t *testing.T) {
 func TestValidate(t *testing.T) {
 	cases := map[string]string{
 		"bad id":        `{"id":"a b","type":"rectangle","width":1,"height":1}`,
-		"unknown type":  `{"id":"x","type":"frame","width":1,"height":1}`,
+		"unknown type":  `{"id":"x","type":"magicframe","width":1,"height":1}`,
 		"zero rect":     `{"id":"x","type":"rectangle","width":0,"height":1}`,
 		"one point":     `{"id":"x","type":"line","points":[[0,0]]}`,
 		"bad pressure":  `{"id":"x","type":"freedraw","points":[[0,0]],"pressures":[1.5]}`,
@@ -91,6 +91,42 @@ func TestValidate(t *testing.T) {
 		if err := el.Validate(); err == nil {
 			t.Errorf("%s: no error", name)
 		}
+	}
+}
+
+func TestFrameNameSurvivesElementAndOwnedJSON(t *testing.T) {
+	name := "Budget"
+	el := Defaults(Frame)
+	el.ID, el.X, el.Y, el.Width, el.Height, el.Name = "f1", 10, 20, 0, 0, &name
+	if err := el.Validate(); err != nil {
+		t.Fatalf("empty frame rejected: %v", err)
+	}
+	full, err := json.Marshal(el)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back := decode(t, string(full))
+	if back.Type != Frame || back.Name == nil || *back.Name != name {
+		t.Fatalf("element round trip lost frame name: %s", full)
+	}
+	var fullFields map[string]any
+	json.Unmarshal(full, &fullFields)
+	if fullFields["name"] != name {
+		t.Errorf("frame JSON name %v: %s", fullFields["name"], full)
+	}
+
+	owned, err := json.Marshal(Owned{El: el})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownedBack := decode(t, string(owned))
+	if ownedBack.Name == nil || *ownedBack.Name != name {
+		t.Errorf("owned frame round trip lost name: %s", owned)
+	}
+	var ownedFields map[string]any
+	json.Unmarshal(owned, &ownedFields)
+	if len(ownedFields) != 10 || ownedFields["name"] != name {
+		t.Errorf("owned frame fields %v: %s", ownedFields, owned)
 	}
 }
 

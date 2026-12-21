@@ -94,6 +94,36 @@ func TestFileEdits(t *testing.T) {
 	}
 }
 
+func TestNamedFrameReadback(t *testing.T) {
+	dir := t.TempDir()
+	ex, err := newExporter(dir, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := note.New(testNote, "Places", 1)
+	path := export(t, ex, n)
+	editCanvas(t, path, func(els []map[string]any) []map[string]any {
+		return append(els, map[string]any{"id": "f1", "type": "frame", "x": float64(10), "y": float64(20),
+			"width": float64(400), "height": float64(80), "strokeWidth": float64(1), "name": "Budget", "updated": float64(100)})
+	})
+	st, ok := statFile(path)
+	if !ok {
+		t.Fatal("edited file is missing")
+	}
+	f, err := ex.readBack(fileChange{id: testNote, path: path, st: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	els, marked, left := f.elements(n, ex.known(testNote, path).els())
+	if len(els) != 1 || els[0].Type != excalidraw.Frame || els[0].Name == nil || *els[0].Name != "Budget" || len(marked) != 0 || left != "" {
+		t.Fatalf("readback elements %+v, marked %+v, left %q", els, marked, left)
+	}
+	updates, deletes, _ := fileEdits(els, marked, ex.known(testNote, path), n)
+	if len(updates) != 1 || updates[0].Name == nil || *updates[0].Name != "Budget" || len(deletes) != 0 {
+		t.Fatalf("readback edit updates %+v deletes %v", updates, deletes)
+	}
+}
+
 // texts is a note as a tablet makes it, with short ids: a rectangle with
 // a text inside, an arrow bound to the text and a text whose id already
 // has 8 characters.

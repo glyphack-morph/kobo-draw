@@ -153,6 +153,12 @@ Things to know about synced folders:
 - Edits you make to the drawing in a note's export file, in Obsidian or in any Excalidraw that opens a .excalidraw file, go to the note and the tablet; see Edits made on the Mac. An Obsidian file also keeps your text and properties; see Obsidian.
 - macOS may block a background program from writing into Documents, Desktop or iCloud Drive. Run the hub once by hand with the same folder and accept the prompt.
 
+## Places (frames)
+
+A place is an Excalidraw frame. The hub stores and exports its name with the frame, reads named and unnamed frames from edited files, and routes a frame in a book canvas to the note whose page or sheet band contains it. A tablet-made place is a marker: it does not assign `frameId` to the ink inside it. The hub preserves `frameId` references already present in files edited on the computer.
+
+It uses Excalidraw's normal element fields, with `type: "frame"`, `name: string | null`, `frameId: null`, `locked: false`, and `customData: { "kobodraw": true }`. Empty frames are valid. The hub's SVG output skips frames. Existing Obsidian `excalidraw-anchors` properties stay in place when the hub rewrites a file.
+
 ## Edits made on the Mac
 
 A note changes on the Mac in two places, and both reach the tablet: the live page with Edit on, and the note's own export file, edited in Obsidian or in any Excalidraw that opens it (excalidraw.com, for one). Only notes that belong to no book have an export file of their own; the notes of a book show in the book's canvas, which is read back the same way and split into the book's notes (see Book canvases). Both go through the same code in the hub. A changed element gets an updated time later than the hub's copy, so it wins wherever the copies meet. Tablets and the live page get the change as update and delete lines, and a tablet with the note closed gets it when it opens the note.
@@ -173,7 +179,7 @@ How the hub reads an export file:
 - What the hub knows of each file is kept in <data-dir>/exported, one small file per note. So edits made while the hub was off, deletions included, are read at the next start, before the hub writes any export file. A note that took edits from its file is saved before its record says the file was read, so a hub that dies right after reading reads the file again at its next start. Up to 0.12.4 the note was saved a second or more later, and a hub that died (or was killed) in between lost the edit, also from the file at its next write. A file the hub has no record of (from a hub before this one) gives its new elements and the ones with a later updated time than the note's, and deletes nothing.
 - In a .excalidraw.md file texts carry 8 character block ids (see Protocol decisions). They are mapped back to the note's ids, also where other elements refer to them.
 - A .excalidraw file that an app saved without the kobodraw block still counts as the note's when the hub wrote it or read it as the note's.
-- Element types a note cannot hold (frames and embedded web pages, for example) and elements that cannot be read stay in the file and are logged once. The next write from the tablet leaves them out.
+- Element types a note cannot hold (embedded web pages, for example) and elements that cannot be read stay in the file and are logged once. The next write from the tablet leaves them out.
 
 Every picture that comes from the Mac, on the live page or in an export file, is made to fit the hub's picture store the same way:
 
@@ -277,7 +283,7 @@ When you rename a note on the tablet, the file under the new name takes over you
 
 ### Known limits
 
-- Changes to the drawing in Obsidian reach the tablet (see Edits made on the Mac), but only what a note can hold. Frames, embedded notes and web pages, and pictures that are not PNG, JPEG, GIF, WebP or BMP files (SVG, a URL, a LaTeX formula) do not reach the tablet. The elements of other types are left out the next time the hub writes the file; the Embedded Files lines of pictures you pasted stay.
+- Changes to the drawing in Obsidian reach the tablet (see Edits made on the Mac), but only what a note can hold. Frames reach the tablet and are kept out of view there. Embedded notes and web pages, and pictures that are not PNG, JPEG, GIF, WebP or BMP files (SVG, a URL, a LaTeX formula) do not reach the tablet. The elements of other types are left out the next time the hub writes the file; the Embedded Files lines of pictures you pasted stay.
 - Text edited only in the Text Elements section counts once the plugin saves the drawing, since the hub reads the Drawing section.
 - An app that saves an older copy of the file over one the hub just wrote loses nothing on the tablet (see Edits made on the Mac), but the drawing in that app goes back to its copy until the hub writes the file again, about a second later.
 - Deleting in excalidraw.com, or another app that keeps no deleted elements in the file, only the elements the hub wrote last and nothing else of that write: the deletion is not taken, since the file cannot show that the app had them. Delete them on the tablet, on the live page or in Obsidian.

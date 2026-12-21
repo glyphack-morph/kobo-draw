@@ -78,6 +78,11 @@ type imageJSON struct {
 	Crop   json.RawMessage `json:"crop"`
 }
 
+type frameJSON struct {
+	baseJSON
+	Name *string `json:"name"`
+}
+
 func orNull(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
 		return jsonNull()
@@ -134,6 +139,8 @@ func (e Element) MarshalJSON() ([]byte, error) {
 			e.TextAlign, e.VerticalAlign, e.ContainerID, e.AutoResize, e.LineHeight})
 	case Image:
 		return json.Marshal(imageJSON{e.base(), e.Status, e.FileID, e.Scale, orNull(e.Crop)})
+	case Frame:
+		return json.Marshal(frameJSON{e.base(), e.Name})
 	}
 	return json.Marshal(e.base())
 }

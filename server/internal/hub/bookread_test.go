@@ -151,6 +151,11 @@ func changedOnMac(el map[string]any) {
 	el["updated"], el["version"] = float64(time.Now().UnixMilli()+1000), el["version"].(float64)+1
 }
 
+func namedFrameOnMac(id, name string, x, y, w, h float64) map[string]any {
+	return map[string]any{"id": id, "type": "frame", "x": x, "y": y, "width": w, "height": h,
+		"strokeWidth": float64(1), "name": name, "updated": float64(time.Now().UnixMilli() + 1000), "version": float64(1)}
+}
+
 // pageInk is a page note of mechanics for page n, 100 by 200, holding a
 // stroke-like rectangle for each id at x 10, y 10 and on.
 func pageInk(id string, n int, ids ...string) *note.Note {
@@ -177,7 +182,9 @@ func TestBookEditsReachTheirNotes(t *testing.T) {
 			// Beside page 5, in the gap above it and on the sheet.
 			els = append(els, drawnOnMac(t, els, "n5_r1", "macpage5", page5.X+page5.Width+40, page5.Y+30),
 				drawnOnMac(t, els, "n5_r1", "macgap", 20, page2.Y+page2.Height+30),
-				drawnOnMac(t, els, "n5_r1", "macsheet", sheet.X+40, sheet.Y))
+				drawnOnMac(t, els, "n5_r1", "macsheet", sheet.X+40, sheet.Y),
+				namedFrameOnMac("macplace", "Budget", page2.X+10, page2.Y+20, 40, 30),
+				namedFrameOnMac("macsheetplace", "Notes", sheet.X+10, sheet.Y+10, 40, 30))
 			// One of page 2's deleted, one restyled, one moved to page 5.
 			els = without(els, "n2_r1")
 			r := elByID(t, els, "n5_r1")
@@ -213,6 +220,12 @@ func TestBookEditsReachTheirNotes(t *testing.T) {
 		if el, ok := o.Element("macsheet"); !ok || el.Y != own.Elements[1].Y || el.X != own.Elements[1].X+40 {
 			t.Errorf("obsidian %v: the stroke on the sheet: %+v", obsidian, el)
 		}
+		if el, ok := n2.Element("macplace"); !ok || el.Name == nil || *el.Name != "Budget" || el.X != 10 || el.Y != 20 {
+			t.Errorf("obsidian %v: frame on page 2: %+v", obsidian, el)
+		}
+		if el, ok := o.Element("macsheetplace"); !ok || el.Name == nil || *el.Name != "Notes" {
+			t.Errorf("obsidian %v: frame on the book sheet: %+v", obsidian, el)
+		}
 		if m := macEdits(t, filepath.Dir(path)); len(m) != 0 {
 			t.Errorf("obsidian %v: copies kept: %v", obsidian, m)
 		}
@@ -227,10 +240,14 @@ func TestBookEditsReachTheirNotes(t *testing.T) {
 		for canvasID, want := range map[[2]string][2]float64{
 			{"n5_macpage5", "page_5"}: {page5.Width + 40, 30}, {"n2_macgap", "page_2"}: {20, page2.Height + 30},
 			{"n5_n2_r2", "page_5"}: {10, 100}, {"own1_macsheet", "own1_r1"}: {40, 0},
+			{"n2_macplace", "page_2"}: {10, 20},
 		} {
 			if got := at(canvasID[0], canvasID[1]); got != want {
 				t.Errorf("obsidian %v: %s at %v from %s, want %v", obsidian, canvasID[0], got, canvasID[1], want)
 			}
+		}
+		if el := after["n2_macplace"]; el.Name == nil || *el.Name != "Budget" {
+			t.Errorf("obsidian %v: named frame missing from book file: %+v", obsidian, el)
 		}
 		if _, ok := after["macpage5"]; ok {
 			t.Errorf("obsidian %v: the Mac's id is still in the file", obsidian)
