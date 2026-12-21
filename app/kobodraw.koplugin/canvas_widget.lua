@@ -557,15 +557,26 @@ local REFRESH_SETTINGS = {
 -- only the one under `key`. Without direct driver access the A2 pen mode
 -- falls back to DU.
 function Canvas:read_refresh_settings(r, key)
-    local settings = self.settings
+    Canvas.read_live_settings(r, self.settings, self.hwtcon, key)
+end
+
+-- Reads the refresh settings into `r` as read_refresh_settings does, for
+-- the driver `hw` (nil without direct driver access).
+function Canvas.read_live_settings(r, settings, hw, key)
     for k, read in pairs(REFRESH_SETTINGS) do
         if key == nil or key == k then
             read(r, settings)
         end
     end
-    if r.mode == "a2_pen" and not self.hwtcon then
+    if r.mode == "a2_pen" and not hw then
         r.mode = "du"
     end
+end
+
+-- The driver for live ink outside the canvas (page_ink.lua), as the
+-- canvas takes it: none when Screen updates through KOReader is on.
+function Canvas.live_hwtcon(settings)
+    return not settings:get("koreader_updates") and Canvas.new_hwtcon() or nil
 end
 
 -- Live refresh settings, the pending live refresh rect, and the area that
@@ -691,7 +702,7 @@ function Canvas:init()
     -- Direct access to the display driver, unless the owner asked for
     -- every update to go through KOReader: the way out if the direct
     -- updates misbehave on a device.
-    self.hwtcon = not settings:get("koreader_updates") and Canvas.new_hwtcon() or nil
+    self.hwtcon = Canvas.live_hwtcon(settings)
     self.refresh = self:new_refresh_state()
     self.pacer = self:new_pacer()
     self.inflight = self:new_inflight()
@@ -1967,23 +1978,14 @@ function Canvas:send_fast_refresh(x, y, w, h, now, adds, waited)
         return
     end
     r.cx, r.cy, r.cw, r.ch = Geometry.rect_union(r.cx, r.cy, r.cw, r.ch, ax, ay, aw, ah)
-    local mode = r.mode
-    local result = "sent"
-    if mode ~= "ui" and self:over_pictures(ax, ay, aw, ah, waited) then
+    local mode, result
+    if r.mode ~= "ui" and self:over_pictures(ax, ay, aw, ah, waited) then
         mode, result = "picture", self:send_over_pictures(ax, ay, aw, ah, r.dither)
-    elseif mode == "a2_pen" and not self.hwtcon:send_pen(ax, ay, aw, ah, r.dither) then
-        logger.warn("kobodraw: A2 pen update rejected, using DU from now on")
-        self.diag.a2_rejected = true
-        r.mode = "du"
-        mode = "du"
-        result = "a2_pen rejected, DU sent"
-    end
-    if mode == "a2" then
-        Screen:refreshA2(ax, ay, aw, ah, r.dither)
-    elseif mode == "ui" then
-        Screen:refreshUI(ax, ay, aw, ah, r.dither)
-    elseif mode ~= "a2_pen" and mode ~= "picture" then
-        Screen:refreshFast(ax, ay, aw, ah, r.dither)
+    else
+        mode, result = Canvas.send_live(self.hwtcon, r, ax, ay, aw, ah)
+        if result ~= "sent" then
+            self.diag.a2_rejected = true
+        end
     end
     local kinds = waited and WAITED_KINDS or LIVE_KINDS
     self:note_sent(kinds[mode] or kinds.du, ax, ay, aw, ah)
@@ -1993,6 +1995,33 @@ function Canvas:send_fast_refresh(x, y, w, h, now, adds, waited)
     if self.debug_log then
         self:log_refresh(mode, result, x, y, w, h, ax, ay, aw, ah)
     end
+end
+
+-- Sends live ink of an aligned screen rect with the live ink refresh
+-- mode of the refresh state `r` (r.mode, r.dither; see
+-- live_refresh_state): A2 with the handwriting flag straight to the
+-- driver `hw` for "a2_pen", else KOReader's A2, UI or fast (DU) refresh.
+-- An A2 pen update the driver refuses goes out as DU, and r.mode is DU
+-- from then on. Returns the mode sent and how it went, for the log. The
+-- canvas and the ink written on a book page (page_ink.lua) send live ink
+-- here.
+function Canvas.send_live(hw, r, ax, ay, aw, ah)
+    local mode, result = r.mode, "sent"
+    if mode == "a2_pen" then
+        if hw and hw:send_pen(ax, ay, aw, ah, r.dither) then
+            return mode, result
+        end
+        logger.warn("kobodraw: A2 pen update rejected, using DU from now on")
+        r.mode, mode, result = "du", "du", "a2_pen rejected, DU sent"
+    end
+    if mode == "a2" then
+        Screen:refreshA2(ax, ay, aw, ah, r.dither)
+    elseif mode == "ui" then
+        Screen:refreshUI(ax, ay, aw, ah, r.dither)
+    else
+        Screen:refreshFast(ax, ay, aw, ah, r.dither)
+    end
+    return mode, result
 end
 
 -- True when the screen rect of a fast refresh lands on a picture. Live ink
@@ -2409,8 +2438,15 @@ end
 -- key states, which KOReader resets on release, and the real tool type
 -- of the slot, never from slot.tool.
 function Canvas:button_mode(input, slot_index)
+    return Canvas.pen_button_mode(self.pan_button, input, self.raw.tool[slot_index])
+end
+
+-- What the pen asks for by its keys and its real tool type `tool`, with
+-- the setting Pen key that pans on `pan_button`: "pan", "erase" or nil.
+-- The canvas and the ink written on a book page (page_ink.lua) ask here.
+function Canvas.pen_button_mode(pan_button, input, tool)
     local pan_held, erase_held
-    if self.pan_button == "btn332" then
+    if pan_button == "btn332" then
         pan_held, erase_held = input.stylus_highlighter_active, input.stylus_eraser_active
     else
         pan_held, erase_held = input.stylus_eraser_active, input.stylus_highlighter_active
@@ -2418,7 +2454,7 @@ function Canvas:button_mode(input, slot_index)
     if pan_held then
         return "pan"
     end
-    if erase_held or self.raw.tool[slot_index] == TOOL_ERASER then
+    if erase_held or tool == TOOL_ERASER then
         return "erase"
     end
     return nil

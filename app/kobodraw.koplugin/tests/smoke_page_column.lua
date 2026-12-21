@@ -51,6 +51,10 @@ local plugin = KoboDraw:new{ ui = reader }
 local store, settings = plugin.shared.store, plugin.shared.settings
 local sync = plugin.shared.sync
 local book = plugin:open_book()
+-- The pen swipe is tested here; the pen writing on the page, on by
+-- default, is off (smoke_page_ink.lua tests it).
+settings:set("pen_on_page", false)
+plugin:onReaderReady()
 
 -- Counts of what the canvas does: files written, folder listings, page
 -- renders (doc.draws) and what the hub is sent.

@@ -366,6 +366,18 @@ function Messages.page_notes_moved()
     return _("Notes written on this page with another layout of the book (font, margins or the like). They open on a picture of the page as it was.")
 end
 
+-- Pen writes on the page, while the book shows no page the ink can go
+-- on (scroll mode, two pages side by side, laid out again): said once,
+-- and the pen does what it does in KOReader.
+function Messages.page_ink_unready()
+    return _("The pen writes on the page only with one page on the screen in page mode. Until then it does what it does in KOReader.")
+end
+
+-- A stroke written on the page could not be saved into the page's note.
+function Messages.page_ink_not_saved(err)
+    return T(_("What you wrote on the page could not be saved yet: %1\nIt stays on the page and saving is tried again every few seconds while the book is open."), tostring(err))
+end
+
 -- A note of a page of a flowing book made with another layout, which has
 -- no picture of its page.
 function Messages.no_page_picture()

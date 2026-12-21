@@ -48,6 +48,14 @@ Settings.DEFAULTS = {
     -- (canvas_pages.lua), or "column", all pages in one column on one
     -- canvas, the page buttons moving by one page (canvas_column.lua).
     page_notes = "column",
+    -- A sideways pen swipe over a book page in the reader opens the page
+    -- canvas (page_notes.lua). Off leaves the pen in the reader to
+    -- KOReader: no stylus observer and no swipe zones.
+    pen_swipe = true,
+    -- The pen writes straight on the book page in the reader, into the
+    -- page's note (page_ink.lua, a test version). While on, a pen swipe
+    -- opens the canvas only with the pen key that pans held.
+    pen_on_page = true,
     -- Device pixels drawn per unit of strokeWidth at zoom 1 for shapes,
     -- lines and arrows; arrowheads grow by the same factor (arrowhead.lua).
     width_multiplier = 3,

@@ -15,7 +15,7 @@ local T = D.T
 local Screen = Device.screen
 local input = D.input
 local logged, note, shot, grab, clear_popups, wait = D.logged, D.note, D.shot, D.grab, D.clear_popups, D.wait
-local contact, two, key, names = D.contact, D.two, D.key, D.names
+local stroke_path, contact, two, key, names = D.stroke_path, D.contact, D.two, D.key, D.names
 local dark, differ, guarded = D.dark, D.differ, D.guarded
 local TOOL_FINGER, TOOL_PEN = D.TOOL_FINGER, D.TOOL_PEN
 
@@ -78,18 +78,87 @@ local function main(ui)
         wait(0.5)
     end)
 
-    -- Which zone kept each swipe or multiswipe.
-    local kept = {}
-    for _, z in ipairs(ui._ordered_touch_zones) do
-        local handler, id = z.handler, z.def.id
-        z.handler = function(ges)
-            local r = handler(ges)
-            if r and (ges.ges == "swipe" or ges.ges == "multiswipe") then
-                kept[#kept + 1] = id
+    -- What the pen rule saw: the swipe's time and the pen's last lift.
+    local seen = {}
+    local pen_swipe = PageNotes.pen_swipe
+    PageNotes.pen_swipe = function(ges, lift)
+        seen[#seen + 1] = { time = ges.time, lift = lift, direction = ges.direction }
+        return pen_swipe(ges, lift)
+    end
+
+    -- Where our two zones (swipe, multiswipe) and the other zones of
+    -- those gestures are: the last of ours, every other one, every id.
+    local OURS = { [PageNotes.ZONE] = true, [PageNotes.ZONE .. "_multi"] = true }
+    local function zone_order()
+        local ours, n, ids, swipes = nil, 0, {}, {}
+        for i, z in ipairs(ui._ordered_touch_zones) do
+            local id = z.def.id
+            ids[#ids + 1] = id
+            if OURS[id] then
+                ours, n = i, n + 1
+            elseif z.def.ges == "swipe" or z.def.ges == "multiswipe" then
+                swipes[#swipes + 1] = { id = id, at = i }
             end
-            return r
+        end
+        return n == 2 and ours or nil, swipes, ids
+    end
+
+    T.case("the pen swipe zones stay first when the reader and the gestures plugin register their zones again", function()
+        ui.paging:setupTouchZones()
+        if ui.gestures then ui.gestures:initGesture() end
+        ui.highlight:setupTouchZones()
+        local ours, swipes = zone_order()
+        note("after re-registering: the last of ours at", ours, "first other swipe or multiswipe zone at", swipes[1] and swipes[1].at)
+        T.truthy(ours and swipes[1] and ours < swipes[1].at, "a swipe zone runs before the pen swipe zones")
+    end)
+
+    T.case("the pen swipe zones come before every real swipe and multiswipe zone", function()
+        local ours, swipes, ids = zone_order()
+        note("zones in order:", table.concat(ids, ", "))
+        T.truthy(ours, "the pen swipe zones are not both registered")
+        local wanted = {}
+        for _, id in ipairs(PageNotes.OVERRIDES) do wanted[id] = true end
+        local late, missing = {}, {}
+        for _, s in ipairs(swipes) do
+            if s.at < ours then late[#late + 1] = s.id .. " (" .. s.at .. ")" end
+            if not wanted[s.id] then missing[#missing + 1] = s.id end
+        end
+        local present = {}
+        for _, id in ipairs(ids) do present[id] = true end
+        local absent = {}
+        for _, id in ipairs(PageNotes.OVERRIDES) do
+            if not present[id] then absent[#absent + 1] = id end
+        end
+        note("the last of ours at", ours, "; real swipe and multiswipe zones:", #swipes,
+            "; not in OVERRIDES:", #missing > 0 and table.concat(missing, ", ") or "none",
+            "; OVERRIDES not registered here:", #absent > 0 and table.concat(absent, ", ") or "none")
+        T.eq(#late, 0, "swipe zones before ours: " .. table.concat(late, ", "))
+        T.eq(#missing, 0, "swipe zones the OVERRIDES list misses")
+    end)
+
+    -- Which zone kept each swipe or multiswipe, which zones saw one, and
+    -- the gestures the detector made.
+    -- Zones registered again (the setting turned off and on) are wrapped
+    -- again.
+    local kept, reached = {}, {}
+    local wrapped = setmetatable({}, { __mode = "k" })
+    local function wrap_zones()
+        for _, z in ipairs(ui._ordered_touch_zones) do
+            if not wrapped[z] then
+                wrapped[z] = true
+                local handler, id = z.handler, z.def.id
+                z.handler = function(ges)
+                    local r = handler(ges)
+                    if ges.ges == "swipe" or ges.ges == "multiswipe" then
+                        reached[#reached + 1] = id
+                        if r then kept[#kept + 1] = id end
+                    end
+                    return r
+                end
+            end
         end
     end
+    wrap_zones()
 
     -- Zoom to page width, where a page fits the screen and a swipe turns it.
     ui:handleEvent(Event:new("SetZoomMode", "pagewidth"))
@@ -107,18 +176,50 @@ local function main(ui)
         wait(0.5)
     end)
 
-    local reader_before = grab()
-    local c
-    T.case("a pen swipe through the real input path turns the page too: the reader keeps the pen", function()
-        kept = {}
-        T.eq(input.stylus_callback, nil, "something took the reader's pen")
+    T.case("Pen swipe opens the canvas off: no observer and no zones, a pen swipe turns the page; on again: both back", function()
+        local item
+        for _, group in ipairs(plugin:settings_menu()) do
+            if group.text == "Notes and books" then
+                for _, it in ipairs(group.sub_item_table_func()) do
+                    if it.text == "Pen swipe opens the canvas" then item = it end
+                end
+            end
+        end
+        T.truthy(item, "no setting in Notes and books")
+        item.callback()
+        T.eq(input.stylus_callback, nil, "the observer is still installed")
+        T.eq(zone_order(), nil, "the pen swipe zones are still registered")
         local gs = contact(TOOL_PEN, 1, SW * 0.8, SH / 2, SW * 0.2, SH / 2)
-        wait(1)
-        note("gestures:", names(gs), "; kept by", table.concat(kept, ", "))
+        wait(0.5)
+        note("gestures with the setting off:", names(gs))
         T.eq(Canvas.current(), nil, "a canvas opened")
-        T.eq(ui:getCurrentPage(), start_page + 1, "the page did not turn")
+        T.eq(ui:getCurrentPage(), start_page + 1, "the pen swipe did not turn the page")
         ui:handleEvent(Event:new("GotoPage", start_page))
         wait(0.5)
+        item.callback()
+        T.truthy(input.stylus_callback ~= nil, "no observer after turning it on again")
+        local ours, swipes = zone_order()
+        T.truthy(ours and swipes[1] and ours < swipes[1].at, "the pen swipe zones are not back first")
+        wrap_zones()
+    end)
+
+    local reader_before = grab()
+    local c
+    T.case("a pen swipe through the real input path opens the page canvas; lift time equals ges.time", function()
+        seen, kept = {}, {}
+        local gs = contact(TOOL_PEN, 1, SW * 0.8, SH / 2, SW * 0.2, SH / 2)
+        wait(1)
+        note("gestures:", names(gs), "; kept by", table.concat(kept, ", "),
+            "; time", gs[#gs] and gs[#gs].time, "; pen rule saw", #seen, seen[1] and seen[1].time, seen[1] and seen[1].lift)
+        T.truthy(seen[1], "the pen swipe zone never saw the swipe")
+        T.eq(seen[1].lift, seen[1].time, "the observer's lift is not the swipe's time")
+        c = Canvas.current()
+        T.truthy(c and c.pages, "no page canvas opened")
+        if c then
+            c:onClose()
+            wait(1)
+            c = nil
+        end
     end)
 
     T.case("PageNotes.open: the real page under the canvas at the reader's size and height, slid aside", function()
@@ -207,6 +308,67 @@ local function main(ui)
         clear_popups(ui)
     end
 
+    -- In continuous scroll mode, a pen stroke along path: the reader's page
+    -- and its pan state after it, which zone kept it, and the canvas
+    -- closed again. No scroll activation delay (KOReader's default when
+    -- multiswipes and swipe menus are off, readerscrolling.lua).
+    local function scroll_mode_stroke(path, zone)
+        ui:handleEvent(Event:new("GotoPage", stroke_page))
+        ui:handleEvent(Event:new("SetScrollMode", true))
+        wait(1.5)
+        clear_popups(ui)
+        wait(0.5)
+        local function at() return ui.view.page_states[1].page, ui.view.page_states[1].visible_area.y end
+        local p0, y0 = at()
+        local delay = ui.paging.scroll_activation_delay
+        ui.paging.scroll_activation_delay = 0
+        seen, kept = {}, {}
+        local gs = stroke_path(TOOL_PEN, 1, path)
+        wait(1.5)
+        local p1, y1 = at()
+        note("gestures:", names(gs), "; kept by", table.concat(kept, ", "),
+            "; reader before", p0, y0, "after", p1, y1, "; paging _pan_started", tostring(ui.paging._pan_started),
+            "; currently_scrolling", tostring(UIManager.currently_scrolling))
+        local sc = Canvas.current()
+        T.truthy(sc and sc.pages, "no page canvas")
+        if sc then
+            sc:onClose()
+            wait(1)
+        end
+        ui.paging.scroll_activation_delay = delay
+        local p2, y2 = at()
+        note("after closing the canvas:", p2, y2)
+        T.eq(kept[1], zone)
+        T.falsy(ui.paging._pan_started, "the reader still thinks a pan is going on")
+        T.falsy(UIManager.currently_scrolling, "UIManager still thinks the reader is scrolling")
+        T.truthy(p2 == p0 and y2 == y0, "the pen moved the reader's page before the canvas opened")
+    end
+
+    -- 70 pixels up in one frame (past the pan threshold, short of the
+    -- multiswipe threshold at 300 dpi), then 700 to the left: a swipe to
+    -- the west whose first pan goes north.
+    T.case("scroll mode: a pen swipe that starts with a small vertical move leaves the reader as it was", guarded(function()
+        scroll_mode_stroke({ { 1000, 900 }, { 1000, 830 }, { 650, 830 }, { 300, 830 } }, PageNotes.ZONE)
+    end, back_to_page_mode))
+
+    -- 150 pixels up over three frames (past the multiswipe threshold),
+    -- then 700 to the left: a multiswipe north then west, west overall.
+    T.case("scroll mode: a pen stroke that drifts up, then goes left, opens the canvas and leaves the reader as it was", guarded(function()
+        scroll_mode_stroke({ { 1000, 900 }, { 1000, 850 }, { 1000, 800 }, { 1000, 750 }, { 650, 750 }, { 300, 750 } },
+            PageNotes.ZONE .. "_multi")
+    end, back_to_page_mode))
+
+    T.case("a finger multiswipe goes past the pen swipe zones to the gestures plugin", function()
+        reached = {}
+        local gs = stroke_path(TOOL_FINGER, 0, { { 1000, 900 }, { 1000, 850 }, { 1000, 800 }, { 1000, 750 }, { 650, 750 }, { 300, 750 } })
+        wait(1)
+        note("gestures:", names(gs), "; zones reached:", table.concat(reached, ", "))
+        T.eq(Canvas.current(), nil, "a canvas opened")
+        T.eq(reached[#reached], "multiswipe", "the gestures plugin's multiswipe zone did not get it")
+        clear_popups(ui)
+        wait(0.5)
+    end)
+
     T.case("closing the canvas on the next page puts the reader there", function()
         ui:handleEvent(Event:new("GotoPage", stroke_page))
         wait(1)
@@ -286,9 +448,7 @@ local function main(ui)
         wait(1.5)
         local places = check_overlay("manual zoom", "09-reader-zoomed")
         T.truthy(places[1].zoom > 1.5 * SW / ui.document:getNativePageDimensions(places[1].page).w, "not zoomed in")
-        plugin.shared.settings:set("bars_right", true)
-        PageNotes.open(plugin)
-        plugin.shared.settings:set("bars_right", false)
+        PageNotes.open(plugin, { side = "left" })
         wait(1.5)
         c = Canvas.current()
         T.truthy(c and c.pages, "no page canvas when zoomed in")
@@ -354,10 +514,10 @@ local function main(ui)
         T.eq(texts[1], "p. " .. stroke_page)
     end)
 
-    T.case("the Dispatcher action after all that, with Bars on the right, opens the canvas on the left", function()
+    T.case("a pen swipe to the right after all that opens the canvas on the left", function()
         clear_popups(ui)
-        plugin.shared.settings:set("bars_right", true)
-        ui:handleEvent(Event:new("KoboDrawPageNotes"))
+        seen = {}
+        contact(TOOL_PEN, 1, SW * 0.2, SH / 2, SW * 0.8, SH / 2)
         wait(1.5)
         c = Canvas.current()
         T.truthy(c and c.pages, "no page canvas")
@@ -387,12 +547,11 @@ local function main(ui)
         T.truthy(share and share < 0.01, "after the spread the canvas does not show the page at its zoom")
     end)
 
-    T.case("the canvas closes and the pen is the reader's again", function()
+    T.case("the canvas closes and the observer is back", function()
         c:onClose()
         wait(1)
-        plugin.shared.settings:set("bars_right", false)
         T.eq(Canvas.current(), nil)
-        T.eq(input.stylus_callback, nil, "a stylus callback is left after the canvas closed")
+        T.truthy(input.stylus_callback ~= nil, "no observer after the canvas closed")
     end)
 
     T.case("nothing was logged as an error by the plugin", function()
@@ -401,4 +560,13 @@ local function main(ui)
     end)
 end
 
-D.run("reader.lua", 2, main)
+-- Closing the reader takes the observer out (synchronously: once the
+-- reader is gone KOReader may quit).
+D.run("reader.lua", 2, main, function(ui)
+    if ui then
+        T.case("closing the book takes the pen observer out", function()
+            ui:onClose()
+            T.eq(input.stylus_callback, nil, "the stylus callback is still installed")
+        end)
+    end
+end)

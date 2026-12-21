@@ -98,7 +98,7 @@ local function main(ui)
     T.case("upright: the whole Draw menu with a book open on one page", function()
         local pages, __, draw, book = walk(ui, "upright")
         T.eq(pages, 1)
-        local want = { "Draw on this page", "Notes in this book" }
+        local want = { "Draw on this page", "Notes in this book", "Pen writes on the page" }
         for _, t in ipairs(GENERAL) do want[#want + 1] = t end
         T.same(draw, want)
         T.eq(book[1], "Free sheet")

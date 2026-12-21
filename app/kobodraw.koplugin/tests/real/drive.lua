@@ -106,8 +106,9 @@ function D.wait(s)
     coroutine.yield()
 end
 
--- Runs main(ui) once the reader is ready on `page`, with popups closed,
--- then last(ui), then quits with status 0 when every check passed.
+-- Runs main(ui) once the reader is ready on `page`, with popups closed
+-- (and Pen writes on the page off unless D.ink is set), then last(ui),
+-- then quits with status 0 when every check passed.
 function D.run(name, page, main, last)
     co = coroutine.create(function()
         local ReaderUI = require("apps/reader/readerui")
@@ -123,6 +124,14 @@ function D.run(name, page, main, last)
         D.wait(1)
         D.clear_popups(ui)
         D.wait(0.5)
+        -- The drivers written before Pen writes on the page test the pen
+        -- swipe and the pen as KOReader's: for them it is off, as it
+        -- would be after a tap on its setting. page_ink.lua sets D.ink.
+        local plugin = ui and ui.kobodraw
+        if plugin and not D.ink then
+            plugin.shared.settings:set("pen_on_page", false)
+            plugin:pen_settings_changed()
+        end
         T.file(string.format("real/%s (KOReader %s, screen %dx%d)", name,
             require("version"):getCurrentRevision(), Screen:getWidth(), Screen:getHeight()))
         main(ui)

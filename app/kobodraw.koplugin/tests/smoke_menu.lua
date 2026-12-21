@@ -148,12 +148,12 @@ end)
 T.case("the first level of the Draw menu: in a book the two book entries, then the general ones", function()
     local items = with_book:draw_menu()
     T.eq(texts(items), list({
-        "Draw on this page", "Notes in this book",
+        "Draw on this page", "Notes in this book", "Pen writes on the page",
         "New note", "Open last note", "Notes", "Sync notes now",
         "Settings", "Help", "Update",
     }))
     T.truthy(items.max_per_page >= #items, "one page where the screen has room")
-    T.truthy(items[2].separator and items[6].separator, "lines under the book entries and the notes")
+    T.truthy(items[3].separator and items[7].separator, "lines under the book entries and the notes")
     local without = plugin:draw_menu()
     T.eq(texts(without), list({ "New note", "Open last note", "Notes", "Sync notes now", "Settings", "Help", "Update" }))
 end)

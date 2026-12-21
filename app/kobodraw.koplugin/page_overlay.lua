@@ -78,6 +78,7 @@ local Highlights = require("kobodraw.highlights")
 local Images = require("kobodraw.images")
 local Ink = require("kobodraw.ink")
 local PageBackdrop = require("kobodraw.page_backdrop")
+local PagePoint = require("kobodraw.page_point")
 local Renderer = require("kobodraw.render")
 
 local floor, max = math.floor, math.max
@@ -139,7 +140,8 @@ end
 -- the page shown on screen in whole pixels (x, y, w, h); nil when none of
 -- the page shows.
 function PageOverlay.layout(place, native_w, page)
-    local s = place.zoom * native_w / page.w
+    local view = PageOverlay.view(place, native_w, page)
+    local s = view.scale
     local x, y, w, h = Geometry.rect_clip(place.ox, place.oy, page.w * s, page.h * s,
         place.x, place.y, place.w, place.h)
     if not x then
@@ -150,8 +152,12 @@ function PageOverlay.layout(place, native_w, page)
     if w <= 0 or h <= 0 then
         return nil
     end
-    return Geometry.Viewport.new(-place.ox / s, -place.oy / s, s), x1, y1, w, h
+    return view, x1, y1, w, h
 end
+
+-- The viewport that maps a page note's units to the screen where its page
+-- shows at `place` (places): PagePoint.view.
+PageOverlay.view = PagePoint.view
 
 -- Whether a note has ink beside its page: left when an element's box
 -- reaches left of x 0, right when one reaches right of page.w.
@@ -269,6 +275,11 @@ function PageOverlay.attach(opts)
         -- What is held of the pages last painted, by page number:
         -- { id, note (nil when it does not load), left, right, images }.
         shown = {},
+        -- The notes the pen writes into on the page (page_ink.lua), by
+        -- page number, entries as in shown plus the layout they belong
+        -- to: painted instead of the stored note while they hold strokes
+        -- not saved yet (hold, release).
+        held = {},
         failed = false,
     }, Overlay)
     ui.view:registerViewModule(PageOverlay.NAME, self)
@@ -287,6 +298,13 @@ function PageOverlay.changed(book, n)
                 if n == nil or page == n then
                     free(entry)
                     o.shown[page] = nil
+                end
+            end
+            -- A held note is the pen's until it is saved: it is marked, and
+            -- page_ink.lua takes the stored note again before it saves.
+            for page, entry in pairs(o.held) do
+                if n == nil or page == n then
+                    entry.stale = true
                 end
             end
         end
@@ -332,8 +350,12 @@ function Overlay:paint(bb, x, y)
         end
         for __, place in ipairs(places) do
             local p = pages[place.page]
+            local h = self.held[place.page]
             local entry
-            if p and not p.empty then
+            if h and h.layout == layout then
+                -- The note the pen writes into shows instead of the stored one.
+                entry = h
+            elseif p and not p.empty then
                 entry = self.shown[place.page]
                 if not (entry and entry.id == p.id) then
                     entry = self:load(p.id)
@@ -361,6 +383,11 @@ function Overlay:load(id)
     if not (note and note.page) then
         return { id = id, left = true, right = true }
     end
+    return self:entry(id, note)
+end
+
+-- What a page shows of the page note `note`, whose id is `id`.
+function Overlay:entry(id, note)
     local renderer, store = self.renderer, self.store
     renderer:set_multipliers(self.settings:get("width_multiplier"), self.settings:get("pen_multiplier"))
     note.measure_text = function(el) return renderer:measure_text(el) end
@@ -409,6 +436,84 @@ function Overlay:paint_page(bb, place, entry, others)
     if others then
         local fx, fy, fw, fh = PageOverlay.moved_flag_rect(x, y, w, top, mm)
         r:fill(bb, fx, fy, fw, fh, r:color(PageOverlay.MOVED_COLOR))
+    end
+end
+
+-- The overlay of a reader, or nil.
+function PageOverlay.of(ui)
+    local modules = ui and ui.view and ui.view.view_modules
+    return modules and modules[PageOverlay.NAME] or nil
+end
+
+-- The note of page n as the last paint loaded it from the store, when it
+-- is shown and loaded and not held: page_ink.lua writes into it, so the
+-- stroke costs no second load. nil otherwise.
+function Overlay:shown_note(n, layout)
+    local entry = self.shown[n]
+    local h = self.held[n]
+    if h and h.layout == layout then
+        return h.note
+    end
+    return entry and entry.note or nil
+end
+
+-- Paints `note`, the note of page n of the layout given (nil for fixed
+-- pages), instead of the stored note from now on, until release(n): the
+-- pen writes into it and it is not saved yet. The note's pen widths and
+-- text are measured as the overlay paints.
+function Overlay:hold(n, note, layout)
+    local h = self.held[n]
+    if h and h.note == note then
+        return
+    end
+    if h then
+        free(h)
+    end
+    local entry = self.shown[n]
+    if entry and entry.note == note then
+        self.shown[n] = nil
+    else
+        entry = self:entry(note.id, note)
+    end
+    entry.layout = layout
+    self.held[n] = entry
+end
+
+-- Brings what the overlay shows of page n's held note up to date after
+-- the pen changed it: the flags of ink beside the page.
+function Overlay:held_changed(n)
+    local h = self.held[n]
+    if h then
+        h.left, h.right = PageOverlay.sides(h.note, h.note.page)
+    end
+end
+
+-- True when page n's held note was changed on disk since it was held
+-- (PageOverlay.changed: a change from the hub).
+function Overlay:held_stale(n)
+    local h = self.held[n]
+    return h ~= nil and h.stale == true
+end
+
+-- Ends the hold of page n: the note is saved, and becomes what the page
+-- shows as if the overlay had loaded it, or, when it was marked stale, is
+-- loaded again at the next paint.
+function Overlay:release(n)
+    local h = self.held[n]
+    if not h then
+        return
+    end
+    self.held[n] = nil
+    local old = self.shown[n]
+    if old then
+        free(old)
+        self.shown[n] = nil
+    end
+    if h.stale then
+        free(h)
+    else
+        h.layout, h.stale = nil, nil
+        self.shown[n] = h
     end
 end
 

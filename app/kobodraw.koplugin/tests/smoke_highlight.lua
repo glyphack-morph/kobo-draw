@@ -63,14 +63,21 @@ local function open_book(kind)
     local plugin = KoboDraw:new{ ui = reader }
     plugin.shared.settings:set("page_notes", "page")
     plugin:open_book()
+    -- The pen swipe opens the canvas: the pen writing on the page is off.
+    plugin.shared.settings:set("pen_on_page", false)
+    plugin:onReaderReady()
     return reader, plugin
 end
 
--- Opens the page canvas with the action and moves the view so the page
+-- Opens the page canvas with a pen swipe and moves the view so the page
 -- shows from its top, its left edge 120 units right of the screen's (the
 -- left edge of the screen is the bars' corner column).
-local function open_canvas(plugin)
-    plugin:onKoboDrawPageNotes()
+local function pen_swipe(reader)
+    Env.pen_down(500, 400)
+    Env.pen_move(300, 400)
+    Env.pen_up(100, 400)
+    reader:gesture{ ges = "swipe", direction = "west", time = Env.clock,
+        pos = { x = 500, y = 400 }, end_pos = { x = 100, y = 400 } }
     Env.tick()
     local c = Canvas.current()
     if c then
@@ -182,7 +189,7 @@ table.insert(reader.annotation.annotations, own)
 local note_id
 
 T.case("EPUB: the tool shows beside the page, not in an ordinary note", function()
-    local c = open_canvas(plugin)
+    local c = pen_swipe(reader)
     T.truthy(c and c.pages, "a page canvas")
     T.truthy(c:toolbar_state().can_highlight, "the Highlighter is on the top bar")
     close(c)
@@ -194,7 +201,7 @@ T.case("EPUB: the tool shows beside the page, not in an ordinary note", function
 end)
 
 T.case("EPUB: a hand-made highlight shows in the canvas; the page only looked at writes no file", function()
-    local c = open_canvas(plugin)
+    local c = pen_swipe(reader)
     local rs = rects(c.note, own)
     T.eq(#rs, 1, "its line")
     -- Line 5's second word: x 42..570, y 126..138 (fake_document.lua).
@@ -212,7 +219,7 @@ T.case("EPUB: a hand-made highlight shows in the canvas; the page only looked at
 end)
 
 T.case("EPUB: a stroke over words makes a KOReader highlight and see-through rectangles under the ink", function()
-    local c = open_canvas(plugin)
+    local c = pen_swipe(reader)
     -- Ink first, so the rectangles must go under it.
     c:on_button("pen")
     stroke(c, { 100, 400, 300, 404, 560, 400 })
@@ -269,7 +276,7 @@ T.case("EPUB: in the reader the overlay paints the ink but not the rectangles", 
 end)
 
 T.case("EPUB: no text, or the same words again, make nothing", function()
-    local c = open_canvas(plugin)
+    local c = pen_swipe(reader)
     T.eq(c.note.id, note_id)
     local n, count = #c.note.elements, #reader.annotation.annotations
     highlight(c, { 5, 300, 15, 500 })
@@ -286,7 +293,7 @@ T.case("EPUB: no text, or the same words again, make nothing", function()
 end)
 
 T.case("EPUB: undo takes both away, redo brings both back", function()
-    local c = open_canvas(plugin)
+    local c = pen_swipe(reader)
     c.state.color = "#e03131"
     highlight(c, { 300, 228, 25, 228 })
     T.eq(#made(reader), 2)
@@ -309,7 +316,7 @@ T.case("EPUB: undo takes both away, redo brings both back", function()
 end)
 
 T.case("EPUB: a Select tap picks the group; its menu removes it or shows its text, and has no Unlock", function()
-    local c = open_canvas(plugin)
+    local c = pen_swipe(reader)
     c:on_button("select")
     local sx, sy = c.view:to_screen(300, 228)
     Env.pen_tap(sx, sy)
@@ -350,7 +357,7 @@ end)
 T.case("EPUB: the hand-made one: changed in the reader it changes, removed in the canvas it leaves KOReader, undo gives it back", function()
     own.color = "blue"
     own.drawer = "underscore"
-    local c = open_canvas(plugin)
+    local c = pen_swipe(reader)
     local rs = rects(c.note, own)
     T.eq(#rs, 1)
     T.eq(rs[1].backgroundColor, "#0066FF", "the colour changed in the reader")
@@ -401,7 +408,7 @@ T.case("EPUB: a highlight deleted in the reader leaves the copy when the page sh
         end
     end
     local count = #reader.annotation.annotations
-    local c = open_canvas(plugin)
+    local c = pen_swipe(reader)
     T.eq(#rects(c.note, red), 0, "its rectangle left the copy")
     T.eq(#rects(c.note), 3)
     T.falsy(c.note:can_undo(), "no undo step")
@@ -445,7 +452,7 @@ end)
 T.case("EPUB: a reader without highlights gets no tool and the note keeps its copy", function()
     local annotation = reader.annotation
     reader.annotation = nil
-    local c = open_canvas(plugin)
+    local c = pen_swipe(reader)
     T.falsy(c:toolbar_state().can_highlight)
     local n = #rects(c.note)
     T.truthy(n > 0)
@@ -468,14 +475,14 @@ T.case("EPUB: an old note file without the copy costs no highlight", function()
     saved:reindex()
     store:save(saved)
     local count = #reader.annotation.annotations
-    local c = open_canvas(plugin)
+    local c = pen_swipe(reader)
     T.eq(#reader.annotation.annotations, count, "KOReader keeps every highlight")
     T.eq(#rects(c.note), 3, "the copy is back")
     close(c)
 end)
 
 T.case("EPUB: a page only highlighted with the tool writes no file either", function()
-    local c = open_canvas(plugin)
+    local c = pen_swipe(reader)
     PageReader.key("RPgFwd")
     T.eq(c.note.page.n, 4)
     highlight(c, { 100, 180, 300, 180 })
@@ -494,7 +501,7 @@ T.case("EPUB: a page only highlighted with the tool writes no file either", func
     T.truthy(p4 and p4.empty, "an empty note of page 4")
     -- It is there at the next look, from KOReader.
     reader.page = 4
-    c = open_canvas(plugin)
+    c = pen_swipe(reader)
     T.eq(c.note.page.n, 4)
     T.eq(#rects(c.note), 1)
     close(c)
@@ -510,7 +517,7 @@ T.case("PDF: a stroke over words makes a highlight with pboxes; the scan has no 
     own = { pos0 = { x = 30, y = 185, page = 3 }, pos1 = { x = 60, y = 185, page = 3 }, text = "5.0", page = 3,
         drawer = "strikeout", color = "green", datetime = "2026-01-01 00:00:00" }
     table.insert(reader.annotation.annotations, own)
-    local c = open_canvas(plugin)
+    local c = pen_swipe(reader)
     T.truthy(c:toolbar_state().can_highlight)
     local k = c.note.page.w / PageBackdrop.size(doc, 3).w
     local o = rects(c.note, own)
@@ -541,7 +548,7 @@ T.case("PDF: a stroke over words makes a highlight with pboxes; the scan has no 
     T.eq(made(reader)[1].pboxes[1].w, 120, "with its pboxes")
     close(c)
     doc.scan = true
-    c = open_canvas(plugin)
+    c = pen_swipe(reader)
     highlight(c, { 100 * k, 95 * k, 5 * k, 95 * k })
     T.truthy(has_text(Messages.no_text_to_highlight()), "a scan has no text")
     Env.dismiss("info")
@@ -552,7 +559,7 @@ T.case("PDF: a stroke over words makes a highlight with pboxes; the scan has no 
 end)
 
 T.case("PDF: one page at a time, a highlight after a page turn is the new page's", function()
-    local c = open_canvas(plugin)
+    local c = pen_swipe(reader)
     PageReader.key("RPgFwd")
     T.eq(c.note.page.n, 4)
     local k = c.note.page.w / PageBackdrop.size(doc, 4).w
@@ -567,7 +574,11 @@ end)
 T.case("PDF, all pages on one canvas: the stroke is the page's it starts on; the pages in view show theirs", function()
     plugin.shared.settings:set("page_notes", "column")
     local before = #made(reader)
-    plugin:onKoboDrawPageNotes()
+    Env.pen_down(500, 400)
+    Env.pen_move(300, 400)
+    Env.pen_up(100, 400)
+    reader:gesture{ ges = "swipe", direction = "west", time = Env.clock,
+        pos = { x = 500, y = 400 }, end_pos = { x = 100, y = 400 } }
     Env.tick()
     local c = Canvas.current()
     T.truthy(c.column, "a column of pages")
