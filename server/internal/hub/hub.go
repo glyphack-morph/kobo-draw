@@ -576,13 +576,17 @@ type status struct {
 	DeviceConnected bool    `json:"device_connected"`
 	Viewers         int     `json:"viewers"`
 	Hover           bool    `json:"hover"`
+	Ready           string  `json:"ready"`
+	Version         string  `json:"version"`
+	Export          string  `json:"export"`
 }
 
 func (h *Hub) status() status {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s := status{Proto: protocol.Proto, DeviceConnected: len(h.devices) > 0,
-		Viewers: len(h.viewers), Hover: h.hover}
+		Viewers: len(h.viewers), Hover: h.hover, Ready: h.ReadyText(),
+		Version: Version, Export: h.cfg.ExportDir}
 	if h.active != "" {
 		a := h.active
 		s.Active = &a

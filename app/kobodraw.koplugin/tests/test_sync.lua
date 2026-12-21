@@ -364,13 +364,13 @@ T.case("a background line goes to on_background", function()
     c.on_background = function(msg) got[#got + 1] = msg end
     conn.inbox = '{"t":"background","note":"n1","rev":3,"w":1264,"h":1680}\n'
         .. '{"t":"background","note":"n1","rev":4,"cleared":true}\n'
-        .. '{"t":"background","note":"n1","error":"no overlay connected"}\n'
+        .. '{"t":"background","note":"n1","error":"The Mac screen picture needs the Hammerspoon overlay on the Mac."}\n'
     c:waitEvent()
     T.eq(#got, 3)
     T.eq(got[1].note, "n1")
     T.eq(got[1].w, 1264); T.eq(got[1].h, 1680); T.eq(got[1].rev, 3)
     T.eq(got[2].cleared, true); T.eq(got[2].rev, 4)
-    T.eq(got[3].error, "no overlay connected")
+    T.eq(got[3].error, "The Mac screen picture needs the Hammerspoon overlay on the Mac.")
 end)
 
 T.case("a background line without a handler is ignored", function()

@@ -405,6 +405,7 @@ type PairDone struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Result string `json:"result"`
+	Text   string `json:"text"`
 }
 
 // PairAnswer is a viewer's answer to a pairing request: the typed code, or

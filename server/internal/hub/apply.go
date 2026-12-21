@@ -86,7 +86,7 @@ func (h *Hub) requestScreenshot(m protocol.Screenshot) protocol.Message {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.viewers) == 0 {
-		return protocol.Background{Note: m.Note, Error: "no overlay connected"}
+		return protocol.Background{Note: m.Note, Error: "The Mac screen picture needs the Hammerspoon overlay on the Mac."}
 	}
 	h.broadcastAll(m)
 	return nil

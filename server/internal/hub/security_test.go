@@ -440,6 +440,23 @@ func TestPairingWrongCodeAndLimits(t *testing.T) {
 	}
 }
 
+func TestPairDoneTextForEveryResult(t *testing.T) {
+	h := startHub(t)
+	v := dialViewer(t, h)
+	v.expect("hover_on")
+	for result, text := range pairFailures {
+		req := &pairRequest{id: result, name: "Kobo", done: make(chan struct{}), limits: defaultPairLimits()}
+		h.pairing.mu.Lock()
+		h.pairing.open = req
+		h.pairing.mu.Unlock()
+		h.pairing.finish(req, result)
+		done := v.expect("pair_done").(protocol.PairDone)
+		if done.Result != result || done.Text != text {
+			t.Errorf("pair_done for %s = %+v, want text %q", result, done, text)
+		}
+	}
+}
+
 func TestPairingTabletGoesAway(t *testing.T) {
 	h := startHub(t)
 	v := dialViewer(t, h)

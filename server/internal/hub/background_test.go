@@ -219,7 +219,7 @@ func TestScreenshot(t *testing.T) {
 	d := dialDevice(t, h)
 	d.send(`{"t":"screenshot","note":"` + testNote + `"}`)
 	b, ok := d.read().(protocol.Background)
-	if want := (protocol.Background{Note: testNote, Error: "no overlay connected"}); !ok || b != want {
+	if want := (protocol.Background{Note: testNote, Error: "The Mac screen picture needs the Hammerspoon overlay on the Mac."}); !ok || b != want {
 		t.Fatalf("no viewer: got %#v", b)
 	}
 	v := dialViewer(t, h)

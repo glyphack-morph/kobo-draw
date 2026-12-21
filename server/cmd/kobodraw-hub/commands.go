@@ -55,6 +55,38 @@ func (f localFlags) client() (*localClient, error) {
 	return &localClient{base: "http://" + net.JoinHostPort(host, port), token: token, http: &http.Client{}}, nil
 }
 
+func statusCommand(args []string) error { return statusCommandTo(args, os.Stdout) }
+
+func statusCommandTo(args []string, out io.Writer) error {
+	cfg, _, err := resolve(args)
+	if err != nil {
+		return err
+	}
+	c, err := resolvedLocal(cfg).client()
+	if err != nil {
+		return err
+	}
+	code, body, err := c.do(http.MethodGet, "/api/status", nil)
+	if errors.Is(err, errHubDown) {
+		fmt.Fprintln(out, errHubDown)
+		return errHubDown
+	}
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return errors.New(apiError(body))
+	}
+	var result struct {
+		Ready string `json:"ready"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return err
+	}
+	fmt.Fprint(out, result.Ready)
+	return nil
+}
+
 // do sends a request and returns the status and body. A hub that is not
 // listening gives errHubDown.
 func (c *localClient) do(method, path string, body any) (int, []byte, error) {
@@ -146,14 +178,6 @@ func (c *localClient) waitPair(wait time.Duration) (pairRequest, error) {
 	}
 }
 
-// pairFailures says each result of a pairing that failed in words.
-var pairFailures = map[string]string{
-	"wrong_code": "The code did not match. Start again on the tablet.",
-	"declined":   "Declined.",
-	"timeout":    "The request timed out. Start again on the tablet.",
-	"gone":       "The tablet went away.",
-}
-
 func pairCommand(args []string) error {
 	cfg, _, err := resolve(args)
 	if err != nil {
@@ -203,10 +227,11 @@ func pairCommand(args []string) error {
 		if err := json.Unmarshal(resp, &out); err != nil {
 			return err
 		}
+		text := hub.PairResultText(out.Result)
 		if out.Result != "paired" {
-			return errors.New(pairFailures[out.Result])
+			return errors.New(text)
 		}
-		fmt.Printf("Paired %s.\n", req.Name)
+		fmt.Printf("%s %s.\n", strings.TrimSuffix(text, "."), req.Name)
 		return nil
 	}
 }

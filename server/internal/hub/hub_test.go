@@ -382,6 +382,14 @@ func TestHTTPAPI(t *testing.T) {
 	if st.Proto != 3 || st.Active == nil || *st.Active != testNote || !st.DeviceConnected {
 		t.Errorf("status %+v", st)
 	}
+	code, _, body := h.get(t, h.base+"/api/status")
+	if err := json.Unmarshal(body, &st); err != nil {
+		t.Fatal(err)
+	}
+	if code != http.StatusOK || st.Ready != h.ReadyText() || st.Version != Version || st.Export != h.cfg.ExportDir {
+		t.Errorf("status ready fields: code %d, ready match %t, version %q, export %q",
+			code, st.Ready == h.ReadyText(), st.Version, st.Export)
+	}
 	code, hdr, b := h.get(t, h.base+"/api/notes/"+testNote+".excalidraw")
 	stored, _ := note.Decode(b)
 	if code != 200 || stored == nil || len(stored.Elements) != 1 || !strings.Contains(hdr.Get("Content-Disposition"), "Via HTTP.excalidraw") {
@@ -412,6 +420,26 @@ func TestHTTPAPI(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 200 || !strings.Contains(string(page), "@excalidraw/excalidraw@0.18.1") {
 		t.Errorf("page without a token: %d", resp.StatusCode)
+	}
+}
+
+func TestReadyText(t *testing.T) {
+	h := startHub(t)
+	ready := h.ReadyText()
+	for _, want := range []string{
+		"kobo-draw hub running",
+		"live page: http://localhost:",
+		"certificate fingerprint: " + h.Fingerprint(),
+		"data: " + h.cfg.DataDir,
+		"export: " + h.cfg.ExportDir + " (plain .excalidraw files, book canvases show noted pages)",
+		"clips: " + h.ClipsDir() + " (SVG and .excalidraw)",
+	} {
+		if !strings.Contains(ready, want) {
+			t.Errorf("ready text does not contain %q:\n%s", want, ready)
+		}
+	}
+	if want := "  pair a tablet: run kobodraw-hub pair, tap Pair with Mac on it, then type its code\n"; !strings.HasSuffix(ready, want) {
+		t.Errorf("ready text does not end in %q", want)
 	}
 }
 

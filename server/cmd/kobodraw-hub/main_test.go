@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -241,5 +242,41 @@ func TestResolveDefaultHTTPAddressIsStillLocalhost(t *testing.T) {
 	}
 	if defaultHTTPAddr != "localhost:8787" {
 		t.Fatalf("defaultHTTPAddr constant = %q", defaultHTTPAddr)
+	}
+}
+
+func TestStatusCommandWithAndWithoutHub(t *testing.T) {
+	data := testData(t)
+	h, err := hub.New(hub.Config{HTTPAddr: "127.0.0.1:0", TCPAddr: "127.0.0.1:0", DataDir: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Start(); err != nil {
+		h.Close()
+		t.Fatal(err)
+	}
+	addr := h.HTTPAddr().String()
+	var output strings.Builder
+	if err := statusCommandTo([]string{"-data", data, "-http", addr}, &output); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := output.String(), h.ReadyText(); got != want {
+		t.Fatalf("status output does not match ready text:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var listener net.Listener
+	listener, err = net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr = listener.Addr().String()
+	listener.Close()
+	output.Reset()
+	err = statusCommandTo([]string{"-data", data, "-http", addr}, &output)
+	if !errors.Is(err, errHubDown) || output.String() != "the hub is not running\n" {
+		t.Fatalf("status without hub = %q, %v", output.String(), err)
 	}
 }

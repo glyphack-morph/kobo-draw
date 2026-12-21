@@ -9,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -24,6 +23,7 @@ const usage = `Usage:
   kobodraw-hub run [flags]             run the hub
   kobodraw-hub config [<option> [value] | -unset <option>]
   kobodraw-hub info -json [run flags]  print resolved options as JSON
+  kobodraw-hub status [flags]          print the ready text of the running hub
   kobodraw-hub pair [flags]            open pairing for 3 minutes, then type the code a tablet shows
   kobodraw-hub tablets [flags]         list the paired tablets
   kobodraw-hub forget [flags] <name>   forget a paired tablet, by name or id
@@ -49,6 +49,9 @@ func main() {
 	if len(os.Args) > 1 {
 		if run, ok := commands[os.Args[1]]; ok {
 			if err := run(os.Args[2:]); err != nil && !errors.Is(err, flag.ErrHelp) {
+				if os.Args[1] == "status" && errors.Is(err, errHubDown) {
+					os.Exit(1)
+				}
 				fmt.Fprintln(os.Stderr, "kobodraw-hub:", err)
 				os.Exit(1)
 			}
@@ -70,63 +73,11 @@ var commands = map[string]func(args []string) error{
 	"tablets": tabletsCommand,
 	"forget":  forgetCommand,
 	"token":   tokenCommand,
+	"status":  statusCommand,
 	"help": func([]string) error {
 		fmt.Print(usage)
 		return nil
 	},
-}
-
-// lanAddrs returns the IPv4 addresses of network interfaces that are up and
-// not loopback.
-func lanAddrs() []string {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, ifc := range ifaces {
-		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addrs, err := ifc.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, a := range addrs {
-			ipn, ok := a.(*net.IPNet)
-			if ok && ipn.IP.To4() != nil {
-				out = append(out, fmt.Sprintf("%s (%s)", ipn.IP, ifc.Name))
-			}
-		}
-	}
-	return out
-}
-
-func port(addr net.Addr) int {
-	if t, ok := addr.(*net.TCPAddr); ok {
-		return t.Port
-	}
-	return 0
-}
-
-func printAddresses(h *hub.Hub) {
-	tcp, http := port(h.TCPAddr()), port(h.HTTPAddr())
-	fmt.Printf("kobo-draw hub running\n")
-	fmt.Printf("  live page: http://localhost:%d/ (kobodraw-hub token prints its key)\n", http)
-	fmt.Printf("  type one of these into the tablet as the hub address, port %d:\n", tcp)
-	addrs := lanAddrs()
-	if len(addrs) == 0 {
-		fmt.Println("    no LAN IPv4 address found; is Wi-Fi on?")
-	}
-	for _, a := range addrs {
-		fmt.Printf("    %s\n", a)
-	}
-	if d, ok := h.DiscoveryAddr().(*net.UDPAddr); ok {
-		fmt.Printf("  or let the tablet find this Mac by itself: it asks the network when the address stops answering,\n")
-		fmt.Printf("    and Hub address > Find the Mac on this network lists the hubs it hears (UDP port %d)\n", d.Port)
-	}
-	fmt.Printf("  certificate fingerprint: %s\n", h.Fingerprint())
-	fmt.Printf("  pair a tablet: run kobodraw-hub pair (or pick Pair a tablet in the Hammerspoon chooser), tap Pair with Mac on it, then type its code\n")
 }
 
 // openLivePage opens the live page with its key in the default browser.
@@ -159,16 +110,7 @@ func serve(args []string) error {
 	if err := h.Start(); err != nil {
 		return err
 	}
-	printAddresses(h)
-	log.Printf("data: %s", cfg.DataDir)
-	format, clips := "plain .excalidraw files", "SVG and .excalidraw"
-	if cfg.Obsidian {
-		format, clips = "Obsidian format, .excalidraw.md", "SVG and .excalidraw.md"
-	}
-	if cfg.ExportDir != "" {
-		log.Printf("export: %s (%s, book canvases show %s pages)", cfg.ExportDir, format, cfg.BookPages)
-	}
-	log.Printf("clips: %s (%s)", h.ClipsDir(), clips)
+	fmt.Print(h.ReadyText())
 	if open {
 		openLivePage(h)
 	}

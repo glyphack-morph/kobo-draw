@@ -79,7 +79,10 @@ kobo-draw hub running
   or let the tablet find this Mac by itself: it asks the network when the address stops answering,
     and Hub address > Find the Mac on this network lists the hubs it hears (UDP port 8788)
   certificate fingerprint: ab12...ef90
-  pair a tablet: run kobodraw-hub pair (or pick Pair a tablet in the Hammerspoon chooser), tap Pair with Mac on it, then type its code
+  data: ~/Library/Application Support/kobo-draw
+  export: ~/Kobo notes (Obsidian format, .excalidraw.md, book canvases show noted pages)
+  clips: ~/Kobo notes/Clips (SVG and .excalidraw.md)
+  pair a tablet: run kobodraw-hub pair, tap Pair with Mac on it, then type its code
 ```
 
 The first time the tablet connects, macOS may ask whether hub may accept incoming connections. Click Allow. The search of the network arrives over UDP, which the macOS firewall may ask about separately.
@@ -398,7 +401,7 @@ Other options, passed after the task name like mise run server:fake -loop, or to
 - -rate 200 streams 200 pen samples per second instead of 100. A real pen sends about 100 to 200.
 - -load 45s writes pages without stopping for 45 seconds, with hover positions at 30 per second along the way between two strokes, like a real pen. Use it to measure CPU while writing, for example together with -rate 200.
 - -hover draws the page, then sends pen hover positions moving around a circle, 30 per second for about 8 seconds, and then one hover off. It prints the hover state from the welcome and any hover_on the hub sends.
-- -screenshot draws the page, then asks for a screenshot. It waits up to 15 seconds for the background answer and prints it. When an image is ready it downloads it on its own connection with get_background and prints its type, size and byte count. When the answer names a file it also places the picture in the note as the screen picture element below everything and answers taken, like the tablet. Without a viewer connected the answer is the error form, {"t":"background","note":"...","error":"no overlay connected"}.
+- -screenshot draws the page, then asks for a screenshot. It waits up to 15 seconds for the background answer and prints it. When an image is ready it downloads it on its own connection with get_background and prints its type, size and byte count. When the answer names a file it also places the picture in the note as the screen picture element below everything and answers taken, like the tablet. Without a viewer connected the answer is the error form, {"t":"background","note":"...","error":"The Mac screen picture needs the Hammerspoon overlay on the Mac."}.
 - -picture draws the page, then places a generated PNG in the note as an image element and sends its bytes with put_file on a files connection, then fetches it back with get_file. Watch it appear on the live page.
 - -report speed.txt connects with the saved pairing, sends the text of the file as a speed report like the tablet's Speed test, waits up to 10 seconds for the report_saved answer, prints it and exits without drawing. It prints the saved file's path, or says the hub does not take reports when its welcome lacks reports:true. It cannot be combined with -pair or the drawing options.
 - -find 255.255.255.255:8788 searches for hubs like the tablet's Find the Mac on this network: it sends the find request three times within 2 seconds to that address (a broadcast address or one hub's own address) and prints each hub that answers with its address, name, whether pairing is open, its certificate and whether this fake tablet is paired with it. It cannot be combined with other options.
@@ -410,7 +413,7 @@ Other options, passed after the task name like mise run server:fake -loop, or to
 
 Only on this Mac. Every /api route needs the header Authorization: Bearer KEY, with the key from kobodraw-hub token. Requests whose Host is not localhost, 127.0.0.1 or [::1] with the hub's port get 403, and so do requests with an Origin from any other site.
 
-- GET /api/status: protocol version, active note, whether a tablet is connected, number of viewers, whether hover streaming is on
+- GET /api/status: protocol version, active note, whether a tablet is connected, number of viewers, whether hover streaming is on, the ready text printed at startup, hub version, and export folder
 - GET /api/notes: all notes, newest first
 - GET /api/notes/NOTE-ID: the note as a .excalidraw document, with its pictures inside as data URLs
 - GET /api/notes/NOTE-ID.excalidraw: the same, as a download
@@ -449,7 +452,8 @@ These are the choices the hub makes where the protocol leaves room.
 - A changed note is saved and exported after 1 second without changes, or at the latest 10 seconds after the first unsaved change, even while you keep writing. A change from the Mac is saved at once and exported by the same rule (see Edits made on the Mac). Saves run one at a time, so the newest copy of a note is the one left on disk. On shutdown all pending changes are saved and exported.
 - hover from the tablet is passed on only to the viewers that watch that note. It is never stored and does not change the note.
 - hover_on from a viewer is stored in memory and sent to every tablet and every viewer. A tablet gets it in welcome.hover when it connects, a viewer gets it right after the note on connect. It starts on when the hub starts. The Hammerspoon overlay sends its saved choice every time it connects.
-- screenshot from the tablet goes to every viewer. When no viewer is connected the hub answers the tablet with {"t":"background","note":"...","error":"no overlay connected"}.
+- screenshot from the tablet goes to every viewer. When no viewer is connected the hub answers the tablet with {"t":"background","note":"...","error":"The Mac screen picture needs the Hammerspoon overlay on the Mac."}.
+- pair_done tells viewers that a pairing request ended and includes result plus text. The text comes from the same result wording used by the command line pair flow.
 - A background message from the tablet without a url or an error removes that note's background, the same as DELETE /api/notes/NOTE-ID/background. The tablet sends {"t":"background","note":"...","cleared":true} when Hide screen is tapped.
 - A background message with an error from a viewer goes to every tablet. The overlay sends one when screen pictures are off on the Mac (Allow screen pictures in the chooser, off until turned on) or the capture failed.
 - Backgrounds live in <data-dir>/backgrounds as NOTE-ID.png or NOTE-ID.jpg, one per note. They are not part of the note document and are never exported. rev is at least the time in milliseconds: an image found at start gets the time of its file, and every new image or delete gets a rev later than the last one and than the current time, so revs keep growing across restarts.
