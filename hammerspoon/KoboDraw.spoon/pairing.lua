@@ -109,7 +109,8 @@ function Pairing:next()
     self:schedule(req)
 end
 
--- A pair_done from the hub: marks the request as ended and shows how.
+-- A pair_done from the hub: marks the request as ended and shows how, in
+-- the hub's words. An older hub sends no text: then the result shows.
 function Pairing:done(msg)
     local req = type(msg.id) == "string" and self.requests[msg.id] or nil
     local result = Util.cleanText(msg.result, TEXT_LIMIT) or "unknown"
@@ -117,8 +118,8 @@ function Pairing:done(msg)
         req.result = result
         self.requests[msg.id] = nil
     end
-    local text = Util.cleanText(msg.text, ERROR_LIMIT)
-    if not text then return end
+    local name = Util.cleanText(msg.name, TEXT_LIMIT) or (req and req.name) or "the tablet"
+    local text = Util.cleanText(msg.text, ERROR_LIMIT) or ("Pairing with " .. name .. " ended: " .. result)
     Util.log(text)
     hs.alert.show(text, ALERT_SECONDS)
 end

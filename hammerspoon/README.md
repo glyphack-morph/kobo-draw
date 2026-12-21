@@ -67,6 +67,12 @@ When the hub the Spoon started exits at once, an alert (for 10 seconds) and the 
 
 Every option of `kobodraw-hub config` can be given in the `hub` table, with `_` for `-`; the table wins over a saved value. Keep `bin` to choose another hub binary and `log` to choose its output file.
 
+Before anything else run asks the binary `kobodraw-hub info -json` for its resolved settings: the addresses, the data folder with the local token, and the reports folder. It first checks with `kobodraw-hub help info` that the binary knows info, so an older binary, which would start a hub in the foreground instead, never runs it, and info itself is stopped after 5 seconds. When the binary is missing or too old, or an option in the `hub` table is wrong, an alert says so and what to do (run the installer again to update the hub), and only the chooser hotkey is bound.
+
+With hub = false run starts no hub: it still reads the info from ~/.local/bin/kobodraw-hub, and when that binary is missing it connects the overlay to overlay.url and reads the token from the default data folder. Restart hub then does nothing.
+
+Restart hub reads the info again, so options saved with `kobodraw-hub config` since the last start are used; when the hub's address changed, the overlay connects to the new one.
+
 After mise run server:install, pick Restart hub in the chooser to pick up the new binary, or reload the Hammerspoon config, which restarts a hub older than its binary.
 
 ## The chooser

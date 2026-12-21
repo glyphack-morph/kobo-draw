@@ -17,10 +17,17 @@ local Hub = {}
 Hub.overlayStatus = function() return "not started" end
 
 -- The local token in the hub's data folder. start points it at the folder
--- given with the data option.
+-- in the hub's info.
 Hub.token = LocalToken.new(nil)
 
+-- Called with the new info when Restart hub finds that it changed, for one
+-- after kobodraw-hub config http.
+Hub.infoChanged = function() end
+
+-- config holds the options of the hub this Spoon starts, nil when run was
+-- given hub = false; bin is the binary the info comes from either way.
 local config = nil
+local bin = nil
 local info = nil
 local announceTimer = nil
 
@@ -139,8 +146,21 @@ local function startCommand(cfg)
     return table.concat(parts, " ")
 end
 
+-- How long kobodraw-hub info may take, in seconds, before it is stopped,
+-- so a broken binary never blocks Hammerspoon.
+local INFO_SECONDS = 5
+
+-- The hub's resolved settings from kobodraw-hub info -json, or nil and
+-- what to do about it. A binary that is missing, or too old to know info
+-- (it would start a hub in the foreground instead), is found by its help
+-- first and never runs info.
 local function readInfo(cfg)
-    local command = infoCommand(cfg)
+    local help = hs.execute(shellQuote(cfg.bin) .. " help info 2>&1") or ""
+    if not help:find("info -json", 1, true) then
+        Util.log("cannot read hub info: " .. cfg.bin .. " is missing or too old: " .. help)
+        return nil, cfg.bin .. " is missing or too old; run the kobo-draw installer again to update the hub"
+    end
+    local command = "/usr/bin/perl -e 'alarm shift; exec @ARGV' " .. INFO_SECONDS .. " " .. infoCommand(cfg) .. " 2>&1"
     local body, ok = hs.execute(command)
     local answer = ok and JsonReader.decode(body or "") or nil
     if type(answer) == "table" and type(answer.data) == "string" and type(answer.token_file) == "string"
@@ -148,7 +168,18 @@ local function readInfo(cfg)
         return answer
     end
     Util.log("cannot read hub info from " .. command .. ": " .. tostring(body or "no output"))
-    return nil
+    local first = tostring(body or ""):match("[^\n]*%S[^\n]*") or "no answer"
+    return nil, "the hub options are not right: " .. first .. "; see kobodraw-hub help config"
+end
+
+-- Reads the info for cfg and points the token at its data folder. Returns
+-- the info, or nil and what to do about it.
+local function resolve(cfg)
+    local resolved, err = readInfo(cfg)
+    if not resolved then return nil, err end
+    info = resolved
+    Hub.token:setDir(dirname(info.token_file))
+    return info
 end
 
 function Hub.info()
@@ -158,10 +189,10 @@ end
 -- Opens the resolved reports folder through the hub command, which prepares
 -- the folder with the same permissions used when the hub writes reports.
 function Hub.openReports()
-    if not info or not config or type(info.reports) ~= "string" or info.reports == "" then
+    if not info or type(info.reports) ~= "string" or info.reports == "" then
         return false, "the reports folder is not available"
     end
-    local command = table.concat({ shellQuote(config.bin), "reports -open -data", shellQuote(info.data),
+    local command = table.concat({ shellQuote(bin), "reports -open -data", shellQuote(info.data),
         "-reports", shellQuote(info.reports) }, " ")
     local output, ok = hs.execute(command)
     if not ok then return false, output or "could not open reports folder" end
@@ -267,22 +298,23 @@ local function outdated(bin)
     return modified ~= nil and age ~= nil and os.time() - age < modified - 2
 end
 
--- Resolves all hub options, then starts the hub detached unless startProcess
--- is false. bin and log are Spoon options; every other entry is a hub flag.
--- A running hub older than
--- the binary is restarted, and one that a Restart hub before a config
--- reload still waits for is followed by a new one once it has exited. A
--- hub from another path that has the ports is restarted the same way.
--- Returns true when a new hub was started now.
-function Hub.start(opts, startProcess)
-    local cfg = Util.merged(DEFAULTS, opts)
+-- Reads the hub's info (Hub.info), then starts the hub detached. opts are
+-- the hub options: bin and log are Spoon options, every other entry is a
+-- hub flag. opts false leaves the hub process alone: the info then comes
+-- from the default binary and Restart hub does nothing. A running hub
+-- older than the binary is restarted, and one that a Restart hub before a
+-- config reload still waits for is followed by a new one once it has
+-- exited. A hub from another path that has the ports is restarted the same
+-- way. Returns whether a new hub was started now and, when the info cannot
+-- be read, what to do about it; the hub is then not started.
+function Hub.start(opts)
+    local cfg = Util.merged(DEFAULTS, opts or {})
     cfg.bin = cfg.bin or defaultBinary()
-    local resolved = readInfo(cfg)
-    if not resolved then return false, false end
-    info = resolved
+    bin, config, info = cfg.bin, nil, nil
+    local resolved, err = resolve(cfg)
+    if not resolved then return false, err end
+    if opts == false then return false end
     config = cfg
-    Hub.token:setDir(dirname(info.token_file))
-    if startProcess == false then return false, true end
     local restarting = hs.settings.get(RESTART_KEY)
     if type(restarting) == "number" then restarting = { at = restarting } end -- the Spoon up to 0.12.5
     local strays = restarting and restarting.strays or {}
@@ -326,6 +358,8 @@ function Hub.restart()
         Util.log("Restart hub does nothing: run was given hub = false, so the hub runs some other way")
         return
     end
+    local old = info
+    if resolve(cfg) and info.ws ~= old.ws then Hub.infoChanged(info) end
     local strays = {}
     for pid, command in pairs(strayHubs(cfg)) do
         Util.log("stopping process " .. pid .. ", a kobodraw-hub from another path than " .. cfg.bin
@@ -345,7 +379,8 @@ end
 -- Prints the hub's ready text and the Spoon's overlay state.
 local function printReady(statusBody)
     local status = JsonReader.decode(statusBody or "") or {}
-    print(status.ready .. "\n  overlay     " .. Hub.overlayStatus())
+    local ready = type(status.ready) == "string" and status.ready or ("kobodraw: the hub answers at " .. info.http .. "\n")
+    print(ready .. "  overlay     " .. Hub.overlayStatus())
 end
 
 -- Asks the hub for its status once a second until it answers, then prints

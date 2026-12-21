@@ -35,7 +35,8 @@ local function newMac()
     -- at once instead of starting; alerts are the alerts shown; clashes
     -- counts the hubs that exited at once because a port was taken.
     mac = { now = 0, timers = {}, procs = {}, exitSeconds = 0, commands = {},
-        binaryModified = os.time() - 1000, settings = {}, alerts = {}, clashes = 0, infoOK = true }
+        binaryModified = os.time() - 1000, settings = {}, alerts = {}, clashes = 0, infoOK = true,
+        hotkeys = {}, sessions = {} }
 end
 
 -- Starts a process with the command line cmdline that listens on the
@@ -132,15 +133,24 @@ local function timerObject(t)
     return { stop = function() t.fn = nil end, running = function() return t.fn ~= nil end }
 end
 
--- Hammerspoon runs Lua 5.4; json.lua needs utf8.char when it loads.
-utf8 = utf8 or { char = function() return "\239\191\189" end }
+-- Hammerspoon runs Lua 5.4; json.lua needs utf8.char when it loads and
+-- Util.cleanText utf8.len and utf8.offset (ASCII is enough here).
+utf8 = utf8 or { char = function() return "\239\191\189" end, len = function(text) return #text end,
+    offset = function(_, n) return n end }
 
 hs = {
     execute = function(command)
         mac.commands[#mac.commands + 1] = command
+        -- help info: hub is "missing", "old" (prints its usage without
+        -- info) or nil, a hub that knows info.
+        if command:match(" help info 2>&1$") then
+            if mac.hub == "missing" then return "sh: kobodraw-hub: No such file or directory\n", false end
+            if mac.hub == "old" then return "Usage:\n  kobodraw-hub [flags]                 run the hub\n", true end
+            return "Usage: kobodraw-hub info -json [flags]\n", true
+        end
         if command:match(" info %-json") then
             if mac.infoOutput then return mac.infoOutput, mac.infoOK end
-            local http = command:match("%-http '([^']*)'") or "127.0.0.1:8787"
+            local http = command:match("%-http '([^']*)'") or mac.http or "127.0.0.1:8787"
             local tcp = command:match("%-tcp '([^']*)'") or ":8788"
             local data = command:match("%-data '([^']*)'") or "/Users/me/Library/Application Support/kobo-draw"
             local httpPort = http:match(":(%d+)$") or "8787"
@@ -225,6 +235,11 @@ hs = {
         end,
     },
     alert = { show = function(text) mac.alerts[#mac.alerts + 1] = text end },
+    configdir = "/nonexistent",
+    hotkey = { bind = function(mods, key)
+        mac.hotkeys[#mac.hotkeys + 1] = key
+        return { delete = function() end }
+    end },
 }
 
 -- A fresh copy of hub.lua with the parts it imports.
@@ -255,7 +270,7 @@ case("hub flags are mapped generically and info supplies the token folder and en
         custom_name = "value with spaces and 'quote", enabled = true, disabled = false,
         book_pages = "all", obsidian = false,
     }), "hub did not start")
-    local infoCommand, runCommand = mac.commands[1], started()[1]
+    local infoCommand, runCommand = mac.commands[2], started()[1]
     for _, command in ipairs({ infoCommand, runCommand }) do
         check(command:find("-custom-name 'value with spaces and '\\''quote'", 1, true), command)
         check(command:find("-book-pages 'all'", 1, true), command)
@@ -281,9 +296,9 @@ case("missing hub info is reported once and prevents starting the hub", function
     local realPrint = print
     print = function(...) printed[#printed + 1] = table.concat({ ... }, " ") end
     local Hub = loadHub()
-    local startedNow, resolved = Hub.start({ bin = "/old/kobodraw-hub" })
+    local startedNow, err = Hub.start({ bin = "/old/kobodraw-hub" })
     print = realPrint
-    check(not startedNow and not resolved, "hub info failure reported success")
+    check(not startedNow and err and err:find("unknown command info", 1, true), "hub info failure: " .. tostring(err))
     check(#started() == 0 and hubs() == 0, "hub started without info")
     check(#printed == 1 and printed[1]:find("unknown command info", 1, true), table.concat(printed, " | "))
 end)
@@ -489,6 +504,174 @@ case("another program on the hub's port, or a hub on other ports, is never stopp
     run(30)
     check(running() == "/usr/bin/python3 -m http.server 8787 | /old/place/kobodraw-hub -http localhost:7000 -tcp :7001",
         "running: " .. running())
+end)
+
+case("a hub binary too old to know info is never run: no hub starts in the foreground", function()
+    newMac()
+    mac.hub = "old"
+    local Hub = loadHub()
+    local startedNow, err = Hub.start({ bin = "/old/kobodraw-hub" })
+    check(not startedNow and err:find("installer again", 1, true), tostring(err))
+    for _, c in ipairs(mac.commands) do
+        check(not c:find("info -json", 1, true) and not c:match("^nohup "), "ran " .. c)
+    end
+end)
+
+case("kobodraw-hub info runs with a time limit", function()
+    newMac()
+    loadHub().start({ bin = "/bin/kobodraw-hub" })
+    check(mac.commands[2]:match("^/usr/bin/perl %-e 'alarm shift; exec @ARGV' %d+ '/bin/kobodraw%-hub' info %-json"),
+        mac.commands[2])
+end)
+
+case("Restart hub after hub = false leaves the user's own hub alone", function()
+    newMac()
+    spawn("/bin/kobodraw-hub", { "8787", "8788" })
+    local Hub = loadHub()
+    Hub.start(false)
+    check(Hub.info() ~= nil, "no info with hub = false")
+    Hub.restart()
+    run(15)
+    check(hubs() == 1, "hubs running: " .. hubs())
+    for _, c in ipairs(mac.commands) do
+        check(not c:match("^pkill ") and not c:match("^nohup ") and not c:match("^kill "), "ran " .. c)
+    end
+end)
+
+case("an older running hub without a ready text still gets a ready line", function()
+    newMac()
+    local data = os.tmpname()
+    os.remove(data)
+    os.execute("mkdir " .. data)
+    local file = io.open(data .. "/local-token", "w")
+    file:write("secret\n")
+    file:close()
+    local Hub = loadHub()
+    Hub.start({ bin = "/bin/kobodraw-hub", data = data })
+    hs.http.doAsyncRequest = function(_, _, _, _, callback) callback(200, '{"device_connected":false}') end
+    local printed = {}
+    local realPrint = print
+    print = function(...) printed[#printed + 1] = table.concat({ ... }, " ") end
+    local ok, err = pcall(Hub.announce)
+    print = realPrint
+    hs.http.doAsyncRequest = function() end
+    os.execute("rm -r " .. data)
+    check(ok, tostring(err))
+    check(table.concat(printed, "\n"):find("the hub answers at", 1, true), table.concat(printed, " | "))
+end)
+
+-- A fresh KoboDraw Spoon whose overlay session is a stub that records its
+-- url in mac.sessions. Returns the Spoon and its Hub part.
+local function loadSpoon()
+    local obj = assert(loadfile(SPOON .. "init.lua"))()
+    local Session = obj._debug.import("session")
+    Session.new = function(settings)
+        local fake = { settings = settings, connection = { status = "connecting" }, stopped = false }
+        function fake.start() mac.sessions[#mac.sessions + 1] = fake end
+        function fake.stop() fake.stopped = true end
+        return fake
+    end
+    return obj, obj._debug.import("hub")
+end
+
+-- The overlay sessions that run.
+local function liveSessions()
+    local out = {}
+    for _, s in ipairs(mac.sessions) do
+        if not s.stopped then out[#out + 1] = s end
+    end
+    return out
+end
+
+-- Whether Hub.announce asks the hub for its status.
+local function announcing()
+    for _, t in ipairs(mac.timers) do
+        if t.fn and t.every == 1 then return true end
+    end
+    return false
+end
+
+case("run starts the hub, the overlay, the hotkey and the ready block", function()
+    newMac()
+    local obj = loadSpoon()
+    obj:run({ hub = { bin = "/bin/kobodraw-hub" } })
+    check(hubs() == 1, "hubs running: " .. hubs())
+    local live = liveSessions()
+    check(#live == 1 and live[1].settings.url == "ws://127.0.0.1:8787/ws", "overlay sessions: " .. #live)
+    check(#mac.hotkeys == 1 and mac.hotkeys[1] == "p", "hotkeys: " .. #mac.hotkeys)
+    check(announcing(), "no ready block")
+    check(#mac.alerts == 0, "alerts: " .. table.concat(mac.alerts, " | "))
+end)
+
+case("run with the hub already running starts the overlay, the hotkey and the ready block", function()
+    newMac()
+    spawn("/bin/kobodraw-hub", { "8787", "8788" })
+    local obj = loadSpoon()
+    obj:run({ hub = { bin = "/bin/kobodraw-hub" } })
+    check(hubs() == 1 and #started() == 0, "hubs " .. hubs() .. ", starts " .. #started())
+    check(#liveSessions() == 1 and #mac.hotkeys == 1 and announcing(), "overlay, hotkey or ready block missing")
+end)
+
+case("run with hub = false starts no hub but the overlay, the hotkey and the ready block", function()
+    newMac()
+    local obj = loadSpoon()
+    obj:run({ hub = false })
+    check(#started() == 0, "a hub was started")
+    check(#liveSessions() == 1 and #mac.hotkeys == 1 and announcing(), "overlay, hotkey or ready block missing")
+end)
+
+case("run with hub = false and no hub binary uses the overlay url", function()
+    newMac()
+    mac.hub = "missing"
+    local obj = loadSpoon()
+    obj:run({ hub = false, overlay = { url = "ws://127.0.0.1:9000/ws" } })
+    local live = liveSessions()
+    check(#live == 1 and live[1].settings.url == "ws://127.0.0.1:9000/ws", "overlay sessions: " .. #live)
+    check(#mac.alerts == 0 and #mac.hotkeys == 1, "alerts: " .. table.concat(mac.alerts, " | "))
+end)
+
+case("run with a hub that is missing or too old says what to do and still binds the hotkey", function()
+    for _, kind in ipairs({ "missing", "old" }) do
+        newMac()
+        mac.hub = kind
+        local obj = loadSpoon()
+        obj:run({ hub = { bin = "/bin/kobodraw-hub" } })
+        check(#started() == 0 and #liveSessions() == 0, kind .. ": started something")
+        check(#mac.alerts == 1 and mac.alerts[1]:find("run the kobo-draw installer again", 1, true),
+            kind .. ": alerts: " .. table.concat(mac.alerts, " | "))
+        check(#mac.hotkeys == 1, kind .. ": no hotkey")
+    end
+end)
+
+case("run with an option the hub refuses says why", function()
+    newMac()
+    mac.infoOK, mac.infoOutput = false, "kobodraw-hub: flag provided but not defined: -nope\nUsage: ..."
+    local obj = loadSpoon()
+    obj:run({ hub = { bin = "/bin/kobodraw-hub", nope = "x" } })
+    check(#mac.alerts == 1 and mac.alerts[1]:find("not defined: -nope", 1, true), "alerts: " .. table.concat(mac.alerts, " | "))
+    check(#mac.hotkeys == 1, "no hotkey")
+end)
+
+case("Restart hub reads the info again and the overlay follows a new address", function()
+    newMac()
+    local obj = loadSpoon()
+    obj:run({ hub = { bin = "/bin/kobodraw-hub" } })
+    mac.http = "127.0.0.1:9797"
+    obj._debug.api.restartHub()
+    run(15)
+    local live = liveSessions()
+    check(#live == 1 and live[1].settings.url == "ws://127.0.0.1:9797/ws", "overlay url: " .. tostring(live[1] and live[1].settings.url))
+    check(running() == "/bin/kobodraw-hub", "running: " .. running())
+end)
+
+case("a pairing result from an older hub without text still shows, with the tablet's name", function()
+    newMac()
+    local Pairing = loadSpoon()._debug.import("pairing")
+    local pairing = Pairing.new(function() return true end)
+    pairing:done({ id = "r1", name = "Kobo", result = "paired" })
+    pairing:done({ id = "r2", name = "Kobo", result = "paired", text = "Paired with Kobo." })
+    check(#mac.alerts == 2 and mac.alerts[1] == "Pairing with Kobo ended: paired" and mac.alerts[2] == "Paired with Kobo.",
+        "alerts: " .. table.concat(mac.alerts, " | "))
 end)
 
 print(string.format("%d passed, %d failed", passed, failed))

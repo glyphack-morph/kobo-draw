@@ -68,15 +68,21 @@ local DEFAULT_HOTKEY = { { "cmd", "ctrl", "alt" }, "p" }
 local session = nil
 local chooser = nil
 local chooserHotkey = nil
+-- The overlay options of the last api.start.
+local overlayOpts = nil
+
+-- How long the alert that says the hub's info cannot be read stays, in
+-- seconds.
+local INFO_ALERT_SECONDS = 10
 
 -- The actions the chooser runs, all on the running overlay session.
 local api = {}
 
 -- Internals for testing from the console: _debug.session is the running
 -- session, so session:receive('{"t":"hover","x":100,"y":100}') feeds a
--- message. decode is the JSON decoder, chooser returns the chooser and api
--- holds the actions.
-obj._debug = { session = nil, decode = JsonReader.decode, api = api }
+-- message. decode is the JSON decoder, chooser returns the chooser, api
+-- holds the actions and import loads a part (the tests stub parts with it).
+obj._debug = { session = nil, decode = JsonReader.decode, api = api, import = import }
 
 ------------------------------------------------------------------------------
 -- Overlay
@@ -86,6 +92,7 @@ obj._debug = { session = nil, decode = JsonReader.decode, api = api }
 -- with the new options.
 function api.start(opts)
     api.stop()
+    overlayOpts = opts
     session = Session.new(Util.merged(OVERLAY_DEFAULTS, opts), Hub.token)
     obj._debug.session = session
     session:start()
@@ -154,9 +161,17 @@ function api.follow()
     session:follow()
 end
 
--- The address of the hub's live page, without the token.
+local UNKNOWN_ADDRESS = "the hub's address is not known; see the alert at the start"
+
+-- The address of the hub's live page, without the token, or nil when the
+-- hub's address is not known.
+local function liveUrl()
+    local base = Util.liveBase(session and session.settings.url or OVERLAY_DEFAULTS.url)
+    return base and base .. "/"
+end
+
 function api.liveUrl()
-    return Util.liveBase(session and session.settings.url or OVERLAY_DEFAULTS.url) .. "/"
+    return liveUrl() or UNKNOWN_ADDRESS
 end
 
 -- Opens the live page in the default browser with the local token after
@@ -164,6 +179,10 @@ end
 -- after the # is never sent to the server. Without a readable token the
 -- page opens plain and asks for the token itself.
 function api.openLivePage()
+    if not liveUrl() then
+        hs.alert.show("kobodraw: " .. UNKNOWN_ADDRESS)
+        return
+    end
     local token, err = Hub.token:read()
     if not token then
         Util.log(err .. "; opening the live page without it")
@@ -260,6 +279,16 @@ end
 
 api.restartHub = Hub.restart
 
+-- Restart hub found new addresses: the overlay connects to the new one,
+-- unless its url was given in the overlay options.
+Hub.infoChanged = function(info)
+    OVERLAY_DEFAULTS.url = info.ws
+    if session and session.settings.url ~= Util.merged(OVERLAY_DEFAULTS, overlayOpts).url then
+        Util.log("the hub's address changed; the overlay connects to " .. info.ws)
+        api.start(overlayOpts)
+    end
+end
+
 ------------------------------------------------------------------------------
 -- Chooser
 ------------------------------------------------------------------------------
@@ -293,15 +322,25 @@ end
 --            passed to kobodraw-hub as a flag. false leaves the hub alone.
 --   overlay  options for the overlay: url, screen, alpha, mapping,
 --            strokeScale, colorOverride, background, level, onStatus.
+--
+-- When the hub's info cannot be read (the hub binary is missing or too
+-- old, or an option is wrong), an alert says what to do and only the
+-- chooser hotkey is bound; with hub = false the overlay still starts when
+-- overlay.url is given.
 function obj:run(opts)
     opts = opts or {}
-    local _, resolved = Hub.start(opts.hub == false and {} or opts.hub, opts.hub ~= false)
-    if not resolved then return self end
-    OVERLAY_DEFAULTS.url = Hub.info().ws
-    api.start(opts.overlay)
     local hotkey = opts.hotkey or DEFAULT_HOTKEY
     bindChooser(hotkey[1], hotkey[2])
-    Hub.announce()
+    local _, err = Hub.start(opts.hub)
+    local info = Hub.info()
+    local url = info and info.ws or (opts.hub == false and opts.overlay and opts.overlay.url)
+    if not url then
+        hs.alert.show("kobodraw: " .. err, INFO_ALERT_SECONDS)
+        return self
+    end
+    OVERLAY_DEFAULTS.url = url
+    api.start(opts.overlay)
+    if info then Hub.announce() end
     return self
 end
 
