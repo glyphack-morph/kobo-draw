@@ -18,7 +18,7 @@ func configCommand(args []string) error { return configCommandTo(args, os.Stdout
 
 func configCommandTo(args []string, out io.Writer) error {
 	unset := ""
-	cfg, source, rest, err := resolveWith(args, func(fs *flag.FlagSet) {
+	cfg, source, rest, err := resolveFor(args, "config", func(fs *flag.FlagSet) {
 		fs.StringVar(&unset, "unset", "", "remove a saved option and use its default")
 	})
 	if err != nil {
@@ -117,7 +117,7 @@ func infoCommand(args []string) error {
 
 func resolveInfo(args []string) (hubInfo, error) {
 	jsonOutput := false
-	cfg, _, rest, err := resolveWith(args, func(fs *flag.FlagSet) {
+	cfg, _, rest, err := resolveFor(args, "info", func(fs *flag.FlagSet) {
 		fs.BoolVar(&jsonOutput, "json", false, "print resolved options as JSON")
 	})
 	if err != nil {

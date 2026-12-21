@@ -18,20 +18,6 @@ import (
 	"kobodraw/internal/hub"
 )
 
-const usage = `Usage:
-  kobodraw-hub [flags]                 run the hub
-  kobodraw-hub run [flags]             run the hub
-  kobodraw-hub config [<option> [value] | -unset <option>]
-  kobodraw-hub info -json [run flags]  print resolved options as JSON
-  kobodraw-hub status [flags]          print the ready text of the running hub
-  kobodraw-hub pair [flags]            open pairing for 3 minutes, then type the code a tablet shows
-  kobodraw-hub tablets [flags]         list the paired tablets
-  kobodraw-hub forget [flags] <name>   forget a paired tablet, by name or id
-  kobodraw-hub token [-new] [flags]    print the local token, or make a new one
-
-Run a command with -h to see its flags.
-`
-
 // defaultHTTPAddr is where the hub serves the live page, the API and the
 // WebSocket unless -http says otherwise.
 const defaultHTTPAddr = "localhost:8787"
@@ -74,10 +60,7 @@ var commands = map[string]func(args []string) error{
 	"forget":  forgetCommand,
 	"token":   tokenCommand,
 	"status":  statusCommand,
-	"help": func([]string) error {
-		fmt.Print(usage)
-		return nil
-	},
+	"help":    helpCommand,
 }
 
 // openLivePage opens the live page with its key in the default browser.
@@ -94,7 +77,7 @@ func openLivePage(h *hub.Hub) {
 
 func serve(args []string) error {
 	open := false
-	cfg, _, rest, err := resolveWith(args, func(fs *flag.FlagSet) {
+	cfg, _, rest, err := resolveFor(args, "run", func(fs *flag.FlagSet) {
 		fs.BoolVar(&open, "open", false, "open the live page in the default browser")
 	})
 	if err != nil {

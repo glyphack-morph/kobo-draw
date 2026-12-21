@@ -62,8 +62,14 @@ if [ -d "$HOME/.hammerspoon" ]; then
   mkdir -p "$HOME/.hammerspoon/Spoons"
   rm -rf "$HOME/.hammerspoon/Spoons/KoboDraw.spoon"
   unzip -qo "$tmp/KoboDraw.spoon.zip" -d "$HOME/.hammerspoon/Spoons"
+  if [ -f "$HOME/.hammerspoon/init.lua" ] && grep -q 'KoboDraw' "$HOME/.hammerspoon/init.lua"; then
+    echo "Reload the Hammerspoon config"
+  else
+    echo "Add these lines to ~/.hammerspoon/init.lua and reload the config:"
+    cat "$HOME/.hammerspoon/Spoons/KoboDraw.spoon/snippet.lua"
+  fi
 else
-  echo "No ~/.hammerspoon folder: skipping the Spoon. Install Hammerspoon and run this again to get it."
+  "$bin_dir/kobodraw-hub" help quickstart
 fi
 
 plugins="$kobo/.adds/koreader/plugins"
@@ -80,6 +86,6 @@ fi
 
 case ":$PATH:" in
   *":$bin_dir:"*) ;;
-  *) echo "Note: $bin_dir is not on your PATH. Hammerspoon finds the hub there anyway." ;;
+  *) echo "Note: $bin_dir is not on your PATH." ;;
 esac
-echo "Done. Reload the Hammerspoon config: it loads the new Spoon and restarts a hub that runs the old version."
+echo "Done."

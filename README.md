@@ -5,8 +5,98 @@ Handwriting and Excalidraw style shapes on a Kobo Libra Colour with the Kobo Sty
 ## Parts
 
 - app/: the KOReader plugin that runs on the Kobo (app/kobodraw.koplugin). Pen draws, fingers pan and zoom, toolbar on top, notes list, autosave, sync, share by email. See app/README.md.
-- server/: the Go hub that runs on the Mac. It receives the stream, stores notes, writes Obsidian .excalidraw.md files (or plain .excalidraw with -obsidian=false) into a folder you pick, and serves the live page. The binary is kobodraw-hub. server/cmd/fakedevice is a fake tablet for testing without the Kobo. See server/README.md.
+- server/: the Go hub and command line tools for the Mac. The command reference is below; server/cmd/fakedevice is a fake tablet for testing without the Kobo. See server/README.md for the API and design.
 - hammerspoon/: the KoboDraw Spoon (hammerspoon/KoboDraw.spoon). The screen overlay, the frame, the hover cursor, the Mac screen capture and a chooser on one hotkey with every action. It also starts the hub. See hammerspoon/README.md.
+
+## Hub commands
+
+Use `kobodraw-hub help` for the short command list, `kobodraw-hub help quickstart` to get started, or `kobodraw-hub help all` for this full reference:
+
+<!-- hub-help:begin -->
+```text
+Usage:
+  kobodraw-hub [flags]
+  kobodraw-hub run [flags]
+  kobodraw-hub config [<option> [value] | -unset <option>]
+  kobodraw-hub info -json [flags]
+  kobodraw-hub status [flags]
+  kobodraw-hub pair [flags]
+  kobodraw-hub tablets [flags]
+  kobodraw-hub forget [flags] <name-or-id>
+  kobodraw-hub token [-new] [flags]
+  kobodraw-hub help [command | all | quickstart]
+
+Run a command with -h to show its help.
+
+Commands
+
+Usage: kobodraw-hub run [flags]
+
+Start the hub and keep it running until you press Ctrl-C. The hub receives notes from paired tablets, saves them and serves the live page. Running kobodraw-hub with flags and no command does the same thing.
+
+Flags: -data sets the data folder, -open opens the live page in your browser, and every option listed by config can be set for this run.
+
+Usage: kobodraw-hub config [<option> [value] | -unset <option>]
+
+List every hub option with its current value and whether it came from a saved setting or the default. Give one option to print its value, give an option and value to save it, or use -unset to remove a saved value and return to the default. Restart a running hub after saving a setting.
+
+Flags: -data selects the folder that holds config.json; -unset removes a saved option.
+
+Usage: kobodraw-hub info -json [flags]
+
+Print the resolved hub settings as JSON, whether or not a hub is running. Use this when a script or Hammerspoon needs the addresses, data folder or other settings the hub will use.
+
+Flags: -json is required, -data selects the data folder, and every hub option can be supplied as a flag to override its saved value.
+
+Usage: kobodraw-hub status [flags]
+
+Ask a running hub for its ready text, including the addresses tablets can use and the export folders. Exits with an error when the hub is not running.
+
+Flags: -data selects the local token folder, and every hub option can be supplied to locate the running hub.
+
+Usage: kobodraw-hub pair [flags]
+
+Open pairing for three minutes and wait for a tablet. Tap Pair with Mac on the tablet, then type the code it shows here. Press Enter on an empty line to decline the request.
+
+Flags: -data selects the local token folder, and every hub option can be supplied to locate the running hub.
+
+Usage: kobodraw-hub tablets [flags]
+
+List tablets paired with this hub, including their ids and connection state when the hub is running. The saved list is shown when the hub is stopped.
+
+Flags: -data selects the paired tablet list, and every hub option can be supplied to locate a running hub.
+
+Usage: kobodraw-hub forget [flags] <name-or-id>
+
+Remove a paired tablet by its name or id. Use tablets first to see the ids. When the hub is running, its connection to the tablet closes; when it is stopped, the saved list is updated.
+
+Flags: -data selects the paired tablet list, and every hub option can be supplied to locate a running hub.
+
+Usage: kobodraw-hub token [-new] [flags]
+
+Print the local key used by the hub, Hammerspoon and the live page. Use -new to replace it; connected live pages and overlays will disconnect and read the new key when they reconnect.
+
+Flags: -data selects the token folder; -new creates a replacement key.
+
+Usage: kobodraw-hub help [command | all | quickstart]
+
+Show help for one command, all commands and options, or the quick setup steps. Use help all for the complete command reference.
+
+Arguments: a command name, all, or quickstart. With no argument, show the command list.
+
+Options
+
+name             default                  help
+http             localhost:8787           address of the page, API and WebSocket; this Mac only (localhost, 127.0.0.1 or ::1)
+tcp              :8788                    address tablets connect to over TLS
+export                                    folder for exported files; empty turns export off
+clips                                     folder for clips sent from the tablet (an SVG and an .excalidraw.md file each, .excalidraw with -obsidian=false); default Clips in the export folder, or ~/Downloads/Kobo clips without -export
+obsidian         true                     write notes and clips as name.excalidraw.md for the Obsidian Excalidraw plugin (the default; at start the hub replaces its own .excalidraw exports); -obsidian=false writes plain .excalidraw files
+no-daily-link    false                    with -obsidian, do not link a new note's file to the daily note of its creation day
+book-pages       noted                    pages a book canvas shows: noted (the pages with notes) or all (every page of the book; slow in Obsidian for a long book)
+no-discovery     false                    do not answer the tablet's search for hubs on the network (UDP on the -tcp port number); the tablet then needs the address typed
+```
+<!-- hub-help:end -->
 
 In an Obsidian vault each note becomes a drawing note with properties on top (created, updated, source, kobodraw-id, and book and author for a note written in a book), your own text in the middle, starting with links to the day's daily note and the book, and the drawing data below. The hub only replaces its own properties and the drawing: text and properties you add in Obsidian are kept, and it never writes over a file that is not the note's. Edits to the drawing itself in Obsidian, or in the live page on the Mac, go to the tablet too, pictures included. A book gets one file of its own, its canvas: the book's note on top and the pages you wrote on below. Edits made in it on the Mac go to the tablet too, each to the note it belongs to. Clips sent from the tablet are .excalidraw.md files too, and at start the hub replaces the plain .excalidraw note exports it wrote before. Clips saved earlier stay as they are. See Obsidian in server/README.md.
 
@@ -65,6 +155,7 @@ To put the hub binary somewhere else, set KOBODRAW_BIN_DIR. Then pass it to the 
 
 mise run install copies the Spoon into ~/.hammerspoon/Spoons. Run it again after you change the Spoon. To get the screen overlay and the chooser, add these lines to ~/.hammerspoon/init.lua and reload the config:
 
+<!-- hub-snippet:begin -->
 ```lua
 hs.loadSpoon("KoboDraw")
 spoon.KoboDraw:run({
@@ -72,6 +163,7 @@ spoon.KoboDraw:run({
     hub = { export = os.getenv("HOME") .. "/Kobo notes" },
 })
 ```
+<!-- hub-snippet:end -->
 
 run starts the hub, starts the overlay hidden and binds the hotkey. The hotkey opens the chooser with every action. hammerspoon/README.md has the details.
 
@@ -99,19 +191,7 @@ The plugin tests and the Spoon tests need luajit (brew install luajit). mise ins
 mise run server:run
 ```
 
-2. In a second terminal, open pairing on the hub. It stays open for 3 minutes and waits for a tablet:
-
-```bash
-server/bin/kobodraw-hub pair
-```
-
-3. In a third terminal, pair the fake tablet once. It prints a code; type that code in the second terminal:
-
-```bash
-mise run server:fake -pair
-```
-
-4. Run the fake tablet so you can see strokes arrive:
+2. Pair once with `kobodraw-hub pair` and `mise run server:fake -pair` in another terminal; use `kobodraw-hub help pair` for the steps. Then run the fake tablet so you can see strokes arrive:
 
 ```bash
 mise run server:fake
@@ -119,7 +199,7 @@ mise run server:fake
 
 Both use the default ports 8787 and 8788, so stop a hub that Hammerspoon started first, or pick other ports with -http and -tcp.
 
-5. See which hubs answer the tablet's search of the network:
+3. See which hubs answer the tablet's search of the network:
 
 ```bash
 server/bin/fakedevice -find 255.255.255.255:8788

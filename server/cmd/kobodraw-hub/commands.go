@@ -58,7 +58,7 @@ func (f localFlags) client() (*localClient, error) {
 func statusCommand(args []string) error { return statusCommandTo(args, os.Stdout) }
 
 func statusCommandTo(args []string, out io.Writer) error {
-	cfg, _, err := resolve(args)
+	cfg, _, err := resolveCommand(args, "status")
 	if err != nil {
 		return err
 	}
@@ -179,7 +179,7 @@ func (c *localClient) waitPair(wait time.Duration) (pairRequest, error) {
 }
 
 func pairCommand(args []string) error {
-	cfg, _, err := resolve(args)
+	cfg, _, err := resolveCommand(args, "pair")
 	if err != nil {
 		return err
 	}
@@ -314,7 +314,7 @@ func (s *tabletSource) forget(id string) error {
 }
 
 func tabletsCommand(args []string) error {
-	cfg, _, err := resolve(args)
+	cfg, _, err := resolveCommand(args, "tablets")
 	if err != nil {
 		return err
 	}
@@ -338,7 +338,7 @@ func tabletsCommand(args []string) error {
 }
 
 func forgetCommand(args []string) error {
-	cfg, _, rest, err := resolveWith(args, nil)
+	cfg, _, rest, err := resolveFor(args, "forget", nil)
 	if err != nil {
 		return err
 	}
@@ -371,7 +371,7 @@ func forgetCommand(args []string) error {
 
 func tokenCommand(args []string) error {
 	fresh := false
-	cfg, _, rest, err := resolveWith(args, func(fs *flag.FlagSet) {
+	cfg, _, rest, err := resolveFor(args, "token", func(fs *flag.FlagSet) {
 		fs.BoolVar(&fresh, "new", false, "make a new token; Hammerspoon and open live pages must read it again")
 	})
 	if err != nil {

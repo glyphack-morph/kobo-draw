@@ -52,8 +52,22 @@ set -euo pipefail
 bin_dir="${KOBODRAW_BIN_DIR:-$HOME/.local/bin}"
 GOBIN="$bin_dir" go install ./cmd/kobodraw-hub
 echo "Installed $bin_dir/kobodraw-hub"
-echo "A hub that is already running keeps the old version until you pick Restart hub in the kobodraw chooser or reload the Hammerspoon config."
+if [ -d "$HOME/.hammerspoon" ]; then
+  echo "A hub that is already running keeps the old version until you pick Restart hub in the kobodraw chooser or reload the Hammerspoon config."
+else
+  "$bin_dir/kobodraw-hub" help quickstart
+fi
 '''
+
+[tasks.docs]
+description = "Regenerate the hub command reference and Hammerspoon snippet in README.md"
+dir = "{{config_root}}"
+run = "python3 scripts/update-docs.py"
+
+[tasks.setup]
+description = "Set this checkout's pre-commit hook to regenerate README documentation"
+dir = "{{config_root}}"
+run = "git config core.hooksPath .githooks"
 
 # hammerspoon: the screen overlay Spoon
 

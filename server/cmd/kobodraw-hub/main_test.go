@@ -182,6 +182,54 @@ func TestInfoJSONShape(t *testing.T) {
 	}
 }
 
+func TestHelpAllContainsEveryOption(t *testing.T) {
+	text := allHelpText()
+	for _, o := range options {
+		if !strings.Contains(text, o.name) || !strings.Contains(text, o.help) || !strings.Contains(text, o.def()) {
+			t.Errorf("help all does not document option %q", o.name)
+		}
+	}
+	for _, command := range commandHelps {
+		got, ok := commandHelpText(command.name)
+		if !ok || got != formatCommandHelp(command) || !strings.Contains(text, got) {
+			t.Errorf("help all does not contain help for %q", command.name)
+		}
+	}
+}
+
+func TestReadmeHubHelp(t *testing.T) {
+	root := filepath.Clean(filepath.Join("..", "..", ".."))
+	readme, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snippet, err := os.ReadFile(filepath.Join(root, "hammerspoon", "KoboDraw.spoon", "snippet.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := []struct {
+		begin string
+		end   string
+		lang  string
+		body  string
+	}{
+		{"<!-- hub-help:begin -->", "<!-- hub-help:end -->", "text", allHelpText()},
+		{"<!-- hub-snippet:begin -->", "<!-- hub-snippet:end -->", "lua", string(snippet)},
+	}
+	for _, check := range checks {
+		want := check.begin + "\n```" + check.lang + "\n" + strings.TrimRight(check.body, "\n") + "\n```\n" + check.end
+		start := strings.Index(string(readme), check.begin)
+		end := strings.Index(string(readme), check.end)
+		if start < 0 || end < start {
+			t.Fatalf("README is missing %s; run mise run docs", check.begin)
+		}
+		end += len(check.end)
+		if got := string(readme)[start:end]; got != want {
+			t.Errorf("README %s block is stale; run mise run docs", check.begin)
+		}
+	}
+}
+
 func TestEveryOptionHasFlagAndBoolFlagsAcceptFalse(t *testing.T) {
 	data := testData(t)
 	args := []string{"-data", data}

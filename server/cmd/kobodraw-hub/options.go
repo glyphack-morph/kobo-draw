@@ -218,11 +218,16 @@ func setFolder(dest *string, value string) error {
 // registered by add. Positional arguments are returned for commands such as
 // forget.
 func resolveWith(args []string, add func(*flag.FlagSet)) (hub.Config, map[string]string, []string, error) {
+	return resolveFor(args, "run", add)
+}
+
+func resolveFor(args []string, command string, add func(*flag.FlagSet)) (hub.Config, map[string]string, []string, error) {
 	fs := flag.NewFlagSet("kobodraw-hub", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, usage, "\nFlags:\n")
-		fs.PrintDefaults()
+		if help, ok := commandHelpText(command); ok {
+			fmt.Fprint(os.Stderr, help)
+		}
 	}
 	data := defaultDataDir()
 	fs.StringVar(&data, "data", data, "folder holding the notes, the certificate, the tokens and the paired tablets")
@@ -277,7 +282,11 @@ func resolveWith(args []string, add func(*flag.FlagSet)) (hub.Config, map[string
 
 // resolve uses the shared option table and rejects unexpected positional args.
 func resolve(args []string) (hub.Config, map[string]string, error) {
-	cfg, source, rest, err := resolveWith(args, nil)
+	return resolveCommand(args, "run")
+}
+
+func resolveCommand(args []string, command string) (hub.Config, map[string]string, error) {
+	cfg, source, rest, err := resolveFor(args, command, nil)
 	if err != nil {
 		return hub.Config{}, nil, err
 	}

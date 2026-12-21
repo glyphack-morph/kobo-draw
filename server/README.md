@@ -56,18 +56,7 @@ To run it by hand:
 kobodraw-hub -export "$HOME/Documents/Kobo notes" -open
 ```
 
-Flags:
-
-- -http: address for the web page, API and WebSocket. Default localhost:8787, which listens on 127.0.0.1 and ::1. Only this Mac can reach it; the hub refuses to start with any other address, and when another program holds [::1] on that port
-- -tcp: address the tablet connects to over TLS. Default :8788, every network interface. The search of the network is answered on the same address
-- -data: where the hub keeps its own copy of every note, its certificate, the local token and the paired tablets. Default ~/Library/Application Support/kobo-draw. One hub at a time runs with a data folder: a second one, also with other ports, refuses to start and says which process holds the folder, since both would write the notes and the export files. The hub holds a lock on <data-dir>/hub.lock (which holds its process id); the system lets go of it when the hub exits or dies. Up to 0.12.5 there was no lock, and a hub from then still takes none. The subcommands below take no lock and work beside a running hub
-- -export: folder for exported files. Leave it out to turn export off
-- -clips: folder for selections sent from the tablet with Send to computer (see Clips below). Default: Clips inside the export folder when -export is given, otherwise ~/Downloads/Kobo clips. The folder is made the first time a clip arrives. With -obsidian, keep it inside the vault, or the pictures of a clip do not show in Obsidian
-- -obsidian: write notes and clips as name.excalidraw.md for the Obsidian Excalidraw plugin. On by default; -obsidian=false writes plain name.excalidraw files instead. Only this flag sets the format; the hub never guesses it from the folder. The log says at start which format is in use, on the export line ("export: PATH (Obsidian format, .excalidraw.md)" or "(plain .excalidraw files)") and on the clips line ("clips: PATH (SVG and .excalidraw.md)" or "(SVG and .excalidraw)")
-- -no-daily-link: with -obsidian, do not put a link to the daily note into new files (see Obsidian)
-- -book-pages: which pages the canvas of a book shows (see Book canvases). noted, the default, shows only the pages you wrote notes on; all shows every page of the book
-- -no-discovery: do not answer the tablet's search of the network (see Finding the hub). The tablet then needs the address typed
-- -open: open the live page in your default browser
+For all flags, defaults and saved settings, run `kobodraw-hub help all` or `kobodraw-hub config`.
 
 On start the hub prints the Mac's network addresses, like this:
 
@@ -110,37 +99,7 @@ Security: answers are not authenticated. Anyone on the network can send one, wit
 
 The tablet connection is TLS. On first start the hub makes a certificate and keeps it in the data folder. Pairing makes the tablet pin that certificate and gives it its own token. The hub keeps only a hash of each token.
 
-```bash
-kobodraw-hub pair
-```
-
-Opens pairing for 3 minutes, the same as Pair a tablet in the Hammerspoon chooser, then waits that long for a tablet to ask and asks for the code it shows. Enter on an empty line declines.
-
-```bash
-kobodraw-hub tablets
-```
-
-Lists the paired tablets with their ids and whether they are connected.
-
-```bash
-kobodraw-hub forget "Kobo Libra Colour"
-```
-
-Forgets a tablet by name or id. A running hub closes its connection at once and the tablet says the Mac forgot it. When the command cannot reach the hub it edits the list file instead, and a hub running with that data folder picks the change up within 2 seconds.
-
-```bash
-kobodraw-hub token
-```
-
-Prints the local key that Hammerspoon, the live page and these commands use on port 8787. It lives in <data-dir>/local-token, readable only by you.
-
-```bash
-kobodraw-hub token -new
-```
-
-Makes a new local key. A running hub switches within 2 seconds and closes every open live page and overlay connection; they must read the key again. Hammerspoon does that by itself when it reconnects.
-
-Every command takes -data and -http when the hub runs with other values.
+Run `kobodraw-hub help pair`, `kobodraw-hub help tablets`, `kobodraw-hub help forget` or `kobodraw-hub help token` for those commands and their flags.
 
 Rules that keep pairing from being abused:
 
