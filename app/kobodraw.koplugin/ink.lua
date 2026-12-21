@@ -32,7 +32,7 @@ Ink.HISTORY_LIMIT = 100
 -- How long the id of a deleted element is remembered, in milliseconds.
 Ink.DELETED_LIFE_MS = 30 * 24 * 3600 * 1000
 Ink.ID_PREFIX = { freedraw = "s", rectangle = "r", ellipse = "e", diamond = "d", line = "l", arrow = "a", text = "t",
-    image = "i" }
+    image = "i", frame = "f" }
 
 local ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -100,12 +100,19 @@ function Ink.validate_element(el)
         end
         return true
     end
+    if t == "frame" then
+        if not (is_num(el.width) and is_num(el.height)) then return false, "bad size" end
+        if el.name ~= nil and not codec.is_null(el.name) and type(el.name) ~= "string" then
+            return false, "bad name"
+        end
+        return true
+    end
     return true
 end
 
--- The kinds of element the tablet draws (render.lua paints these and
--- nothing else). Others, such as Excalidraw's frames and embedded web
--- pages, stay in the note as they are, but the pen never finds them.
+-- Kinds of element the tablet's ordinary drawing and editing paths handle.
+-- Frames are painted in render.lua but stay out of this set so the pen,
+-- selection tools, erasers and Clear never find them.
 Ink.DRAWN = { freedraw = true, line = true, arrow = true, rectangle = true, ellipse = true, diamond = true,
     text = true, image = true }
 
@@ -175,6 +182,18 @@ function Ink.element_frame(el, measure_text)
             x = x + box_w - w
         end
         return { x, el.y, x + w, el.y + h }
+    end
+    if t == "frame" and type(el.name) == "string" and el.name ~= "" then
+        local proxy = { text = el.name, fontSize = Excalidraw.FRAME_FONT_SIZE, lineHeight = Excalidraw.LINE_HEIGHT }
+        local w, h
+        if measure_text then
+            w, h = measure_text(proxy)
+        end
+        if not w then
+            w, h = Excalidraw.text_size(el.name, Excalidraw.FRAME_FONT_SIZE)
+        end
+        return { el.x, el.y - h, math.max(el.x + (tonumber(el.width) or 0), el.x + w),
+            el.y + (tonumber(el.height) or 0) }
     end
     local w, h = tonumber(el.width) or 0, tonumber(el.height) or 0
     return { el.x, el.y, el.x + w, el.y + h }
@@ -972,14 +991,20 @@ local function run_forward(self, change)
     end
     if first_run then
         change.added_pos = {}
-        local base = #self.elements + 1
-        if change.at then
-            base = change.at
-        elseif change.replace and change.removed_pos[1] then
-            base = change.removed_pos[1]
-        end
-        for i, el in ipairs(change.added) do
-            change.added_pos[i] = insert_element(self, el, base + i - 1)
+        if type(change.at) == "table" then
+            for i, el in ipairs(change.added) do
+                change.added_pos[i] = insert_element(self, el, change.at[i])
+            end
+        else
+            local base = #self.elements + 1
+            if change.at then
+                base = change.at
+            elseif change.replace and change.removed_pos[1] then
+                base = change.removed_pos[1]
+            end
+            for i, el in ipairs(change.added) do
+                change.added_pos[i] = insert_element(self, el, base + i - 1)
+            end
         end
         record_deleted(self, change.removed, change.added)
         return
@@ -1007,9 +1032,9 @@ local function push_limited(stack, entry)
     end
 end
 
--- Creates a change. `removed` and `added` are lists of elements. With
--- `at`, added elements go to that place in the drawing order (1 is below
--- everything).
+-- Creates a change. `removed` and `added` are lists of elements. With a
+-- numeric `at`, added elements go there in drawing order (1 is below
+-- everything); a list gives each added element its insertion position.
 function Ink.change(removed, added, replace, at)
     return { removed = removed or {}, added = added or {}, replace = replace or false, at = at }
 end

@@ -444,6 +444,28 @@ T.case("note document round trip matches the spec", function()
     T.eq(back:next_id("freedraw"), "s3")
 end)
 
+T.case("frames load as readable elements, keep their names and stay untouchable", function()
+    local frame = X.frame("f1", "Notes", 20, 30, 200, 80, 2, 10)
+    frame.macField = "keep me"
+    local doc = { type = "excalidraw", version = 2, elements = { frame }, appState = {}, files = {},
+        kobodraw = { format = 2, id = "n1", created = 1, updated = 2 } }
+    local note = Ink.note_from_table(doc, clock)
+    T.eq(#note.unread, 0)
+    T.eq(note.by_id.f1.name, "Notes")
+    T.eq(note.by_id.f1.macField, "keep me")
+    T.falsy(Ink.DRAWN.frame)
+    T.falsy(Ink.touchable(note.by_id.f1))
+    local saved = codec.decode(codec.encode(note:to_table()))
+    T.eq(saved.elements[1].name, "Notes")
+    T.eq(saved.elements[1].macField, "keep me")
+
+    local remote = new_note()
+    local changed, box = remote:apply_remote({ t = "add", note = remote.id, el = frame })
+    T.truthy(changed)
+    T.eq(remote.by_id.f1.name, "Notes", "a frame from the hub is stored in the visible element list")
+    T.truthy(box[1] <= frame.x and box[2] < frame.y, "the redraw box includes the label above the frame")
+end)
+
 T.case("loading drops deleted elements, keeps unreadable ones apart and completes the rest", function()
     local doc = {
         type = "excalidraw", version = 2, elements = {

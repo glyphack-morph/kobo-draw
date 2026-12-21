@@ -57,6 +57,20 @@ T.case("a changed element is encoded again: a revised copy, a revive, a deletion
     same_doc(DocJson.encode(note:to_table()), codec.encode(note:to_table()))
 end)
 
+T.case("a frame keeps its name and extra fields in the saved document", function()
+    local note = new_note()
+    local frame = Excalidraw.frame("fr1", "Budget 現在", 30, 40, 200, 100, 8, 1765000000000)
+    frame.extraMacField = { retained = true }
+    note:apply(Ink.change({}, { frame }))
+    local saved = codec.decode(DocJson.encode(note:to_table()))
+    T.eq(saved.elements[#saved.elements].name, "Budget 現在")
+    T.same(saved.elements[#saved.elements].extraMacField, { retained = true })
+    local loaded = Ink.note_from_table(saved)
+    local again = codec.decode(DocJson.encode(loaded:to_table()))
+    T.eq(again.elements[#again.elements].name, "Budget 現在")
+    T.same(again.elements[#again.elements].extraMacField, { retained = true })
+end)
+
 T.case("an element that cannot be encoded fails the whole save", function()
     DocJson.forget()
     local note = new_note()

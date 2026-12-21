@@ -72,6 +72,7 @@ Loader.MODULES = {
     "picturebench",
     "picturebench_ui",
     "picture_viewer",
+    "places",
     "protocol",
     "raster",
     "render",

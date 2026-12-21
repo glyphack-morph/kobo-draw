@@ -29,6 +29,7 @@ local RenderText = require("ui/rendertext")
 local Screen = require("device").screen
 
 local Arrowhead = require("kobodraw.arrowhead")
+local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
 local Highlights = require("kobodraw.highlights")
 local Ink = require("kobodraw.ink")
@@ -312,6 +313,49 @@ function Renderer:draw_rectangle(bb, el, view, w, color)
     self:fill(bb, x, y + rh - w, rw, w, color)
     self:fill(bb, x, y, w, rh, color)
     self:fill(bb, x + rw - w, y, w, rh, color)
+end
+
+-- Paints a named frame as a one pixel grey rounded marker. Its label uses
+-- the same text painter as ordinary text, including black text in rough
+-- drag frames. Frames are visible but are never touchable in Ink.
+function Renderer:draw_frame(bb, el, view)
+    local x, y = view:to_screen(el.x, el.y)
+    local w, h = (tonumber(el.width) or 0) * view.scale, (tonumber(el.height) or 0) * view.scale
+    local flat, n = self.outline, 0
+    local r = min(5, max(0, w / 2), max(0, h / 2))
+    local function point(px, py)
+        n = n + 1
+        flat[2 * n - 1], flat[2 * n] = px, py
+    end
+    if r < 1 then
+        point(x, y); point(x + w, y); point(x + w, y + h); point(x, y + h); point(x, y)
+    else
+        local function corner(cx, cy, first)
+            for i = 0, 3 do
+                local a = math.rad(first + i * 30)
+                point(cx + r * cos(a), cy + r * sin(a))
+            end
+        end
+        point(x + r, y)
+        point(x + w - r, y)
+        corner(x + w - r, y + r, -90)
+        point(x + w, y + h - r)
+        corner(x + w - r, y + h - r, 0)
+        point(x + r, y + h)
+        corner(x + r, y + h - r, 90)
+        point(x, y + r)
+        corner(x + r, y + r, 180)
+    end
+    for i = 2 * n + 1, #flat do flat[i] = nil end
+    if self.turning then self:turn(flat, n) end
+    local color = self.rough and Renderer.BLACK or self:color("#868e96")
+    self:draw_outline(bb, flat, 1, color, 2 * n)
+    if type(el.name) == "string" and el.name ~= "" then
+        local size = Excalidraw.FRAME_FONT_SIZE
+        self:draw_text(bb, { x = el.x, y = el.y - size * Excalidraw.LINE_HEIGHT, text = el.name,
+            fontSize = size, lineHeight = Excalidraw.LINE_HEIGHT, textAlign = "left",
+            width = self:measure_line(el.name, size) }, view, color)
+    end
 end
 
 -- Draws a flat list x1, y1, x2, y2, ... of screen points as joined
@@ -916,6 +960,10 @@ end
 function Renderer:paint_element(bb, el, view, t)
     local rough = self.rough
     local color = rough and Renderer.BLACK or self:color(el.strokeColor, el.opacity)
+    if t == "frame" then
+        self:draw_frame(bb, el, view)
+        return
+    end
     if t == "text" then
         self:draw_text(bb, el, view, color)
         return

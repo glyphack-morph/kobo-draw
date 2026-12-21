@@ -706,7 +706,7 @@ T.case("a frame from the computer is never erased or selected; ink moved out of 
     c:on_button("clear")
     Env.press_top("Clear")
     T.falsy(note.by_id[child.id], "Clear takes the rectangle")
-    T.truthy(note.by_id[frame.id], "and leaves the frame it does not show")
+    T.truthy(note.by_id[frame.id], "and leaves the place marker")
     c:deselect()
     Env.shows_full_render(c, "after the frame")
     Env.check_errors()

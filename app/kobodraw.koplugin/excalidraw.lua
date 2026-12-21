@@ -18,6 +18,7 @@ Excalidraw.SOURCE = "kobo-draw"
 Excalidraw.FONT_FAMILY = 5
 Excalidraw.LINE_HEIGHT = 1.25
 Excalidraw.CHAR_WIDTH = 0.6
+Excalidraw.FRAME_FONT_SIZE = 14
 
 -- Defaults shared by every element.
 local function common_defaults()
@@ -79,6 +80,9 @@ local function type_defaults(t)
             scale = codec.array({ 1, 1 }),
             crop = codec.null,
         }
+    end
+    if t == "frame" then
+        return { name = codec.null }
     end
     if t == "text" then
         return {
@@ -215,6 +219,15 @@ function Excalidraw.box(id, el_type, color, stroke_width, x1, y1, x2, y2, seed, 
     local el = owned(id, el_type, math.min(x1, x2), math.min(y1, y2), color, stroke_width, seed, now_ms)
     el.width = math.abs(x2 - x1)
     el.height = math.abs(y2 - y1)
+    return Excalidraw.complete(el)
+end
+
+-- Frame marker. Its name is kept as an Excalidraw field; its box only
+-- marks a place and never owns or clips the ink inside it.
+function Excalidraw.frame(id, name, x, y, width, height, seed, now_ms)
+    local el = owned(id, "frame", x, y, "#868e96", 1, seed, now_ms)
+    el.width, el.height = width, height
+    el.name = name == nil and codec.null or name
     return Excalidraw.complete(el)
 end
 

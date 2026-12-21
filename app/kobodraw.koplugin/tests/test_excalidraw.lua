@@ -30,6 +30,7 @@ local EXPECTED = {
         "startArrowhead", "startBinding" }),
     text = with(BASE, { "autoResize", "containerId", "fontFamily", "fontSize", "lineHeight",
         "originalText", "text", "textAlign", "verticalAlign" }),
+    frame = with(BASE, { "name" }),
 }
 
 local function decoded(el)
@@ -102,6 +103,16 @@ T.case("text defaults and size estimate", function()
     T.truthy(w > 0 and h > 0)
     local w2 = X.text_size("\226\130\172\226\130\172", 10)
     T.near(w2, 12)
+end)
+
+T.case("frame keeps its name and Excalidraw base fields", function()
+    local f = X.frame("f1", "Budget", 10, 20, 200, 80, 4, 5)
+    T.same(T.keys(f), EXPECTED.frame)
+    T.eq(f.type, "frame"); T.eq(f.name, "Budget")
+    T.eq(f.width, 200); T.eq(f.height, 80)
+    T.eq(codec.decode(codec.encode(f)).name, "Budget")
+    local unnamed = X.complete({ id = "f2", type = "frame", x = 0, y = 0, width = 0, height = 0 })
+    T.truthy(codec.is_null(unnamed.name))
 end)
 
 T.case("complete keeps fields that are already set", function()

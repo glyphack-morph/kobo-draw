@@ -22,6 +22,7 @@ local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
 local Canvas = require("kobodraw.canvas_widget")
 local ImageFiles = require("kobodraw.image_files")
 local Paper = require("kobodraw.paper")
+local Excalidraw = require("kobodraw.excalidraw")
 
 local plugin = KoboDraw:new{}
 local shared = plugin.shared
@@ -455,6 +456,10 @@ end)
 T.case("save, close and reload keep elements, pattern and pictures", function()
     local c = canvas()
     local id = c.note.id
+    local x, y = c.view:to_canvas(320, 360)
+    local frame = Excalidraw.frame("roundtrip-frame", "Saved place", x, y, 120 / c.view.scale,
+        80 / c.view.scale, 72, c.note:now_ms())
+    c:on_remote({ t = "add", note = id, el = frame })
     local n = #c.note.elements
     local files = 0
     for _ in pairs(c.note.files) do files = files + 1 end
@@ -465,6 +470,7 @@ T.case("save, close and reload keep elements, pattern and pictures", function()
     T.eq(UIManagerStandby(), 0, "standby allowed again")
     local back = assert(shared.store:load(id))
     T.eq(#back.elements, n)
+    T.eq(back.by_id[frame.id].name, "Saved place", "the frame name survives save and load")
     T.eq(Paper.of(back), "grid")
     local back_files = 0
     for fid in pairs(back.files) do
@@ -479,6 +485,7 @@ T.case("save, close and reload keep elements, pattern and pictures", function()
     T.truthy(c)
     T.eq(#c.note.elements, n)
     T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "the reopened note shows everything")
+    c:on_remote({ t = "delete", note = id, ids = { frame.id } })
     Env.check_errors()
 end)
 
@@ -711,6 +718,26 @@ T.case("changes from the hub to a selected element", function()
     c:on_remote({ t = "delete", note = c.note.id, ids = { el.id } })
     T.falsy(c.selection, "the selection went with it")
     T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "after a remote delete")
+    Env.check_errors()
+end)
+
+T.case("a frame from the hub redraws its outline and label", function()
+    local c = canvas()
+    local before = full_render(c, false)
+    local x, y = c.view:to_canvas(180, 240)
+    local frame = Excalidraw.frame("hub-frame", "From Mac", x, y, 120 / c.view.scale, 80 / c.view.scale,
+        71, c.note:now_ms())
+    c:on_remote({ t = "add", note = c.note.id, el = frame })
+    T.truthy(c.note.by_id[frame.id], "the remote frame is in the note")
+    T.truthy(differing(before, c.canvas_bb, 0, 0, c.sw, c.sh) > 0, "the outline and label changed the canvas")
+    T.eq(differing(full_render(c, false), c.canvas_bb, 0, 0, c.sw, c.sh), 0, "the frame matches a clean redraw")
+    local sx, sy = c.view:to_screen(frame.x + 20 / c.view.scale, frame.y)
+    local normal = c.canvas_bb:getPixel(math.floor(sx), math.floor(sy)):getColorRGB32()
+    local fast = full_render(c, true):getPixel(math.floor(sx), math.floor(sy)):getColorRGB32()
+    T.truthy(normal.r < 250, "the frame outline is grey in a clean render")
+    T.eq(fast.r, 0, "the grey outline is black in a fast frame")
+    c:on_remote({ t = "delete", note = c.note.id, ids = { frame.id } })
+    T.falsy(c.note.by_id[frame.id], "a remote frame deletion is applied")
     Env.check_errors()
 end)
 
