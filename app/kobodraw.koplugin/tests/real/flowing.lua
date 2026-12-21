@@ -13,7 +13,11 @@ and a pen swipe turn the page; ink shows over the page in the reader; the page k
 the setting; after a layout change the old ink is not drawn, its note
 opens on the picture of its page and a new note of the same page number
 is a note of its own, and once the old layout is back its ink is drawn
-again; scroll mode and a book being laid out again open nothing and say
+again; the note's anchor (where its page is in the text) finds the page
+of the new layout that holds the old page's start, by crengine's own text
+and xpointers, shows the grey flag there, lists the note at that page,
+and Draw on this page there asks first and opens the old note on its
+picture; scroll mode and a book being laid out again open nothing and say
 why. Times of opening the canvas are logged (run.sh's reader.lua logs the
 same for a PDF).
 ]]
@@ -233,22 +237,101 @@ local function main(ui)
 
     local font = ui.document.configurable.font_size
     local first_layout = FlowingPage.layout(ui.document)
-    T.case("another font size: the old ink is not drawn; its note is listed and opens on its picture", function()
+    local cre = ui.document._document
+    -- The text crengine gives of page n of the layout shown.
+    local function page_text(n)
+        local text = cre:getTextFromXPointers(cre:getPageXPointer(n), cre:getPageXPointer(n + 1), false)
+        cre:clearSelection()
+        return text or ""
+    end
+    -- The grey flag of notes of another layout, in the reader: its rect.
+    local mm = Screen:getDPI() / 25.4
+    local fx, fy, fw, fh = PageOverlay.moved_flag_rect(0, 0, SW, 0, mm)
+    local function grey_flag(bb, alone)
+        return exact_diff(bb, fx, fy, alone, fx, fy, fw, fh) > fw * fh / 2
+    end
+    -- Draw on this page: when the window of notes of another layout shows,
+    -- the button with `text` (or the page's own note); the window, if any.
+    local function draw_here(text)
+        PageNotes.open(plugin)
+        wait(1)
+        local top = UIManager._window_stack[#UIManager._window_stack].widget
+        if top.title ~= Messages.page_notes_moved() then
+            return nil
+        end
+        for _, row in ipairs(top.buttons) do
+            for _, b in ipairs(row) do
+                if b.text == (text or "Draw on this page") then
+                    b.callback()
+                    wait(1)
+                    return top
+                end
+            end
+        end
+        error("no button " .. tostring(text))
+    end
+    local anchor_page
+    T.case("the note has its anchor: where its page is in the text, with the page's text and chapter", function()
+        local a = store:load(first_id).page.anchor
+        T.truthy(a and a.from and a.to and a.text, "no anchor")
+        if not a then return end
+        note("anchor:", a.from, a.to, a.chapter, #a.text, "bytes of text")
+        T.eq(a.from, cre:getPageXPointer(START), "not the page's start")
+        T.eq(a.text, page_text(START):sub(1, #a.text), "not the page's text")
+        T.truthy(#a.text > 200, "the text is short")
+    end)
+    T.case("another font size: the old ink is not drawn; the note is placed on the page that holds its text, flagged, listed there, and opens on its picture", function()
         ui:handleEvent(Event:new("SetFontSize", font + 2))
         wait(0.5)
-        ui:handleEvent(Event:new("GotoPage", START))
-        wait(0.5)
-        note("layout now:", FlowingPage.layout(ui.document))
-        T.truthy(FlowingPage.layout(ui.document) ~= first_layout, "the layout did not change")
-        local now = grab(ui)
-        local alone = page_alone(START)
-        local n = exact_diff(now, 0, 0, alone, 0, 0, SW, SH - 80)
-        note("pixels of the reader's page that are not crengine's own page:", n)
-        T.eq(n, 0, "ink is drawn over a page of another layout")
-        now:free()
-        alone:free()
+        local layout = FlowingPage.layout(ui.document)
+        note("layout now:", layout)
+        T.truthy(layout ~= first_layout, "the layout did not change")
+        local a = store:load(first_id).page.anchor
+        anchor_page = FlowingPage.anchor_page(ui.document, layout, a.from)
+        note("the old page " .. START .. " starts on page", anchor_page, "of the new layout")
+        T.truthy(anchor_page, "the anchor is not found")
+        -- The page found holds the old page's start: by xpointers and by
+        -- crengine's own text.
+        T.truthy(cre:compareXPointers(cre:getPageXPointer(anchor_page), a.from) >= 0
+            and cre:compareXPointers(a.from, cre:getPageXPointer(anchor_page + 1)) == 1, "the start is not inside that page")
+        local first_words = a.text:match("^%s*(%S+%s+%S+%s+%S+)")
+        note("the old page starts with:", first_words)
+        T.truthy(first_words and page_text(anchor_page):find(first_words, 1, true)
+            or (page_text(anchor_page) .. " " .. page_text(anchor_page + 1)):find(first_words, 1, true),
+            "the old page's first words are not on the page found")
+        T.truthy(page_text(anchor_page):find(a.text:match("^%s*(%S+)"), 1, true), "not even its first word")
+        for _, n in ipairs({ START, anchor_page }) do
+            ui:handleEvent(Event:new("GotoPage", n))
+            wait(0.5)
+            local now = grab(ui)
+            local alone = page_alone(n)
+            local diff = exact_diff(now, 0, 0, alone, 0, 0, fx - 1, SH - 80)
+            note("page", n, "pixels of the reader's page that are not crengine's own page, left of the flags:", diff)
+            T.eq(diff, 0, "ink is drawn over a page of another layout")
+            T.eq(grey_flag(now, alone), n == anchor_page, "the grey flag on page " .. n)
+            if n == anchor_page then
+                shot("flowing-04-moved-flag")
+            end
+            now:free()
+            alone:free()
+        end
+        local calls, real = 0, cre.getPageFromXPointer
+        -- Paints ask crengine nothing more: what it found is kept.
+        local mt = getmetatable(cre)
+        local index = mt and mt.__index
+        if type(index) == "table" then
+            index.getPageFromXPointer = function(...) calls = calls + 1 return real(...) end
+        end
+        for __ = 1, 3 do
+            UIManager:setDirty(ui, "full")
+            UIManager:forceRePaint()
+        end
+        if type(index) == "table" then
+            index.getPageFromXPointer = real
+            T.eq(calls, 0, "crengine asked again at a paint")
+        end
         local texts = page_texts()
-        T.same(texts, { "p. " .. START .. " (other layout)" })
+        T.same(texts, { "p. " .. anchor_page .. " (written in another layout)" })
         local items = PageOverlay.page_items(plugin:page_notes_opts())
         items[1].callback()
         wait(1)
@@ -260,17 +343,32 @@ local function main(ui)
         note("dark pixels of the picture on screen:", text)
         T.truthy(text > 5000, "the picture of the page does not show")
         now:free()
-        shot("flowing-04-other-layout-on-picture")
+        shot("flowing-05-other-layout-on-picture")
         if oc then
             oc:onClose()
             wait(0.5)
         end
     end)
 
+    T.case("Draw on this page where the old note lies asks first; the old note opens on its picture", function()
+        ui:handleEvent(Event:new("GotoPage", anchor_page))
+        wait(0.5)
+        local dialog = draw_here("Note of p. " .. START .. " in the other layout")
+        T.truthy(dialog, "no window")
+        local oc = Canvas.current()
+        T.eq(oc and oc.note.id, first_id, "not the old note")
+        T.truthy(oc and oc.backdrop and oc.backdrop.picture, "not on its picture")
+        if oc then
+            oc:onClose()
+            wait(0.5)
+        end
+        ui:handleEvent(Event:new("GotoPage", START))
+        wait(0.5)
+    end)
+
     local second_id
     T.case("a new note of the same page number under the new layout is a note of its own", function()
-        PageNotes.open(plugin)
-        wait(1)
+        draw_here()
         local nc = Canvas.current()
         T.truthy(nc and nc.pages, "no page canvas")
         T.truthy(nc.note.id ~= first_id, "the old note opened")
@@ -279,8 +377,11 @@ local function main(ui)
         wait(1)
         second_id = nc.note.id
         nc:onClose()
-        wait(1)
-        T.same(page_texts(), { "p. " .. START, "p. " .. START .. " (other layout)" })
+        wait(PageNotes.PICTURE_WAIT * 3)
+        local moved = "p. " .. anchor_page .. " (written in another layout)"
+        T.same(page_texts(), anchor_page < START and { moved, "p. " .. START } or { "p. " .. START, moved })
+        local a = store:load(second_id).page.anchor
+        T.truthy(a and a.from == cre:getPageXPointer(START), "the new note got no anchor")
     end)
 
     T.case("back to the first font size: the first note's ink is drawn again, the second's is not", function()
@@ -298,7 +399,9 @@ local function main(ui)
         T.eq(exact_diff(now, rx, sy, alone, rx, sy, rw, math.floor(SH * 0.05)), 0, "the second note's ink is drawn")
         now:free()
         alone:free()
-        T.same(page_texts(), { "p. " .. START, "p. " .. START .. " (other layout)" })
+        local back = FlowingPage.anchor_page(ui.document, first_layout, store:load(second_id).page.anchor.from)
+        local moved = "p. " .. back .. " (written in another layout)"
+        T.same(page_texts(), back < START and { moved, "p. " .. START } or { "p. " .. START, moved })
         T.truthy(store:load(second_id), "the second note is gone")
     end)
 
