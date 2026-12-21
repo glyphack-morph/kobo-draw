@@ -548,3 +548,40 @@ func TestHubPagePictureArrivesLater(t *testing.T) {
 		}
 	}
 }
+
+// TestHubPageAnchorKept: the anchor of a page (where it is in the book's
+// text) reaches the book file, in both kinds of export: the label names
+// the chapter and the page element keeps the text; an edit of the ink in
+// the file and the plugin's way of writing it leave the note's anchor as
+// it was.
+func TestHubPageAnchorKept(t *testing.T) {
+	anchor := note.Anchor{From: "/body/DocFragment[3]/body/p[12]/text().57", To: "/body/DocFragment[3]/body/p[15]/text().8",
+		Text: "It was the best of times,\nit was the worst of times", Chapter: "Book the First"}
+	for _, obsidian := range []bool{false, true} {
+		p := epubPage("n1", 68, "1339990873 68 1264x1680", "ink")
+		p.Kobodraw.Page.Anchor = anchor
+		h := bookHub(t, obsidian, p)
+		id := bookFile(p)
+		path := writeCanvas(t, h, id)
+		got, _ := sceneOf(t, path)
+		if got["label_68"].Text != "p. 68, Book the First" {
+			t.Errorf("obsidian %v: label %q", obsidian, got["label_68"].Text)
+		}
+		if !strings.Contains(string(got["page_68"].CustomData), `"text":"It was the best of times,\nit was the worst of times"`) {
+			t.Errorf("obsidian %v: page customData %s", obsidian, got["page_68"].CustomData)
+		}
+		if obsidian && !strings.Contains(readString(t, path), "p. 68, Book the First") {
+			t.Errorf("the chapter is not among the file's searchable texts")
+		}
+		editCanvas(t, path, func(els []map[string]any) []map[string]any {
+			elByID(t, els, "n1_ink")["x"] = 40.0
+			changedOnMac(elByID(t, els, "n1_ink"))
+			return els
+		})
+		readCanvas(h, id)
+		held := heldNote(t, h, "n1")
+		if el, _ := held.Element("ink"); el.X != 40 || held.Kobodraw.Page.Anchor != anchor {
+			t.Errorf("obsidian %v: after the Mac edit: %+v %+v", obsidian, held.Elements, held.Kobodraw.Page)
+		}
+	}
+}

@@ -178,7 +178,13 @@ raw document (base/cre.cpp):
   _smooth_scaling;
 - _document:getCurrentPos(), gotoPage(n), gotoPos(pos) and
   drawCurrentPage(bb, color, ...), which draws the page crengine is on into
-  the whole of bb: 32 bit with color, 8 bit without.
+  the whole of bb: 32 bit with color, 8 bit without;
+- _document:getPageXPointer(n), getPageFromXPointer(xp),
+  isXPointerInDocument(xp), getTextFromXPointers(xp0, xp1) and
+  clearSelection(), over a text of numbered words that flows into pages
+  of FakeDocument.words_per_page(size) words: page n starts at word
+  (n - 1) * that, xpointer "/body/w[k]", text "w<k>" separated by spaces.
+  doc.selected is true while getTextFromXPointers left a selection.
 
 A page is white with lines of dark "words" `size` pixels high (the layout:
 a new size moves every line, as a new font size does), the first word of
@@ -208,6 +214,11 @@ function FakeDocument.flowing_color_at(n, size, w, h, x, y, color)
         end
     end
     return found
+end
+
+-- The words of a page of the layout `size`: fewer as the font grows.
+function FakeDocument.words_per_page(size)
+    return math.floor(4800 / (size * size))
 end
 
 -- opts: pages (default 30), size (the layout, default 12).
@@ -316,6 +327,40 @@ function FakeDocument.flowing(opts)
             local c = r[5] == FakeDocument.RED and not color and FakeDocument.GREY or r[5]
             bb:paintRectRGB32(r[1], r[2], r[3], r[4], Blitbuffer.ColorRGB32(c[1], c[2], c[3], 0xFF))
         end
+    end
+    -- The document whose layout counts: the reader's copy of this one
+    -- when tests/page_reader.lua made one (cre.owner).
+    local function book() return cre.owner or doc end
+    local function word_of(p)
+        return tonumber(tostring(p):match("^/body/w%[(%d+)%]$"))
+    end
+    book().anchor_calls = 0
+    function cre:getPageXPointer(n)
+        return string.format("/body/w[%d]", (n - 1) * FakeDocument.words_per_page(book().size))
+    end
+    function cre:isXPointerInDocument(p)
+        local k = word_of(p)
+        return k ~= nil and k < book().pages * FakeDocument.words_per_page(12)
+    end
+    function cre:getPageFromXPointer(p)
+        book().anchor_calls = book().anchor_calls + 1
+        local k = word_of(p)
+        if not k then
+            return 1
+        end
+        return math.min(book().pages, math.floor(k / FakeDocument.words_per_page(book().size)) + 1)
+    end
+    function cre:getTextFromXPointers(p0, p1)
+        local a, b = word_of(p0), word_of(p1)
+        local out = {}
+        for k = a, b - 1 do
+            out[#out + 1] = "w" .. k
+        end
+        book().selected = true
+        return table.concat(out, " ")
+    end
+    function cre:clearSelection()
+        book().selected = false
     end
     doc._document = cre
     return doc

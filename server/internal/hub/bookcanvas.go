@@ -473,6 +473,7 @@ func (e *exporter) renderBook(id string, notes []*note.Note) bookRender {
 		for i, p := range pages {
 			r.shown = append(r.shown, p.Notes...)
 			pages[i].Picture = e.pagePicture(p.Notes)
+			pages[i].Anchor = note.PageAnchor(p.Notes)
 		}
 		if len(pages) > 0 {
 			columns = append(columns, note.CanvasColumn{Layout: ns[0].PageOf().Layout, Pages: pages})

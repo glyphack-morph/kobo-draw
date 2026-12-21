@@ -637,13 +637,16 @@ end
 -- Short summary used for listings and the welcome comparison. files lists
 -- the file ids the note's pictures show; book is { id, file } of the book
 -- of a book note or page note, page the page number of a page note,
--- layout its layout and picture the file id of the picture of its page
--- (flowing books only), empty as is_empty.
+-- layout its layout, picture the file id of the picture of its page and
+-- anchor the xpointer of where the page started in the text (from of
+-- Book.anchor, without the text, which the index need not hold; flowing
+-- books only), empty as is_empty.
 function Note:summary()
     local book = self.book and { id = self.book.id, file = self.book.file } or nil
     local page = self.page or {}
     return { id = self.id, name = self.name, created = self.created, updated = self.updated, files = self:file_ids(),
-        book = book, page = page.n, layout = page.layout, picture = page.picture, empty = self:is_empty() }
+        book = book, page = page.n, layout = page.layout, picture = page.picture, anchor = page.anchor and page.anchor.from,
+        empty = self:is_empty() }
 end
 
 -- True when the note holds nothing of the owner's: no element (also none

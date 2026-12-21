@@ -574,12 +574,17 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 		head := snap.Clone()
 		head.Elements = nil
 		*n = *head
-	} else if p, sp := n.Kobodraw.Page, snap.Kobodraw.Page; p != nil && sp != nil && p.Picture == "" && sp.Picture != "" {
-		// The picture of the page is the tablet's alone, so an older
-		// document still brings it: a change made on the Mac while the
-		// tablet was away must not leave the page without its picture.
+	} else if p, sp := n.Kobodraw.Page, snap.Kobodraw.Page; p != nil && sp != nil {
+		// The picture of the page and its anchor are the tablet's alone,
+		// so an older document still brings them: a change made on the
+		// Mac while the tablet was away must not leave the page without.
 		page := *p
-		page.Picture = sp.Picture
+		if page.Picture == "" {
+			page.Picture = sp.Picture
+		}
+		if page.Anchor == (Anchor{}) {
+			page.Anchor = sp.Anchor
+		}
 		n.Kobodraw.Page = &page
 	}
 	n.Elements = merged

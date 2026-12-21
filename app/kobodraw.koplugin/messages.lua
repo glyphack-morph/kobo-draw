@@ -360,6 +360,12 @@ function Messages.page_notes_rendering()
     return _("The book is still being laid out again after a change. Draw on this page works once that is done, in a few seconds.")
 end
 
+-- Draw on this page on a page where notes written in another layout of
+-- the book now lie (page_overlay.lua, moved).
+function Messages.page_notes_moved()
+    return _("Notes written on this page with another layout of the book (font, margins or the like). They open on a picture of the page as it was.")
+end
+
 -- A note of a page of a flowing book made with another layout, which has
 -- no picture of its page.
 function Messages.no_page_picture()

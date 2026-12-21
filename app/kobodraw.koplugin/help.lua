@@ -82,7 +82,7 @@ Notes beside a page, in Draw > Settings > Notes and books, picks how the book sh
 
 The note of a page you leave is saved; when that fails a message says so and the note stays open. A page you only looked at leaves nothing behind. Notes in this book lists the pages that have one.
 
-In books that flow their text (EPUB and the like) the pages depend on the font, its size, the margins and the like. A note belongs to the page as it was when you wrote it: change the font size and the text moves, so the old notes are no longer drawn over the page. Notes in this book lists them as "(other layout)"; tap one to see it over a picture of its page as it was. You can write a new note on the same page number. Set the font back and the old notes show over the text again.
+In books that flow their text (EPUB and the like) the pages depend on the font, its size, the margins and the like. A note belongs to the page as it was when you wrote it: change the font size and the text moves, so the old notes are no longer drawn over the page. Each note also keeps where its page is in the book and the page's text, so after a change it can still be found: the page that now holds the start of that text shows a small grey flag at its right edge, under the blue one, and Notes in this book lists the note at that page, marked "(written in another layout)". Draw on this page there first asks whether to open the page's own note or the old one. An old note opens over a picture of its page as it was; its ink is never drawn over the new text. Notes made before this version learn where their page is the next time the book shows them in their own layout. You can write a new note on the same page number. Set the font back and the old notes show over the text again.
 
 With all pages on one canvas this is the note of the whole book: the free sheet (the book's own note, see Notes in this book) lies above page 1. Scroll up past page 1, press the back page button on page 1, or tap Sheet on the side bar (a sheet above a page with an arrow) to get there; tap Sheet again to go back to the page you came from. What you write above page 1 goes to the sheet. The sheet shows at the size it has when opened alone; it does not grow while the note is open, so ink you add below its end runs over page 1 until the next time you open the note. The highlighter makes nothing on the sheet, and the page buttons go from the sheet to page 1.
 
@@ -100,7 +100,7 @@ A book has one note. It holds the pages of the book with what you wrote beside t
 In a book, Draw > Notes in this book lists what is in the note:
 - Free sheet, always first: opens the note at the free sheet. The first time, it makes the book's note.
 - The drawings of highlights and pictures, each with its chapter and page. Tap one to open it.
-- The pages with notes, in page order. Tap one to go to that page in the book. Pages written with another font or layout come last, marked "(other layout)"; see Draw on this page.
+- The pages with notes, in page order. Tap one to go to that page in the book. Pages written with another font or layout are listed at the page that now holds their text, marked "(written in another layout)"; those whose place is not known come last, marked "(other layout)". See Draw on this page.
 - When there is nothing yet, a line says how to start.
 - Picture of this page, last (see Picture of this page).
 

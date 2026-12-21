@@ -31,6 +31,16 @@ the layout shown are painted (Store:book_pages); in scroll mode, with two
 pages side by side and while KOReader lays the book out again no page
 shows (FlowingPage.unready), so no ink is painted then.
 
+Notes of another layout. A note of another layout whose page block has
+an anchor (where its page was in the text, book.lua) is placed on the
+page of the layout shown that holds the anchor's start (moved, through
+FlowingPage.anchor_page, which asks crengine once per anchor and layout,
+so a paint only looks it up). That page shows a grey flag under the
+right one for it, never its ink: the words moved, and old ink is never
+drawn over other text. Notes in this book lists it at that page. The
+first paint of each layout tells the plugin (opts.layout_shown) so the
+notes of that layout get their anchor (PageNotes.fill_anchors).
+
 A page note's page lies at x 0..page.w, y 0..page.h in note units, so the
 note shows with the scale zoom * native page width / page.w, its origin on
 the page's top left corner, clipped to the page's rect on screen: ink
@@ -81,6 +91,10 @@ PageOverlay.FLAG_COLOR = Ink.PALETTE[4]
 PageOverlay.FLAG_W_MM = 2
 PageOverlay.FLAG_H_MM = 6
 PageOverlay.FLAG_TOP_MM = 4
+-- The flag of notes written in another layout whose place in the text is
+-- on this page (moved): grey, this far below the right flag.
+PageOverlay.MOVED_COLOR = Ink.PALETTE[2]
+PageOverlay.MOVED_GAP_MM = 2
 
 local function round(v)
     return floor(v + 0.5)
@@ -160,6 +174,55 @@ function PageOverlay.flag_rect(side, x, y, w, top, mm)
     return side == "left" and x or x + w - fw, fy, fw, fh
 end
 
+-- The flag of notes written in another layout (moved) on the page shown
+-- at the screen rect (x, y, w, h), as flag_rect: under the right flag.
+function PageOverlay.moved_flag_rect(x, y, w, top, mm)
+    local fx, fy, fw, fh = PageOverlay.flag_rect("right", x, y, w, top, mm)
+    return fx, fy + fh + round(PageOverlay.MOVED_GAP_MM * mm), fw, fh
+end
+
+-- The notes of a flowing book written in another layout that have an
+-- anchor, by the page of the layout shown that holds the anchor's start:
+-- { [page] = { { id, n (its own page), empty }, ... } }, each list in
+-- the order of the notes' own pages. `layout` is the layout shown
+-- (FlowingPage.layout), `notes` the book's page notes (Store:page_notes).
+-- Only for a book that is laid out (not FlowingPage.unready). The one
+-- place that decides where a note of another layout is now.
+function PageOverlay.moved(document, layout, notes)
+    local out = {}
+    for other, pages in pairs(notes) do
+        if other ~= layout then
+            for n, p in pairs(pages) do
+                local at = p.anchor and FlowingPage.anchor_page(document, layout, p.anchor)
+                if at then
+                    out[at] = out[at] or {}
+                    table.insert(out[at], { id = p.id, n = n, empty = p.empty })
+                end
+            end
+        end
+    end
+    for __, list in pairs(out) do
+        table.sort(list, function(a, b)
+            if a.n ~= b.n then
+                return a.n < b.n
+            end
+            return a.id < b.id
+        end)
+    end
+    return out
+end
+
+-- True when a list of moved notes (moved) has one that is not empty.
+local function any_ink(list)
+    for __, m in ipairs(list or {}) do
+        if not m.empty then
+            return true
+        end
+    end
+    return false
+end
+PageOverlay.any_ink = any_ink
+
 local function px_per_mm()
     local screen = Device.screen
     local dpi = screen.getDPI and screen:getDPI() or 300
@@ -186,6 +249,8 @@ Shows the page notes of the book in a reader. opts:
   store     the notes store
   settings  the plugin's settings (pen and shape widths)
   book()    the book block of the open book, or nil
+  layout_shown(layout)  optional: called at the first paint of each
+            layout of a flowing book
 Returns the overlay, or nil.
 ]]
 function PageOverlay.attach(opts)
@@ -197,6 +262,9 @@ function PageOverlay.attach(opts)
         store = opts.store,
         settings = opts.settings,
         book = opts.book,
+        layout_shown = opts.layout_shown,
+        -- The last layout told to layout_shown.
+        layout_told = nil,
         renderer = Renderer.new{ width_multiplier = opts.settings:get("width_multiplier") },
         -- What is held of the pages last painted, by page number:
         -- { id, note (nil when it does not load), left, right, images }.
@@ -251,18 +319,30 @@ end
 function Overlay:paint(bb, x, y)
     local book = self.book()
     local places = book and PageOverlay.places(self.view, x, y) or {}
-    local pages = places[1] and self.store:book_pages(book, FlowingPage.layout(self.ui.document))
     local keep = {}
-    if pages and next(pages) then
+    if places[1] then
+        local document = self.ui.document
+        local layout = FlowingPage.layout(document)
+        local notes = self.store:page_notes(book)
+        local pages = notes[layout or ""] or {}
+        local moved = layout and PageOverlay.moved(document, layout, notes) or {}
+        if layout and layout ~= self.layout_told and self.layout_shown then
+            self.layout_told = layout
+            self.layout_shown(layout)
+        end
         for __, place in ipairs(places) do
             local p = pages[place.page]
+            local entry
             if p and not p.empty then
-                local entry = self.shown[place.page]
+                entry = self.shown[place.page]
                 if not (entry and entry.id == p.id) then
                     entry = self:load(p.id)
                 end
                 keep[place.page] = entry
-                self:paint_page(bb, place, entry)
+            end
+            local others = any_ink(moved[place.page])
+            if entry or others then
+                self:paint_page(bb, place, entry, others)
             end
         end
     end
@@ -294,8 +374,11 @@ function Overlay:load(id)
         images = Images.new(CanvasPictures.copy_options(store, id, screen:getWidth(), screen:getHeight())) }
 end
 
-function Overlay:paint_page(bb, place, entry)
+-- Paints at `place` the note `entry` (load; nil for none) with its flags,
+-- and the flag of notes written in another layout when `others`.
+function Overlay:paint_page(bb, place, entry, others)
     local native = PageBackdrop.size(self.ui.document, place.page)
+    entry = entry or {}
     local note = entry.note
     local page = note and note.page or native
     local view, x, y, w, h = PageOverlay.layout(place, native.w, page)
@@ -323,28 +406,54 @@ function Overlay:paint_page(bb, place, entry)
         local fx, fy, fw, fh = PageOverlay.flag_rect("right", x, y, w, top, mm)
         r:fill(bb, fx, fy, fw, fh, color)
     end
+    if others then
+        local fx, fy, fw, fh = PageOverlay.moved_flag_rect(x, y, w, top, mm)
+        r:fill(bb, fx, fy, fw, fh, r:color(PageOverlay.MOVED_COLOR))
+    end
 end
 
 -- The pages with notes, for Notes in this book (main.lua): the pages of
--- the open book that have a page note, in page order, then those of a
--- flowing book made with another layout, marked. A tap goes to the page,
--- or opens a note of another layout on the picture of its page
--- (opts.open_other(id)). Nothing here deletes: the notes of a book go
--- only with the whole note of the book (NotesBrowser.delete_book).
--- opts: ui, store, book() as for attach, and open_other(id).
+-- the open book that have a page note, in page order, with those of a
+-- flowing book written in another layout that have an anchor at the page
+-- that holds it now (moved), marked; then the other notes of another
+-- layout, marked. A tap goes to the page, or opens a note of another
+-- layout on the picture of its page (opts.open_other(id)). Nothing here
+-- deletes: the notes of a book go only with the whole note of the book
+-- (NotesBrowser.delete_book). While KOReader lays the book out again no
+-- note is placed. opts: ui, store, book() as for attach, and
+-- open_other(id).
 function PageOverlay.page_items(opts)
     local ui = opts.ui
     local book = opts.book()
-    local now = ui and FlowingPage.layout(ui.document) or ""
+    local document = ui and ui.document
+    local now = document and FlowingPage.layout(document) or ""
+    local notes = book and opts.store:page_notes(book) or {}
+    local at = {}
+    if FlowingPage.is(document) and not FlowingPage.unready(ui) then
+        for page, list in pairs(PageOverlay.moved(document, now, notes)) do
+            for __, m in ipairs(list) do
+                at[m.id] = page
+            end
+        end
+    end
+    -- rank: 1 a note of the layout shown, 2 one of another layout placed
+    -- at page `at`, 3 one of another layout that cannot be placed.
     local list = {}
-    for layout, pages in pairs(book and opts.store:page_notes(book) or {}) do
+    for layout, pages in pairs(notes) do
         for n, p in pairs(pages) do
-            list[#list + 1] = { n = n, p = p, other = layout ~= now }
+            local rank = layout == now and 1 or (at[p.id] and 2 or 3)
+            list[#list + 1] = { n = n, p = p, rank = rank, shown = rank == 2 and at[p.id] or n }
         end
     end
     table.sort(list, function(a, b)
-        if a.other ~= b.other then
-            return not a.other
+        if (a.rank == 3) ~= (b.rank == 3) then
+            return b.rank == 3
+        end
+        if a.shown ~= b.shown then
+            return a.shown < b.shown
+        end
+        if a.rank ~= b.rank then
+            return a.rank < b.rank
         end
         if a.n ~= b.n then
             return a.n < b.n
@@ -355,7 +464,10 @@ function PageOverlay.page_items(opts)
     for __, e in ipairs(list) do
         local n, p = e.n, e.p
         local text
-        if e.other then
+        if e.rank == 2 then
+            text = p.empty and T(_("p. %1 (written in another layout, empty)"), e.shown)
+                or T(_("p. %1 (written in another layout)"), e.shown)
+        elseif e.rank == 3 then
             text = p.empty and T(_("p. %1 (other layout, empty)"), n) or T(_("p. %1 (other layout)"), n)
         else
             text = p.empty and T(_("p. %1 (empty)"), n) or T(_("p. %1"), n)
@@ -363,7 +475,7 @@ function PageOverlay.page_items(opts)
         items[#items + 1] = {
             text = text,
             callback = function()
-                if e.other then
+                if e.rank ~= 1 then
                     opts.open_other(p.id)
                 else
                     BookUI.go_to({ page = n, file = book.file, id = book.id, title = book.title }, book)

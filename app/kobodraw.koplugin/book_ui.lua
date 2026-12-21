@@ -63,7 +63,7 @@ function BookUI.book_of(ui)
 end
 
 -- The title of the chapter at a page number or xpointer, or "".
-local function chapter_at(ui, where)
+function BookUI.chapter(ui, where)
     if not ui.toc then
         return ""
     end
@@ -93,14 +93,14 @@ function BookUI.here(ui, book)
     end
     local page = ui:getCurrentPage()
     return Book.ref{ file = book.file, id = book.id, title = book.title, page = page, xp = xp,
-        label = page_label(ui, xp, page), chapter = chapter_at(ui, xp or page) }
+        label = page_label(ui, xp, page), chapter = BookUI.chapter(ui, xp or page) }
 end
 
 -- The place of page `page` of a page based book, which in scroll mode
 -- need not be the page the reader counts as shown.
 function BookUI.page_ref(ui, book, page)
     return Book.ref{ file = book.file, id = book.id, title = book.title, page = page,
-        label = page_label(ui, nil, page), chapter = chapter_at(ui, page) }
+        label = page_label(ui, nil, page), chapter = BookUI.chapter(ui, page) }
 end
 
 -- Highlights.

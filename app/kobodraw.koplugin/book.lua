@@ -15,7 +15,15 @@ and
            was shown with, in a flowing book only (flowing_page.lua),
            picture = the file id of the picture of the page in the note's
            pictures folder, in a flowing book only, once it is written
-           (page_notes.lua; no element shows it) }
+           (page_notes.lua; no element shows it),
+           anchor = { from, to, text, chapter }: where the page was in
+           the book's text, in a flowing book only, once it is written
+           (page_notes.lua): from the crengine xpointer of the page's
+           start, to the one of the next page's start, text the page's
+           text between them (both left out on the last page; at most
+           ANCHOR_TEXT_MAX bytes), chapter the title of its chapter
+           (optional). Unlike n it holds in every layout
+           (flowing_page.lua) }
 A page note is never the book's note: there is one of each page at most,
 and in a flowing book one of each page of each layout.
 
@@ -198,13 +206,61 @@ end
 -- The page block of a decoded kobodraw block as a plain table, or nil
 -- unless n is a whole number from 1 and w and h are sizes above 0. of is
 -- left out unless it is a whole number from 1, layout unless it is a
--- string, picture unless it is a file id; unknown fields are dropped.
+-- string, picture unless it is a file id, anchor unless Book.anchor
+-- takes it; unknown fields are dropped.
 function Book.page(t)
     if type(t) ~= "table" or not Book.page_number(t.n) or not size(t.w) or not size(t.h) then
         return nil
     end
     local picture = require("kobodraw.ink").valid_file_id(t.picture) and t.picture or nil
-    return { n = t.n, w = t.w, h = t.h, of = Book.page_number(t.of), layout = str(t.layout), picture = picture }
+    return { n = t.n, w = t.w, h = t.h, of = Book.page_number(t.of), layout = str(t.layout), picture = picture,
+        anchor = Book.anchor(t.anchor) }
+end
+
+-- The longest xpointer an anchor keeps, in bytes (the hub's limit too).
+Book.XPOINTER_MAX = 1024
+
+local function xpointer(v)
+    return type(v) == "string" and v:sub(1, 1) == "/" and #v <= Book.XPOINTER_MAX and v or nil
+end
+
+-- The most bytes of a page's text an anchor keeps, and of its chapter:
+-- a page of a book is about 2 kB of text (the hub's limits too).
+Book.ANCHOR_TEXT_MAX = 4096
+Book.ANCHOR_CHAPTER_MAX = 300
+
+-- s cut to at most `max` bytes without splitting a UTF-8 character; nil
+-- for what is no string or empty.
+local function cut(s, max)
+    if type(s) ~= "string" or s == "" then
+        return nil
+    end
+    if #s <= max then
+        return s
+    end
+    local i = max + 1
+    -- Step back over continuation bytes to the start of the character at
+    -- i, which is cut off with what follows.
+    while i > 1 and s:byte(i) >= 0x80 and s:byte(i) < 0xC0 do
+        i = i - 1
+    end
+    return s:sub(1, i - 1)
+end
+
+-- The anchor of a page block (see the top) as a plain table, or nil
+-- unless from is an xpointer; a to that is none is left out, the text and
+-- the chapter are cut short.
+function Book.anchor(t)
+    if type(t) ~= "table" or not xpointer(t.from) then
+        return nil
+    end
+    return { from = t.from, to = xpointer(t.to), text = cut(t.text, Book.ANCHOR_TEXT_MAX),
+        chapter = cut(t.chapter, Book.ANCHOR_CHAPTER_MAX) }
+end
+
+-- The anchor ready to encode.
+function Book.encode_anchor(a)
+    return codec.object({ from = a.from, to = a.to, text = a.text, chapter = a.chapter })
 end
 
 -- The summaries of `list` (Store:list) that are no page notes, in order.
@@ -276,7 +332,9 @@ end
 
 -- The page block ready to encode.
 function Book.encode_page(p)
-    return codec.object({ n = p.n, w = p.w, h = p.h, of = p.of, layout = p.layout, picture = p.picture })
+    local anchor = p.anchor and Book.encode_anchor(p.anchor) or nil
+    return codec.object({ n = p.n, w = p.w, h = p.h, of = p.of, layout = p.layout, picture = p.picture,
+        anchor = anchor })
 end
 
 -- References to a place in the book.

@@ -18,6 +18,11 @@ const (
 	maxBookFile   = 1024
 	maxBookFileID = 256
 	maxLayout     = 200
+	// The limits of a page's anchor, the tablet's too (Book.anchor in
+	// book.lua): an xpointer, the page's text and its chapter, in bytes.
+	maxXPointer      = 1024
+	maxAnchorText    = 4096
+	maxAnchorChapter = 300
 )
 
 // Book is the book a note was written in, as the tablet names it in the
@@ -100,7 +105,8 @@ func cut(s string, limit int) string {
 // it as the tablet wrote it. Picture is the file id of the tablet's picture
 // of the page, which the note's pictures hold the bytes of without an
 // element showing it; "" when there is none (a PDF page, a tablet before
-// 0.14.0 book.11). The book canvas shows it under the ink.
+// 0.14.0 book.11). The book canvas shows it under the ink. Anchor says
+// where the page is in the book's text, in a flowing book only.
 type Page struct {
 	N       int     `json:"n"`
 	W       float64 `json:"w"`
@@ -108,18 +114,76 @@ type Page struct {
 	Of      int     `json:"of,omitempty"`
 	Layout  string  `json:"layout,omitempty"`
 	Picture string  `json:"picture,omitempty"`
+	Anchor  Anchor  `json:"anchor,omitzero"`
+}
+
+// Anchor is where the page of a page note of a flowing book is in the
+// book's text, which holds in every layout, as the tablet wrote it: From
+// is the crengine xpointer of the page's start, To the one of the next
+// page's start, Text the page's text between them ("" on the last page)
+// and Chapter the title of its chapter. The zero Anchor is none. The hub
+// keeps it and shows it in the book canvas (pageElement, column).
+type Anchor struct {
+	From    string `json:"from"`
+	To      string `json:"to,omitempty"`
+	Text    string `json:"text,omitempty"`
+	Chapter string `json:"chapter,omitempty"`
+}
+
+// xpointer returns s when it is an xpointer as the tablet keeps them: a
+// string from "/" of at most maxXPointer bytes; else "".
+func xpointer(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) != nil || !strings.HasPrefix(s, "/") || len(s) > maxXPointer {
+		return ""
+	}
+	return s
+}
+
+// cutBytes returns the string in raw cut to at most limit bytes without
+// splitting a character; "" for what is no string.
+func cutBytes(raw json.RawMessage, limit int) string {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	s = strings.ToValidUTF8(s, "")
+	if len(s) <= limit {
+		return s
+	}
+	i := limit
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return s[:i]
+}
+
+// decodeAnchor reads an anchor leniently, by the tablet's rule (Book.anchor
+// in book.lua): without an xpointer from there is none; a to that is no
+// xpointer is left out, the text and the chapter are cut short.
+func decodeAnchor(raw json.RawMessage) Anchor {
+	var f struct{ From, To, Text, Chapter json.RawMessage }
+	if len(raw) == 0 || json.Unmarshal(raw, &f) != nil {
+		return Anchor{}
+	}
+	from := xpointer(f.From)
+	if from == "" {
+		return Anchor{}
+	}
+	return Anchor{From: from, To: xpointer(f.To), Text: cutBytes(f.Text, maxAnchorText),
+		Chapter: cutBytes(f.Chapter, maxAnchorChapter)}
 }
 
 // decodePage reads the page block leniently: a block without a whole page
 // number from 1 or without a positive size is no page block, so the note
 // is an ordinary note, by the tablet's rule (Book.page in book.lua). Whole
 // numbers may come as 41.0 (see wholeNumber). A broken of is left out, as
-// is a layout that is no string or longer than maxLayout bytes and a
-// picture that is no valid file id.
+// is a layout that is no string or longer than maxLayout bytes, a
+// picture that is no valid file id and an anchor decodeAnchor refuses.
 func decodePage(raw json.RawMessage) *Page {
 	var f struct {
-		N, W, H, Of     json.Number
-		Layout, Picture json.RawMessage
+		N, W, H, Of             json.Number
+		Layout, Picture, Anchor json.RawMessage
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &f) != nil {
 		return nil
@@ -142,6 +206,7 @@ func decodePage(raw json.RawMessage) *Page {
 	if json.Unmarshal(f.Picture, &picture) == nil && excalidraw.ValidFileID(picture) {
 		p.Picture = picture
 	}
+	p.Anchor = decodeAnchor(f.Anchor)
 	return p
 }
 
