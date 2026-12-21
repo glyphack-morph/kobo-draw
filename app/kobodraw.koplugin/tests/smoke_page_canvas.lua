@@ -4,10 +4,13 @@ and of turning pages in the page canvas (canvas_pages.lua): the real
 main.lua and canvas_widget.lua over the stand-ins of tests/smoke_env.lua,
 with the fake reader of tests/page_reader.lua (the setting "Notes beside a
 page" on "One page at a time"; smoke_page_column.lua runs the other).
-The menu entry and the action open the canvas; a swipe, with the pen or
-a finger, stays the reader's.
+A pen swipe is the pen's samples through the stylus callback, as
+input.lua's routeStylusEvents passes them, then the swipe the gesture
+detector reports for it: its time is the time of the frame the contact
+lifted in (gesturedetector.lua, Contact:handleSwipe at line 907). A
+finger swipe has no pen samples.
 
-Also the pure parts of page_notes.lua: the placement and the side.
+Also the pure parts of page_notes.lua: the placement and the pen rule.
 Run on its own:
 
   luajit tests/smoke_page_canvas.lua
@@ -64,12 +67,17 @@ T.case("the page at a screen height: the one under it, else the nearest", functi
     T.eq(PageNotes.place_at({}, 100), nil)
 end)
 
-T.case("the side: the canvas away from the bars", function()
-    local function settings(bars_right)
-        return { get = function(_, key) return key == "bars_right" and bars_right or nil end }
-    end
-    T.eq(PageNotes.side(settings(false)), "right")
-    T.eq(PageNotes.side(settings(true)), "left", "bars on the right (left hand): canvas on the left")
+T.case("the pen rule: a sideways swipe ending in the frame the pen lifted in", function()
+    T.eq((PageNotes.pen_swipe({ direction = "west", time = 5 }, 5)), "right", "to the left: canvas on the right")
+    T.eq((PageNotes.pen_swipe({ direction = "east", time = 5 }, 5)), "left")
+    local side, why = PageNotes.pen_swipe({ direction = "west", time = 6 }, 5)
+    T.eq(side, nil, "another frame: a finger")
+    T.truthy(why:find("no pen"), why)
+    T.eq((PageNotes.pen_swipe({ direction = "west", time = 5 }, nil)), nil, "no pen lift seen")
+    side, why = PageNotes.pen_swipe({ direction = "north", time = 5 }, 5)
+    T.eq(side, nil, "up or down stays KOReader's")
+    T.truthy(why:find("not sideways"), why)
+    T.eq((PageNotes.pen_swipe({ direction = "northwest", time = 5 }, 5)), nil, "a diagonal stays KOReader's")
 end)
 
 -- The reader.
@@ -91,6 +99,8 @@ local store, settings = plugin.shared.store, plugin.shared.settings
 -- column of pages.
 settings:set("page_notes", "page")
 local book = plugin:open_book()
+plugin:onReaderReady()
+local observer = Env.input.stylus_callback
 
 -- What the canvas told the reader about pages it left, and the reader's
 -- page at that moment.
@@ -102,9 +112,8 @@ function plugin:page_left(b, n)
 end
 
 -- A swipe made with the pen from (x1, y) to (x2, y): the pen's samples,
--- then the gesture with the time of the frame the pen lifted in; returns
--- the id of the zone that kept it. kind is "swipe" or "multiswipe" (a
--- stroke that bent on the way).
+-- then the gesture with the time of the frame the pen lifted in. kind is
+-- "swipe" or "multiswipe" (a stroke that bent on the way).
 local function pen_swipe(x1, x2, y, direction, kind)
     Env.pen_down(x1, y)
     Env.pen_move((x1 + x2) / 2, y)
@@ -124,15 +133,6 @@ local function finger_swipe(x1, x2, y, direction, kind)
     return kept
 end
 
--- Opens the canvas beside page n with the action.
-local function open_at(n)
-    reader:handleEvent(Event:new("GotoPage", n))
-    reader.view.state.page = n
-    plugin:onKoboDrawPageNotes()
-    Env.tick()
-    return Canvas.current()
-end
-
 local close, key, has_text, ink_at = PageReader.close, PageReader.key, PageReader.has_text, PageReader.ink_at
 
 local function page_files()
@@ -143,33 +143,25 @@ local function page_files()
     return n
 end
 
-T.case("the reader keeps the pen: no stylus callback and no swipe zone of the plugin", function()
-    T.eq(Env.input.stylus_callback, nil)
+T.case("the observer is in the reader's pen callback and the swipe zone runs first", function()
+    T.truthy(observer, "installed at ReaderReady")
     local ids = {}
     for _, z in ipairs(reader.zones) do
         ids[#ids + 1] = z.id
     end
-    T.eq(table.concat(ids, " "), "paging_swipe multiswipe")
+    T.eq(table.concat(ids, " "), PageNotes.ZONE .. " " .. PageNotes.ZONE .. "_multi paging_swipe multiswipe")
 end)
 
-T.case("a swipe, with a finger or the pen, turns the page and opens nothing", function()
-    for _, swipe in ipairs({ finger_swipe, pen_swipe }) do
-        local before = #reader.events
-        T.eq(swipe(500, 100, 400, "west"), "paging_swipe")
-        T.eq(Canvas.current(), nil)
-        T.eq(reader.events[before + 1].name, "GotoViewRel")
-        reader:handleEvent(Event:new("GotoPage", 3))
-    end
-    T.eq(pen_swipe(500, 100, 400, "west", "multiswipe"), "multiswipe", "a bent pen stroke: the gestures plugin's")
+T.case("a finger swipe turns the page and opens nothing", function()
+    local before = #reader.events
+    T.eq(finger_swipe(500, 100, 400, "west"), "paging_swipe")
     T.eq(Canvas.current(), nil)
+    T.eq(reader.events[before + 1].name, "GotoViewRel")
 end)
 
-T.case("the menu entry and the action open it with the canvas on the right at the reader's scale", function()
+T.case("a pen swipe to the left opens the canvas on the right at the reader's scale", function()
     local renders = #doc.draws
-    local entry = plugin:book_menu_items()[1]
-    T.eq(entry.text, "Draw on this page", "first in the Draw book menu")
-    entry.callback()
-    Env.tick()
+    T.eq(pen_swipe(500, 100, 400, "west"), PageNotes.ZONE)
     local c = Canvas.current()
     T.truthy(c and c.pages, "a page canvas")
     T.eq(c.note.page.n, 3)
@@ -180,10 +172,67 @@ T.case("the menu entry and the action open it with the canvas on the right at th
     T.near(select(2, c.view:to_screen(0, 0)), 20, 1e-9, "its top where the reader shows it")
     T.eq(#doc.draws, renders + 1, "the page rendered once")
     T.near(doc.draws[#doc.draws].zoom, 1.5, 1e-9, "at the reader's zoom")
-    T.truthy(Env.input.stylus_callback, "the canvas has the pen")
+    T.truthy(Env.input.stylus_callback ~= observer, "the canvas has the pen")
     close(c)
-    T.eq(Env.input.stylus_callback, nil, "the pen is the reader's again")
+    T.eq(Env.input.stylus_callback, observer, "the observer is back")
     T.eq(page_files(), 0, "a page only looked at leaves no file")
+end)
+
+T.case("a pen swipe whose first pans scrolled the reader: the page is put back before the canvas reads it", function()
+    reader:pan_scroll(70)
+    T.eq(pen_swipe(500, 100, 400, "west"), PageNotes.ZONE)
+    local c = Canvas.current()
+    T.truthy(c and c.pages, "a page canvas")
+    T.eq(reader.panned_from, nil, "the reader heard that the swipe was kept")
+    T.near(select(2, c.view:to_screen(0, 0)), 20, 1e-9, "the page's top where the reader showed it before the pen")
+    close(c)
+end)
+
+T.case("a pen swipe to the right opens the canvas on the left", function()
+    pen_swipe(100, 500, 400, "east")
+    local c = Canvas.current()
+    T.near((c.view:to_screen(0, 0)), 400, 1e-9, "the page's left edge at two thirds")
+    close(c)
+end)
+
+T.case("a pen stroke that bent on the way opens the canvas when it went sideways overall", function()
+    T.eq(pen_swipe(500, 100, 400, "west", "multiswipe"), PageNotes.ZONE .. "_multi")
+    local c = Canvas.current()
+    T.truthy(c and c.pages, "a page canvas")
+    T.near((c.view:to_screen(600, 0)), 200, 1e-9, "on the right, as for a swipe")
+    close(c)
+    T.eq(pen_swipe(300, 300, 400, "north", "multiswipe"), "multiswipe", "up overall: the gestures plugin's")
+    T.eq(finger_swipe(500, 100, 400, "west", "multiswipe"), "multiswipe", "a finger's: the gestures plugin's")
+    T.eq(Canvas.current(), nil)
+end)
+
+T.case("a pen swipe up or down stays KOReader's", function()
+    T.eq(pen_swipe(300, 300, 400, "north"), "paging_swipe", "the reader's zone has it")
+    T.eq(Canvas.current(), nil)
+end)
+
+T.case("debug logging: one line per swipe with its direction and why", function()
+    local logger = require("logger")
+    local lines = {}
+    local real = logger.info
+    logger.info = function(...) lines[#lines + 1] = table.concat({ ... }, " ") end
+    settings:set("debug_log", true)
+    finger_swipe(500, 100, 400, "west")
+    settings:set("debug_log", false)
+    logger.info = real
+    T.eq(#lines, 1)
+    T.truthy(lines[1]:find("west", 1, true) and lines[1]:find("no pen", 1, true), lines[1])
+end)
+
+T.case("the menu entry and the action open it with the canvas on the right", function()
+    local entry = plugin:book_menu_items()[1]
+    T.eq(entry.text, "Draw on this page", "first in the Draw book menu")
+    entry.callback()
+    Env.tick()
+    local c = Canvas.current()
+    T.truthy(c and c.pages)
+    T.near((c.view:to_screen(600, 0)), 200, 1e-9)
+    close(c)
     T.truthy(plugin:onKoboDrawPageNotes(), "the action")
     Env.tick()
     c = Canvas.current()
@@ -191,17 +240,68 @@ T.case("the menu entry and the action open it with the canvas on the right at th
     close(c)
 end)
 
-T.case("with Bars on the right the canvas opens on the left", function()
+T.case("with Bars on the right the menu opens the canvas on the left; a pen swipe still decides by its direction", function()
     settings:set("bars_right", true)
-    local c = open_at(3)
+    plugin:onKoboDrawPageNotes()
+    Env.tick()
+    local c = Canvas.current()
     T.near((c.view:to_screen(0, 0)), 400, 1e-9, "the page's left edge at two thirds")
+    close(c)
+    pen_swipe(500, 100, 400, "west")
+    c = Canvas.current()
+    T.near((c.view:to_screen(600, 0)), 200, 1e-9, "a swipe to the left drags the page left: the canvas on the right")
     close(c)
     settings:set("bars_right", false)
 end)
 
+-- The setting "Pen swipe opens the canvas" in Settings > Notes and books.
+local function pen_swipe_item()
+    for _, group in ipairs(plugin:settings_menu()) do
+        if group.text == "Notes and books" then
+            for _, item in ipairs(group.sub_item_table_func()) do
+                if item.text == "Pen swipe opens the canvas" then
+                    return item
+                end
+            end
+        end
+    end
+end
+
+T.case("Pen swipe opens the canvas off: no observer, no zones, a pen swipe turns the page; on again: both back", function()
+    local item = pen_swipe_item()
+    T.truthy(item, "in Settings > Notes and books")
+    T.truthy(item.checked_func(), "on by default")
+    item.callback()
+    T.falsy(settings:get("pen_swipe"))
+    T.eq(Env.input.stylus_callback, nil, "the observer is out")
+    local ids = {}
+    for _, z in ipairs(reader.zones) do
+        ids[#ids + 1] = z.id
+    end
+    T.eq(table.concat(ids, " "), "paging_swipe multiswipe", "the zones are out")
+    local before = #reader.events
+    T.eq(pen_swipe(500, 100, 400, "west"), "paging_swipe", "the reader's zone has the pen swipe")
+    T.eq(Canvas.current(), nil)
+    T.eq(reader.events[before + 1].name, "GotoViewRel", "the page turned")
+    reader:handleEvent(Event:new("GotoPage", 3))
+    -- A new reader with the setting off installs nothing either.
+    local r = new_reader{ file = book_file, page = 3 }
+    local zones = #r.zones
+    KoboDraw:new{ ui = r }:onReaderReady()
+    T.eq(#r.zones, zones, "no swipe zone in a book opened with it off")
+    T.eq(Env.input.stylus_callback, nil)
+    item.callback()
+    T.truthy(settings:get("pen_swipe"))
+    T.eq(Env.input.stylus_callback, observer, "the observer is back")
+    T.eq(reader.zones[1].id, PageNotes.ZONE, "the zones are back, first")
+    T.eq(pen_swipe(500, 100, 400, "west"), PageNotes.ZONE)
+    close(Canvas.current())
+end)
+
 T.case("write, turn: the note is on disk with its ink, the next page shows at the same view, one render", function()
     lefts = {}
-    local c = open_at(3)
+    pen_swipe(500, 100, 400, "west")
+    local c = Canvas.current()
     T.eq(c.sync, nil, "nothing told to the hub before ink")
     Env.stroke({ 300, 300, 380, 320, 460, 300 })
     T.eq(c.sync, plugin.shared.sync, "the hub hears of the note once it has ink")
@@ -344,6 +444,14 @@ local function finger_tap(c, x, y)
 end
 
 -- Opens the canvas beside the reader's page n.
+local function open_at(n)
+    reader:handleEvent(Event:new("GotoPage", n))
+    reader.view.state.page = n
+    plugin:onKoboDrawPageNotes()
+    Env.tick()
+    return Canvas.current()
+end
+
 T.case("the Book button: a finger tap saves, closes and leaves the reader on the page shown", function()
     lefts = {}
     local c = open_at(3)
@@ -358,7 +466,7 @@ T.case("the Book button: a finger tap saves, closes and leaves the reader on the
     T.eq(lefts[#lefts].n, 4, "told the page was left")
     T.eq(#store:load(id).elements, 1, "the stroke saved")
     T.eq(store:find_page(book, 4), id)
-    T.eq(Env.input.stylus_callback, nil, "the pen is the reader's again")
+    T.eq(Env.input.stylus_callback, observer, "the observer is back")
     Env.check_errors()
 end)
 
@@ -462,7 +570,7 @@ T.case("zoom reset: back to the zoom the canvas opened with, after zooming, a pa
     close(c)
 end)
 
-T.case("the pen draws in a normal note afterwards, and is the reader's again after it", function()
+T.case("the pen draws in a normal note afterwards, and the observer is back after it", function()
     plugin:new_note()
     Env.tick()
     local c = Canvas.current()
@@ -472,7 +580,21 @@ T.case("the pen draws in a normal note afterwards, and is the reader's again aft
     Env.stroke({ 100, 300, 200, 320 })
     T.eq(#c.note.elements, 1, "the stroke is in the note")
     close(c)
+    T.eq(Env.input.stylus_callback, observer)
+end)
+
+T.case("closing the book takes the observer out; without stylus callbacks nothing is installed", function()
+    plugin:onCloseDocument()
     T.eq(Env.input.stylus_callback, nil)
+    local register = Env.input.registerStylusCallback
+    Env.input.registerStylusCallback = nil
+    local r = new_reader{ file = book_file, page = 3 }
+    local p = KoboDraw:new{ ui = r }
+    local zones = #r.zones
+    p:onReaderReady()
+    T.eq(#r.zones, zones, "no swipe zone")
+    T.eq(r:gesture{ ges = "swipe", direction = "west", time = Env.clock }, "paging_swipe")
+    Env.input.registerStylusCallback = register
 end)
 
 Env.check_errors()

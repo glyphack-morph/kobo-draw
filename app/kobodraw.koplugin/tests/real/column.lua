@@ -160,13 +160,13 @@ local function main(ui)
     end
 
     if mixed then
-        T.case("the action opens the column: the page at the reader's place, outlines first, each page rendered once after",
+        T.case("a pen swipe opens the column: the page at the reader's place, outlines first, each page rendered once after",
             D.guarded(function()
                 ui:handleEvent(Event:new("GotoPage", 2))
                 wait(1)
                 local place = require("kobodraw.page_overlay").places(ui.view, 0, 0)[1]
                 local r0 = #renders
-                ui:handleEvent(Event:new("KoboDrawPageNotes"))
+                D.contact(TOOL_PEN, 1, SW * 0.8, SH / 2, SW * 0.2, SH / 2)
                 local c = Canvas.current()
                 T.truthy(c and c.column, "no column of pages")
                 local list = rects(c)

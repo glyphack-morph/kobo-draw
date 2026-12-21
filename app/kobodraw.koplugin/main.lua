@@ -269,6 +269,28 @@ function KoboDraw:draw_on_page()
     PageNotes.open(self)
 end
 
+-- The pen swipe that opens the page canvas (page_notes.lua): only in the
+-- reader, only while it has a document, and only with the setting on.
+function KoboDraw:onReaderReady()
+    PageNotes.attach(self)
+end
+
+function KoboDraw:onCloseDocument()
+    PageNotes.detach(self)
+end
+
+KoboDraw.onCloseWidget = KoboDraw.onCloseDocument
+
+-- The setting "Pen swipe opens the canvas" turned on or off: the observer
+-- and the swipe zones go in or out of this reader at once.
+function KoboDraw:pen_swipe_changed(settings)
+    if settings:get("pen_swipe") then
+        PageNotes.attach(self)
+    else
+        PageNotes.detach(self)
+    end
+end
+
 -- The page canvas left page n of `book` (a page turn or closing), whose
 -- note may have changed: the reader loads that note again at its next
 -- paint.
@@ -1911,6 +1933,10 @@ local SETTINGS = {
                 self:toggle_item(_("Open notes with the toolbar shown"), "show_toolbar"),
                 self:toggle_item(_("Bars on the right (left hand)"), "bars_right", {
                     help = _("The toolbar opens from the top right corner instead of the top left one, so a left hand that holds the pen does not cover it. With a note open it moves at once."),
+                }),
+                self:toggle_item(_("Pen swipe opens the canvas"), "pen_swipe", {
+                    changed = function(settings) self:pen_swipe_changed(settings) end,
+                    help = _("A sideways swipe with the pen over a book page opens Draw on this page: a swipe to the left drags the page left, with the space to write on the right, a swipe to the right the other way. Off, the pen in the book does what it does in KOReader."),
                 }),
                 self:choice_item(_("Notes beside a page"), "page_notes", {
                     { "page", _("One page at a time") },

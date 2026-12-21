@@ -8,8 +8,8 @@ quits with status 0 when every check passed. Screenshots go to
 $KOBODRAW_REAL_OUT.
 
 Checks: the page under the canvas is the reader's own page pixel for
-pixel at zoom 1; the Dispatcher action opens the note, and a finger swipe
-and a pen swipe turn the page; ink shows over the page in the reader; the page keys in both ways of
+pixel at zoom 1; a pen swipe opens the note and a finger swipe turns the
+page; ink shows over the page in the reader; the page keys in both ways of
 the setting; after a layout change the old ink is not drawn, its note
 opens on the picture of its page and a new note of the same page number
 is a note of its own, and once the old layout is back its ink is drawn
@@ -104,23 +104,21 @@ local function main(ui)
         return bb
     end
 
-    T.case("the plugin is set up in the reader of an EPUB: the overlay", function()
+    T.case("the plugin is set up in the reader of an EPUB: the overlay and the pen swipe zones", function()
         T.truthy(FlowingPage.is(ui.document), "not a crengine document")
         T.truthy(ui.view.view_modules[PageOverlay.NAME], "no overlay")
         T.eq(FlowingPage.unready(ui), nil, "page notes unready in page mode")
         note("layout:", FlowingPage.layout(ui.document))
     end)
 
-    T.case("a finger swipe and a pen swipe turn the page; the action opens the page canvas", function()
-        for _, tool in ipairs({ TOOL_FINGER, TOOL_PEN }) do
-            local gs = contact(tool, tool, SW * 0.8, SH / 2, SW * 0.2, SH / 2)
-            wait(0.5)
-            T.eq(ui:getCurrentPage(), START + 1, "the swipe did not turn the page: " .. D.names(gs))
-            T.eq(Canvas.current(), nil)
-            ui:handleEvent(Event:new("GotoPage", START))
-            wait(0.5)
-        end
-        ui:handleEvent(Event:new("KoboDrawPageNotes"))
+    T.case("a finger swipe turns the page; a pen swipe opens the page canvas", function()
+        local gs = contact(TOOL_FINGER, 0, SW * 0.8, SH / 2, SW * 0.2, SH / 2)
+        wait(0.5)
+        T.eq(ui:getCurrentPage(), START + 1, "the finger swipe did not turn the page: " .. D.names(gs))
+        T.eq(Canvas.current(), nil)
+        ui:handleEvent(Event:new("GotoPage", START))
+        wait(0.5)
+        contact(TOOL_PEN, 1, SW * 0.8, SH / 2, SW * 0.2, SH / 2)
         wait(1)
         local c = Canvas.current()
         T.truthy(c and c.pages, "no page canvas")
@@ -302,9 +300,12 @@ local function main(ui)
         T.truthy(store:load(second_id), "the second note is gone")
     end)
 
-    T.case("scroll mode: Draw on this page says why in a window and opens nothing", function()
+    T.case("scroll mode: a pen swipe is the reader's; Draw on this page says why in a window and opens nothing", function()
         ui:handleEvent(Event:new("SetViewMode", "scroll"))
         wait(1)
+        contact(TOOL_PEN, 1, SW * 0.8, SH / 2, SW * 0.2, SH / 2)
+        wait(1)
+        T.eq(Canvas.current(), nil, "a canvas opened in scroll mode")
         plugin:draw_on_page()
         wait(0.5)
         T.eq(Canvas.current(), nil)

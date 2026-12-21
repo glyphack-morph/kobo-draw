@@ -59,7 +59,7 @@ A picture larger than the screen, such as a whole Mac screen, stays in the note 
 
 The settings are under Settings in the Draw menu, in groups:
 - Pen and tools: pen and shape widths, eraser, default colour, width and text size, snapping shapes, the pen keys.
-- Notes and books: page pattern, toolbar shown, bars on the right, notes beside a page, Draw buttons on pictures, export folder.
+- Notes and books: page pattern, toolbar shown, bars on the right, pen swipe opens the canvas, notes beside a page, Draw buttons on pictures, export folder.
 - Screen: how live ink and the page are refreshed.
 - Mac: hub address, pairing, test connection, pen hover.
 - Email: the mail account for sharing.
@@ -68,9 +68,9 @@ The settings are under Settings in the Draw menu, in groups:
 Settings changed while a note is open (Menu on the side bar opens the menu over the note) take effect in that note at once, so you can try one refresh mode or width after another without closing it. Only Page pattern of new notes and Open notes with the toolbar shown wait for the next note you open or create. Hub address and Hub port apply at once, Export folder at the next export. A number that a setting cannot use (an empty field, 0 as Hub port, a fraction where a whole number goes) is not saved; a message says what the setting takes, and the window stays open. Such a number saved by an older version counts as not set, so the default is used.]],
     },
     {
-        "Draw on this page, Notes beside a page",
+        "Draw on this page, Pen swipe opens the canvas, Notes beside a page",
         [[
-Every page of a book can have a note of its own, with the page under the ink. Draw on this page in the Draw menu opens the book's note at the page in the middle of the screen, with the empty space on the right (on the left with Bars on the right). The page keeps the size and height it had in the book. In the book the pen does what it does in KOReader.
+Every page of a book can have a note of its own, with the page under the ink. Swipe sideways over the page with the pen: a swipe to the left drags the page left and opens its note with the empty space on the right, a swipe to the right with the space on the left. A stroke that bends on the way counts by where it went overall. Draw on this page in the Draw menu, or "Draw: draw on this page" on a tap or gesture, opens the book's note at the page in the middle of the screen, with the empty space on the right (on the left with Bars on the right). The page keeps the size and height it had in the book. A swipe with a finger still turns the page, and every other pen gesture does what it does in KOReader. Pen swipe opens the canvas, in Draw > Settings > Notes and books, turns the pen swipe off: the pen in the book then does what it does in KOReader.
 
 To open it with a corner tap or a gesture: in the book, open the top menu, Settings, Taps and gestures, Gesture manager, pick a corner tap or a gesture, then Reader and choose "Draw: draw on this page". It does the same as the menu entry.
 

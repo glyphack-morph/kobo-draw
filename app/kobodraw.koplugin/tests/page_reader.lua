@@ -14,7 +14,9 @@ page_notes.lua reads of KoboDraw's reader:
     handler that returns true keeps the gesture), with readerpaging's
     "paging_swipe" zone (readerpaging.lua, line 131), or readerrolling's
     "rolling_swipe", turning the page
-    and the gestures plugin's "multiswipe" zone.
+    and the gestures plugin's "multiswipe" zone, and unRegisterTouchZones,
+  - pan_scroll(dy), a pan that scrolled the page, put back at
+    HandledAsSwipe.
 And the helpers both runs use.
 ]]
 
@@ -60,9 +62,21 @@ function PageReader.new_reader(Env, o)
         self.removed = self.removed + 1
         return table.remove(reader.annotation.annotations, i)
     end
-    -- registerTouchZones: a zone runs before the zones it overrides.
+    -- registerTouchZones: a zone runs before the zones it overrides, and
+    -- one of the same id is replaced; unRegisterTouchZones takes them out
+    -- by id.
     reader.zones = {}
+    function reader:unRegisterTouchZones(list)
+        for _, z in ipairs(list) do
+            for i = #self.zones, 1, -1 do
+                if self.zones[i].id == z.id then
+                    table.remove(self.zones, i)
+                end
+            end
+        end
+    end
     function reader:registerTouchZones(list)
+        self:unRegisterTouchZones(list)
         for _, z in ipairs(list) do
             local at = #self.zones + 1
             for i, other in ipairs(self.zones) do
@@ -75,8 +89,20 @@ function PageReader.new_reader(Env, o)
             table.insert(self.zones, at, z)
         end
     end
+    -- readerpaging.lua: in continuous mode a pan that starts up or down
+    -- scrolls the page (onPan, line 405) before the detector knows the
+    -- contact is a swipe; a module that keeps the swipe sends
+    -- HandledAsSwipe, which puts the page back (onHandledAsSwipe, line
+    -- 525). pan_scroll(dy) is such a pan.
+    function reader:pan_scroll(dy)
+        self.panned_from = self.panned_from or self.view.state.offset.y
+        self.view.state.offset.y = self.view.state.offset.y - dy
+    end
     local handle = reader.handleEvent
     function reader:handleEvent(ev)
+        if ev.name == "HandledAsSwipe" and self.panned_from then
+            self.view.state.offset.y, self.panned_from = self.panned_from, nil
+        end
         local r = handle(self, ev)
         if ev.name == "GotoPage" then
             self.view.state.page = ev.args[1]

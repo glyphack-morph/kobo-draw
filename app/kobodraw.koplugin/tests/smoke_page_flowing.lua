@@ -5,7 +5,7 @@ stand-ins of tests/smoke_env.lua, with the fake reader of
 tests/page_reader.lua showing the flowing document of
 tests/fake_document.lua in page mode.
 
-The menu entry and the action open the page under the ink;
+The pen swipe, the menu entry and the action open the page under the ink;
 the page keys turn pages in both ways of the setting; ink shows over the
 page in the reader; in scroll mode and with two pages a window offers the
 free sheet or a picture of the page, and a book being laid out again is
@@ -55,9 +55,20 @@ local plugin = KoboDraw:new{ ui = reader }
 local store, settings = plugin.shared.store, plugin.shared.settings
 settings:set("page_notes", "page")
 local book = plugin:open_book()
+plugin:onReaderReady()
 local overlay = view.view_modules[PageOverlay.NAME]
 
 local close, key, has_text = PageReader.close, PageReader.key, PageReader.has_text
+
+local function pen_swipe(x1, x2, y, direction)
+    Env.pen_down(x1, y)
+    Env.pen_move((x1 + x2) / 2, y)
+    Env.pen_up(x2, y)
+    local kept = reader:gesture{ ges = "swipe", direction = direction, time = Env.clock,
+        pos = { x = x1, y = y }, end_pos = { x = x2, y = y } }
+    Env.tick()
+    return kept
+end
 
 -- Opens the canvas beside the page shown with the action.
 local function open_page()
@@ -131,17 +142,19 @@ T.case("the layout names the hash, the page count and the view's size", function
     T.eq(FlowingPage.layout(FakeDocument.new{}), nil, "fixed pages have none")
 end)
 
-T.case("a swipe turns the page", function()
+T.case("the pen swipe zone runs first; a finger swipe turns the page", function()
     T.truthy(overlay, "the overlay is a view module")
+    T.eq(reader.zones[1].id, PageNotes.ZONE)
     local before = #reader.events
     T.eq(finger_swipe(500, 100, 400, "west"), "rolling_swipe")
     T.eq(Canvas.current(), nil)
     T.eq(reader.events[before + 1].name, "GotoViewRel")
 end)
 
-T.case("the action opens the page as crengine draws it, at zoom 1, beside the canvas", function()
+T.case("a pen swipe opens the page as crengine draws it, at zoom 1, beside the canvas", function()
     local draws = #doc.draws
-    local c = open_page()
+    T.eq(pen_swipe(500, 100, 400, "west"), PageNotes.ZONE)
+    local c = Canvas.current()
     T.truthy(c and c.pages, "a page canvas")
     T.same({ c.note.page.n, c.note.page.w, c.note.page.h, c.note.page.of, c.note.page.layout },
         { 3, 600, 800, 30, "1012 30 600x800" }, "the page is the view, with the layout")
@@ -158,20 +171,26 @@ T.case("the action opens the page as crengine draws it, at zoom 1, beside the ca
     T.eq(next(store:book_pages(book, FlowingPage.layout(doc))), nil, "a page only looked at leaves no file")
 end)
 
-T.case("the menu entry opens it too", function()
+T.case("the menu entry and the action open it too", function()
     menu_entry().callback()
+    Env.tick()
+    T.truthy(Canvas.current() and Canvas.current().pages)
+    close(Canvas.current())
+    T.truthy(plugin:onKoboDrawPageNotes())
     Env.tick()
     T.truthy(Canvas.current() and Canvas.current().pages)
     close(Canvas.current())
 end)
 
-T.case("scroll mode and two pages: Draw on this page says why and offers the free sheet or a picture", function()
+T.case("scroll mode and two pages: the pen swipe is the reader's; Draw on this page says why and offers the free sheet or a picture", function()
     for _, mode in ipairs({ "scroll", "two" }) do
         if mode == "scroll" then
             view.view_mode = "scroll"
         else
             doc.visible = 2
         end
+        T.eq(pen_swipe(500, 100, 400, "west"), "rolling_swipe", mode)
+        T.eq(Canvas.current(), nil)
         menu_entry().callback()
         Env.tick()
         T.eq(Canvas.current(), nil)
@@ -223,7 +242,8 @@ T.case("while the book is laid out again nothing opens and the owner is told", f
         else
             doc.delayed = true
         end
-        T.eq(open_page(), nil, how)
+        T.eq(pen_swipe(500, 100, 400, "west"), PageNotes.ZONE, how)
+        T.eq(Canvas.current(), nil)
         T.truthy(has_text(Messages.page_notes_rendering()), how)
         Env.dismiss("info")
         reader.rolling.rendering_state, doc.delayed = nil, false
@@ -234,7 +254,8 @@ local first_id
 
 T.case("one page at a time: write, turn with the page keys, close; the ink shows over the page", function()
     go_to(3)
-    local c = open_page()
+    pen_swipe(500, 100, 400, "west")
+    local c = Canvas.current()
     Env.stroke({ 60, 250, 120, 280, 180, 250 })
     first_id = c.note.id
     key("RPgFwd")
@@ -333,7 +354,8 @@ T.case("another layout: old ink not drawn, listed as such, a new note of the sam
     T.truthy(not is_ink(screen, 520, 280), "no old ink over the new text")
     local items, texts = page_items()
     T.same(texts, { "p. 3 (other layout)" })
-    local c = open_page()
+    pen_swipe(500, 100, 400, "west")
+    local c = Canvas.current()
     T.truthy(c.note.id ~= first_id, "a new note")
     T.eq(c.note.page.layout, "1016 30 600x800")
     T.eq(#c.note.elements, 0)
