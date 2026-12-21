@@ -1323,62 +1323,64 @@ end
 -- Colour (13 fit); sideways (9 fit), its 10 book entries use two pages
 -- (tests/smoke_menu.lua, tests/real/menu.lua).
 function KoboDraw:draw_menu()
+    local book_items = self:book_menu_items()
     local items = {}
-    local draw_entry = self:book_entry("draw")
-    local notes_entry = self:book_entry("notes")
-    if draw_entry then items[#items + 1] = draw_entry end
-    local rest = {
-        {
-            text = _("New note"),
-            callback = function() self:new_note() end,
-        },
-        {
-            text = _("Open last note"),
-            callback = function() self:open_last() end,
-            separator = true,
-        },
-    }
-    for __, item in ipairs(rest) do items[#items + 1] = item end
-    if notes_entry then items[#items + 1] = notes_entry end
-    rest = {
-        {
-            text = _("Notes"),
-            callback = function() self:show_browser() end,
-            separator = true,
-        },
-        {
-            text = _("Sync notes now"),
-            keep_menu_open = true,
-            callback = function() self:sync_notes() end,
-            separator = true,
-        },
-        {
-            text = _("Settings"),
-            sub_item_table_func = function() return self:safe_menu(self.settings_menu) end,
-        },
-        {
-            text = _("Help"),
-            keep_menu_open = true,
-            callback = function() self:show_help() end,
-        },
-        {
-            text = _("Update"),
-            callback = function() self:update() end,
-        },
-    }
-    for i, item in ipairs(rest) do
-        if i == 3 and draw_entry then
-            items[#items + 1] = {
-                text = _("Pen writes on the page"),
-                checked_func = function() return self.shared.settings:get("pen_on_page") == true end,
-                keep_menu_open = true,
-                callback = function() self:toggle_page_ink() end,
-            }
-        end
-        items[#items + 1] = item
+    local function add(item)
+        if item then items[#items + 1] = item end
     end
+    add(book_items[1])
+    add({
+        text = _("New note"),
+        callback = function() self:new_note() end,
+    })
+    add({
+        text = _("Open last note"),
+        callback = function() self:open_last() end,
+        separator = true,
+    })
+    add(book_items[2])
+    add({
+        text = _("Notes"),
+        callback = function() self:show_browser() end,
+        separator = true,
+    })
+    add({
+        text = _("Sync notes now"),
+        keep_menu_open = true,
+        callback = function() self:sync_notes() end,
+        separator = true,
+    })
+    add(book_items[3])
+    add({
+        text = _("Settings"),
+        sub_item_table_func = function() return self:safe_menu(self.settings_menu) end,
+    })
+    add({
+        text = _("Help"),
+        keep_menu_open = true,
+        callback = function() self:show_help() end,
+    })
+    add({
+        text = _("Update"),
+        callback = function() self:update() end,
+    })
     items.max_per_page = 12
     return items
+end
+
+-- The book entries in their Draw menu positions, or an empty list outside a book.
+function KoboDraw:book_menu_items()
+    if not self:open_book() then return {} end
+    return {
+        self:book_entry("draw"),
+        self:book_entry("notes"),
+        {
+            text = _("Pen writes on the page"),
+            checked_func = function() return self.shared.settings:get("pen_on_page") == true end,
+            keep_menu_open = true,
+            callback = function() self:toggle_page_ink() end,
+        },
+    }
 end
 
 -- The entries build(self) returns, built when a sub menu opens. A failure

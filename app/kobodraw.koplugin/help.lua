@@ -9,7 +9,7 @@ Help.SECTIONS = {
     {
         "How to start drawing",
         [[
-Draw is in the top menu: tap the top of the screen, go to the tools tab, then Draw. The menu starts with New note, Open last note and Notes, with book actions in their groups when a book is open; Sync notes now comes before Settings, Help and Update.
+Draw is in the top menu: tap the top of the screen, go to the tools tab, then Draw. In a book, its entries are Draw on this page, New note, Open last note, Notes in this book, Notes, Sync notes now, Pen writes on the page, Settings, Help and Update. Outside a book, Draw shows New note, Open last note, Notes, Sync notes now, Settings, Help and Update.
 
 Your own notes: Draw > New note, or pick one under Draw > Notes.
 
