@@ -326,8 +326,11 @@ function Overlay:paint_page(bb, place, entry)
 end
 
 -- The pages with notes, for Notes in this book (main.lua): the pages of
--- the open book that have a page note, in page order, then those of a
--- flowing book made with another layout, marked. A tap goes to the page,
+-- the open book that have a page note holding something of the owner's,
+-- in page order, then those of a flowing book made with another layout,
+-- marked. An empty page note (Note:is_empty: a page with only highlights,
+-- which highlight_pages.lua writes for the Mac, or one wiped clean) is
+-- left out. A tap goes to the page,
 -- or opens a note of another layout on the picture of its page
 -- (opts.open_other(id)). Nothing here deletes: the notes of a book go
 -- only with the whole note of the book (NotesBrowser.delete_book).
@@ -339,7 +342,9 @@ function PageOverlay.page_items(opts)
     local list = {}
     for layout, pages in pairs(book and opts.store:page_notes(book) or {}) do
         for n, p in pairs(pages) do
-            list[#list + 1] = { n = n, p = p, other = layout ~= now }
+            if not p.empty then
+                list[#list + 1] = { n = n, p = p, other = layout ~= now }
+            end
         end
     end
     table.sort(list, function(a, b)
@@ -354,14 +359,8 @@ function PageOverlay.page_items(opts)
     local items = {}
     for __, e in ipairs(list) do
         local n, p = e.n, e.p
-        local text
-        if e.other then
-            text = p.empty and T(_("p. %1 (other layout, empty)"), n) or T(_("p. %1 (other layout)"), n)
-        else
-            text = p.empty and T(_("p. %1 (empty)"), n) or T(_("p. %1"), n)
-        end
         items[#items + 1] = {
-            text = text,
+            text = e.other and T(_("p. %1 (other layout)"), n) or T(_("p. %1"), n),
             callback = function()
                 if e.other then
                     opts.open_other(p.id)

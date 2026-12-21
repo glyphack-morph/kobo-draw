@@ -230,6 +230,8 @@ end
 -- made up here and written nowhere:
 --   { book = { id, file }, name (the title), updated (its newest page
 --     note's), stand_in = true }
+-- An empty page note (nothing of the owner's, Note:is_empty: a page with
+-- only highlights, or one wiped clean) makes no line and dates none.
 -- The one place that decides what "the book's note" is for the list.
 -- Returns the notes with the stand-ins, newest first, and `broken`
 -- without page notes.
@@ -253,7 +255,7 @@ function Book.entries(notes, broken)
     local out = Book.without_pages(notes)
     for _, list in ipairs({ notes, broken }) do
         for _, s in ipairs(list) do
-            if s.page and s.book then
+            if s.page and s.book and not s.empty then
                 local l = line_of(s.book)
                 if not l then
                     l = { book = s.book, name = Book.title_of_page_name(s.name), updated = s.updated, stand_in = true }

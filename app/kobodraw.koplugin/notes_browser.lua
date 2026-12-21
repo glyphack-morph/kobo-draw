@@ -272,7 +272,7 @@ function NotesBrowser:delete_selected()
         if self.selected[item.key] then
             chosen[#chosen + 1] = item
             if item.book then
-                pages = pages + #self.store:book_page_ids(item.book)
+                pages = pages + select(2, self.store:book_page_ids(item.book))
             end
         end
     end
@@ -585,11 +585,13 @@ end
 
 -- Asks whether to delete the whole note of a book from this device: its
 -- own note (`sheet`, the id of the free sheet, nil when it has none) and
--- every page note of the book, counted now (Store:book_page_ids). Runs
--- on_delete when the answer is yes. The notes list and the Delete button
--- of a book canvas ask this.
+-- every page note of the book. The question counts the pages written on
+-- (Store:book_page_ids), not the empty notes of pages with only
+-- highlights, which go too and are made again from KOReader's highlights.
+-- Runs on_delete when the answer is yes. The notes list and the Delete
+-- button of a book canvas ask this.
 function NotesBrowser.confirm_delete_book(store, name, sheet, book, on_delete)
-    local pages = #store:book_page_ids(book)
+    local __, pages = store:book_page_ids(book)
     if pages == 0 then
         NotesBrowser.confirm_delete(name, on_delete)
         return

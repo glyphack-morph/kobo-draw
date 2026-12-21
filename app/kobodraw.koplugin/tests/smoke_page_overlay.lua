@@ -282,7 +282,8 @@ T.case("a page note that cannot be read: no ink, both flags", function()
     Env.check_errors()
 end)
 
-T.case("Notes in this book: the sheet first, always, then the pages in page order; tap goes, nothing deletes", function()
+T.case("Notes in this book: the sheet first, always, then the pages written on in page order; tap goes, nothing deletes", function()
+    -- An empty page note (only highlights, or wiped clean) is not listed.
     local empty = assert(store:new_page(os.time() + 3, book, { n = 7, w = 600, h = 800 }))
     assert(store:save(empty))
     local items = plugin:book_menu_items()[2].sub_item_table_func()
@@ -291,9 +292,9 @@ T.case("Notes in this book: the sheet first, always, then the pages in page orde
         texts[i] = item.text
         T.falsy(item.hold_callback, "no hold: page notes go only with the whole note of the book")
     end
-    T.same(texts, { "Free sheet", "p. 3", "p. 4", "p. 7 (empty)", "Picture of this page" })
-    items[4].callback()
-    T.eq(reader.page, 7, "went to page 7")
+    T.same(texts, { "Free sheet", "p. 3", "p. 4", "Picture of this page" })
+    items[3].callback()
+    T.eq(reader.page, 4, "went to page 4")
     -- The rest of this file has no note of page 3.
     store:delete(store:find_page(book, 3))
     view.state.page = 3

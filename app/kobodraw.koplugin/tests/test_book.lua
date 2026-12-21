@@ -162,3 +162,17 @@ T.case("the notes list has one line per book: its own note, or a stand-in for pa
     out = Book.entries(notes, { { id = "b2", name = "Mechanics", book = mech } })
     T.eq(#out, 2)
 end)
+
+T.case("an empty page note (only highlights, or wiped clean) makes no line and dates none", function()
+    local mech = { id = "m", file = "/books/mech.pdf" }
+    local dune = { id = "d", file = "/books/dune.epub" }
+    local notes = {
+        { id = "n1", name = "Mechanics p. 2", book = mech, page = { n = 2 }, updated = 4 },
+        { id = "n2", name = "Mechanics p. 7", book = mech, page = { n = 7 }, updated = 8, empty = true },
+        { id = "n3", name = "Dune p. 3", book = dune, page = { n = 3 }, updated = 9, empty = true },
+    }
+    local out = Book.entries(notes, {})
+    T.eq(#out, 1, "no line for a book with only highlight pages")
+    T.eq(out[1].name, "Mechanics")
+    T.eq(out[1].updated, 4, "the highlight page does not date the line")
+end)
