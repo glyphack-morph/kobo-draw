@@ -537,8 +537,13 @@ function Env.pen_sample(sx, sy, pressure)
     local x, y = screen_to_touch(sx, sy)
     -- timev: the event's time as KOReader's input gives it, in the units of
     -- the ui/time stand-in.
-    local slot = { slot = Env.pen_slot, id = (pressure or 0) > 0 and Env.pen_id or -1, x = x, y = y,
-        tool = Env.pen_tool, timev = Env.clock }
+    -- KOReader's slot: its tool as KOReader keeps it (Env.slot_tool: a
+    -- tool it rewrote while a pen key was held and never reset), and the
+    -- contact id it leaves on a hover it does not drop (Env.hover_id: only
+    -- a slot whose tool is the pen loses it).
+    local id = ((pressure or 0) > 0 or Env.hover_id) and Env.pen_id or -1
+    local slot = { slot = Env.pen_slot, id = id, x = x, y = y,
+        tool = Env.slot_tool or Env.pen_tool, timev = Env.clock }
     if input.stylus_callback then
         return input.stylus_callback(input, slot)
     end

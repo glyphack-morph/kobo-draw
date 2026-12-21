@@ -190,16 +190,19 @@ function HighlightPages.new(plugin)
     return self
 end
 
--- The book when the pass can run now, else nil: a reader that keeps
--- highlights, no canvas open, the pages of a flowing book able to show.
+-- The book when the pass can run now, else nil and why not: a reader
+-- that keeps highlights, the pen holding no notes (PageNotes.pen_busy:
+-- "canvas" while a canvas is open, "ink" while the pen writes on the
+-- page), the pages of a flowing book able to show.
 function HighlightPages:ready()
     local ui = self.ui
     if not (ui and ui.document and Highlights.supported(ui)) then
         return nil
     end
-    local Canvas = package.loaded["kobodraw.canvas_widget"]
-    if Canvas and Canvas.current() then
-        return nil
+    local PageNotes = package.loaded["kobodraw.page_notes"]
+    local busy = PageNotes and PageNotes.pen_busy()
+    if busy then
+        return nil, busy
     end
     if FlowingPage.is(ui.document) and FlowingPage.unready(ui) then
         return nil
@@ -310,6 +313,10 @@ function HighlightPages:save(note)
         return false
     end
     self.plugin.shared.sync:send_saved(note.id)
+    -- What the reader holds of the page is now older than the file.
+    if note.book then
+        self.plugin:page_left(note.book, note.page.n)
+    end
     return true
 end
 
@@ -415,11 +422,16 @@ function HighlightPages:closing()
 end
 
 -- One scheduled step: plans when nothing is under way, does one step and
--- comes back for the next. Nothing while it cannot run (ready).
+-- comes back for the next. Nothing while it cannot run (ready); while the
+-- pen writes on the page it asks again a moment later (a closed canvas
+-- asks itself, Pages:closed).
 function HighlightPages:tick()
-    local book = self:ready()
+    local book, why = self:ready()
     if not book then
         self.work = nil
+        if why == "ink" then
+            self:soon()
+        end
         return
     end
     if not self.work then

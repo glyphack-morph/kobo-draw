@@ -46,7 +46,7 @@ note shows with the scale zoom * native page width / page.w, its origin on
 the page's top left corner, clipped to the page's rect on screen: ink
 beside the page is not painted, a flag at that edge says it is there.
 
-Cost: a paint asks Store:book_pages once; a page without a note costs
+Cost: a paint asks Store:page_notes once; a page without a note costs
 nothing more. The note of a page shown is loaded the first time the page
 is painted and kept only while that page shows; changed() drops it when
 the page canvas wrote to it. Ink is painted straight into the reader's
@@ -266,9 +266,9 @@ function PageOverlay.attach(opts)
         -- { id, note (nil when it does not load), left, right, images }.
         shown = {},
         -- The notes the pen writes into on the page (page_ink.lua), by
-        -- page number, entries as in shown plus the layout they belong
-        -- to: painted instead of the stored note while they hold strokes
-        -- not saved yet (hold, release).
+        -- layout and page (held_key), entries as in shown plus the page
+        -- and layout they belong to: painted instead of the stored note
+        -- while they hold strokes not saved yet (hold, release).
         held = {},
         failed = false,
     }, Overlay)
@@ -292,8 +292,8 @@ function PageOverlay.changed(book, n)
             end
             -- A held note is the pen's until it is saved: it is marked, and
             -- page_ink.lua takes the stored note again before it saves.
-            for page, entry in pairs(o.held) do
-                if n == nil or page == n then
+            for __, entry in pairs(o.held) do
+                if n == nil or entry.n == n then
                     entry.stale = true
                 end
             end
@@ -340,9 +340,9 @@ function Overlay:paint(bb, x, y)
         end
         for __, place in ipairs(places) do
             local p = pages[place.page]
-            local h = self.held[place.page]
+            local h = self.held[PageOverlay.held_key(layout, place.page)]
             local entry
-            if h and h.layout == layout then
+            if h then
                 -- The note the pen writes into shows instead of the stored one.
                 entry = h
             elseif p and not p.empty then
@@ -435,24 +435,36 @@ function PageOverlay.of(ui)
     return modules and modules[PageOverlay.NAME] or nil
 end
 
--- The note of page n as the last paint loaded it from the store, when it
--- is shown and loaded and not held: page_ink.lua writes into it, so the
--- stroke costs no second load. nil otherwise.
+-- The key of the held note of page n of `layout` (nil for fixed pages):
+-- notes of two layouts with the same page number never meet. The one
+-- place that names a held note, for the overlay and page_ink.lua.
+function PageOverlay.held_key(layout, n)
+    return (layout or "") .. "#" .. n
+end
+
+-- The note of page n of `layout` as the last paint loaded it from the
+-- store, or the note held for it: page_ink.lua writes into it, so the
+-- stroke costs no second load. The shown notes are of the layout shown
+-- only. nil otherwise.
 function Overlay:shown_note(n, layout)
-    local entry = self.shown[n]
-    local h = self.held[n]
-    if h and h.layout == layout then
+    local h = self.held[PageOverlay.held_key(layout, n)]
+    if h then
         return h.note
     end
-    return entry and entry.note or nil
+    local entry = self.shown[n]
+    if entry and layout == FlowingPage.layout(self.ui.document) then
+        return entry.note
+    end
+    return nil
 end
 
 -- Paints `note`, the note of page n of the layout given (nil for fixed
--- pages), instead of the stored note from now on, until release(n): the
+-- pages), instead of the stored note from now on, until release: the
 -- pen writes into it and it is not saved yet. The note's pen widths and
 -- text are measured as the overlay paints.
 function Overlay:hold(n, note, layout)
-    local h = self.held[n]
+    local key = PageOverlay.held_key(layout, n)
+    local h = self.held[key]
     if h and h.note == note then
         return
     end
@@ -465,46 +477,48 @@ function Overlay:hold(n, note, layout)
     else
         entry = self:entry(note.id, note)
     end
-    entry.layout = layout
-    self.held[n] = entry
+    entry.n, entry.layout = n, layout
+    self.held[key] = entry
 end
 
--- Brings what the overlay shows of page n's held note up to date after
--- the pen changed it: the flags of ink beside the page.
-function Overlay:held_changed(n)
-    local h = self.held[n]
+-- Brings what the overlay shows of a held note up to date after the pen
+-- changed it: the flags of ink beside the page.
+function Overlay:held_changed(n, layout)
+    local h = self.held[PageOverlay.held_key(layout, n)]
     if h then
         h.left, h.right = PageOverlay.sides(h.note, h.note.page)
     end
 end
 
--- True when page n's held note was changed on disk since it was held
--- (PageOverlay.changed: a change from the hub).
-function Overlay:held_stale(n)
-    local h = self.held[n]
+-- True when the held note of page n of `layout` was changed on disk since
+-- it was held (PageOverlay.changed: the hub, a picture or an anchor
+-- filled in, the pages with highlights).
+function Overlay:held_stale(n, layout)
+    local h = self.held[PageOverlay.held_key(layout, n)]
     return h ~= nil and h.stale == true
 end
 
--- Ends the hold of page n: the note is saved, and becomes what the page
--- shows as if the overlay had loaded it, or, when it was marked stale, is
--- loaded again at the next paint.
-function Overlay:release(n)
-    local h = self.held[n]
+-- Ends the hold of page n of `layout`: the note is saved (or the pen
+-- changed nothing), and becomes what the page shows as if the overlay
+-- had loaded it when it is of the layout shown and not marked stale;
+-- otherwise the next paint loads what is stored.
+function Overlay:release(n, layout)
+    local key = PageOverlay.held_key(layout, n)
+    local h = self.held[key]
     if not h then
         return
     end
-    self.held[n] = nil
+    self.held[key] = nil
+    if h.stale or layout ~= FlowingPage.layout(self.ui.document) then
+        free(h)
+        return
+    end
     local old = self.shown[n]
     if old then
         free(old)
-        self.shown[n] = nil
     end
-    if h.stale then
-        free(h)
-    else
-        h.layout, h.stale = nil, nil
-        self.shown[n] = h
-    end
+    h.n, h.layout, h.stale = nil, nil, nil
+    self.shown[n] = h
 end
 
 -- The pages with notes, for Notes in this book (main.lua): the pages of

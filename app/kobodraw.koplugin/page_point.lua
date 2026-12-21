@@ -24,15 +24,6 @@ function PagePoint.view(place, native_w, page)
     return Geometry.Viewport.new(-place.ox / s, -place.oy / s, s)
 end
 
--- A screen point to the page note's units, and back.
-function PagePoint.to_page(place, native_w, page, sx, sy)
-    return PagePoint.view(place, native_w, page):to_canvas(sx, sy)
-end
-
-function PagePoint.to_screen(place, native_w, page, px, py)
-    return PagePoint.view(place, native_w, page):to_screen(px, py)
-end
-
 -- Of the places, the one whose screen rect holds the point, or nil: the
 -- page a stroke starting there belongs to.
 function PagePoint.place_of(places, sx, sy)

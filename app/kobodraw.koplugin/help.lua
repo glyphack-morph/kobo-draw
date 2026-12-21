@@ -101,7 +101,7 @@ It is on from the start. Turn it off or on in the Draw menu of a book (Pen write
 
 While it is on, the pen does not select text, follow links or open the menu: use a finger for those. A pen swipe does not open the canvas then; hold the pen key that pans in notes (Draw > Settings > Pen and tools, Pen key that pans) while you swipe, or use Draw on this page in the Draw menu. With that key held the pen does what it does in KOReader.
 
-In an EPUB in scroll mode, with two pages side by side, or while the book is laid out again after a change, the pen cannot write on the page: it says so once and does what it does in KOReader.
+In an EPUB in scroll mode, with two pages side by side, or while the book is laid out again after a change, and in a PDF shown reflowed, the pen cannot write on the page: it says so once and does what it does in KOReader.
 
 What you write is saved a moment after you lift the pen, and at once when you turn the page, close the book, the tablet sleeps or a note opens. There is no undo, no colour choice and no toolbar here yet: the pen uses the colour and width set in Draw > Settings > Pen and tools.]],
     },

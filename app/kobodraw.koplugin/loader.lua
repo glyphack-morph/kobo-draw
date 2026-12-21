@@ -67,6 +67,7 @@ Loader.MODULES = {
     "page_overlay",
     "page_point",
     "paper",
+    "pen_input",
     "perf",
     "picturebench",
     "picturebench_ui",

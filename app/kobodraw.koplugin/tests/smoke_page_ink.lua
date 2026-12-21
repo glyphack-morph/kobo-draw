@@ -35,6 +35,7 @@ local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
 local Blitbuffer = require("ffi/blitbuffer")
 local Canvas = require("kobodraw.canvas_widget")
 local Event = require("ui/event")
+local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
 local PageNotes = require("kobodraw.page_notes")
 local PageOverlay = require("kobodraw.page_overlay")
@@ -160,7 +161,7 @@ T.case("a pen stroke on the page: kept from KOReader, drawn at once, saved in pa
     T.eq(Screen.refreshes[#Screen.refreshes].kind, "Fast", "with the live ink refresh (DU by default)")
     T.truthy(lift(380, 310))
     T.eq(files(), 0, "nothing written while the pen is near")
-    local held = overlay.held[3]
+    local held = overlay.held[PageOverlay.held_key(nil, 3)]
     T.truthy(held and held.note, "the overlay paints the held note")
     T.eq(#held.note.elements, 1)
     Env.advance(3)
@@ -171,7 +172,7 @@ T.case("a pen stroke on the page: kept from KOReader, drawn at once, saved in pa
     T.eq(note.page.w, 600)
     T.eq(#note.elements, 1)
     local el = note.elements[1]
-    local px, py = PagePoint.to_page(PLACE, 300, note.page, 200, 300)
+    local px, py = PagePoint.view(PLACE, 300, note.page):to_canvas(200, 300)
     T.near(el.x, px, 0.01, "the first point in page units")
     T.near(el.y, py, 0.01)
     T.eq(el.strokeColor, settings:get("color"), "the pen colour of the settings")
@@ -215,7 +216,7 @@ T.case("the eraser end erases the strokes it touches", function()
     T.truthy(draw({ 120, 490, 120, 530 }), "kept from KOReader")
     lift(120, 530)
     Env.pen_tool = 1
-    T.eq(#overlay.held[3].note.elements, 1, "the short stroke is gone, the long one stays")
+    T.eq(#overlay.held[PageOverlay.held_key(nil, 3)].note.elements, 1, "the short stroke is gone, the long one stays")
     Env.advance(3)
     T.eq(#store:load(first_id).elements, 1)
 end)
@@ -271,7 +272,7 @@ end)
 T.case("Draw on this page right after a stroke shows the same ink, editable there", function()
     draw({ 150, 250, 250, 260 })
     lift(250, 260)
-    local held = #overlay.held[3].note.elements
+    local held = #overlay.held[PageOverlay.held_key(nil, 3)].note.elements
     plugin:onKoboDrawPageNotes()
     Env.tick()
     local c = Canvas.current()
@@ -353,7 +354,7 @@ T.case("a save that fails keeps the stroke on the page, says so once and tries a
     lift(300, 390)
     Env.advance(5)
     T.truthy(PageReader.has_text(Messages.page_ink_not_saved("disk full")), "said")
-    T.truthy(overlay.held[3], "still painted from memory")
+    T.truthy(overlay.held[PageOverlay.held_key(nil, 3)], "still painted from memory")
     Env.dismiss("info")
     local shown = #Env.widgets
     Env.advance(5)
@@ -362,6 +363,130 @@ T.case("a save that fails keeps the stroke on the page, says so once and tries a
     Env.advance(3)
     T.eq(#store:load(first_id).elements, before + 1, "saved once it can be")
     T.eq(next(overlay.held), nil)
+end)
+
+-- The raw sequences KOReader's input gives on a Kobo (pen_input.lua): its
+-- slot keeps a tool it rewrote while a pen key was held, keeps the contact
+-- id of a hover it does not drop, and routes a finger in its pen slot.
+local function elements()
+    local h = overlay.held[PageOverlay.held_key(nil, 3)]
+    return h and #h.note.elements or #store:load(first_id).elements
+end
+
+T.case("after the key that erases was held once (slot.tool left as the eraser) the tip writes, and slot.tool is the pen again", function()
+    local before = elements()
+    Env.slot_tool = 2
+    local seen
+    local callback = Env.input.stylus_callback
+    Env.input.stylus_callback = function(input, slot)
+        local r = callback(input, slot)
+        seen = slot.tool
+        return r
+    end
+    T.truthy(draw({ 100, 150, 160, 150 }), "kept")
+    lift(160, 150)
+    Env.input.stylus_callback = callback
+    Env.slot_tool = nil
+    T.eq(seen, 1, "slot.tool put back to the pen")
+    T.eq(elements(), before + 1, "a stroke, not an erasure")
+    Env.advance(3)
+end)
+
+T.case("a hover KOReader does not drop (slot.tool left as the highlighter, a contact id) writes nothing", function()
+    local before, saved = elements(), #told_hub
+    Env.slot_tool, Env.hover_id = 3, true
+    T.eq(Env.pen_sample(300, 200, 0), false, "hover is KOReader's")
+    T.eq(Env.pen_move(340, 210, 0), false)
+    Env.pen_up(340, 210)
+    Env.slot_tool, Env.hover_id = nil, nil
+    Env.tick()
+    T.eq(next(overlay.held), nil, "nothing held")
+    Env.advance(3)
+    T.eq(elements(), before)
+    T.eq(#told_hub, saved)
+end)
+
+T.case("the eraser end hovering erases nothing along its path", function()
+    local before = elements()
+    Env.pen_tool, Env.hover_id = 2, true
+    Env.pen_sample(90, 145, 0)
+    Env.pen_move(170, 155, 0)
+    Env.pen_up(170, 155)
+    Env.pen_tool, Env.hover_id = 1, nil
+    Env.tick()
+    Env.advance(3)
+    T.eq(elements(), before, "the stroke under the hover stays")
+end)
+
+T.case("a finger (or palm) in KOReader's pen slot is not the pen", function()
+    local before = elements()
+    Env.pen_tool = 0
+    T.eq(Env.pen_down(300, 250), false)
+    T.eq(Env.pen_move(340, 260), false)
+    Env.pen_up(340, 260)
+    Env.pen_tool = 1
+    Env.tick()
+    Env.advance(3)
+    T.eq(elements(), before)
+end)
+
+T.case("a contact left to KOReader whose lift never came: the next contact is decided anew", function()
+    T.eq(Env.pen_down(20, 700), false, "off the page")
+    Env.pen_id = Env.pen_id + 1
+    T.truthy(draw({ 200, 100, 260, 100 }), "a new contact on the page is ink")
+    lift(260, 100)
+    Env.advance(3)
+end)
+
+T.case("a toast over the reader: the pen still writes under it", function()
+    local toast = { toast = true, handleEvent = function() end }
+    UIManager:show(toast)
+    local before = elements()
+    T.truthy(draw({ 200, 120, 260, 120 }), "kept")
+    lift(260, 120)
+    UIManager:close(toast)
+    Env.tick()
+    T.eq(elements(), before + 1)
+    Env.advance(3)
+end)
+
+T.case("after the overlay failed the pen is KOReader's: no ink that would never show", function()
+    overlay.failed = true
+    T.eq(Env.pen_down(300, 300), false)
+    Env.pen_up(300, 300)
+    overlay.failed = false
+    Env.tick()
+    T.eq(next(overlay.held), nil)
+end)
+
+T.case("a reflowed PDF: said once, the pen is KOReader's", function()
+    reader.document.configurable = { text_wrap = 1 }
+    T.eq(Env.pen_down(300, 300), false)
+    Env.pen_up(300, 300)
+    Env.tick()
+    T.truthy(PageReader.has_text(Messages.page_ink_unready()), "said")
+    Env.dismiss("info")
+    reader.document.configurable = nil
+    T.truthy(draw({ 200, 130, 260, 130 }), "not reflowed: ink again")
+    lift(260, 130)
+    Env.advance(3)
+end)
+
+T.case("an error in the pen code gives the rest of that contact to KOReader, logged once", function()
+    local PageInk = require("kobodraw.page_ink")
+    local move = PageInk.pen_move
+    PageInk.pen_move = function() error("broken") end
+    local errors = #Env.errors
+    T.truthy(Env.pen_down(200, 140), "the touch was ink")
+    T.eq(Env.pen_move(220, 140), false, "the failing sample is KOReader's")
+    T.eq(Env.pen_move(240, 140), false, "and the rest of the contact")
+    Env.pen_up(240, 140)
+    PageInk.pen_move = move
+    T.eq(#Env.errors, errors + 1, "logged once")
+    table.remove(Env.errors)
+    T.truthy(draw({ 200, 140, 260, 140 }), "the next contact is ink again")
+    lift(260, 140)
+    Env.advance(3)
 end)
 
 T.case("closing the book saves a stroke in progress and takes the callback out", function()
@@ -399,6 +524,103 @@ T.case("a flowing book in scroll mode: said once, the pen is KOReader's, nothing
     p:onCloseDocument()
     local pages = store:book_pages(p:open_book(), require("kobodraw.flowing_page").layout(r.document))
     T.truthy(pages[3], "the page note of the flowing page")
+end)
+
+T.case("a flowing book: a new note all erased, then another font size, then the same page number: the stroke is kept", function()
+    -- Page 5: the books of the fake reader are one book to the store.
+    local epub = Env.data_dir .. "/Poems.epub"
+    io.open(epub, "wb"):close()
+    local r = new_reader{ file = epub, page = 5, title = "Poems", epub = true }
+    Env.ReaderUI.instance = r
+    local p = KoboDraw:new{ ui = r }
+    UIManager:show(r)
+    p:onReaderReady()
+    local FlowingPage = require("kobodraw.flowing_page")
+    local old = FlowingPage.layout(r.document)
+    T.truthy(draw({ 100, 300, 200, 300 }), "written")
+    lift(200, 300)
+    Env.pen_tool = 2
+    T.truthy(draw({ 100, 300, 200, 300 }), "erased")
+    lift(200, 300)
+    Env.pen_tool = 1
+    r.document.size = r.document.size + 4
+    local new = FlowingPage.layout(r.document)
+    T.truthy(new ~= old, "another layout")
+    T.truthy(draw({ 100, 400, 200, 400 }), "written on page 5 of the new layout")
+    lift(200, 400)
+    Env.advance(3)
+    local book = p:open_book()
+    local pages = store:book_pages(book, new)
+    T.truthy(pages[5], "the note of page 5 of the new layout is on disk")
+    T.eq(#store:load(pages[5].id).elements, 1, "with the stroke")
+    T.eq(store:book_pages(book, old)[5], nil, "the note left empty was never written")
+    local o = PageOverlay.of(r)
+    T.eq(next(o.held), nil, "nothing held any more")
+    T.truthy(draw({ 100, 500, 200, 500 }), "and the next stroke there")
+    lift(200, 500)
+    p:onCloseDocument()
+    T.eq(#store:load(pages[5].id).elements, 2, "kept too")
+    UIManager:close(r)
+end)
+
+T.case("a flowing book: a saved page gets its picture and anchor; background work waits for the pen; an outside write is kept", function()
+    -- Page 7: the books of the fake reader are one book to the store.
+    local epub = Env.data_dir .. "/Gallery.epub"
+    io.open(epub, "wb"):close()
+    local r = new_reader{ file = epub, page = 7, title = "Gallery", epub = true }
+    Env.ReaderUI.instance = r
+    local p = KoboDraw:new{ ui = r }
+    UIManager:show(r)
+    p:onReaderReady()
+    local FlowingPage = require("kobodraw.flowing_page")
+    local layout = FlowingPage.layout(r.document)
+    local book = p:open_book()
+    T.truthy(draw({ 100, 300, 200, 300 }), "written")
+    lift(200, 300)
+    T.eq(PageNotes.pen_busy(), "ink", "the pen holds a note")
+    T.eq(select(2, p.highlight_pages:ready()), "ink", "the pages with highlights wait")
+    Env.advance(2.5)
+    local id = store:book_pages(book, layout)[7].id
+    -- The reader shows the note as saved, before its picture and anchor.
+    T.eq(store:load(id).page.anchor, nil, "not filled in yet")
+    r:paintTo(Screen.bb, 0, 0)
+    Env.advance(PageNotes.PICTURE_WAIT + 1)
+    local note = store:load(id)
+    T.truthy(note.page.picture and store:has_file(id, note.page.picture), "the picture of its page")
+    T.truthy(note.page.anchor, "and its anchor")
+    T.eq(PageNotes.pen_busy(), nil)
+    -- A stroke now goes into the note as filled in, not the copy the
+    -- reader showed before.
+    local picture = note.page.picture
+    T.truthy(draw({ 100, 350, 200, 350 }), "written")
+    lift(200, 350)
+    Env.advance(2.5)
+    note = store:load(id)
+    T.eq(#note.elements, 2, "saved")
+    T.truthy(note.page.anchor, "the anchor stays")
+    T.eq(note.page.picture, picture, "the picture stays")
+    Env.advance(PageNotes.PICTURE_WAIT + 1)
+    -- While the pen holds the note, a picture queued waits.
+    os.remove(store:page_picture(note))
+    T.truthy(draw({ 100, 400, 200, 400 }), "written again")
+    lift(200, 400)
+    PageNotes.Pages.new(p, book):fill_pages({ 7 }, true)
+    Env.advance(PageNotes.PICTURE_WAIT + 0.1)
+    T.falsy(store:has_file(id, store:load(id).page.picture), "not while the pen holds the note")
+    -- Someone else writes the note meanwhile (the pages with highlights):
+    -- the held copy is stale, the save keeps that write and the stroke.
+    local other = store:load(id)
+    other:apply(Ink.change({}, { require("kobodraw.excalidraw").box("outside", "rectangle", "#1e1e1e", 2, 10, 10, 50, 50, 1, 1) }))
+    T.truthy(p.highlight_pages:save(other))
+    Env.advance(3)
+    note = store:load(id)
+    T.truthy(note.by_id.outside, "the outside write is kept")
+    T.eq(#note.elements, 4, "with the strokes")
+    T.truthy(note.page.anchor, "and the anchor")
+    Env.advance(PageNotes.PICTURE_WAIT + 1)
+    T.truthy(store:has_file(id, store:load(id).page.picture), "the picture once the pen let go")
+    p:onCloseDocument()
+    UIManager:close(r)
 end)
 
 Env.check_errors()

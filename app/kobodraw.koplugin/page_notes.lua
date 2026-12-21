@@ -54,8 +54,9 @@ Which swipe was the pen's. KOReader passes every pen contact to a stylus
 callback just before its gesture detector sees it
 (vendor/koreader/frontend/device/input.lua: routeStylusEvents, called at
 SYN_REPORT after every slot of the frame got the frame's time as timev).
-The observer installed here never keeps a contact from the detector; it
-notes when the pen goes down and the time of the frame in which it lifts.
+The observer installed here keeps no contact from the detector itself
+(only the ink written on the page does, below); it notes when the pen
+goes down and the time of the frame in which it lifts.
 A one finger swipe is reported in the frame its contact lifts, with that
 frame's timev as its time (gesturedetector.lua, Contact:handleSwipe). So
 a swipe is the pen's exactly when its time is the time of the pen's last
@@ -105,6 +106,7 @@ local Messages = require("kobodraw.messages")
 local PageBackdrop = require("kobodraw.page_backdrop")
 local PageOverlay = require("kobodraw.page_overlay")
 local PageInk = require("kobodraw.page_ink")
+local PenInput = require("kobodraw.pen_input")
 local Pairing = require("kobodraw.pairing")
 local Paper = require("kobodraw.paper")
 local util = require("util")
@@ -221,7 +223,7 @@ local function observe(input, slot)
     end
     if slot.id ~= -1 then
         watch.down = true
-        if ink and Canvas.pen_button_mode(ink.settings:get("pan_button"), input, slot.tool) == "pan" then
+        if ink and PenInput.button_mode(ink.settings:get("pan_button"), input, slot.slot or 0) == "pan" then
             watch.key = true
         end
     elseif watch.down then
@@ -329,15 +331,30 @@ function PageNotes.attach(plugin)
     end
     watch.plugin, watch.swipe = plugin, swipe
     if ink then
-        watch.ink = PageInk.new{ plugin = plugin, page_note = function(n, layout)
-            local book = plugin:open_book()
-            if not book then
-                return nil
-            end
-            local pages = Pages.new(plugin, book)
-            pages.layout = layout
-            return pages:note(n, true)
-        end }
+        watch.ink = PageInk.new{
+            plugin = plugin,
+            page_note = function(n, layout)
+                local book = plugin:open_book()
+                if not book then
+                    return nil
+                end
+                local pages = Pages.new(plugin, book)
+                pages.layout = layout
+                return pages:note(n, true)
+            end,
+            -- A note the pen wrote is on disk: as after the canvas closed
+            -- (Pages:closed), a flowing book's page gets its picture and
+            -- anchor, and the pages with highlights are brought up to date.
+            saved = function(n, layout)
+                local book = plugin:open_book()
+                if book and layout and layout == FlowingPage.layout(ui.document) then
+                    Pages.new(plugin, book):fill_pages({ n }, true)
+                end
+                if plugin.highlight_pages then
+                    plugin.highlight_pages:soon()
+                end
+            end,
+        }
         watch.ink:attach()
     end
     install()
@@ -378,6 +395,21 @@ end
 -- True while the pen writes on the page in the plugin's reader.
 function PageNotes.ink_on(plugin)
     return watch.plugin == plugin and watch.ink ~= nil
+end
+
+-- Whether the pen holds notes of the open book now: "canvas" while a
+-- canvas is open, "ink" while the pen writes on the page or is near or a
+-- note it wrote waits to be saved (PageInk:busy), else nil. Work on the
+-- book's notes in the background (pictures and anchors, the pages with
+-- highlights) waits while it is not nil. The one place that says so.
+function PageNotes.pen_busy()
+    if Canvas.current() then
+        return "canvas"
+    end
+    if watch.ink and watch.ink:busy() then
+        return "ink"
+    end
+    return nil
 end
 
 -- The pages of a book, as a page canvas turns them.
@@ -538,14 +570,15 @@ local queue = {}
 
 -- Fills in the first page of the queue that can be done now and comes
 -- back after PICTURE_WAIT while any is left. An entry whose reader no
--- longer shows its book in its layout is dropped; while a canvas is
--- open, which may hold the note, it waits.
+-- longer shows its book in its layout is dropped; while the pen holds
+-- notes (PageNotes.pen_busy: a canvas open, the pen writing on the page),
+-- it waits.
 local function next_page()
     while queue[1] do
         local e = queue[1]
         local ui = e.pages.ui
         if ui.document and not FlowingPage.unready(ui) and FlowingPage.layout(ui.document) == e.pages.layout then
-            if not Canvas.current() then
+            if not PageNotes.pen_busy() then
                 table.remove(queue, 1)
                 e.pages:fill_page(e.n, e.pictures)
             end
@@ -561,8 +594,8 @@ end
 -- Gives the notes of the pages in `todo` that are on disk what their page
 -- block lacks (fill_page), one per PICTURE_WAIT, while the reader still
 -- shows this book in this layout: the anchor, and with `pictures` the
--- picture of the page. While a canvas is open, which may hold the note,
--- it waits. A page already waiting is not added twice (it gets the
+-- picture of the page. While the pen holds notes (PageNotes.pen_busy) it
+-- waits. A page already waiting is not added twice (it gets the
 -- picture when either caller asked for it); the next page is done
 -- PICTURE_WAIT after the last call.
 function Pages:fill_pages(todo, pictures)
@@ -618,6 +651,8 @@ function Pages:fill_page(n, picture)
     local changed, err = self.store:fill_page(note, add, os.time())
     if changed then
         self.plugin.shared.sync:send_saved(note.id)
+        -- What the reader holds of the page is now older than the file.
+        self.plugin:page_left(self.book, n)
     end
     if err then
         logger.warn("kobodraw: the page block of page", n, "was not filled in:", err)

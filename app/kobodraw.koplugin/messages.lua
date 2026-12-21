@@ -367,10 +367,10 @@ function Messages.page_notes_moved()
 end
 
 -- Pen writes on the page, while the book shows no page the ink can go
--- on (scroll mode, two pages side by side, laid out again): said once,
--- and the pen does what it does in KOReader.
+-- on (scroll mode, two pages side by side, laid out again, a PDF
+-- reflowed): said once, and the pen does what it does in KOReader.
 function Messages.page_ink_unready()
-    return _("The pen writes on the page only with one page on the screen in page mode. Until then it does what it does in KOReader.")
+    return _("The pen writes on the page only with one page on the screen in page mode, and not on a reflowed PDF. Until then it does what it does in KOReader.")
 end
 
 -- A stroke written on the page could not be saved into the page's note.

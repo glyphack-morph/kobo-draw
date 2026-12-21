@@ -48,6 +48,7 @@ local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
 local NotesBrowser = require("kobodraw.notes_browser")
 local Pacing = require("kobodraw.pacing")
+local PenInput = require("kobodraw.pen_input")
 local Paper = require("kobodraw.paper")
 local Perf = require("kobodraw.perf")
 local Protocol = require("kobodraw.protocol")
@@ -68,17 +69,7 @@ local Screen = Device.screen
 local abs, ceil, floor, max, min, sqrt = math.abs, math.ceil, math.floor, math.max, math.min, math.sqrt
 local rotate_touch = Geometry.rotate_touch
 
--- Input event codes the adjust hook compares against for every raw event.
-local EV_ABS = C.EV_ABS
-local ABS_MT_SLOT = C.ABS_MT_SLOT
-local ABS_MT_PRESSURE = C.ABS_MT_PRESSURE
-local ABS_MT_TRACKING_ID = C.ABS_MT_TRACKING_ID
-local ABS_MT_TOOL_TYPE = C.ABS_MT_TOOL_TYPE
-
-local TOOL_FINGER = 0
-local TOOL_PEN = 1
-local TOOL_ERASER = 2
-local FINGER_BLOCK_AFTER_PEN = 0.3
+local FINGER_BLOCK_AFTER_PEN = PenInput.FINGER_BLOCK
 local PEN_NEAR = 1
 local WAKE_AFTER_IDLE = 0.4
 local WAKE_MIN_GAP = 0.1
@@ -101,7 +92,6 @@ local DIAG_LOG_INTERVAL = 2
 local DIAG_HEIGHT = 20
 -- Samples with a contact id but no pressure ever reported before contact
 -- detection switches to the id.
-local NO_PRESSURE_SAMPLES = 40
 -- Seconds between two full screen drag or zoom frames when the display
 -- driver cannot say when an update is done (Screen updates through
 -- KOReader, other devices): KOReader's DU took 291 ms a frame on a Libra
@@ -331,47 +321,15 @@ function Hwtcon:set_powerdown_delay(ms)
     return true
 end
 
--- Raw pen values the slot does not carry, captured by an event adjust hook:
--- per slot pressure, its peak, and the real ABS_MT_TOOL_TYPE (KOReader
--- rewrites slot.tool while a pen button is held and does not reset it).
--- Hooks cannot be removed, so the one hook looks up the open canvas.
+-- The open canvas, for Canvas.current().
 local open_canvas = nil
-local hook_installed = false
 
-local function adjust_hook(__, ev)
-    local canvas = open_canvas
-    if not canvas or ev.type ~= EV_ABS then
-        return
-    end
-    local raw = canvas.raw
-    local code, value = ev.code, ev.value
-    if code == ABS_MT_SLOT then
-        raw.slot = value
-    elseif code == ABS_MT_PRESSURE then
-        local slot = raw.slot
-        raw.pressure[slot] = value
-        if value > raw.pressure_max then
-            raw.pressure_max = value
-        end
-        if value > (raw.peak[slot] or 0) then
-            raw.peak[slot] = value
-        end
-    elseif code == ABS_MT_TRACKING_ID then
-        if value < 0 then
-            raw.pressure[raw.slot] = 0
-        end
-    elseif code == ABS_MT_TOOL_TYPE then
-        raw.tool[raw.slot] = value
-    end
-end
-
-local function new_raw_state()
-    local raw = { slot = 0, pressure = {}, peak = {}, tool = {}, pressure_max = 0 }
-    for i = 0, MAX_SLOTS - 1 do
-        raw.pressure[i] = 0
-        raw.peak[i] = 0
-    end
-    return raw
+-- True for a widget on top that only tells something and goes by itself
+-- or at a touch: a toast, an info message, a notification. The pen
+-- dismisses it over the canvas; the ink on a book page writes under it.
+local function is_toast(w)
+    local mt = getmetatable(w)
+    return w.toast or mt == InfoMessage or mt == Notification or false
 end
 
 -- Who gets the pen. Returns "canvas" when the canvas is the topmost
@@ -386,8 +344,7 @@ local function pen_target(canvas)
             if w == canvas then
                 return "canvas"
             end
-            local mt = getmetatable(w)
-            if w.toast or mt == InfoMessage or mt == Notification then
+            if is_toast(w) then
                 return "toast", w
             end
             return "other"
@@ -446,6 +403,8 @@ local Canvas = InputContainer:extend{
     -- turn. nil for every other note.
     pages = nil,
 }
+
+Canvas.is_toast = is_toast
 
 -- Writes a line to KOReader's log only when the debug logging setting is on.
 function Canvas:dbg(...)
@@ -618,7 +577,7 @@ function Canvas:new_diag_state()
         enabled = self.settings:get("pen_diagnostics") and true or false,
         samples = 0, contacts = 0, pressure = 0, tool = -1,
         key331 = false, key332 = false, a2_rejected = false,
-        contact_mode = self:contact_mode(), id_samples = 0,
+        contact_mode = self:contact_mode(),
         -- Counters of the current stroke, for the debug log.
         stroke_samples = 0, refreshes = 0,
         version = 0, drawn = -1, logged = -1, last_log = 0,
@@ -653,7 +612,7 @@ function Canvas:bind_tasks()
     self.diag_fn = function() self:diag_tick() end
     self.diag_draw_fn = function() self:draw_diag(true) end
     self.diag_fallback_fn = function()
-        logger.warn("kobodraw: no pen pressure seen after", NO_PRESSURE_SAMPLES,
+        logger.warn("kobodraw: no pen pressure seen after", PenInput.NO_PRESSURE_SAMPLES,
             "samples; telling touch from hover by contact id for this session")
     end
 end
@@ -677,7 +636,7 @@ function Canvas:init()
     self.renderer.backdrop = self.backdrop
     self.pan_button = settings:get("pan_button")
     self.eraser_radius = settings:get("eraser_radius")
-    self.use_slot_id = settings:get("pen_no_pressure") or Device:isEmulator()
+    self.use_slot_id = PenInput.by_id(settings)
     self.state = {
         tool = "pen",
         eraser_mode = settings:get("eraser_mode"),
@@ -708,7 +667,8 @@ function Canvas:init()
     self.inflight = self:new_inflight()
     -- Rects a drag frame uncovered, as x, y, w, h, ...
     self.exposed = {}
-    self.raw = new_raw_state()
+    PenInput.reset()
+    self.raw = PenInput.raw
     self.pen = new_pen_state()
     self.gesture = new_gesture_state()
     self.diag = self:new_diag_state()
@@ -979,12 +939,7 @@ end
 function Canvas:hook_input()
     open_canvas = self
     local input = Device.input
-    self.raw.slot = input.cur_slot or 0
-    self:seed_tool_types(input)
-    if not hook_installed then
-        input:registerEventAdjustHook(adjust_hook)
-        hook_installed = true
-    end
+    PenInput.listen(input)
     self:log_screen_facts()
     logger.info("kobodraw: canvas open, KOReader", Version:getCurrentRevision(),
         "stylus callback", input.registerStylusCallback and "present" or "missing",
@@ -1020,21 +975,6 @@ function Canvas:log_screen_facts()
         "hw dither", tostring(Screen.hw_dithering),
         "refresh mode", r.mode, "every", r.every, "interval s", r.interval,
         "live black", tostring(r.live_black), "dither", tostring(r.dither))
-end
-
--- Copies the tool type KOReader already knows for each slot, since the
--- kernel only reports a tool type when it changes. KOReader rewrites a pen
--- to 2 or 3 while a pen key is held, so those count as a pen.
-function Canvas:seed_tool_types(input)
-    for slot, data in pairs(input.ev_slots or {}) do
-        local tool = type(data) == "table" and data.tool or nil
-        if tool == 2 or tool == 3 then
-            tool = TOOL_PEN
-        end
-        if type(slot) == "number" and tool ~= nil then
-            self.raw.tool[slot] = tool
-        end
-    end
 end
 
 -- Hands the pen back to whoever had it before the canvas opened.
@@ -1339,9 +1279,9 @@ local SETTING_APPLIERS = {
     cpu_boost = function(self) self:boost_cpu(self.settings:get("cpu_boost")) end,
     pen_no_pressure = function(self)
         -- Turned off, the canvas watches again for a pen without pressure.
-        self.use_slot_id = self.settings:get("pen_no_pressure") or Device:isEmulator()
+        PenInput.watch_again()
+        self.use_slot_id = PenInput.by_id(self.settings)
         local d = self.diag
-        d.id_samples = 0
         d.contact_mode = self:contact_mode()
         d.version = d.version + 1
     end,
@@ -2414,50 +2354,9 @@ end
 
 -- Stylus.
 
--- Pen pressure of a slot as 0..1 from the raw value and the highest value
--- seen so far; 0.5 when the driver never reported pressure.
-function Canvas:pressure(slot_index)
-    local raw = self.raw
-    if raw.pressure_max <= 0 then
-        return 0.5
-    end
-    local p = (raw.pressure[slot_index] or 0) / raw.pressure_max
-    if p > 1 then p = 1 end
-    return p
-end
-
--- True when the sample is the pen touching the screen, not hovering.
-function Canvas:sample_touches(slot, slot_index)
-    if self.use_slot_id then
-        return slot.id ~= nil and slot.id >= 0
-    end
-    return (self.raw.pressure[slot_index] or 0) > 0
-end
-
--- What the pen asks for: "pan", "erase" or nil. Decided from the button
--- key states, which KOReader resets on release, and the real tool type
--- of the slot, never from slot.tool.
+-- What the pen asks for: "pan", "erase" or nil (PenInput.button_mode).
 function Canvas:button_mode(input, slot_index)
-    return Canvas.pen_button_mode(self.pan_button, input, self.raw.tool[slot_index])
-end
-
--- What the pen asks for by its keys and its real tool type `tool`, with
--- the setting Pen key that pans on `pan_button`: "pan", "erase" or nil.
--- The canvas and the ink written on a book page (page_ink.lua) ask here.
-function Canvas.pen_button_mode(pan_button, input, tool)
-    local pan_held, erase_held
-    if pan_button == "btn332" then
-        pan_held, erase_held = input.stylus_highlighter_active, input.stylus_eraser_active
-    else
-        pan_held, erase_held = input.stylus_eraser_active, input.stylus_highlighter_active
-    end
-    if pan_held then
-        return "pan"
-    end
-    if erase_held or tool == TOOL_ERASER then
-        return "erase"
-    end
-    return nil
+    return PenInput.button_mode(self.pan_button, input, slot_index)
 end
 
 -- Counts a pen sample for the diagnostics line.
@@ -2472,18 +2371,13 @@ function Canvas:count_sample(input, slot_index)
 end
 
 -- Switches contact detection to the contact id for a pen that has a
--- contact id but never reported pressure for NO_PRESSURE_SAMPLES samples.
+-- contact id but never reported pressure (PenInput.watch).
 function Canvas:watch_for_missing_pressure(slot, slot_index)
-    if self.use_slot_id or not slot.id or slot.id < 0 or (self.raw.peak[slot_index] or 0) > 0 then
-        return
-    end
-    local d = self.diag
-    d.id_samples = d.id_samples + 1
-    if d.id_samples < NO_PRESSURE_SAMPLES then
+    if not PenInput.watch(slot, slot_index) then
         return
     end
     self.use_slot_id = true
-    d.contact_mode = "id, no pressure seen"
+    self.diag.contact_mode = "id, no pressure seen"
     UIManager:nextTick(self.diag_fallback_fn)
 end
 
@@ -2538,20 +2432,20 @@ function Canvas:handle_stylus(input, slot)
     if not self.active then
         return false
     end
-    local pen, raw = self.pen, self.raw
+    local pen = self.pen
     local now = now_s()
     local slot_index = slot.slot or 0
     if self.diag.enabled then
         self:count_sample(input, slot_index)
     end
     -- KOReader also routes its pen slot number, which a finger can occupy.
-    if raw.tool[slot_index] == TOOL_FINGER then
+    if PenInput.is_finger(slot_index) then
         return now - pen.last_seen < FINGER_BLOCK_AFTER_PEN
     end
     if not self.use_slot_id then
         self:watch_for_missing_pressure(slot, slot_index)
     end
-    local contact = self:sample_touches(slot, slot_index)
+    local contact = PenInput.touches(slot, slot_index, self.use_slot_id)
     if pen.dismissing then
         pen.dismissing = contact
         return true
@@ -2566,9 +2460,7 @@ function Canvas:handle_stylus(input, slot)
     end
     pen.last_seen = now
     self:pen_arrives()
-    if raw.tool[slot_index] == TOOL_PEN and not input.stylus_eraser_active and not input.stylus_highlighter_active then
-        slot.tool = TOOL_PEN
-    end
+    PenInput.repair_tool(slot, slot_index, input)
     local rx, ry = slot.x or pen.raw_x, slot.y or pen.raw_y
     pen.raw_x, pen.raw_y = rx, ry
     local sx, sy = rotate_touch(rx, ry, Screen:getTouchRotation(), self.sw, self.sh)
@@ -2584,7 +2476,7 @@ function Canvas:handle_stylus(input, slot)
         pen.last_sx, pen.last_sy = sx, sy
         return true
     end
-    local p = self:pressure(slot_index)
+    local p = PenInput.pressure(slot_index)
     local wanted = self:button_mode(input, slot_index)
     if not pen.down then
         pen.slot = slot_index
