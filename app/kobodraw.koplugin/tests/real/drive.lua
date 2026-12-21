@@ -135,6 +135,17 @@ function D.wait(s)
     coroutine.yield()
 end
 
+-- Waits s seconds of real time too when the fast gate skips idle time
+-- (KOBODRAW_REAL_CLOCK=skip): for work KOReader does outside its event
+-- loop, which no skipped clock speeds up, like laying a book out again
+-- in the background.
+function D.wait_real(s)
+    if os.getenv("KOBODRAW_REAL_CLOCK") == "skip" then
+        require("ffi/util").usleep(s * 1000000)
+    end
+    D.wait(s)
+end
+
 -- Runs main(ui) once the reader is ready on `page`, with popups closed
 -- (and Pen writes on the page off unless D.ink is set), then last(ui),
 -- then quits with status 0 when every check passed.

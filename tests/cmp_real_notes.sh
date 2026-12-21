@@ -5,6 +5,10 @@ norm() {
     grep -E '^  (ok|FAIL)|^       ' "$1" | grep -v 'idle time skipped' | sed -E \
         -e 's#/tmp/[^ ]*/([^/ ]*\.png)#OUT/\1#g' \
         -e 's/[0-9]+\.[0-9]+ ms/X ms/g' \
+        -e 's/[0-9]+ ms/X ms/g' \
+        -e 's/[0-9]+ bytes for/B bytes for/g' \
+        -e 's/zones in order: .*/zones in order: Z/' \
+        -e 's/; time [0-9]+ ; pen rule saw ([0-9]+) [0-9]+ [0-9]+/; time T ; pen rule saw \1 T T/' \
         -e 's/median X ms of 5 \([0-9.]+ to [0-9.]+\)/median X/g' \
         -e 's/datetime [0-9-]+ [0-9:]+/datetime D/g' \
         -e 's/\([0-9.]+ to [0-9.]+\)/(R)/g' \
@@ -13,7 +17,7 @@ norm() {
 }
 total=0
 lines=0
-for name in reader column-mixed column-alice flowing menu menu-epub highlight-epub highlight-pdf highlight-scan taps-epub taps-pdf book-pdf book-epub; do
+for name in reader column-mixed column-alice flowing menu menu-epub highlight-epub highlight-pdf highlight-scan taps-epub taps-pdf highlight-pages-epub highlight-pages-pdf ink-pdf ink-epub book-pdf book-epub; do
     if [ ! -f "$1/$name.log" ] || [ ! -f "$2/$name.log" ]; then
         echo "$name: missing log"
         total=$((total + 1))
