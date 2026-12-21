@@ -212,12 +212,6 @@ end
 
 -- The moments the pages with highlights are brought up to date
 -- (highlight_pages.lua). None of them stops the event.
-function KoboDraw:onReaderReady()
-    if self.highlight_pages then
-        self.highlight_pages:soon()
-    end
-end
-
 function KoboDraw:onAnnotationsModified()
     if self.highlight_pages then
         self.highlight_pages:soon()
@@ -234,12 +228,6 @@ KoboDraw.onChangeViewMode = KoboDraw.onAnnotationsModified
 function KoboDraw:onSaveSettings()
     if self.highlight_pages then
         self.highlight_pages:now()
-    end
-end
-
-function KoboDraw:onCloseDocument()
-    if self.highlight_pages then
-        self.highlight_pages:closing()
     end
 end
 
@@ -313,17 +301,30 @@ function KoboDraw:draw_on_page()
     PageNotes.open(self)
 end
 
--- The pen swipe that opens the page canvas (page_notes.lua): only in the
--- reader, only while it has a document, and only with the setting on.
+-- The reader is ready: the pen in the reader (page_notes.lua: the swipe
+-- that opens the page canvas and the ink on the page, as the settings
+-- say), and the pages with highlights are brought up to date.
 function KoboDraw:onReaderReady()
     PageNotes.attach(self)
+    if self.highlight_pages then
+        self.highlight_pages:soon()
+    end
 end
 
-function KoboDraw:onCloseDocument()
+-- The reader gives up the pen (what it wrote on the page is saved first).
+function KoboDraw:onCloseWidget()
     PageNotes.detach(self)
 end
 
-KoboDraw.onCloseWidget = KoboDraw.onCloseDocument
+-- The book closes: after the pen's ink is saved, the pages with
+-- highlights are brought up to date one last time (KOReader's
+-- SaveSettings comes after the document is gone).
+function KoboDraw:onCloseDocument()
+    PageNotes.detach(self)
+    if self.highlight_pages then
+        self.highlight_pages:closing()
+    end
+end
 
 -- The setting "Pen swipe opens the canvas" or "Pen writes on the page"
 -- turned on or off: the reader's stylus callback, the swipe zones and the
