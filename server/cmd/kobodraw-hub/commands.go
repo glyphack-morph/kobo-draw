@@ -16,21 +16,21 @@ import (
 	"time"
 
 	"kobodraw/internal/auth"
+	"kobodraw/internal/hub"
 	"kobodraw/internal/store"
 )
 
 // errHubDown says nothing answers on the hub's HTTP port.
 var errHubDown = errors.New("the hub is not running")
 
-// localFlags are the flags every subcommand shares.
+// localFlags are the resolved settings needed to talk to the hub.
 type localFlags struct {
 	data string
 	http string
 }
 
-func (f *localFlags) register(fs *flag.FlagSet) {
-	fs.StringVar(&f.data, "data", defaultDataDir(), "the hub's data folder")
-	fs.StringVar(&f.http, "http", defaultHTTPAddr, "the hub's HTTP address")
+func resolvedLocal(cfg hub.Config) localFlags {
+	return localFlags{data: cfg.DataDir, http: cfg.HTTPAddr}
 }
 
 // localClient talks to the running hub's API with the local token.
@@ -155,10 +155,11 @@ var pairFailures = map[string]string{
 }
 
 func pairCommand(args []string) error {
-	var f localFlags
-	fs := flag.NewFlagSet("pair", flag.ExitOnError)
-	f.register(fs)
-	fs.Parse(args)
+	cfg, _, err := resolve(args)
+	if err != nil {
+		return err
+	}
+	f := resolvedLocal(cfg)
 	c, err := f.client()
 	if err != nil {
 		return err
@@ -199,7 +200,9 @@ func pairCommand(args []string) error {
 		var out struct {
 			Result string `json:"result"`
 		}
-		json.Unmarshal(resp, &out)
+		if err := json.Unmarshal(resp, &out); err != nil {
+			return err
+		}
 		if out.Result != "paired" {
 			return errors.New(pairFailures[out.Result])
 		}
@@ -286,10 +289,11 @@ func (s *tabletSource) forget(id string) error {
 }
 
 func tabletsCommand(args []string) error {
-	var f localFlags
-	fs := flag.NewFlagSet("tablets", flag.ExitOnError)
-	f.register(fs)
-	fs.Parse(args)
+	cfg, _, err := resolve(args)
+	if err != nil {
+		return err
+	}
+	f := resolvedLocal(cfg)
 	src, err := openTablets(f)
 	if err != nil {
 		return err
@@ -309,14 +313,15 @@ func tabletsCommand(args []string) error {
 }
 
 func forgetCommand(args []string) error {
-	var f localFlags
-	fs := flag.NewFlagSet("forget", flag.ExitOnError)
-	f.register(fs)
-	fs.Parse(args)
-	if fs.NArg() != 1 {
+	cfg, _, rest, err := resolveWith(args, nil)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 1 {
 		return errors.New("forget takes one tablet name or id; kobodraw-hub tablets lists them")
 	}
-	key := fs.Arg(0)
+	f := resolvedLocal(cfg)
+	key := rest[0]
 	src, err := openTablets(f)
 	if err != nil {
 		return err
@@ -340,23 +345,30 @@ func forgetCommand(args []string) error {
 }
 
 func tokenCommand(args []string) error {
-	fs := flag.NewFlagSet("token", flag.ExitOnError)
-	data := fs.String("data", defaultDataDir(), "the hub's data folder")
-	fresh := fs.Bool("new", false, "make a new token; Hammerspoon and open live pages must read it again")
-	fs.Parse(args)
-	if err := os.MkdirAll(*data, store.PrivateDir); err != nil {
+	fresh := false
+	cfg, _, rest, err := resolveWith(args, func(fs *flag.FlagSet) {
+		fs.BoolVar(&fresh, "new", false, "make a new token; Hammerspoon and open live pages must read it again")
+	})
+	if err != nil {
+		return err
+	}
+	if len(rest) != 0 {
+		return fmt.Errorf("unexpected argument %q", rest[0])
+	}
+	data := cfg.DataDir
+	if err := os.MkdirAll(data, store.PrivateDir); err != nil {
 		return err
 	}
 	read := auth.ReadLocalToken
-	if *fresh {
+	if fresh {
 		read = auth.NewLocalToken
 	}
-	token, err := read(*data)
+	token, err := read(data)
 	if err != nil {
 		return err
 	}
 	fmt.Println(token)
-	if !*fresh {
+	if !fresh {
 		return nil
 	}
 	fmt.Fprintln(os.Stderr, "A running hub switches to this token within 2 seconds and closes every open live page and overlay connection.")

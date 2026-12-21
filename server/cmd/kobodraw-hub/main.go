@@ -1,10 +1,11 @@
 // Command kobodraw-hub runs the Mac side of kobo-draw: it receives notes from
 // paired tablets, stores them, exports them for Excalidraw and serves a live
-// page on this Mac. Its subcommands pair tablets, forget them and print the
-// local token.
+// page on this Mac. Its subcommands manage saved options, show resolved
+// settings and manage paired tablets and the local token.
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -20,6 +21,9 @@ import (
 
 const usage = `Usage:
   kobodraw-hub [flags]                 run the hub
+  kobodraw-hub run [flags]             run the hub
+  kobodraw-hub config [<option> [value] | -unset <option>]
+  kobodraw-hub info -json [run flags]  print resolved options as JSON
   kobodraw-hub pair [flags]            open pairing for 3 minutes, then type the code a tablet shows
   kobodraw-hub tablets [flags]         list the paired tablets
   kobodraw-hub forget [flags] <name>   forget a paired tablet, by name or id
@@ -44,18 +48,24 @@ func main() {
 	log.SetFlags(log.LstdFlags)
 	if len(os.Args) > 1 {
 		if run, ok := commands[os.Args[1]]; ok {
-			if err := run(os.Args[2:]); err != nil {
+			if err := run(os.Args[2:]); err != nil && !errors.Is(err, flag.ErrHelp) {
 				fmt.Fprintln(os.Stderr, "kobodraw-hub:", err)
 				os.Exit(1)
 			}
 			return
 		}
 	}
-	serve(os.Args[1:])
+	if err := serve(os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(os.Stderr, "kobodraw-hub:", err)
+		os.Exit(1)
+	}
 }
 
 // commands maps each subcommand to the function that runs it.
 var commands = map[string]func(args []string) error{
+	"run":     serve,
+	"config":  configCommand,
+	"info":    infoCommand,
 	"pair":    pairCommand,
 	"tablets": tabletsCommand,
 	"forget":  forgetCommand,
@@ -64,27 +74,6 @@ var commands = map[string]func(args []string) error{
 		fmt.Print(usage)
 		return nil
 	},
-}
-
-func parseServeFlags(args []string) (hub.Config, bool) {
-	var cfg hub.Config
-	fs := flag.NewFlagSet("kobodraw-hub", flag.ExitOnError)
-	fs.Usage = func() {
-		fmt.Fprint(fs.Output(), usage, "\nFlags for running the hub:\n")
-		fs.PrintDefaults()
-	}
-	fs.StringVar(&cfg.HTTPAddr, "http", defaultHTTPAddr, "address of the page, API and WebSocket; this Mac only (localhost, 127.0.0.1 or ::1)")
-	fs.StringVar(&cfg.TCPAddr, "tcp", ":8788", "address tablets connect to over TLS")
-	fs.StringVar(&cfg.DataDir, "data", defaultDataDir(), "folder holding the notes, the certificate, the tokens and the paired tablets")
-	fs.StringVar(&cfg.ExportDir, "export", "", "folder for exported files; empty turns export off")
-	fs.StringVar(&cfg.ClipsDir, "clips", "", "folder for clips sent from the tablet (an SVG and an .excalidraw.md file each, .excalidraw with -obsidian=false); default Clips in the export folder, or ~/Downloads/Kobo clips without -export")
-	fs.BoolVar(&cfg.Obsidian, "obsidian", true, "write notes and clips as name.excalidraw.md for the Obsidian Excalidraw plugin (the default; at start the hub replaces its own .excalidraw exports); -obsidian=false writes plain .excalidraw files")
-	fs.BoolVar(&cfg.NoDailyLink, "no-daily-link", false, "with -obsidian, do not link a new note's file to the daily note of its creation day")
-	fs.StringVar(&cfg.BookPages, "book-pages", hub.BookPagesNoted, "pages a book canvas shows: noted (the pages with notes) or all (every page of the book; slow in Obsidian for a long book)")
-	fs.BoolVar(&cfg.NoDiscovery, "no-discovery", false, "do not answer the tablet's search for hubs on the network (UDP on the -tcp port number); the tablet then needs the address typed")
-	open := fs.Bool("open", false, "open the live page in the default browser")
-	fs.Parse(args)
-	return cfg, *open
 }
 
 // lanAddrs returns the IPv4 addresses of network interfaces that are up and
@@ -99,7 +88,10 @@ func lanAddrs() []string {
 		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		addrs, _ := ifc.Addrs()
+		addrs, err := ifc.Addrs()
+		if err != nil {
+			continue
+		}
 		for _, a := range addrs {
 			ipn, ok := a.(*net.IPNet)
 			if ok && ipn.IP.To4() != nil {
@@ -149,14 +141,23 @@ func openLivePage(h *hub.Hub) {
 	}
 }
 
-func serve(args []string) {
-	cfg, open := parseServeFlags(args)
+func serve(args []string) error {
+	open := false
+	cfg, _, rest, err := resolveWith(args, func(fs *flag.FlagSet) {
+		fs.BoolVar(&open, "open", false, "open the live page in the default browser")
+	})
+	if err != nil {
+		return err
+	}
+	if len(rest) != 0 {
+		return fmt.Errorf("unexpected argument %q", rest[0])
+	}
 	h, err := hub.New(cfg)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if err := h.Start(); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	printAddresses(h)
 	log.Printf("data: %s", cfg.DataDir)
@@ -178,4 +179,5 @@ func serve(args []string) {
 	if err := h.Close(); err != nil {
 		log.Printf("close: %v", err)
 	}
+	return nil
 }

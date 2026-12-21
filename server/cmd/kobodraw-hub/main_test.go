@@ -1,12 +1,245 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
 
-func TestNoDiscoveryFlag(t *testing.T) {
-	if cfg, _ := parseServeFlags(nil); cfg.NoDiscovery {
-		t.Fatal("discovery is off by default")
+	"kobodraw/internal/hub"
+)
+
+func testData(t *testing.T) string {
+	t.Helper()
+	return t.TempDir()
+}
+
+func optionValue(o option, variant int) string {
+	switch o.kind {
+	case "folder":
+		return filepath.Join("/tmp", "kobodraw-"+o.name+string(rune('a'+variant)))
+	case "bool":
+		if variant == 0 {
+			return "false"
+		}
+		return "true"
+	case "address":
+		if o.name == "http" {
+			return []string{"127.0.0.1:1234", "[::1]:2345"}[variant]
+		}
+		return []string{":1234", ":2345"}[variant]
+	case "choice":
+		if variant == 0 {
+			return hub.BookPagesAll
+		}
+		return hub.BookPagesNoted
+	default:
+		panic("unknown option kind " + o.kind)
 	}
-	if cfg, _ := parseServeFlags([]string{"-no-discovery"}); !cfg.NoDiscovery {
-		t.Fatal("-no-discovery does not turn discovery off")
+}
+
+func TestResolvePrecedenceForEveryOption(t *testing.T) {
+	data := testData(t)
+	saved := map[string]string{}
+	for _, o := range options {
+		saved[o.name] = optionValue(o, 0)
+	}
+	if err := saveConfig(data, saved); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range options {
+		t.Run(o.name, func(t *testing.T) {
+			cfg, source, err := resolve([]string{"-data", data})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := o.get(cfg); got != saved[o.name] || source[o.name] != "saved" {
+				t.Fatalf("saved resolution = %q from %q", got, source[o.name])
+			}
+			flagValue := optionValue(o, 1)
+			cfg, source, err = resolve([]string{"-data", data, "-" + o.name + "=" + flagValue})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := o.get(cfg); got != flagValue || source[o.name] != "flag" {
+				t.Fatalf("flag resolution = %q from %q, want %q from flag", got, source[o.name], flagValue)
+			}
+		})
+	}
+	if err := os.Remove(configPath(data)); err != nil {
+		t.Fatal(err)
+	}
+	cfg, source, err := resolve([]string{"-data", data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range options {
+		if got, want := o.get(cfg), o.def(); got != want || source[o.name] != "default" {
+			t.Errorf("default %s = %q from %q, want %q from default", o.name, got, source[o.name], want)
+		}
+	}
+}
+
+func TestConfigSetGetUnsetUnknownAndInvalid(t *testing.T) {
+	data := testData(t)
+	args := []string{"-data", data}
+	if err := configCommandTo(append(args, "export", "~/Kobo notes"), &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	values, err := readConfig(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(home, "Kobo notes")
+	if values["export"] != want {
+		t.Fatalf("saved export = %q, want %q", values["export"], want)
+	}
+	var output strings.Builder
+	if err := configCommandTo(append(args, "export"), &output); err != nil {
+		t.Fatal(err)
+	}
+	if output.String() != want+"\n" {
+		t.Fatalf("config get output = %q", output.String())
+	}
+	if err := configCommandTo(append(args, "-unset", "export"), &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, source, err := resolve(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ExportDir != "" || source["export"] != "default" {
+		t.Fatalf("unset export = %q from %q", cfg.ExportDir, source["export"])
+	}
+	if err := configCommandTo(append(args, "missing"), &strings.Builder{}); err == nil || !strings.Contains(err.Error(), strings.Join(optionNames(), ", ")) {
+		t.Fatalf("unknown option error = %v", err)
+	}
+	if err := configCommandTo(append(args, "book-pages", "sometimes"), &strings.Builder{}); err == nil || !strings.Contains(err.Error(), "use noted or all") {
+		t.Fatalf("invalid value error = %v", err)
+	}
+}
+
+func TestResolveRejectsBrokenUnknownAndInvalidConfig(t *testing.T) {
+	data := testData(t)
+	path := configPath(data)
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "broken JSON", body: "{", want: "unexpected end"},
+		{name: "unknown name", body: `{"old-option":"x"}`, want: "unknown option"},
+		{name: "invalid value", body: `{"book-pages":"sometimes"}`, want: "use noted or all"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := resolve([]string{"-data", data})
+			if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("resolve error = %v, want path %s and %q", err, path, tc.want)
+			}
+		})
+	}
+}
+
+func TestInfoJSONShape(t *testing.T) {
+	data := testData(t)
+	info, err := resolveInfo([]string{"-data", data, "-json", "-http", "localhost:9234", "-tcp", ":9235", "-obsidian=false"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"data", "token_file", "http", "url", "ws", "tcp_port", "reports", "options"} {
+		if _, ok := raw[key]; !ok {
+			t.Errorf("info JSON has no %q field", key)
+		}
+	}
+	if info.HTTP != "127.0.0.1:9234" || info.URL != "http://127.0.0.1:9234" || info.WS != "ws://127.0.0.1:9234/ws" {
+		t.Fatalf("local addresses: %#v", info)
+	}
+	if info.TCPPort != 9235 || info.Options["obsidian"] != "false" || len(info.Options) != len(options) {
+		t.Fatalf("info values: %#v", info)
+	}
+	var tcpPort float64
+	if err := json.Unmarshal(raw["tcp_port"], &tcpPort); err != nil || tcpPort != 9235 {
+		t.Fatalf("tcp_port JSON is not numeric: %s (%v)", raw["tcp_port"], err)
+	}
+}
+
+func TestEveryOptionHasFlagAndBoolFlagsAcceptFalse(t *testing.T) {
+	data := testData(t)
+	args := []string{"-data", data}
+	for _, o := range options {
+		args = append(args, "-"+o.name+"="+optionValue(o, 1))
+	}
+	cfg, source, err := resolve(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range options {
+		if source[o.name] != "flag" {
+			t.Errorf("-%s was not recognized as a flag", o.name)
+		}
+		if got, want := o.get(cfg), optionValue(o, 1); got != want {
+			t.Errorf("-%s = %q, want %q", o.name, got, want)
+		}
+	}
+	cfg, source, err = resolve([]string{"-data", data, "-obsidian=false"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Obsidian || source["obsidian"] != "flag" {
+		t.Fatalf("-obsidian=false resolved as %t from %q", cfg.Obsidian, source["obsidian"])
+	}
+	_, _, err = resolve([]string{"-data", data, "-book-pages=invalid"})
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("invalid option flag error = %v", err)
+	}
+}
+
+func TestRunAndBareUseResolver(t *testing.T) {
+	data := testData(t)
+	if err := saveConfig(data, map[string]string{"no-discovery": "true"}); err != nil {
+		t.Fatal(err)
+	}
+	for i, args := range [][]string{{"-data", data, "-no-discovery=false"}, {"-data", data, "-no-discovery"}} {
+		cfg, source, err := resolve(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if source["no-discovery"] != "flag" {
+			t.Errorf("source = %q", source["no-discovery"])
+		}
+		if want := i == 1; cfg.NoDiscovery != want {
+			t.Errorf("no-discovery = %t, want %t", cfg.NoDiscovery, want)
+		}
+	}
+}
+
+func TestResolveDefaultHTTPAddressIsStillLocalhost(t *testing.T) {
+	cfg, _, err := resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTPAddr != defaultHTTPAddr {
+		t.Fatalf("default http address = %q", cfg.HTTPAddr)
+	}
+	if defaultHTTPAddr != "localhost:8787" {
+		t.Fatalf("defaultHTTPAddr constant = %q", defaultHTTPAddr)
 	}
 }
