@@ -181,7 +181,7 @@ Run mise tasks to see the list. The main ones:
 
 - mise run install: the hub, the Spoon and the plugin.
 - mise run test: hub tests, plugin tests and the Spoon's tests that run without Hammerspoon (mise run hammerspoon:unit).
-- mise run gate: every test before a release, unit, smoke, hub and Spoon tests in a row and the real KOReader harness on each build folder passed, all at once, for example mise run gate vendor/koreader-emu/<version>/lib/koreader. Prints one line per suite and PASS or FAIL.
+- mise run gate: unit, smoke, hub and Spoon tests plus the real KOReader harness on each build folder. Smoke uses KOReader's C blitter and real runs skip idle waits; for example `mise run gate vendor/koreader-emu/<version>/lib/koreader`. Use `mise run gate --release <build> ...` before a release to also run smoke with Lua blitting and the real harness with full waits, then compare both modes' notes. Prints one line per suite and PASS or FAIL.
 - mise run server:build: build kobodraw-hub and fakedevice into server/bin.
 - mise run server:run: run the hub from server/bin with exports in server/export and open the live page. Extra args go to the hub.
 - mise run server:fake: run the fake tablet against the local hub. Extra args go to fakedevice, for example mise run server:fake -loop.

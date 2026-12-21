@@ -30,6 +30,35 @@ local T = require("helper")
 local Screen = Device.screen
 local input = Device.input
 
+-- In the fast gate, advance KOReader's clocks over an idle UI wait. Input
+-- already queued is still handled first; drawing and Lua work still take
+-- real time. Release runs leave this disabled to catch wall time faults.
+local skipped_us = 0
+if os.getenv("KOBODRAW_REAL_CLOCK") == "skip" then
+    local clocks = { "now", "monotonic", "monotonic_coarse", "realtime", "realtime_coarse", "boottime" }
+    for _, name in ipairs(clocks) do
+        local clock = time[name]
+        if clock then
+            time[name] = function(...) return clock(...) + skipped_us end
+        end
+    end
+    local wall_time = os.time
+    os.time = function(t)
+        if t then return wall_time(t) end
+        return wall_time() + math.floor(skipped_us / 1000000)
+    end
+    local backend = input.input
+    local wait = backend.waitForEvent
+    backend.waitForEvent = function(sec, usec, ...)
+        if sec == nil then return wait(sec, usec, ...) end
+        local ok, ev, extra = wait(0, 0)
+        if ok or ok == nil then return ok, ev, extra end
+        local delta = sec * 1000000 + (usec or 0)
+        if delta > 0 then skipped_us = skipped_us + delta end
+        return ok, ev, extra
+    end
+end
+
 local D = { T = T, input = input, TOOL_FINGER = 0, TOOL_PEN = 1 }
 
 -- Every error and warning logged, so a plugin failure KOReader catches
@@ -106,6 +135,17 @@ function D.wait(s)
     coroutine.yield()
 end
 
+-- Waits s seconds of real time too when the fast gate skips idle time
+-- (KOBODRAW_REAL_CLOCK=skip): for work KOReader does outside its event
+-- loop, which no skipped clock speeds up, like laying a book out again
+-- in the background.
+function D.wait_real(s)
+    if os.getenv("KOBODRAW_REAL_CLOCK") == "skip" then
+        require("ffi/util").usleep(s * 1000000)
+    end
+    D.wait(s)
+end
+
 -- Runs main(ui) once the reader is ready on `page`, with popups closed
 -- (and Pen writes on the page off unless D.ink is set), then last(ui),
 -- then quits with status 0 when every check passed.
@@ -140,6 +180,7 @@ function D.run(name, page, main, last)
             last(require("apps/reader/readerui").instance)
         end
         local ok = T.report()
+        if skipped_us > 0 then D.note(string.format("idle time skipped %.1f s", skipped_us / 1000000)) end
         io.flush()
         os.exit(ok and 0 or 1)
     end)

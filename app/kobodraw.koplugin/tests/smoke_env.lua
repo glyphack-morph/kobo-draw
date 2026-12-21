@@ -993,6 +993,21 @@ local function setup_modules(opts)
     Env.data_dir = os.tmpname()
     os.remove(Env.data_dir)
     os.execute('mkdir -p "' .. Env.data_dir .. '"')
+    -- Smoke scripts use os.tmpname for disposable data roots and files.
+    -- Keep a per-process list so these are removed even when a check fails.
+    Env.tmp_paths = { Env.data_dir }
+    local tmpname, exit = os.tmpname, os.exit
+    os.tmpname = function(...)
+        local path = tmpname(...)
+        Env.tmp_paths[#Env.tmp_paths + 1] = path
+        return path
+    end
+    os.exit = function(...)
+        for _, path in ipairs(Env.tmp_paths) do
+            os.execute('rm -rf "' .. path .. '"')
+        end
+        return exit(...)
+    end
     preload("datastorage", {
         getDataDir = function() return Env.data_dir end,
         getSettingsDir = function() return Env.data_dir .. "/settings" end,
@@ -1732,6 +1747,9 @@ end
 
 function Env.setup(opts)
     opts = opts or {}
+    -- Use KOReader's C blitter when the smoke runner points at the build's
+    -- libblitbuffer.so. The default remains the Lua implementation.
+    Env.libblitbuffer = Env.libblitbuffer or os.getenv("KOBODRAW_LIBBLITBUFFER")
     -- The same run every time: random ids and the wall clock follow the
     -- fake clock.
     math.randomseed(opts.seed or 7)

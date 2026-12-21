@@ -16,7 +16,7 @@ description = "Run the hub tests, the plugin tests and the Spoon's pure tests"
 run = [{ task = "server:test" }, { task = "app:test" }, { task = "hammerspoon:unit" }]
 
 [tasks.gate]
-description = "Run every test before a release: unit, smoke, hub and Spoon tests, and the real KOReader harness on each build folder passed, all builds at once. Extra args go to tests/gate.sh"
+description = "Run the fast gate, or --release for Lua-blitter and full-wait real harness comparisons. Extra args go to tests/gate.sh"
 run = "{{config_root}}/tests/gate.sh"
 
 # server: the Go hub

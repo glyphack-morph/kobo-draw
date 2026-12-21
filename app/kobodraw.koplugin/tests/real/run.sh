@@ -43,7 +43,14 @@ mkdir -p "$out" && out=$(cd "$out" && pwd)
 make_home() {
     rm -rf "$1" && mkdir -p "$1/plugins" "$1/patches"
     ln -s "$plugin" "$1/plugins/kobodraw.koplugin"
-    printf 'dofile(os.getenv("KOBODRAW_REAL_DRIVER"))\n' > "$1/patches/2-kobodraw-real.lua"
+    cat > "$1/patches/2-kobodraw-real.lua" <<'LUA'
+local ok, err = pcall(dofile, os.getenv("KOBODRAW_REAL_DRIVER"))
+if not ok then
+    io.stderr:write("DRIVER LOAD ERROR ", tostring(err), "\n")
+    io.stderr:flush()
+    os.exit(2)
+end
+LUA
 }
 cp "$alice" "$out/Alice.pdf"
 rm -rf "$out/test.epub" "$out/test.sdr" "$out"/hl-* "$out"/hlp-* "$out"/taps-* "$out"/ink-* "$out"/book-* "$out"/book.*
@@ -70,11 +77,13 @@ export SDL_VIDEO_DRIVER=dummy EMULATE_READER_W=1264 EMULATE_READER_H=1680 EMULAT
 export KOBODRAW_REAL="$plugin" KOBODRAW_REAL_OUT="$out"
 cd "$build" || exit 2
 show='^  (ok|FAIL)|^       |passed, |DRIVER ERROR'
+launch_timeout=300
+[ "${KOBODRAW_REAL_CLOCK:-}" = skip ] && launch_timeout=60
 
 # The real reader on a book with a driver: reader <driver> <book> <log name> <title>.
 reader() {
     echo "== $4"
-    KOBODRAW_REAL_DRIVER="$plugin/tests/real/$1" timeout 300 ./luajit reader.lua "$out/$2" > "$out/$3.log" 2>&1 || status=1
+    KOBODRAW_REAL_DRIVER="$plugin/tests/real/$1" timeout "$launch_timeout" ./luajit reader.lua "$out/$2" > "$out/$3.log" 2>&1 || status=1
     grep -E "$show" "$out/$3.log"
     grep -q 'passed, 0 failed' "$out/$3.log" || { status=1; sed -n '/passed, /,$p' "$out/$3.log"; }
 }

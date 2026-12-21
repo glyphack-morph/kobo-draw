@@ -556,6 +556,23 @@ func TestViewerEditReachesTabletAndOtherViewers(t *testing.T) {
 	d := dialDevice(t, h)
 	d.send(snapshotLine("n", 100), `{"t":"active","note":"`+testNote+`"}`, beginLine("s1"))
 	d.read()
+	// Snapshot acknowledgements do not wait for the following begin event's
+	// asynchronous apply. Wait for the stored stroke before the viewers take
+	// their snapshots, so CPU load cannot expose a half-applied sequence.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if n, ok := h.store.Get(testNote); ok {
+			if _, ok := n.Element("s1"); ok {
+				break
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if n, ok := h.store.Get(testNote); !ok {
+		t.Fatal("snapshot was not stored")
+	} else if _, ok := n.Element("s1"); !ok {
+		t.Fatal("begin event was not stored")
+	}
 	editor, other := dialViewer(t, h), dialViewer(t, h)
 	shown := editor.expect("note").(protocol.Snapshot).Note
 	other.expect("note")

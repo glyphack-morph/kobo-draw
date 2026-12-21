@@ -258,7 +258,7 @@ local function main(ui)
             local size = r.document.configurable.font_size
             r:handleEvent(Event:new("SetFontSize", size + 4))
             for _ = 1, 60 do
-                wait(0.5)
+                D.wait_real(0.5)
                 local now = cur_ui()
                 if layout() and layout() ~= old and not FlowingPage.unready(now) then break end
             end
@@ -276,7 +276,7 @@ local function main(ui)
             T.truthy(found, "a page of the new layout has the copy")
             cur_ui():handleEvent(Event:new("SetFontSize", size))
             for _ = 1, 60 do
-                wait(0.5)
+                D.wait_real(0.5)
                 local now = cur_ui()
                 if layout() == old and not FlowingPage.unready(now) then break end
             end
