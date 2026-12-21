@@ -3,6 +3,26 @@ local tmp = os.tmpname()
 os.remove(tmp)
 os.execute("mkdir -p " .. string.format("%q", tmp))
 
+-- reports.lua lists its folder with KOReader's LuaFileSystem. A LuaJIT
+-- without one (the release workflow's) gets a stand-in that lists with ls.
+if not pcall(require, "libs/libkoreader-lfs") and not pcall(require, "lfs") then
+    package.preload["libs/libkoreader-lfs"] = function()
+        return {
+            dir = function(path)
+                local names = {}
+                local pipe = assert(io.popen("ls -a " .. string.format("%q", path) .. " 2>/dev/null"))
+                for name in pipe:lines() do names[#names + 1] = name end
+                pipe:close()
+                local i = 0
+                return function()
+                    i = i + 1
+                    return names[i]
+                end
+            end,
+        }
+    end
+end
+
 local old = {
     datastorage = package.loaded.datastorage,
     device = package.loaded.device,
