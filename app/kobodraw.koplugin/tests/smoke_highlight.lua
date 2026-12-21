@@ -59,6 +59,8 @@ local function open_book(kind)
     local plugin = KoboDraw:new{ ui = reader }
     plugin.shared.settings:set("page_notes", "page")
     plugin:open_book()
+    -- The pen swipe opens the canvas: the pen writing on the page is off.
+    plugin.shared.settings:set("pen_on_page", false)
     plugin:onReaderReady()
     return reader, plugin
 end

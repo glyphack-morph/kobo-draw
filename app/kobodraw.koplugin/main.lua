@@ -237,6 +237,12 @@ function KoboDraw:onDispatcherRegisterActions()
         title = _("Draw: draw on this page"),
         reader = true,
     })
+    Dispatcher:registerAction("kobodraw_page_ink", {
+        category = "none",
+        event = "KoboDrawPageInk",
+        title = _("Draw: pen writes on the page on or off"),
+        reader = true,
+    })
     Dispatcher:registerAction("kobodraw_page_picture", {
         category = "none",
         event = "KoboDrawPagePicture",
@@ -281,15 +287,39 @@ end
 
 KoboDraw.onCloseWidget = KoboDraw.onCloseDocument
 
--- The setting "Pen swipe opens the canvas" turned on or off: the observer
--- and the swipe zones go in or out of this reader at once.
-function KoboDraw:pen_swipe_changed(settings)
-    if settings:get("pen_swipe") then
-        PageNotes.attach(self)
-    else
-        PageNotes.detach(self)
-    end
+-- The setting "Pen swipe opens the canvas" or "Pen writes on the page"
+-- turned on or off: the reader's stylus callback, the swipe zones and the
+-- ink on the page go in or out of this reader at once, as the settings
+-- say (PageNotes.attach). What the pen wrote is saved first.
+function KoboDraw:pen_settings_changed()
+    PageNotes.detach(self)
+    PageNotes.attach(self)
 end
+
+-- Turns Pen writes on the page on or off: the Draw book menu entry and
+-- the Dispatcher action, the same setting as in Settings.
+function KoboDraw:toggle_page_ink()
+    local settings = self.shared.settings
+    settings:set("pen_on_page", not settings:get("pen_on_page"))
+    self:pen_settings_changed()
+end
+
+function KoboDraw:onKoboDrawPageInk()
+    if not self:open_book() then
+        return false
+    end
+    self:toggle_page_ink()
+    return true
+end
+
+-- Before the reader shows another page, and before the device sleeps,
+-- what the pen wrote on the page is saved, a stroke in progress included.
+function KoboDraw:onPageUpdate()
+    PageNotes.flush_ink(self)
+end
+
+KoboDraw.onPosUpdate = KoboDraw.onPageUpdate
+KoboDraw.onSuspend = KoboDraw.onPageUpdate
 
 -- The page canvas left page n of `book` (a page turn or closing), whose
 -- note may have changed: the reader loads that note again at its next
@@ -945,6 +975,9 @@ function KoboDraw:open_note(id, opts)
     if open then
         UIManager:close(open)
     end
+    -- What the pen wrote on the page is on disk before any canvas reads
+    -- a note of this book.
+    PageNotes.flush_ink(self)
     -- The Draw window of a note closed before, when a gesture opens a note
     -- while it shows: closing this note shows a new one.
     self:close_home()
@@ -1329,6 +1362,12 @@ function KoboDraw:book_menu_items()
         {
             text = _("Notes in this book"),
             sub_item_table_func = function() return self:book_notes_menu() end,
+        },
+        {
+            text = _("Pen writes on the page"),
+            checked_func = function() return self.shared.settings:get("pen_on_page") == true end,
+            keep_menu_open = true,
+            callback = function() self:toggle_page_ink() end,
             separator = true,
         },
     }
@@ -1934,8 +1973,12 @@ local SETTINGS = {
                 self:toggle_item(_("Bars on the right (left hand)"), "bars_right", {
                     help = _("The toolbar opens from the top right corner instead of the top left one, so a left hand that holds the pen does not cover it. With a note open it moves at once."),
                 }),
+                self:toggle_item(_("Pen writes on the page"), "pen_on_page", {
+                    changed = function() self:pen_settings_changed() end,
+                    help = _("Test version. While reading, the pen writes straight on the page, into the note of that page; the eraser end erases what it touches. A finger still turns pages and opens menus. While it is on, the pen does not select text or follow links, and a pen swipe opens the canvas only with the pen key held. Off, the pen does what Pen swipe opens the canvas says."),
+                }),
                 self:toggle_item(_("Pen swipe opens the canvas"), "pen_swipe", {
-                    changed = function(settings) self:pen_swipe_changed(settings) end,
+                    changed = function() self:pen_settings_changed() end,
                     help = _("A sideways swipe with the pen over a book page opens Draw on this page: a swipe to the left drags the page left, with the space to write on the right, a swipe to the right the other way. Off, the pen in the book does what it does in KOReader."),
                 }),
                 self:choice_item(_("Notes beside a page"), "page_notes", {

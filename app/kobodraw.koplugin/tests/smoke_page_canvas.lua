@@ -99,6 +99,9 @@ local store, settings = plugin.shared.store, plugin.shared.settings
 -- column of pages.
 settings:set("page_notes", "page")
 local book = plugin:open_book()
+-- The pen swipe is tested here; the pen writing on the page, on by
+-- default, is off (smoke_page_ink.lua tests it).
+settings:set("pen_on_page", false)
 plugin:onReaderReady()
 local observer = Env.input.stylus_callback
 

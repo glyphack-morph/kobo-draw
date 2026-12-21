@@ -64,6 +64,15 @@ canvas holds the pen, the observer goes under it (the canvas hands the
 pen back to what it found when it closes). The file manager's instance of
 the plugin never installs it, and a KOReader without stylus callbacks gets
 neither the observer nor the zones.
+
+Pen writes on the page (page_ink.lua, a test version, on by default).
+The same callback asks the ink first, for every pen sample: what the
+ink keeps, KOReader never sees. With it on, a sideways pen swipe opens
+the canvas only when the pen key that pans in the canvas was held during
+the contact (the ink leaves such a contact to KOReader, and the observer
+notes the key at its lift); a plain pen stroke is ink. The callback goes
+in when either setting is on, the zones only with the swipe setting.
+This file decides who has the pen in the reader (PageNotes.attach).
 ]]
 
 local ButtonDialog = require("ui/widget/buttondialog")
@@ -82,6 +91,7 @@ local ImageFiles = require("kobodraw.image_files")
 local Messages = require("kobodraw.messages")
 local PageBackdrop = require("kobodraw.page_backdrop")
 local PageOverlay = require("kobodraw.page_overlay")
+local PageInk = require("kobodraw.page_ink")
 local Pairing = require("kobodraw.pairing")
 local Paper = require("kobodraw.paper")
 local util = require("util")
@@ -89,6 +99,9 @@ local util = require("util")
 local min = math.min
 
 local PageNotes = {}
+
+-- The pages of a book as a page canvas turns them (below).
+local Pages
 
 -- The share of the screen width the page keeps: with the canvas on the
 -- right, the page's right edge is at this share of the width; with the
@@ -178,15 +191,28 @@ end
 -- The observer.
 
 -- The reader's plugin instance it serves, the callback it found
--- installed, whether the pen touches and when it last lifted.
-local watch = { plugin = nil, previous = nil, down = false, lift = nil }
+-- installed, whether the swipe zones are in (swipe) and the ink written
+-- on the page (ink, page_ink.lua) when that setting is on; whether the
+-- pen touches, when it last lifted, and whether the pen key that pans was
+-- held in the contact (key) and in the one that lifted last (lift_key).
+local watch = { plugin = nil, previous = nil, swipe = false, ink = nil, down = false, lift = nil,
+    key = false, lift_key = false }
 
+-- The reader's one stylus callback: the ink on the page takes what it
+-- writes with; the rest goes on to the swipe rule and to KOReader.
 local function observe(input, slot)
+    local ink = watch.ink
+    if ink and ink:sample(input, slot) then
+        return true
+    end
     if slot.id ~= -1 then
         watch.down = true
+        if ink and Canvas.pen_button_mode(ink.settings:get("pan_button"), input, slot.tool) == "pan" then
+            watch.key = true
+        end
     elseif watch.down then
         watch.down = false
-        watch.lift = slot.timev
+        watch.lift, watch.lift_key, watch.key = slot.timev, watch.key, false
     end
     local previous = watch.previous
     if previous then
@@ -221,13 +247,18 @@ local function uninstall()
             input:unregisterStylusCallback()
         end
     end
-    watch.previous, watch.down, watch.lift = nil, false, nil
+    watch.previous, watch.down, watch.lift, watch.key, watch.lift_key = nil, false, nil, false, false
 end
 
 -- A swipe in the reader: opens the page canvas for a sideways pen swipe
 -- and returns true; false lets the reader's own zones have it.
 function PageNotes.on_swipe(plugin, ges)
     local side, why = PageNotes.pen_swipe(ges, watch.lift)
+    -- While the pen writes on the page, only a swipe made with the pen
+    -- key that pans held opens the canvas: the ink left it to KOReader.
+    if watch.ink and side and not watch.lift_key then
+        side, why = nil, "the pen writes on the page; a swipe opens the canvas only with the pen key held"
+    end
     if plugin.shared.settings:get("debug_log") then
         logger.info("kobodraw:", ges.ges, ges.direction, side and "opens the page canvas:" or "left to the reader:", why)
     end
@@ -262,12 +293,17 @@ local function zones(plugin)
     return list
 end
 
--- Installs the observer and the swipe zones in the plugin's reader, when
--- the setting "Pen swipe opens the canvas" is on and KOReader has stylus
--- callbacks. Installing twice does nothing more.
+-- Installs the reader's stylus callback in the plugin's reader, with the
+-- swipe zones when the setting "Pen swipe opens the canvas" is on and the
+-- ink written on the page when "Pen writes on the page" is on; nothing
+-- when both are off or KOReader has no stylus callbacks. The one place
+-- that decides who has the pen in the reader. Installing twice does
+-- nothing more.
 function PageNotes.attach(plugin)
     local ui = plugin.ui
-    if watch.plugin == plugin or not plugin.shared.settings:get("pen_swipe") then
+    local settings = plugin.shared.settings
+    local swipe, ink = settings:get("pen_swipe") and true or false, settings:get("pen_on_page") and true or false
+    if watch.plugin == plugin or not (swipe or ink) then
         return
     end
     if not (ui and (ui.paging or ui.rolling) and ui.document and ui.registerTouchZones
@@ -277,28 +313,62 @@ function PageNotes.attach(plugin)
     if watch.plugin then
         PageNotes.detach(watch.plugin)
     end
-    watch.plugin = plugin
+    watch.plugin, watch.swipe = plugin, swipe
+    if ink then
+        watch.ink = PageInk.new{ plugin = plugin, page_note = function(n, layout)
+            local book = plugin:open_book()
+            if not book then
+                return nil
+            end
+            local pages = Pages.new(plugin, book)
+            pages.layout = layout
+            return pages:note(n, true)
+        end }
+        watch.ink:attach()
+    end
     install()
-    ui:registerTouchZones(zones(plugin))
+    if swipe then
+        ui:registerTouchZones(zones(plugin))
+    end
 end
 
--- Takes the observer and the zones out of the plugin's reader: when it
--- closes its document, or the setting is turned off.
+-- Takes the callback, the zones and the ink out of the plugin's reader:
+-- when it closes its document, or a setting changes. The ink saves what
+-- was written first.
 function PageNotes.detach(plugin)
     if watch.plugin ~= plugin then
         return
     end
+    if watch.ink then
+        watch.ink:detach()
+        watch.ink = nil
+    end
     watch.plugin = nil
     uninstall()
     local ui = plugin.ui
-    if ui and ui.unRegisterTouchZones then
+    if watch.swipe and ui and ui.unRegisterTouchZones then
         ui:unRegisterTouchZones(zones(plugin))
     end
+    watch.swipe = false
+end
+
+-- Saves what the pen wrote on the page of the plugin's reader now, a
+-- stroke in progress included: before a page turn shows another page,
+-- before the device sleeps and before a canvas opens.
+function PageNotes.flush_ink(plugin)
+    if watch.plugin == plugin and watch.ink then
+        watch.ink:flush()
+    end
+end
+
+-- True while the pen writes on the page in the plugin's reader.
+function PageNotes.ink_on(plugin)
+    return watch.plugin == plugin and watch.ink ~= nil
 end
 
 -- The pages of a book, as a page canvas turns them.
 
-local Pages = {}
+Pages = {}
 Pages.__index = Pages
 
 -- layout: the layout shown (FlowingPage.layout), nil for fixed pages.
@@ -509,6 +579,7 @@ function PageNotes.open(plugin, how)
     if open then
         UIManager:close(open)
     end
+    PageNotes.flush_ink(plugin)
     local screen = Device.screen
     local place = PageNotes.place_at(PageOverlay.places(ui.view, 0, 0), how.y or screen:getHeight() / 2)
     if not place then
@@ -585,6 +656,7 @@ end
 -- places a page. Its page is no page of the book as shown, so
 -- the page keys do not turn it.
 function PageNotes.open_other(plugin, id)
+    PageNotes.flush_ink(plugin)
     local store = plugin.shared.store
     local note, err, kind = store:load(id)
     if not (note and note.page) then

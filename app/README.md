@@ -13,7 +13,7 @@ This is the tablet part of kobo-draw. It is a KOReader plugin for the Kobo Libra
 1. Connect the Kobo to your computer with USB.
 2. From the project folder run mise run app:install. It copies the whole kobodraw.koplugin folder to /Volumes/KOBOeReader/.adds/koreader/plugins. The result must be .adds/koreader/plugins/kobodraw.koplugin/main.lua. The tests folder inside it is not needed on the device, but it does no harm.
 3. Restart KOReader (top menu, then the exit entry, then restart).
-4. Open the main menu (tap the top of the screen), go to the tools tab, then Draw, at the top of the list. Draw puts itself first on the first page of the tools tab. The Draw menu fits one page: with a book open first the two book entries (Draw on this page; Notes in this book, a list of the free sheet, the drawings, the pages with notes and Picture of this page), then New note, Open last note, Notes, Sync notes now, then Settings, Help and Update. Settings holds the settings in groups (see Settings below); Speed test and Picture speed test are in its last group, Problems and tests. Help explains every setting on the tablet itself.
+4. Open the main menu (tap the top of the screen), go to the tools tab, then Draw, at the top of the list. Draw puts itself first on the first page of the tools tab. The Draw menu fits one page: with a book open first the three book entries (Draw on this page; Notes in this book, a list of the free sheet, the drawings, the pages with notes and Picture of this page; Pen writes on the page, ticked while it is on), then New note, Open last note, Notes, Sync notes now, then Settings, Help and Update. Settings holds the settings in groups (see Settings below); Speed test and Picture speed test are in its last group, Problems and tests. Help explains every setting on the tablet itself.
 5. If KOReader is older than 2026.07, opening a note shows a message that this KOReader has no stylus support. Update KOReader first.
 
 After this one install over USB, new versions come from the tablet itself: see the next section.
@@ -176,7 +176,7 @@ How it works:
 
 Every page of a book can have a note of its own: the page's note, with the document page drawn under the ink. That holds for books with fixed pages (PDF, DjVu, comics) and for books that flow their text (EPUB, FB2 and the rest KOReader opens with crengine) in page mode; for a flowing book see Flowing books below for what differs.
 
-- Open it with the pen: swipe sideways over the page. A stroke that bends on the way (a little up, then left) counts by where it went overall. The swipe drags the page: a swipe to the left slides the page left so its right edge sits at a third of the screen width, with the empty canvas on the right; a swipe to the right puts the page's left edge at two thirds, with the canvas on the left. In continuous mode the page under the swipe opens.
+- Open it with the pen: swipe sideways over the page. While Pen writes on the page is on (the default, below) a plain pen swipe is ink; the swipe opens the canvas only with the pen key that pans held, and Draw on this page is the way in. A stroke that bends on the way (a little up, then left) counts by where it went overall. The swipe drags the page: a swipe to the left slides the page left so its right edge sits at a third of the screen width, with the empty canvas on the right; a swipe to the right puts the page's left edge at two thirds, with the canvas on the left. In continuous mode the page under the swipe opens.
 - Or open the top menu, tools, Draw, Draw on this page, or put "Draw: draw on this page" on a tap or gesture in the gesture manager (Reader). The page in the middle of the screen opens. Having no direction, these put the empty canvas on the side away from the bars (PageNotes.side): on the right, or with Bars on the right (left hand) on the left. Either way the page keeps the reader's zoom and height, also when it is zoomed in wider or taller than the screen. PageNotes.open takes the side it is given (a swipe's), else PageNotes.side.
 - A finger swipe still turns pages, and every other pen gesture (tap, hold, an up or down swipe, the swipe down from the top for the menu) stays KOReader's.
 - Pen swipe opens the canvas, in Draw > Settings > Notes and books (on by default), turns the pen swipe off: no stylus callback and no swipe zones are installed then, and the pen in the reader is KOReader's, so a pen drag turns the page as in KOReader. The change takes effect in the open book at once. It was taken out in 0.14 after a crash that turned out to be KOReader's own (a tap on a button that was never painted, now guarded by unpainted_taps.lua) and is back as a setting.
@@ -233,6 +233,31 @@ What only the Kobo can tell:
 - Whether a page with a lot of text renders fast enough at the smallest zoom, where five pages may wait for a render.
 - Whether the page buttons of the Libra Colour arrive as KOReader's RPgFwd and RPgBack (or LPgFwd and LPgBack) keys while the note is open, in both rotations.
 - Flowing books: how long opening the note and a page turn take on the tablet (a crengine draw of the page, 3 ms here, about 40 ms expected there, plus loading the note); how long writing the picture of a page takes there (75 ms here, so about a second there, once per note after the canvas closed: whether that pause is felt when a page is turned right after closing); whether the colours of the page under the ink match the reader's on the Kaleido panel; whether night mode looks right (the page is drawn as the reader draws it, pictures inverted for the inverted screen); and whether the layout name stays the same across restarts and sleep on the tablet as it does here, or a font loaded later changes it.
+
+## Pen writes on the page (test version)
+
+With this setting on (the default) the pen writes straight on the book page while you read, with no canvas opening. A finger still turns pages and opens menus. The ink goes into the page's note, the same note Draw on this page opens, and it shows there and can be changed there.
+
+- Turn it on or off in Draw > Settings > Notes and books, with the third entry of the Draw menu in a book (ticked while on), or with the Dispatcher action "Draw: pen writes on the page on or off" (Reader). All three change the same setting, and the open book follows at once.
+- While it is on, the pen does not select text, follow links or open the menu, and a sideways pen swipe does not open the canvas: Draw on this page (menu or action) opens it. Holding the pen key that pans in the canvas (Settings > Pen) leaves that contact to KOReader, and a sideways swipe made with the key held opens the canvas when Pen swipe opens the canvas is on.
+- The tip writes in the colour, width and style of the pen settings; the eraser end erases the strokes of the page's note it touches, when it lifts. A stroke belongs to the page it starts on. There is no toolbar, undo or colour choice here: open the canvas for those.
+- Where page notes cannot show (a flowing book in scroll mode, two pages side by side, while it is laid out again) it says so once and the pen is KOReader's. Over a dialog or menu, and off the page, the pen is KOReader's.
+- A finger gesture while the pen writes, or within 0.3 s after it lifted, is dropped, so a resting palm does not turn the page under a stroke. A palm still resting longer than that reaches the reader (a known limit).
+- Saving: a note is saved two seconds after the last change once the pen is away (as the canvas does), and at once before a page turn, closing the book, sleep, turning the setting off and opening a canvas. The hub hears of it like any page note edit. Without a stroke nothing is written, held or repainted.
+
+How it works (page_ink.lua; page_notes.lua decides who has the pen):
+
+- The reader's one stylus callback (page_notes.lua) asks the ink first. A contact is decided when it touches down and stays the ink's or KOReader's until it lifts. On a Kobo, KOReader reports a hovering pen as lifted, so hover is KOReader's.
+- Screen point to page point: PagePoint.view, the same formula the overlay paints page notes with, over PageOverlay.places (zoom, offsets, continuous mode, a flowing book's page).
+- Live ink is painted into the screen buffer with the canvas's raster code and sent with the canvas's live refresh (Canvas.send_live: A2 pen mode straight to the driver, else KOReader's refresh of the mode set, DU by default), batched as in the canvas. On lift the stroke goes into the page's note, held by the overlay so every repaint shows it; after the clean refresh delay the reader repaints the stroke's rect ("ui", or a dithered "partial" for colour), which wipes the live ink.
+- A change from the hub to a note the pen is writing into is kept: before saving, the stored note is read again and the pen's strokes and erasures are put into it again.
+
+What only the Kobo can tell, and what a finished version needs:
+
+- How fast the ink follows the pen on the panel with the default DU live refresh (the canvas's A2 pen mode works here only with Live ink refresh set to A2 pen), how much ghosting the clean refresh leaves on the page, how coloured ink looks on the Kaleido panel before and after the clean refresh, and whether DU over a picture on the page shows boxes until then.
+- Which pen key is the one that pans (key 331 or 332) on the Kobo Stylus 2, and whether KOReader 2026.07.1 reports hover and contact on the tablet as the code reads.
+- How a real palm behaves during and after a stroke.
+- A finished version would need: live feedback while erasing, undo, a colour choice, pressure, the canvas's pacing of refreshes over running updates (Inflight) and its picture-aware refresh, longer palm rejection, and writing in scroll mode.
 
 ## Mac screen picture
 
@@ -345,7 +370,7 @@ The app password is stored in the plugin's settings file on the tablet (koreader
 
 Settings in the Draw menu (after Sync notes now) holds every setting below, in groups, each a sub menu of at most 10 entries built when it opens. The groups and what is in them (the table SETTINGS in main.lua is the one place that decides this):
 - Pen and tools: Pen width multiplier, Shape width multiplier, Eraser radius, Default color, Default width, Text size, Snap shapes when the pen rests, Pen key that pans, Pen reports no pressure.
-- Notes and books: Page pattern of new notes, Open notes with the toolbar shown, Bars on the right (left hand), Pen swipe opens the canvas, Notes beside a page, Draw buttons on pictures in books, Export folder.
+- Notes and books: Page pattern of new notes, Open notes with the toolbar shown, Bars on the right (left hand), Pen writes on the page, Pen swipe opens the canvas, Notes beside a page, Draw buttons on pictures in books, Export folder.
 - Screen: Live ink refresh, Refresh every N samples, Refresh interval, Clean refresh delay, Clean refresh of black ink, Live ink in pure black, Dither live refresh, Refresh after pan or zoom, Refresh while dragging the page.
 - Mac: Hub address (with Find the Mac on this network), Hub port, Pair with Mac, Forget this Mac, Test connection, Send pen hover to the Mac.
 - Email: the email settings.
@@ -491,6 +516,7 @@ These are guesses from kernel sources and from other plugins until someone tries
 - Long press on a picture in a book: never run on the tablet. The simulated runs use a fake crengine and fake page boxes. Not known: that the Draw row looks right above KOReader's buttons in the real image viewer and that Scale, Rotate and Close still work there; that KOReader's long press still reaches the plugin's onHold; how long the structured text pass of a page takes on the Kobo (once per page, on the first long press there, also on text) and how long drawing the part found and writing its PNG take; whether MuPDF's vector and image blocks find real figures, equations and boxed examples well, and whether the 6 and 4 point distances need tuning; whether PNG and JPEG bytes of real EPUBs, GIF, WebP and SVG pictures all come out right; and the colour order of the written pictures on the Libra Colour.
 - Draw > Update: never run on the tablet. The tests use fake networks and file systems, and one run on a Linux machine updated a copy of the plugin from a local HTTPS server with its own certificate authority, a fake latest release JSON and a redirect, using LuaSec, KOReader's unzip (ffi/archiver with libarchive) and its sha2.lua. Not known: whether KOReader's LuaSec on the Kobo verifies GitHub's certificates against data/ca-bundle.crt; how long the SHA-256 of the zip takes on the tablet's processor; whether libarchive unpacks and the renames work on the Kobo's storage as on Linux; whether the Wi-Fi window, the messages and the questions show above an open note; and whether KOReader's Restart now restarts it cleanly on the Kobo.
 - Notes beside a page: never run on the tablet; see What only the Kobo can tell in "Notes beside a page".
+- Pen writes on the page: never run on the tablet; see "Pen writes on the page (test version)".
 
 ## Reading the pen diagnostics
 

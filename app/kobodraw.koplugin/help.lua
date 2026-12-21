@@ -59,7 +59,7 @@ A picture larger than the screen, such as a whole Mac screen, stays in the note 
 
 The settings are under Settings in the Draw menu, in groups:
 - Pen and tools: pen and shape widths, eraser, default colour, width and text size, snapping shapes, the pen keys.
-- Notes and books: page pattern, toolbar shown, bars on the right, pen swipe opens the canvas, notes beside a page, Draw buttons on pictures, export folder.
+- Notes and books: page pattern, toolbar shown, bars on the right, pen writes on the page, pen swipe opens the canvas, notes beside a page, Draw buttons on pictures, export folder.
 - Screen: how live ink and the page are refreshed.
 - Mac: hub address, pairing, test connection, pen hover.
 - Email: the mail account for sharing.
@@ -91,6 +91,19 @@ In the note beside a page the page buttons move through the book, so there is a 
 To highlight text, pick the highlighter on the top bar (a marker over a line) and draw over the words with the pen, from the first word to the last. When you lift the pen, the words from the one under the start of your stroke to the one under its end, in reading order, get a highlight. It is a real KOReader highlight: the book shows it, it is in the list of highlights and notes, and you can change or delete it there like one you made yourself. The colour follows the pen colour: red, blue or green give that highlight colour, black and grey give yellow. A stroke over no text (the margin, a picture, a scanned page without text) makes nothing and says so; the same words again make no second highlight. Undo takes the highlight away again, in the book too, and redo brings it back. A highlight belongs to the page where your stroke starts.
 
 Every highlight of the page shows beside it, also the ones you made in the book by holding and dragging: a see-through band of colour over each line, under your ink, or a line under or through the words for KOReader's underline and strikeout styles. What you change in the book (the colour, the style, the start or end, a note you type on it) shows the next time you open the page here, and a highlight you delete in the book is gone then. To remove one here, pick Select, tap the highlight and choose Remove highlight in its menu (the button with three dots): it goes from the book too, and undo brings it back with its note. Show the text there shows the words and your note on them. The eraser and Clear pass over highlights. A page with highlights and no ink does not count as a page with notes. The highlighter and Remove highlight are only there beside a page as the book shows it now, not in other notes and not on a note of another layout, which shows its highlights as they were.]],
+    },
+    {
+        "Pen writes on the page",
+        [[
+Test version. While you read, the pen writes straight on the page: underline, circle, a few words in the margin. No note opens. What you write goes into the note of that page, the same note Draw on this page opens, where you can see it and change it like any other ink. The eraser end of the pen erases the strokes it touches when you lift it. A finger still turns pages and opens the menus.
+
+It is on from the start. Turn it off or on in the Draw menu of a book (Pen writes on the page), in Draw > Settings > Notes and books, or with "Draw: pen writes on the page on or off" on a tap or gesture in the gesture manager (Reader).
+
+While it is on, the pen does not select text, follow links or open the menu: use a finger for those. A pen swipe does not open the canvas then; hold the pen key that pans in notes (Draw > Settings > Pen and tools, Pen key that pans) while you swipe, or use Draw on this page in the Draw menu. With that key held the pen does what it does in KOReader.
+
+In an EPUB in scroll mode, with two pages side by side, or while the book is laid out again after a change, the pen cannot write on the page: it says so once and does what it does in KOReader.
+
+What you write is saved a moment after you lift the pen, and at once when you turn the page, close the book, the tablet sleeps or a note opens. There is no undo, no colour choice and no toolbar here yet: the pen uses the colour and width set in Draw > Settings > Pen and tools.]],
     },
     {
         "Notes in this book",

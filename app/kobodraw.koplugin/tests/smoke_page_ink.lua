@@ -1,0 +1,387 @@
+--[[
+Smoke test of Pen writes on the page (page_ink.lua, a test version): the
+real main.lua, page_notes.lua, page_overlay.lua and page_ink.lua over the
+stand-ins of tests/smoke_env.lua, with the fake reader of
+tests/page_reader.lua (a PDF page at zoom 1.5) shown as the only window
+and pen samples through the stylus callback as KOReader's input loop
+sends them.
+
+With the setting on (the default) a pen stroke on the page is kept from
+KOReader, drawn at once into the screen and refreshed fast, put into the
+page's note in page units and saved once the pen is away; the reader's
+repaint shows exactly the stored ink; a finger gesture while the pen
+writes is dropped; the eraser end erases; a page turn, closing the book,
+sleep and turning the setting off save a stroke in progress first; a
+change from the hub meanwhile is kept with the stroke; Draw on this page
+shows the same ink. Nothing changes without a stroke. A dialog over the
+reader, the pen key that pans and a flowing book in scroll mode leave the
+pen to KOReader; with the key held a sideways swipe opens the canvas. Off,
+the pen swipe opens the canvas as before. Run on its own:
+
+  luajit tests/smoke_page_ink.lua
+]]
+
+local script = debug.getinfo(1, "S").source:sub(2)
+if script:sub(1, 1) ~= "/" then
+    script = io.popen("pwd"):read("*l") .. "/" .. script
+end
+local tests_dir = script:match("^(.*)/[^/]+$")
+local Env = dofile(tests_dir .. "/smoke_env.lua").setup{ w = 600, h = 800 }
+
+local T = require("helper")
+T.file("smoke_page_ink.lua")
+
+local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
+local Blitbuffer = require("ffi/blitbuffer")
+local Canvas = require("kobodraw.canvas_widget")
+local Event = require("ui/event")
+local Messages = require("kobodraw.messages")
+local PageNotes = require("kobodraw.page_notes")
+local PageOverlay = require("kobodraw.page_overlay")
+local PagePoint = require("kobodraw.page_point")
+local PageReader = dofile(tests_dir .. "/page_reader.lua")
+
+local UIManager = Env.UIManager
+local Screen = Env.Screen
+
+local book_file = Env.data_dir .. "/Mechanics.pdf"
+io.open(book_file, "wb"):close()
+
+-- The reader: page 3 at zoom 1.5, its top left corner at (75, 20), 450 by
+-- 630 pixels (page_reader.lua); its paint is white, then the view modules
+-- (readerview.lua's paintTo), so the overlay's ink is all there is.
+local function new_reader(o)
+    local reader = PageReader.new_reader(Env, o)
+    local view = reader.view
+    view.view_modules = {}
+    function view:registerViewModule(name, widget)
+        widget.view = self
+        widget.ui = reader
+        self.view_modules[name] = widget
+    end
+    function reader:paintTo(bb, x, y)
+        bb:fill(Blitbuffer.COLOR_WHITE)
+        for _, m in pairs(view.view_modules) do
+            m:paintTo(bb, x, y)
+        end
+    end
+    return reader
+end
+
+local reader = new_reader{ file = book_file, page = 3, title = "Mechanics" }
+Env.ReaderUI.instance = reader
+local plugin = KoboDraw:new{ ui = reader }
+local store, settings = plugin.shared.store, plugin.shared.settings
+settings:set("page_notes", "page")
+local book = plugin:open_book()
+UIManager:show(reader)
+plugin:onReaderReady()
+local overlay = PageOverlay.of(reader)
+
+-- What the reader was asked to repaint, and what the hub was told.
+local dirty = {}
+local set_dirty = UIManager.setDirty
+function UIManager:setDirty(widget, refreshtype, region)
+    if widget == reader then
+        local mode, rect, dither = refreshtype, region, nil
+        if type(refreshtype) == "function" then
+            mode, rect, dither = refreshtype()
+        end
+        dirty[#dirty + 1] = { mode = mode, region = rect, dither = dither }
+    end
+    return set_dirty(self, widget, refreshtype, region)
+end
+local told_hub = {}
+local sync = plugin.shared.sync
+function sync:send_saved(id)
+    told_hub[#told_hub + 1] = id
+end
+
+local PLACE = { page = 3, zoom = 1.5, ox = 75, oy = 20, x = 75, y = 20, w = 450, h = 630 }
+
+local function dark(bb, x, y)
+    local c = bb:getPixel(x, y):getColorRGB32()
+    return c.r < 0x80 and c.g < 0x80 and c.b < 0x80
+end
+
+local function files()
+    local n = 0
+    for _ in pairs(store:book_pages(book)) do
+        n = n + 1
+    end
+    return n
+end
+
+-- A stroke along points { x, y, ... }, the pen held down (no lift).
+local function draw(points)
+    local taken = Env.pen_down(points[1], points[2])
+    for i = 3, #points, 2 do
+        taken = Env.pen_move(points[i], points[i + 1]) and taken
+    end
+    return taken
+end
+
+local function lift(x, y)
+    local taken = Env.pen_up(x, y)
+    Env.tick()
+    return taken
+end
+
+-- The reader's repaint into a fresh buffer, for comparing with the screen.
+local function fresh_paint()
+    local bb = Blitbuffer.new(600, 800, Blitbuffer.TYPE_BBRGB32)
+    reader:paintTo(bb, 0, 0)
+    return bb
+end
+
+T.case("the setting is on by default: the reader's pen callback is in, no swipe zone keeps the plain pen", function()
+    T.truthy(settings:get("pen_on_page"))
+    T.truthy(PageNotes.ink_on(plugin))
+    T.truthy(Env.input.stylus_callback, "a stylus callback")
+    T.truthy(overlay, "the overlay")
+end)
+
+T.case("nothing changes without a stroke: hover, nothing written, nothing repainted, no hold", function()
+    local refreshes = #Screen.refreshes
+    T.eq(Env.pen_sample(300, 300, 0), false, "hover is KOReader's")
+    Env.advance(3)
+    T.eq(files(), 0)
+    T.eq(#dirty, 0)
+    T.eq(#Screen.refreshes, refreshes)
+    T.eq(next(overlay.held), nil)
+end)
+
+local first_id
+T.case("a pen stroke on the page: kept from KOReader, drawn at once, saved in page units once the pen is away", function()
+    local refreshes = #Screen.refreshes
+    T.truthy(draw({ 200, 300, 260, 320, 320, 300, 380, 310 }), "kept from KOReader")
+    T.truthy(dark(Screen.bb, 290, 310), "the live ink is in the screen buffer")
+    T.truthy(#Screen.refreshes > refreshes, "refreshed while the pen moves")
+    T.eq(Screen.refreshes[#Screen.refreshes].kind, "Fast", "with the live ink refresh (DU by default)")
+    T.truthy(lift(380, 310))
+    T.eq(files(), 0, "nothing written while the pen is near")
+    local held = overlay.held[3]
+    T.truthy(held and held.note, "the overlay paints the held note")
+    T.eq(#held.note.elements, 1)
+    Env.advance(3)
+    T.eq(files(), 1, "saved once the pen was away")
+    first_id = store:find_page(book, 3)
+    local note = store:load(first_id)
+    T.eq(note.page.n, 3)
+    T.eq(note.page.w, 600)
+    T.eq(#note.elements, 1)
+    local el = note.elements[1]
+    local px, py = PagePoint.to_page(PLACE, 300, note.page, 200, 300)
+    T.near(el.x, px, 0.01, "the first point in page units")
+    T.near(el.y, py, 0.01)
+    T.eq(el.strokeColor, settings:get("color"), "the pen colour of the settings")
+    T.eq(el.strokeWidth, settings:get("width"))
+    T.eq(#el.points, 4)
+    T.same(told_hub, { first_id }, "the hub hears of it")
+    T.eq(next(overlay.held), nil, "the overlay let go")
+end)
+
+T.case("after the clean refresh delay the reader repaints the stroke's rect: exactly the stored ink, no ghost", function()
+    T.truthy(#dirty >= 1, "a repaint was asked for")
+    local d = dirty[#dirty]
+    T.eq(d.mode, "ui")
+    T.truthy(d.region.x <= 200 and d.region.x + d.region.w >= 380, "over the stroke")
+    local fresh = fresh_paint()
+    T.eq(Env.differing(Screen.bb, fresh, 0, 0, 600, 800), 0, "the screen is the reader's paint")
+    T.truthy(dark(Screen.bb, 290, 310), "with the stroke")
+    fresh:free()
+    dirty = {}
+end)
+
+T.case("a finger gesture while the pen writes, or just after it lifted, is dropped; later it reaches the reader", function()
+    local function finger()
+        local before = #reader.events
+        reader:handleEvent(Event:new("Gesture", { ges = "tap", pos = { x = 500, y = 700 } }))
+        return #reader.events > before
+    end
+    draw({ 100, 500, 140, 520 })
+    T.falsy(finger(), "dropped while the pen writes")
+    lift(140, 520)
+    Env.advance(0.1)
+    T.falsy(finger(), "dropped just after")
+    Env.advance(0.5)
+    T.truthy(finger(), "a finger later reaches the reader")
+    Env.advance(3)
+    T.eq(#store:load(first_id).elements, 2, "the second stroke went into the same note")
+end)
+
+T.case("the eraser end erases the strokes it touches", function()
+    Env.pen_tool = 2
+    T.truthy(draw({ 120, 490, 120, 530 }), "kept from KOReader")
+    lift(120, 530)
+    Env.pen_tool = 1
+    T.eq(#overlay.held[3].note.elements, 1, "the short stroke is gone, the long one stays")
+    Env.advance(3)
+    T.eq(#store:load(first_id).elements, 1)
+end)
+
+T.case("the eraser end touching nothing holds nothing and writes nothing", function()
+    local saved = #told_hub
+    Env.pen_tool = 2
+    draw({ 420, 100, 440, 100 })
+    lift(440, 100)
+    Env.pen_tool = 1
+    T.eq(next(overlay.held), nil)
+    Env.advance(3)
+    T.eq(#told_hub, saved, "nothing saved")
+end)
+
+T.case("a page turn while the pen writes saves the stroke first; the rest of that contact is not a new stroke", function()
+    draw({ 200, 600, 300, 620 })
+    plugin:onPageUpdate(4)
+    T.eq(#store:load(first_id).elements, 2, "on disk at once")
+    T.truthy(Env.pen_move(320, 630), "the rest of the contact stays away from KOReader")
+    lift(320, 630)
+    T.eq(next(overlay.held), nil, "no second stroke")
+end)
+
+T.case("sleep and turning the setting off save a stroke in progress", function()
+    draw({ 200, 640, 300, 650 })
+    plugin:onSuspend()
+    T.eq(#store:load(first_id).elements, 3)
+    lift(300, 650)
+    draw({ 200, 560, 300, 570 })
+    plugin:toggle_page_ink()
+    T.eq(#store:load(first_id).elements, 4, "saved before the ink went out")
+    T.falsy(PageNotes.ink_on(plugin))
+    lift(300, 570)
+    plugin:toggle_page_ink()
+    T.truthy(PageNotes.ink_on(plugin))
+end)
+
+T.case("a change from the hub to a held note keeps both the hub's change and the stroke", function()
+    draw({ 150, 200, 250, 210 })
+    lift(250, 210)
+    local disk = store:load(first_id)
+    local n = #disk.elements
+    T.truthy(store:apply_remote(first_id, { { t = "delete", note = first_id, ids = { disk.elements[1].id } } }),
+        "the hub deleted the first stroke")
+    T.truthy(overlay:held_stale(3), "the held note knows")
+    Env.advance(3)
+    local after = store:load(first_id)
+    T.eq(#after.elements, n, "the hub's deletion and the new stroke: one less, one more")
+    T.eq(after.by_id[disk.elements[1].id], nil, "the hub's deletion kept")
+end)
+
+T.case("Draw on this page right after a stroke shows the same ink, editable there", function()
+    draw({ 150, 250, 250, 260 })
+    lift(250, 260)
+    local held = #overlay.held[3].note.elements
+    plugin:onKoboDrawPageNotes()
+    Env.tick()
+    local c = Canvas.current()
+    T.truthy(c and c.pages, "a page canvas")
+    T.eq(c.note.id, first_id)
+    T.eq(#c.note.elements, held, "the stroke is in the canvas")
+    PageReader.close(c)
+    T.eq(Env.input.stylus_callback ~= nil, true, "the reader's callback is back")
+    T.truthy(draw({ 100, 100, 120, 120 }), "and the pen writes on the page again")
+    lift(120, 120)
+    Env.advance(3)
+end)
+
+T.case("a dialog over the reader: the pen is KOReader's", function()
+    local dialog = { modal = true, handleEvent = function() end }
+    UIManager:show(dialog)
+    T.eq(Env.pen_down(300, 300), false)
+    T.eq(Env.pen_move(320, 300), false, "the whole contact")
+    Env.pen_up(320, 300)
+    UIManager:close(dialog)
+    Env.tick()
+    T.eq(next(overlay.held), nil)
+end)
+
+T.case("off the page, the pen is KOReader's", function()
+    T.eq(Env.pen_down(20, 700), false, "left of the page")
+    Env.pen_up(20, 700)
+end)
+
+T.case("with the pen key that pans held the pen is KOReader's, and a sideways swipe with it opens the canvas", function()
+    Env.input.stylus_highlighter_active = true
+    T.eq(Env.pen_down(500, 400), false)
+    Env.pen_move(300, 400)
+    Env.pen_up(100, 400)
+    Env.input.stylus_highlighter_active = false
+    local kept = reader:gesture{ ges = "swipe", direction = "west", time = Env.clock,
+        pos = { x = 500, y = 400 }, end_pos = { x = 100, y = 400 } }
+    Env.tick()
+    T.eq(kept, PageNotes.ZONE)
+    local c = Canvas.current()
+    T.truthy(c and c.pages, "the page canvas opened")
+    PageReader.close(c)
+    -- Without the key the stroke is ink: a swipe the detector made of
+    -- some other contact lifting in that frame opens nothing.
+    draw({ 500, 450, 100, 450 })
+    lift(100, 450)
+    T.eq(reader:gesture{ ges = "swipe", direction = "west", time = Env.clock,
+        pos = { x = 500, y = 450 }, end_pos = { x = 100, y = 450 } }, "paging_swipe")
+    T.eq(Canvas.current(), nil)
+    Env.tick()
+    Env.advance(3)
+end)
+
+T.case("the Draw book menu entry shows the state and turns it off: the pen swipe opens the canvas as before", function()
+    local entry = plugin:book_menu_items()[3]
+    T.eq(entry.text, "Pen writes on the page")
+    T.truthy(entry.checked_func())
+    entry.callback()
+    T.falsy(entry.checked_func())
+    T.falsy(PageNotes.ink_on(plugin))
+    Env.pen_down(500, 400)
+    Env.pen_move(300, 400)
+    Env.pen_up(100, 400)
+    local kept = reader:gesture{ ges = "swipe", direction = "west", time = Env.clock,
+        pos = { x = 500, y = 400 }, end_pos = { x = 100, y = 400 } }
+    Env.tick()
+    T.eq(kept, PageNotes.ZONE)
+    PageReader.close(Canvas.current())
+    T.truthy(plugin:onKoboDrawPageInk(), "the Dispatcher action turns it on again")
+    T.truthy(settings:get("pen_on_page"))
+    T.truthy(PageNotes.ink_on(plugin))
+end)
+
+T.case("closing the book saves a stroke in progress and takes the callback out", function()
+    local before = #store:load(first_id).elements
+    draw({ 200, 400, 300, 420 })
+    plugin:onCloseDocument()
+    T.eq(#store:load(first_id).elements, before + 1)
+    T.eq(Env.input.stylus_callback, nil)
+    Env.pen_up(300, 420)
+    UIManager:close(reader)
+end)
+
+T.case("a flowing book in scroll mode: said once, the pen is KOReader's, nothing written", function()
+    local epub = Env.data_dir .. "/Novel.epub"
+    io.open(epub, "wb"):close()
+    local r = new_reader{ file = epub, page = 3, title = "Novel", epub = true }
+    Env.ReaderUI.instance = r
+    local p = KoboDraw:new{ ui = r }
+    UIManager:show(r)
+    p:onReaderReady()
+    r.view.view_mode = "scroll"
+    T.eq(Env.pen_down(300, 300), false)
+    Env.pen_up(300, 300)
+    Env.tick()
+    T.truthy(PageReader.has_text(Messages.page_ink_unready()), "said")
+    Env.dismiss("info")
+    local infos = #Env.widgets_of("info")
+    T.eq(Env.pen_down(300, 300), false)
+    Env.pen_up(300, 300)
+    Env.tick()
+    T.eq(#Env.widgets_of("info"), infos, "said once")
+    r.view.view_mode = "page"
+    T.truthy(draw({ 100, 300, 200, 300 }), "in page mode the pen writes")
+    lift(200, 300)
+    p:onCloseDocument()
+    local pages = store:book_pages(p:open_book(), require("kobodraw.flowing_page").layout(r.document))
+    T.truthy(pages[3], "the page note of the flowing page")
+end)
+
+Env.check_errors()
+Env.done = true
+os.exit(T.report() and 0 or 1)
