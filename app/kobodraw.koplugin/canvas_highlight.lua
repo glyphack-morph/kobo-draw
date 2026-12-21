@@ -74,13 +74,14 @@ function CanvasHighlight.install(Canvas)
         local ui = self.pages.ui
         local t0 = time.now()
         wanted = wanted or Highlights.on_page(ui, note.page)
-        local removed, added = Highlights.reconcile(note, wanted, note:now_ms())
+        if not wanted then
+            return nil
+        end
+        local removed, added = Highlights.update(note, wanted, note:now_ms())
         if not (removed[1] or added[1]) then
             return nil
         end
         local box = Highlights.box(note, removed)
-        note:apply_quiet(Ink.change(removed, {}))
-        note:apply_quiet(Ink.change({}, added, false, Highlights.place(note)))
         if self.debug_log then
             logger.info("kobodraw: highlights of page", note.page.n, "shown in", time.to_ms(time.since(t0)), "ms")
         end

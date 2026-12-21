@@ -204,7 +204,7 @@ function CanvasColumn.install(Canvas)
             self:show_highlights(e.note)
         elseif load and not e.unreadable and self:book_live() then
             local wanted = Highlights.on_page(self.pages.ui, { n = n, w = L.w, h = L:height(n) })
-            local note = wanted[1] and self.pages:note(n, true)
+            local note = wanted and wanted[1] and self.pages:note(n, true)
             if note then
                 self:page_note_in(e, note)
                 self:show_highlights(note, note.page.w == L.w and wanted or nil)
