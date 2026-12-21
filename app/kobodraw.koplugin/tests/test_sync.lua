@@ -1260,6 +1260,15 @@ T.case("the welcome says whether the hub saves clips; a disconnect forgets it", 
     T.falsy(old:takes_clips(), "a hub from before clips")
 end)
 
+T.case("the welcome says whether the hub keeps places; the tablet remembers it for that Mac", function()
+    local old = clip_client('{"t":"welcome","proto":3,"known":[]}')
+    T.falsy(old:takes_frames(), "a hub from before places")
+    old:reconnect()
+    T.falsy(old:takes_frames(), "still known while not connected")
+    local new = clip_client('{"t":"welcome","proto":3,"known":[],"frames":true}')
+    T.truthy(new:takes_frames())
+end)
+
 T.case("a clip request goes out after the note, numbered, with its ids", function()
     local c, conn, live, advance = clip_client('{"t":"welcome","proto":3,"known":[],"clips":true}')
     -- The open note still waits in the resend list: it goes first.

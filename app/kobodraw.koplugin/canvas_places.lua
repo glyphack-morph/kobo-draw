@@ -22,6 +22,9 @@ CanvasPlaces.MARGIN = 12
 CanvasPlaces.GROW = 12
 -- The size of the strip Add a place here makes, in note units.
 CanvasPlaces.STRIP_W, CanvasPlaces.STRIP_H = 400, 80
+-- What Name this place and Add a place here say while the Mac's hub is too
+-- old for places: it would refuse the note with a place.
+CanvasPlaces.OLD_HUB = _("Update kobo-draw on the Mac first: its hub cannot keep places yet.")
 
 function CanvasPlaces.install(Canvas)
     -- Places are in ordinary notes, a book's note and the column of a
@@ -80,6 +83,10 @@ function CanvasPlaces.install(Canvas)
     -- the open note's units.
     function Canvas:name_place(box)
         if not self:can_use_places() then
+            return
+        end
+        if self.sync and not self.sync:takes_frames() then
+            UIManager:show(InfoMessage:new{ text = CanvasPlaces.OLD_HUB, modal = true })
             return
         end
         ask_name(self, "", _("Add"), nil, function(name)

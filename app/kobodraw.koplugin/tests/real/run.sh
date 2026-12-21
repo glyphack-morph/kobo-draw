@@ -10,7 +10,8 @@
 # EPUB and Alice.pdf, then the pages with highlights (highlight_pages.lua)
 # on both, then the pen writing on the page (page_ink.lua) on both, then
 # one note per book (book.lua) on both, then changes from the hub to a
-# book's notes (book_sync.lua) on both.
+# book's notes (book_sync.lua) on both, then the Places list above a note
+# (places.lua) on Alice.pdf.
 # Not part of tests/run.lua. Downloads nothing.
 #
 #   app/kobodraw.koplugin/tests/real/run.sh <KOReader build folder> [out folder]
@@ -150,6 +151,9 @@ chain_book() {
     export KO_HOME="$out/home-book-sync"
     reader book_sync.lua book-alice.pdf book-sync-pdf "changes from the hub to a book's notes, Alice.pdf"
     reader book_sync.lua book.epub book-sync-epub "changes from the hub to a book's notes, test.epub"
+    make_home "$out/home-places"
+    export KO_HOME="$out/home-places"
+    reader places.lua book-alice.pdf places "the Places list above a note, Alice.pdf"
 }
 
 # A chain in a subshell of its own, so its exports stay in it; its exit

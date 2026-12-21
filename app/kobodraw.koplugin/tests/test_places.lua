@@ -46,6 +46,14 @@ T.case("place names trim, allow letters from different scripts and refuse bad or
     T.eq(select(1, Places.valid_name(n, "Bad/name")), nil)
     T.eq(select(1, Places.valid_name(n, "नाम।")), nil, "Unicode punctuation is refused")
     T.eq(select(1, Places.valid_name(n, "Smile 😀")), nil)
+    for _, good in ipairs({ "Café crème", "Ελλάδα", "Привет", "Հայ", "עברית", "العربية ١٢٣", "हिन्दी",
+        "ไทย", "ქართ", "日本語 カタカナ", "한국어", "Ｆｕｌｌ１" }) do
+        T.eq(select(1, Places.valid_name(n, good)), true, good)
+    end
+    for _, bad in ipairs({ "a.b", "a!", "a#b", "a(b)", "a,b", "a'b", "a:b", "x→y", "5€", "©", "«a»", "¿a",
+        "a·b", "a–b", "𝐀", "a×b", "a；b", "a。b", "a、b", "♥" }) do
+        T.eq(select(1, Places.valid_name(n, bad)), nil, bad)
+    end
     T.eq(select(1, Places.valid_name(n, string.rep("a", 61))), nil)
     T.eq(select(1, Places.valid_name(n, "   ")), nil)
 end)

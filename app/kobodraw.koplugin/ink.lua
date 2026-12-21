@@ -1371,6 +1371,8 @@ end
 -- and does not lie wholly inside the frame: Excalidraw shows the elements
 -- of a frame only inside it, so a stroke moved out would vanish on the
 -- computer. A frame the note does not hold counts as one it lies outside.
+-- Only the frame's own box counts, not its name label above it, which
+-- Excalidraw clips away like the rest outside.
 function Note:fit_frame(old, new)
     local id = new.frameId
     if type(id) ~= "string" then
@@ -1381,7 +1383,7 @@ function Note:fit_frame(old, new)
         return
     end
     local frame = self.by_id[id]
-    local f = frame and Ink.element_frame(frame, self.measure_text)
+    local f = frame and { frame.x, frame.y, frame.x + (tonumber(frame.width) or 0), frame.y + (tonumber(frame.height) or 0) }
     if not (f and b[1] >= f[1] and b[2] >= f[2] and b[3] <= f[3] and b[4] <= f[4]) then
         new.frameId = codec.null
     end

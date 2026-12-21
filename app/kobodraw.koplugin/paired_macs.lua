@@ -6,6 +6,8 @@ The Macs this tablet is paired with, one entry per hub certificate:
   hub          the Mac's name
   host         the hub address used when pairing
   seen         the hub address where this certificate last answered
+  frames       false when its hub said in its last welcome that it cannot
+               keep places (Excalidraw frames): a hub from before places
 
 A connection accepts a certificate when it belongs to any entry and then
 uses that entry's token, so the tablet can switch between Macs through the
@@ -36,7 +38,7 @@ function PairedMacs.new(list, save)
     for __, item in ipairs(type(list) == "table" and list or {}) do
         local entry = type(item) == "table" and make_entry(item)
         if entry then
-            entry.seen = item.seen
+            entry.seen, entry.frames = item.seen, item.frames
             self.list[#self.list + 1] = entry
         end
     end
@@ -148,6 +150,23 @@ function PairedMacs:mark_seen(fingerprint, host)
     if self:_mark(entry.fingerprint, host) then
         self.save(self.list)
     end
+end
+
+-- Notes whether the hub of `fingerprint` said in its welcome that it keeps
+-- places (frames). Saves only when that is news.
+function PairedMacs:set_frames(fingerprint, takes)
+    local entry = self:find(fingerprint)
+    if entry and entry.frames ~= takes then
+        entry.frames = takes
+        self.save(self.list)
+    end
+end
+
+-- False when the paired Mac at `host` said in its last welcome that its hub
+-- cannot keep places. True with no Mac paired there, or none heard yet.
+function PairedMacs:takes_frames(host)
+    local mac = self:at_host(host)
+    return not (mac and mac.frames == false)
 end
 
 -- The paired Macs to pick from, as a list of { mac, host, current }: host

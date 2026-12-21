@@ -308,6 +308,12 @@ function SyncClient:takes_clips()
     return self.state == "ready" and self.hub_clips
 end
 
+-- False when the hub at the hub address said in its last welcome that it
+-- cannot keep places, so a new place would stop the note syncing.
+function SyncClient:takes_frames()
+    return self.macs:takes_frames(self.host)
+end
+
 -- True when the hub is ready and asked for pen hover positions.
 function SyncClient:wants_hover()
     return self.state == "ready" and self.hover_wanted
@@ -993,6 +999,7 @@ function SyncClient:_on_welcome(msg)
     end
     self.hover_wanted = msg.hover == true
     self.hub_clips = msg.clips == true
+    self.macs:set_frames(self.mac.fingerprint, msg.frames == true)
     self:_set_state("ready")
     self.files:on_welcome(msg.need, locals, msg.files)
     if live then
@@ -1239,6 +1246,7 @@ local function open_session(opts)
         link:close()
         return nil, { ok = false, kind = "bad_reply", error = "unexpected " .. tostring(msg.t), mac = mac }
     end
+    macs:set_frames(mac.fingerprint, msg.frames == true)
     return link, mac, msg
 end
 

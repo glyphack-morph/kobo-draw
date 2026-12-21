@@ -66,6 +66,9 @@ type Welcome struct {
 	// Clips says the hub saves clips sent with clip, so a tablet tells
 	// the user at once that an older hub cannot.
 	Clips bool `json:"clips,omitempty"`
+	// Frames says the hub keeps frames (the tablet's places), so a tablet
+	// does not make one that an older hub would refuse with the note.
+	Frames bool `json:"frames,omitempty"`
 }
 
 // Ack confirms that a note snapshot was stored.

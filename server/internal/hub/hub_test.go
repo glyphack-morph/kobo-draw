@@ -309,6 +309,9 @@ func TestDeviceToViewerAndExport(t *testing.T) {
 func TestTabletAddStoresNamedFrame(t *testing.T) {
 	h := startHub(t)
 	d := dialDevice(t, h)
+	if !d.welcome.Frames {
+		t.Fatal("welcome lacks frames, so the tablet would not make places")
+	}
 	d.send(snapshotLine("Places", 100))
 	d.read()
 	d.send(`{"t":"add","note":"` + testNote + `","el":{"id":"f1","type":"frame","x":10,"y":20,"width":400,"height":80,"strokeColor":"#868e96","strokeWidth":1,"updated":101,"name":"Budget"}}`)

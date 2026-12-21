@@ -168,6 +168,11 @@ T.case("an element moved out of its Excalidraw frame on the tablet leaves the fr
     copy = moved(inside, 150, 0)
     note:fit_frame(inside, copy)
     T.truthy(codec.is_null(copy.frameId), "out of the frame")
+    -- Moved up into the name label above the frame: Excalidraw clips the
+    -- label strip like the rest outside.
+    copy = moved(inside, 0, -25)
+    note:fit_frame(inside, copy)
+    T.truthy(codec.is_null(copy.frameId), "in the label strip")
     -- A copy in the same place (a new colour) stays, also where it was
     -- partly outside already.
     copy = X.revised(edge, 2)
