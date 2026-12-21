@@ -145,6 +145,10 @@ func resolveInfo(args []string) (hubInfo, error) {
 	if err != nil {
 		return hubInfo{}, err
 	}
+	reports, err := filepath.Abs(cfg.ReportsDir)
+	if err != nil {
+		return hubInfo{}, err
+	}
 	resolvedOptions := make(map[string]string, len(options))
 	for _, o := range options {
 		resolvedOptions[o.name] = o.get(cfg)
@@ -156,7 +160,7 @@ func resolveInfo(args []string) (hubInfo, error) {
 		URL:       "http://" + address,
 		WS:        "ws://" + address + "/ws",
 		TCPPort:   tcpPort,
-		Reports:   filepath.Join(cfg.DataDir, "reports"),
+		Reports:   reports,
 		Options:   resolvedOptions,
 	}, nil
 }

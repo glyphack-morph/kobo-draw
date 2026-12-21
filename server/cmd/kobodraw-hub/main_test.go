@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -78,7 +79,11 @@ func TestResolvePrecedenceForEveryOption(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, o := range options {
-		if got, want := o.get(cfg), o.def(); got != want || source[o.name] != "default" {
+		want := o.def()
+		if o.name == "reports" {
+			want = filepath.Join(data, "reports")
+		}
+		if got := o.get(cfg); got != want || source[o.name] != "default" {
 			t.Errorf("default %s = %q from %q, want %q from default", o.name, got, source[o.name], want)
 		}
 	}
@@ -179,6 +184,69 @@ func TestInfoJSONShape(t *testing.T) {
 	var tcpPort float64
 	if err := json.Unmarshal(raw["tcp_port"], &tcpPort); err != nil || tcpPort != 9235 {
 		t.Fatalf("tcp_port JSON is not numeric: %s (%v)", raw["tcp_port"], err)
+	}
+}
+
+func TestReportsCommandReadsConfiguredFolder(t *testing.T) {
+	data, dir := testData(t), filepath.Join(t.TempDir(), "tablet reports")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	older := filepath.Join(dir, "speed-20261220-120000-Kobo.txt")
+	newer := filepath.Join(dir, "log-20261221-120000-Kobo.txt")
+	for path, text := range map[string]string{older: "older report", newer: "newest report\n"} {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "keep-me.txt"), []byte("not a report"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-data", data, "-reports", dir}
+
+	var listing bytes.Buffer
+	if err := reportsCommandTo(args, &listing, nil); err != nil {
+		t.Fatal(err)
+	}
+	text := listing.String()
+	if strings.Index(text, newer) < 0 || strings.Index(text, older) < 0 || strings.Index(text, newer) > strings.Index(text, older) || strings.Contains(text, "keep-me.txt") {
+		t.Fatalf("report listing is not newest first or contains a foreign file:\n%s", text)
+	}
+
+	var last bytes.Buffer
+	if err := reportsCommandTo(append(args, "-last"), &last, nil); err != nil {
+		t.Fatal(err)
+	}
+	if last.String() != "newest report\n" {
+		t.Fatalf("-last printed %q", last.String())
+	}
+
+	opened := ""
+	if err := reportsCommandTo(append(args, "-open"), &bytes.Buffer{}, func(path string) error {
+		opened = path
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if opened != dir {
+		t.Fatalf("opened %q, want %q", opened, dir)
+	}
+	newDir := filepath.Join(t.TempDir(), "not made yet")
+	if err := reportsCommandTo([]string{"-data", data, "-reports", newDir, "-open"}, &bytes.Buffer{}, func(path string) error {
+		opened = path
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if opened != newDir {
+		t.Fatalf("opened newly prepared folder %q, want %q", opened, newDir)
+	}
+	if info, err := os.Stat(newDir); err != nil || !info.IsDir() || info.Mode().Perm() != 0o755 {
+		t.Fatalf("reports -open prepared folder with mode %v: %v", info, err)
+	}
+	info, err := resolveInfo([]string{"-data", data, "-json", "-reports", dir})
+	if err != nil || info.Reports != dir {
+		t.Fatalf("info reports folder = %q, %v; want %q", info.Reports, err, dir)
 	}
 }
 

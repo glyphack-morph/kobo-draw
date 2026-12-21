@@ -60,6 +60,7 @@ var commands = map[string]func(args []string) error{
 	"forget":  forgetCommand,
 	"token":   tokenCommand,
 	"status":  statusCommand,
+	"reports": reportsCommand,
 	"help":    helpCommand,
 }
 

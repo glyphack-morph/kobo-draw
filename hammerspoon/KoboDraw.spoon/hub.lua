@@ -155,6 +155,19 @@ function Hub.info()
     return info
 end
 
+-- Opens the resolved reports folder through the hub command, which prepares
+-- the folder with the same permissions used when the hub writes reports.
+function Hub.openReports()
+    if not info or not config or type(info.reports) ~= "string" or info.reports == "" then
+        return false, "the reports folder is not available"
+    end
+    local command = table.concat({ shellQuote(config.bin), "reports -open -data", shellQuote(info.data),
+        "-reports", shellQuote(info.reports) }, " ")
+    local output, ok = hs.execute(command)
+    if not ok then return false, output or "could not open reports folder" end
+    return true
+end
+
 -- How often a restart looks whether the old hub has exited, in seconds:
 -- often at first, then once a second once it said in the console that the
 -- old hub still saves (a hub saves and exports pending notes before it

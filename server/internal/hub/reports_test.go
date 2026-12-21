@@ -150,7 +150,7 @@ func TestReportsKeepsFifty(t *testing.T) {
 	}
 	old := time.Now().Add(-time.Hour)
 	for i := range maxReports {
-		path := filepath.Join(dir, "speed-old-"+itoa(100+i)+".txt")
+		path := filepath.Join(dir, "speed-20260101-000000-old"+itoa(100+i)+".txt")
 		if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -165,13 +165,51 @@ func TestReportsKeepsFifty(t *testing.T) {
 	if len(names) != maxReports {
 		t.Fatalf("%d reports kept", len(names))
 	}
-	if _, err := os.Stat(filepath.Join(dir, "speed-old-100.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, "speed-20260101-000000-old100.txt")); !os.IsNotExist(err) {
 		t.Errorf("the oldest report was kept: %v", err)
 	}
-	for _, keep := range []string{"speed-old-101.txt", m.File} {
+	for _, keep := range []string{"speed-20260101-000000-old101.txt", m.File} {
 		if _, err := os.Stat(filepath.Join(dir, keep)); err != nil {
 			t.Errorf("%s: %v", keep, err)
 		}
+	}
+}
+
+func TestReportsCustomFolderAndPruneOnlyHubFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tablet reports")
+	data := t.TempDir()
+	h := startHubWith(t, Config{DataDir: data, ReportsDir: dir})
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	for i := range maxReports {
+		path := filepath.Join(dir, "speed-20260101-000000-old"+itoa(100+i)+".txt")
+		if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		os.Chtimes(path, old, old.Add(time.Duration(i)*time.Second))
+	}
+	foreign := filepath.Join(dir, "keep-me.txt")
+	if err := os.WriteFile(foreign, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	path, err := h.writeReport("log", "Kobo", []byte("new"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(path) != dir {
+		t.Fatalf("report path %q is outside configured folder %q", path, dir)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("custom report mode = %v, %v; want 0644", info, err)
+	}
+	if _, err := os.Stat(foreign); err != nil {
+		t.Errorf("pruning removed a file the hub did not write: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "speed-20260101-000000-old100.txt")); !os.IsNotExist(err) {
+		t.Errorf("oldest hub report was kept: %v", err)
 	}
 }
 

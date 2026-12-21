@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -26,6 +27,57 @@ const (
 	// maxReportSource is the longest tablet part of a report file name.
 	maxReportSource = 32
 )
+
+var reportFileName = regexp.MustCompile(`^([A-Za-z0-9_-]{1,32})-(\d{8}-\d{6})-(.*)\.txt$`)
+
+// ParseReportName recognizes only names the hub writes and returns their
+// kind, UTC time and tablet name.
+func ParseReportName(name string) (string, time.Time, string, bool) {
+	parts := reportFileName.FindStringSubmatch(name)
+	if parts == nil {
+		return "", time.Time{}, "", false
+	}
+	at, err := time.Parse("20060102-150405", parts[2])
+	if err != nil {
+		return "", time.Time{}, "", false
+	}
+	return parts[1], at.UTC(), parts[3], true
+}
+
+// PrepareReportsDir creates the configured reports folder with the same
+// permissions used when the hub writes a report and returns its absolute path.
+func PrepareReportsDir(dataDir, reportsPath string) (string, os.FileMode, error) {
+	if reportsPath == "" {
+		reportsPath = filepath.Join(dataDir, reportsDir)
+	}
+	dir, err := filepath.Abs(reportsPath)
+	if err != nil {
+		return "", 0, err
+	}
+	defaultDir, err := filepath.Abs(filepath.Join(dataDir, reportsDir))
+	if err != nil {
+		return "", 0, err
+	}
+	dirMode, fileMode := os.FileMode(0o755), os.FileMode(0o644)
+	private := filepath.Clean(dir) == filepath.Clean(defaultDir)
+	if private {
+		dirMode, fileMode = store.PrivateDir, store.PrivateFile
+	}
+	_, statErr := os.Lstat(dir)
+	created := errors.Is(statErr, os.ErrNotExist)
+	if statErr != nil && !created {
+		return "", 0, statErr
+	}
+	if err := os.MkdirAll(dir, dirMode); err != nil {
+		return "", 0, fmt.Errorf("create reports dir: %w", err)
+	}
+	if created {
+		if err := os.Chmod(dir, dirMode); err != nil {
+			return "", 0, fmt.Errorf("set reports dir mode: %w", err)
+		}
+	}
+	return dir, fileMode, nil
+}
 
 // saveReport writes the text of a report from tab to
 // <data-dir>/reports/<kind>-<UTC time>-<tablet>.txt and answers with the
@@ -63,12 +115,9 @@ func (h *Hub) saveReport(tab auth.Tablet, m protocol.Report) protocol.ReportSave
 func (h *Hub) writeReport(kind, source string, data []byte) (string, error) {
 	h.reportsMu.Lock()
 	defer h.reportsMu.Unlock()
-	dir, err := filepath.Abs(filepath.Join(h.cfg.DataDir, reportsDir))
+	dir, fileMode, err := PrepareReportsDir(h.cfg.DataDir, h.cfg.ReportsDir)
 	if err != nil {
 		return "", err
-	}
-	if err := os.MkdirAll(dir, store.PrivateDir); err != nil {
-		return "", fmt.Errorf("create reports dir: %w", err)
 	}
 	base := kind + "-" + time.Now().UTC().Format("20060102-150405") + "-" + source
 	path := filepath.Join(dir, base+".txt")
@@ -82,7 +131,7 @@ func (h *Hub) writeReport(kind, source string, data []byte) (string, error) {
 		}
 		path = filepath.Join(dir, fmt.Sprintf("%s-%d.txt", base, n))
 	}
-	if err := store.WriteFileMode(path, data, store.PrivateFile); err != nil {
+	if err := store.WriteFileMode(path, data, fileMode); err != nil {
 		return "", err
 	}
 	pruneReports(dir, path)
@@ -104,7 +153,10 @@ func pruneReports(dir, keep string) {
 	var list []report
 	for _, e := range entries {
 		name := e.Name()
-		if !e.Type().IsRegular() || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".txt") {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		if _, _, _, ok := ParseReportName(name); !ok {
 			continue
 		}
 		info, err := e.Info()

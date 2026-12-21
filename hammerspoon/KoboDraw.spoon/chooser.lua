@@ -206,6 +206,7 @@ function Chooser:actionChoices()
           action = "toggleScreen" },
         { text = "Pair a tablet", subText = "opens pairing for 3 minutes; then tap Pair with Mac on the tablet", action = "pairTablet" },
         { text = "Paired tablets", subText = self:tabletSummary(), action = "pairedTablets" },
+        { text = "Reports from the tablet", subText = "open the reports folder in Finder", action = "openReports" },
         { text = "Toggle overlay", subText = onOff(st.visible, "shown now, hides the ink on the Mac screen", "hidden now, shows the ink on the Mac screen"), action = "toggleOverlay" },
         { text = "Clear overlay", subText = "empties the Mac overlay only, the note stays", action = "clear" },
         { text = "Follow tablet", subText = "show whatever note the tablet shows", action = "follow" },
@@ -256,6 +257,7 @@ Chooser.actions = {
     end,
     pairedTablets = function(_, chooser) chooser:showTablets() end,
     forgetTablet = function(_, chooser, choice) chooser:confirmForget(choice.tabletId, choice.tabletName) end,
+    openReports = function(api) api.openReports() end,
     restartHub = function(api) api.restartHub() end,
     status = function(api) api.showStatus() end,
 }

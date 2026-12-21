@@ -83,6 +83,7 @@ Press the chooser hotkey (hyper P with the snippet above) to open a searchable l
 - Allow screen pictures: on or off: whether the tablet may ask for the screen. Off by default. See Mac switches.
 - Pair a tablet: opens pairing on the hub for 3 minutes (POST /api/pair/arm with the local token). An alert says to tap Pair with Mac on the tablet now. While pairing is closed after failed tries, the alert says so and for how long. See Pairing a tablet.
 - Paired tablets: the tablets that may connect to this hub. The line below the entry shows how many are paired and connected, from the list fetched when the chooser opened. Picking it fetches the list again and shows each tablet with its name, the day it was paired and whether it is connected now. Picking a tablet asks "Forget <name>?" and, after Forget, tells the hub to forget it. The hub closes that tablet's connections and it must pair again. Cancel is the default button.
+- Reports from the tablet: opens the reports folder from `kobodraw-hub info -json` in Finder.
 - Toggle overlay: shows or hides the ink on the Mac screen. The text is always the same, so typing "toggle" finds it; the line below it says whether the overlay is shown now.
 - Clear overlay: empties the Mac overlay. The note itself does not change.
 - Follow tablet: show whatever note the tablet shows.

@@ -145,8 +145,8 @@ hs = {
             local data = command:match("%-data '([^']*)'") or "/Users/me/Library/Application Support/kobo-draw"
             local httpPort = http:match(":(%d+)$") or "8787"
             local tcpPort = tcp:match(":(%d+)$") or "8788"
-            return string.format('{"data":%q,"token_file":%q,"http":%q,"ws":%q,"tcp_port":%s}',
-                data, data .. "/local-token", http, "ws://127.0.0.1:" .. httpPort .. "/ws", tcpPort), true
+            return string.format('{"data":%q,"token_file":%q,"http":%q,"ws":%q,"tcp_port":%s,"reports":%q}',
+                data, data .. "/local-token", http, "ws://127.0.0.1:" .. httpPort .. "/ws", tcpPort, data .. "/reports"), true
         end
         local pattern = command:match("pgrep %-o %-f ('.-')%)") or command:match("^pgrep %-f ('.-') >/dev/null$")
             or command:match("^pkill %-f ('.-')$") or command:match("^pgrep %-lf ('.-')$")
@@ -269,6 +269,9 @@ case("hub flags are mapped generically and info supplies the token folder and en
     check(Hub.token:path() == "/notes folder/local-token", Hub.token:path())
     check(Hub.info().ws == "ws://127.0.0.1:8787/ws", Hub.info().ws)
     check(runCommand:find(">> '/tmp/hub log' 2>&1", 1, true), runCommand)
+    check(Hub.openReports(), "reports folder did not open")
+    local reportsCommand = mac.commands[#mac.commands]
+    check(reportsCommand:find("reports %-open %-data '/notes folder' %-reports '/notes folder/reports'"), reportsCommand)
 end)
 
 case("missing hub info is reported once and prevents starting the hub", function()

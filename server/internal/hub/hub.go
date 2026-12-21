@@ -38,6 +38,9 @@ type Config struct {
 	TCPAddr   string
 	DataDir   string
 	ExportDir string
+	// ReportsDir is where reports received from tablets are saved. Empty
+	// means <DataDir>/reports.
+	ReportsDir string
 	// ClipsDir is the folder clips sent from the tablet are saved in.
 	// Empty means DefaultClipsDir(ExportDir).
 	ClipsDir string
@@ -130,6 +133,9 @@ type Hub struct {
 // New locks the data folder, opens the store and prepares the hub. Call
 // Start to listen. It fails while another hub holds the data folder.
 func New(cfg Config) (*Hub, error) {
+	if cfg.ReportsDir == "" {
+		cfg.ReportsDir = filepath.Join(cfg.DataDir, reportsDir)
+	}
 	if cfg.Quiet == 0 {
 		cfg.Quiet = time.Second
 	}

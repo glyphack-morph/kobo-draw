@@ -64,6 +64,12 @@ var commandHelps = []commandHelp{
 		flags: "Flags: -data selects the token folder; -new creates a replacement key.",
 	},
 	{
+		name:  "reports",
+		usage: "kobodraw-hub reports [-last | -open] [flags]",
+		short: "List the newest reports received from tablets. Use -last to print the newest report, or -open to show the reports folder in Finder. Reads the folder directly, whether or not the hub is running.",
+		flags: "Flags: -last prints the newest report text; -open opens the reports folder in Finder; -data and hub options select the resolved reports folder.",
+	},
+	{
 		name:  "help",
 		usage: "kobodraw-hub help [command | all | quickstart]",
 		short: "Show help for one command, all commands and options, or the quick setup steps. Use help all for the complete command reference.",

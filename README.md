@@ -24,6 +24,7 @@ Usage:
   kobodraw-hub tablets [flags]
   kobodraw-hub forget [flags] <name-or-id>
   kobodraw-hub token [-new] [flags]
+  kobodraw-hub reports [-last | -open] [flags]
   kobodraw-hub help [command | all | quickstart]
 
 Run a command with -h to show its help.
@@ -78,6 +79,12 @@ Print the local key used by the hub, Hammerspoon and the live page. Use -new to 
 
 Flags: -data selects the token folder; -new creates a replacement key.
 
+Usage: kobodraw-hub reports [-last | -open] [flags]
+
+List the newest reports received from tablets. Use -last to print the newest report, or -open to show the reports folder in Finder. Reads the folder directly, whether or not the hub is running.
+
+Flags: -last prints the newest report text; -open opens the reports folder in Finder; -data and hub options select the resolved reports folder.
+
 Usage: kobodraw-hub help [command | all | quickstart]
 
 Show help for one command, all commands and options, or the quick setup steps. Use help all for the complete command reference.
@@ -91,6 +98,7 @@ http             localhost:8787           address of the page, API and WebSocket
 tcp              :8788                    address tablets connect to over TLS
 export                                    folder for exported files; empty turns export off
 clips                                     folder for clips sent from the tablet (an SVG and an .excalidraw.md file each, .excalidraw with -obsidian=false); default Clips in the export folder, or ~/Downloads/Kobo clips without -export
+reports          <data>/reports           folder for reports received from the tablet; default <data>/reports
 obsidian         true                     write notes and clips as name.excalidraw.md for the Obsidian Excalidraw plugin (the default; at start the hub replaces its own .excalidraw exports); -obsidian=false writes plain .excalidraw files
 no-daily-link    false                    with -obsidian, do not link a new note's file to the daily note of its creation day
 book-pages       noted                    pages a book canvas shows: noted (the pages with notes) or all (every page of the book; slow in Obsidian for a long book)

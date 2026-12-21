@@ -173,6 +173,12 @@ function api.openLivePage()
     hs.urlevent.openURL(api.liveUrl() .. "#t=" .. token)
 end
 
+-- Opens the report folder from the resolved hub info in Finder.
+function api.openReports()
+    local ok, err = Hub.openReports()
+    if not ok then hs.alert.show("kobodraw: " .. tostring(err)) end
+end
+
 function api.status()
     if not session then return { running = false } end
     return session:status()

@@ -76,6 +76,22 @@ var options = []option{
 		set:  func(c *hub.Config, v string) error { return setFolder(&c.ClipsDir, v) },
 		get:  func(c hub.Config) string { return c.ClipsDir },
 	},
+	{
+		name: "reports", kind: "folder", def: func() string { return "<data>/reports" },
+		help: "folder for reports received from the tablet; default <data>/reports",
+		set: func(c *hub.Config, v string) error {
+			if v == "" || v == "<data>/reports" {
+				c.ReportsDir = filepath.Join(c.DataDir, "reports")
+				return nil
+			}
+			folder, err := expandFolder(v)
+			if err != nil {
+				return err
+			}
+			return setFolder(&c.ReportsDir, folder)
+		},
+		get: func(c hub.Config) string { return c.ReportsDir },
+	},
 	boolOption("obsidian", true,
 		"write notes and clips as name.excalidraw.md for the Obsidian Excalidraw plugin (the default; at start the hub replaces its own .excalidraw exports); -obsidian=false writes plain .excalidraw files",
 		func(c *hub.Config, v bool) { c.Obsidian = v }, func(c hub.Config) bool { return c.Obsidian }),
