@@ -18,17 +18,19 @@ their colour into the page, as KOReader paints a highlight (render.lua);
 on the Mac they are rectangles, the fills at OPACITY. The reader's page
 notes overlay leaves them out (page_overlay.lua): KOReader paints its own
 highlights there. A note holding nothing else counts as empty
-(Note:is_empty): it is not written and not listed in Notes in this book.
+(Note:is_empty): the canvas does not write it and no list shows it; the
+pages with highlights (highlight_pages.lua) write it for the Mac.
 
 A highlight's identity (id): its pos0, pos1 and creation time. KOReader
 keeps the time when the owner moves the start or end of a highlight, so
 reconcile keeps the group (its group id) of a highlight changed that way.
 
 Keeping both in step, in one place each way:
-- KOReader to the note (reconcile, from Canvas:show_highlights) when a
-  page shows in the canvas: the copy is made equal to KOReader's
-  highlights of the page (on_page), not as an undo step and without
-  marking the note changed.
+- KOReader to the note (update, with reconcile): when a page shows in
+  the canvas (Canvas:show_highlights) the copy is made equal to
+  KOReader's highlights of the page (on_page), not as an undo step and
+  without marking the note changed; with no canvas open the notes on
+  disk are made equal and saved (highlight_pages.lua).
 - The note to KOReader (Canvas:highlight_effects) for each change the
   owner makes in the canvas (the tool, Remove highlight, undo, redo): a
   highlight whose last rectangle went is deleted in KOReader (remove), one

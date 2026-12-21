@@ -15,7 +15,8 @@ KOReader lays the book out again they say to wait. A note of another
 layout opens from Notes in this book (open_other) on the picture of
 its page that was kept when it was written: after the canvas closed,
 never while a canvas is open, the page of each note left that is on disk
-and has no picture yet is drawn in grey into the note's pictures folder
+and has no picture yet, and of each note the pages with highlights wrote
+(highlight_pages.lua), is drawn in grey into the note's pictures folder
 and its page block names it (Store:set_page_picture; about 75 ms on this
 machine). That is a change of the note, sent to the hub with the
 picture's bytes, and the Mac's file of the book shows the picture under
