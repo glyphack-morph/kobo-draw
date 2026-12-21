@@ -21,18 +21,11 @@ Hub.overlayStatus = function() return "not started" end
 Hub.token = LocalToken.new(nil)
 
 local config = nil
+local info = nil
 local announceTimer = nil
 
 local DEFAULTS = {
     bin = nil,
-    data = nil,
-    export = nil,
-    clips = nil,
-    obsidian = true,
-    book_pages = nil,
-    http = nil,
-    tcp = nil,
-    no_discovery = false,
     log = os.getenv("HOME") .. "/Library/Logs/kobo-draw/hub.log",
 }
 
@@ -44,9 +37,8 @@ local function dirname(path)
     return path:match("^(.*)/[^/]*$") or "."
 end
 
--- Port of a listen address like ":8787" or "127.0.0.1:8787".
-local function portOf(address, default)
-    return (address or ""):match(":(%d+)$") or default
+local function portOf(address)
+    return tostring(address or ""):match(":(%d+)$")
 end
 
 -- The hub binary that mise run install puts in ~/.local/bin.
@@ -90,7 +82,8 @@ end
 -- other program on the ports is ever stopped.
 local function strayHubs(cfg)
     local hubs, mine, out = nil, nil, {}
-    for _, port in ipairs({ portOf(cfg.http, "8787"), portOf(cfg.tcp, "8788") }) do
+    local ports = { portOf(info.http), tostring(info.tcp_port) }
+    for _, port in ipairs(ports) do
         for pid in (hs.execute("lsof -nP -t -iTCP:" .. port .. " -sTCP:LISTEN") or ""):gmatch("%d+") do
             hubs = hubs or processes(ANY_HUB)
             mine = mine or processes(processPattern(cfg.bin))
@@ -113,19 +106,53 @@ local function stillRunning(cfg, strays)
     return false
 end
 
+local function optionFlags(cfg)
+    local keys = {}
+    for key, value in pairs(cfg) do
+        if key ~= "bin" and key ~= "log" and value ~= nil then keys[#keys + 1] = key end
+    end
+    table.sort(keys)
+    local flags = {}
+    for _, key in ipairs(keys) do
+        local name = "-" .. key:gsub("_", "-")
+        local value = cfg[key]
+        if type(value) == "boolean" then
+            flags[#flags + 1] = value and name or (name .. "=false")
+        else
+            flags[#flags + 1] = name .. " " .. shellQuote(value)
+        end
+    end
+    return flags
+end
+
+local function infoCommand(cfg)
+    local parts = { shellQuote(cfg.bin), "info -json" }
+    Util.append(parts, optionFlags(cfg))
+    return table.concat(parts, " ")
+end
+
 -- The shell command that starts the hub detached with the options in cfg.
 local function startCommand(cfg)
     local parts = { "nohup", shellQuote(cfg.bin) }
-    if cfg.data then parts[#parts + 1] = "-data " .. shellQuote(cfg.data) end
-    if cfg.export then parts[#parts + 1] = "-export " .. shellQuote(cfg.export) end
-    if cfg.clips then parts[#parts + 1] = "-clips " .. shellQuote(cfg.clips) end
-    if cfg.obsidian == false then parts[#parts + 1] = "-obsidian=false" end
-    if cfg.book_pages then parts[#parts + 1] = "-book-pages " .. shellQuote(cfg.book_pages) end
-    if cfg.http then parts[#parts + 1] = "-http " .. shellQuote(cfg.http) end
-    if cfg.tcp then parts[#parts + 1] = "-tcp " .. shellQuote(cfg.tcp) end
-    if cfg.no_discovery then parts[#parts + 1] = "-no-discovery" end
+    Util.append(parts, optionFlags(cfg))
     parts[#parts + 1] = ">> " .. shellQuote(cfg.log) .. " 2>&1 </dev/null &"
     return table.concat(parts, " ")
+end
+
+local function readInfo(cfg)
+    local command = infoCommand(cfg)
+    local body, ok = hs.execute(command)
+    local answer = ok and JsonReader.decode(body or "") or nil
+    if type(answer) == "table" and type(answer.data) == "string" and type(answer.token_file) == "string"
+        and type(answer.http) == "string" and type(answer.ws) == "string" and type(answer.tcp_port) == "number" then
+        return answer
+    end
+    Util.log("cannot read hub info from " .. command .. ": " .. tostring(body or "no output"))
+    return nil
+end
+
+function Hub.info()
+    return info
 end
 
 -- How often a restart looks whether the old hub has exited, in seconds:
@@ -227,23 +254,22 @@ local function outdated(bin)
     return modified ~= nil and age ~= nil and os.time() - age < modified - 2
 end
 
--- Starts the hub detached unless one is already running. opts: bin, data
--- (the hub's data folder, which holds the local token; nil is the hub's
--- default), export (folder, nil turns export off), clips (folder for the
--- selections the tablet sends; nil is the hub's default), obsidian (bool),
--- book_pages ("noted" or "all": the pages a book canvas shows; nil is the
--- hub's default, noted), http and tcp (listen addresses), no_discovery
--- (bool, the hub does not answer the tablet's search of the network), log
--- (file). A running hub older than
+-- Resolves all hub options, then starts the hub detached unless startProcess
+-- is false. bin and log are Spoon options; every other entry is a hub flag.
+-- A running hub older than
 -- the binary is restarted, and one that a Restart hub before a config
 -- reload still waits for is followed by a new one once it has exited. A
 -- hub from another path that has the ports is restarted the same way.
 -- Returns true when a new hub was started now.
-function Hub.start(opts)
+function Hub.start(opts, startProcess)
     local cfg = Util.merged(DEFAULTS, opts)
     cfg.bin = cfg.bin or defaultBinary()
+    local resolved = readInfo(cfg)
+    if not resolved then return false, false end
+    info = resolved
     config = cfg
-    Hub.token:setDir(cfg.data)
+    Hub.token:setDir(dirname(info.token_file))
+    if startProcess == false then return false, true end
     local restarting = hs.settings.get(RESTART_KEY)
     if type(restarting) == "number" then restarting = { at = restarting } end -- the Spoon up to 0.12.5
     local strays = restarting and restarting.strays or {}
@@ -303,44 +329,10 @@ end
 -- Ready announcement
 ------------------------------------------------------------------------------
 
--- IPv4 addresses of this Mac, en0 first, loopback left out.
-local function lanAddresses()
-    local out = {}
-    for _, name in ipairs(hs.network.interfaces()) do
-        local details = hs.network.interfaceDetails(name)
-        local addrs = details and details.IPv4 and details.IPv4.Addresses or {}
-        for _, addr in ipairs(addrs) do
-            if not addr:match("^127%.") then
-                out[#out + 1] = { name = name, addr = addr }
-            end
-        end
-    end
-    table.sort(out, function(a, b)
-        if (a.name == "en0") ~= (b.name == "en0") then return a.name == "en0" end
-        return a.name < b.name
-    end)
-    return out
-end
-
--- Prints where everything is. statusBody is the hub's /api/status answer.
-local function printReady(httpPort, tcpPort, statusBody)
+-- Prints the hub's ready text and the Spoon's overlay state.
+local function printReady(statusBody)
     local status = JsonReader.decode(statusBody or "") or {}
-    local lines = { "kobodraw: ready" }
-    lines[#lines + 1] = "  live page   http://localhost:" .. httpPort .. "/"
-    local addrs = lanAddresses()
-    if #addrs == 0 then
-        lines[#lines + 1] = "  tablet      no network address yet; the hub listens on port " .. tcpPort
-    end
-    for i, a in ipairs(addrs) do
-        local label = i == 1 and "  tablet      hub address " or "              or          "
-        lines[#lines + 1] = label .. a.addr .. " (" .. a.name .. "), port " .. tcpPort
-    end
-    if config then
-        lines[#lines + 1] = "  export      " .. (config.export or "off") .. (config.obsidian and " (Obsidian format)" or "")
-    end
-    lines[#lines + 1] = "  tablet now  " .. (status.device_connected and "connected" or "not connected")
-    lines[#lines + 1] = "  overlay     " .. Hub.overlayStatus()
-    print(table.concat(lines, "\n"))
+    print(status.ready .. "\n  overlay     " .. Hub.overlayStatus())
 end
 
 -- Asks the hub for its status once a second until it answers, then prints
@@ -351,8 +343,7 @@ end
 -- exited: then an alert and the console say why, from the hub's log (for
 -- one, another hub runs with its data folder).
 function Hub.announce(opts)
-    local httpPort = portOf(config and config.http, "8787")
-    local tcpPort = portOf(config and config.tcp, "8788")
+    local httpPort = portOf(info.http)
     local maxTries = opts and opts.maxTries or 30
     local api = HubApi.new("http://127.0.0.1:" .. httpPort, Hub.token)
     local tries = 0
@@ -373,7 +364,7 @@ function Hub.announce(opts)
             if code == 200 then
                 timer:stop()
                 launched = nil
-                printReady(httpPort, tcpPort, body)
+                printReady(body)
                 return
             end
             if code == 401 then

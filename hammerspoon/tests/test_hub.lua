@@ -35,7 +35,7 @@ local function newMac()
     -- at once instead of starting; alerts are the alerts shown; clashes
     -- counts the hubs that exited at once because a port was taken.
     mac = { now = 0, timers = {}, procs = {}, exitSeconds = 0, commands = {},
-        binaryModified = os.time() - 1000, settings = {}, alerts = {}, clashes = 0 }
+        binaryModified = os.time() - 1000, settings = {}, alerts = {}, clashes = 0, infoOK = true }
 end
 
 -- Starts a process with the command line cmdline that listens on the
@@ -138,6 +138,16 @@ utf8 = utf8 or { char = function() return "\239\191\189" end }
 hs = {
     execute = function(command)
         mac.commands[#mac.commands + 1] = command
+        if command:match(" info %-json") then
+            if mac.infoOutput then return mac.infoOutput, mac.infoOK end
+            local http = command:match("%-http '([^']*)'") or "127.0.0.1:8787"
+            local tcp = command:match("%-tcp '([^']*)'") or ":8788"
+            local data = command:match("%-data '([^']*)'") or "/Users/me/Library/Application Support/kobo-draw"
+            local httpPort = http:match(":(%d+)$") or "8787"
+            local tcpPort = tcp:match(":(%d+)$") or "8788"
+            return string.format('{"data":%q,"token_file":%q,"http":%q,"ws":%q,"tcp_port":%s}',
+                data, data .. "/local-token", http, "ws://127.0.0.1:" .. httpPort .. "/ws", tcpPort), true
+        end
         local pattern = command:match("pgrep %-o %-f ('.-')%)") or command:match("^pgrep %-f ('.-') >/dev/null$")
             or command:match("^pkill %-f ('.-')$") or command:match("^pgrep %-lf ('.-')$")
         if command:match("^ps %-o etime= ") then
@@ -178,7 +188,9 @@ hs = {
         elseif command:match("^nohup ") then
             -- The hub's command line: nohup runs the binary with the
             -- options after it. A hub whose port is taken exits at once.
-            local cmdline = command:match("^nohup '(.-)' >>"):gsub("' ", " "):gsub(" '", " ")
+            local bin = command:match("^nohup '(.-)'")
+            local args = command:match("^nohup '.-'(.-) >>") or ""
+            local cmdline = bin .. args:gsub(" '([^']*)'", " %1")
             local ports = { cmdline:match("%-http %S-(%d+)%f[%s%z]") or "8787", cmdline:match("%-tcp %S-(%d+)%f[%s%z]") or "8788" }
             if listener(ports[1]) or listener(ports[2]) then
                 mac.clashes = mac.clashes + 1
@@ -234,6 +246,44 @@ local function started()
     end
     return out
 end
+
+case("hub flags are mapped generically and info supplies the token folder and endpoints", function()
+    newMac()
+    local Hub = loadHub()
+    check(Hub.start({
+        bin = "/bin/kobodraw-hub", log = "/tmp/hub log", data = "/notes folder",
+        custom_name = "value with spaces and 'quote", enabled = true, disabled = false,
+        book_pages = "all", obsidian = false,
+    }), "hub did not start")
+    local infoCommand, runCommand = mac.commands[1], started()[1]
+    for _, command in ipairs({ infoCommand, runCommand }) do
+        check(command:find("-custom-name 'value with spaces and '\\''quote'", 1, true), command)
+        check(command:find("-book-pages 'all'", 1, true), command)
+        check(command:find("-data '/notes folder'", 1, true), command)
+        check(command:find("-enabled", 1, true), command)
+        check(command:find("-disabled=false", 1, true), command)
+        check(command:find("-obsidian=false", 1, true), command)
+        check(not command:find("-bin", 1, true) and not command:find("-log", 1, true), command)
+    end
+    check(infoCommand:find(" info %-json"), infoCommand)
+    check(Hub.token:path() == "/notes folder/local-token", Hub.token:path())
+    check(Hub.info().ws == "ws://127.0.0.1:8787/ws", Hub.info().ws)
+    check(runCommand:find(">> '/tmp/hub log' 2>&1", 1, true), runCommand)
+end)
+
+case("missing hub info is reported once and prevents starting the hub", function()
+    newMac()
+    mac.infoOK, mac.infoOutput = false, "unknown command info"
+    local printed = {}
+    local realPrint = print
+    print = function(...) printed[#printed + 1] = table.concat({ ... }, " ") end
+    local Hub = loadHub()
+    local startedNow, resolved = Hub.start({ bin = "/old/kobodraw-hub" })
+    print = realPrint
+    check(not startedNow and not resolved, "hub info failure reported success")
+    check(#started() == 0 and hubs() == 0, "hub started without info")
+    check(#printed == 1 and printed[1]:find("unknown command info", 1, true), table.concat(printed, " | "))
+end)
 
 case("Restart hub starts the hub again when the old one takes seconds to exit", function()
     newMac()

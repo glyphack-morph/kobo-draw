@@ -7,7 +7,7 @@
 --   hs.loadSpoon("KoboDraw")
 --   spoon.KoboDraw:run({
 --       hotkey = { { "cmd", "ctrl", "alt" }, "p" },
---       hub = { export = os.getenv("HOME") .. "/Kobo notes" },
+--       hub = {},
 --   })
 --
 -- The parts live in the same folder as this file:
@@ -52,7 +52,7 @@ obj.name = "KoboDraw"
 obj.version = "1.0"
 
 local OVERLAY_DEFAULTS = {
-    url = "ws://127.0.0.1:8787/ws",
+    url = nil,
     screen = nil,
     alpha = 1.0,
     mapping = "fit",
@@ -283,14 +283,15 @@ end
 -- opts, all optional:
 --   hotkey   { mods, key } that opens and closes the chooser.
 --            Default { { "cmd", "ctrl", "alt" }, "p" }.
---   hub      options for the hub process: data, export, clips, obsidian,
---            book_pages, http, tcp, no_discovery, bin, log. false leaves the hub alone, for a
---            hub that runs some other way.
+--   hub      a table of hub options, plus bin and log. Every other key is
+--            passed to kobodraw-hub as a flag. false leaves the hub alone.
 --   overlay  options for the overlay: url, screen, alpha, mapping,
 --            strokeScale, colorOverride, background, level, onStatus.
 function obj:run(opts)
     opts = opts or {}
-    if opts.hub ~= false then Hub.start(opts.hub) end
+    local _, resolved = Hub.start(opts.hub == false and {} or opts.hub, opts.hub ~= false)
+    if not resolved then return self end
+    OVERLAY_DEFAULTS.url = Hub.info().ws
     api.start(opts.overlay)
     local hotkey = opts.hotkey or DEFAULT_HOTKEY
     bindChooser(hotkey[1], hotkey[2])

@@ -2,7 +2,7 @@
 
 KoboDraw draws the pen strokes from the kobo-draw hub on top of your Mac screen. The overlay is transparent and click-through. You keep using your apps while the drawing sits on top.
 
-It connects to the hub at ws://127.0.0.1:8787/ws as a viewer (protocol version 3), with the hub's local token. It shows the note the tablet is showing, and it draws strokes live while you write. It also opens pairing on the hub (Pair a tablet), shows the prompt when a tablet asks to pair, and holds two switches that decide whether the tablet may click on the Mac and ask for screen pictures. Notes arrive as Excalidraw documents and elements, so the overlay draws freedraw, rectangle, ellipse, line, arrow and text elements. Other element types are skipped.
+It asks `kobodraw-hub info -json` for the hub's WebSocket address and local token location, then connects as a viewer (protocol version 3). It shows the note the tablet is showing, and it draws strokes live while you write. It also opens pairing on the hub (Pair a tablet), shows the prompt when a tablet asks to pair, and holds two switches that decide whether the tablet may click on the Mac and ask for screen pictures. Notes arrive as Excalidraw documents and elements, so the overlay draws freedraw, rectangle, ellipse, line, arrow and text elements. Other element types are skipped.
 
 Tested with Hammerspoon 1.1.1.
 
@@ -49,7 +49,7 @@ If you never use the hs command line tool, remove require("hs.ipc") from your in
 
 ## Local token
 
-Every request to the hub's local port 8787 carries the local token. The hub makes it on its first start and keeps it in <data-dir>/local-token, by default ~/Library/Application Support/kobo-draw/local-token.
+Every request to the hub's local port carries the local token. The hub makes it on its first start and keeps it in <data-dir>/local-token, by default ~/Library/Application Support/kobo-draw/local-token. The Spoon gets the path from `kobodraw-hub info -json`.
 
 - The overlay reads the file every time it connects, with white space at the ends trimmed. It sends the token as the first WebSocket frame, {"t":"auth","token":"..."}, before anything else.
 - Every /api request (the screen picture upload and delete, the status check in announce, the paired tablets list, opening pairing) sends it as Authorization: Bearer <token>. Those read the file each time too.
@@ -65,17 +65,7 @@ A kobodraw-hub from another path that listens on the hub's ports (an old install
 
 When the hub the Spoon started exits at once, an alert (for 10 seconds) and the console say why, with the last line it wrote to its log: for one, that another hub runs with its data folder, and which process that is, or that a port is taken. Up to 0.12.5 the console only said, 30 seconds later, that the hub did not answer.
 
-The hub options of run:
-
-- data: the hub's data folder, passed as -data. The overlay reads the local token from this folder. Leave it out for the hub's default, ~/Library/Application Support/kobo-draw.
-- export: folder for exported files. Leave it out to turn export off.
-- clips: folder for selections the tablet sends with Send to computer, passed as -clips. Leave it out for the hub's default: Clips inside the export folder, or ~/Downloads/Kobo clips without export.
-- obsidian: notes and clips are written as the Obsidian Excalidraw plugin's .excalidraw.md files by default. false passes -obsidian=false, so they are plain .excalidraw files instead. Only this option sets the format. With .excalidraw.md, the hub replaces its own .excalidraw exports with .excalidraw.md files at its next start (Restart hub in the chooser); see Obsidian in server/README.md.
-- book_pages: "all" passes -book-pages all, so the canvas of each book shows every page of the book, not only the pages with notes. Leave it out for the hub's default, noted. See Book canvases in server/README.md.
-- http and tcp: listen addresses, passed as -http and -tcp. Left out, the hub uses localhost:8787 and :8788. The hub refuses an http address that is not this Mac (localhost, 127.0.0.1 or ::1), so :8787 does not work. With another http port, give the overlay the same port in its url.
-- no_discovery: true passes -no-discovery, so the hub does not answer the tablet's search of the network and the tablet needs the address typed. Default false. macOS may ask whether Hammerspoon may find devices on the local network; without that the tablet may not find the hub (see Finding the hub in server/README.md).
-- bin: another hub binary.
-- log: file for the hub's output, default ~/Library/Logs/kobo-draw/hub.log.
+Every option of `kobodraw-hub config` can be given in the `hub` table, with `_` for `-`; the table wins over a saved value. Keep `bin` to choose another hub binary and `log` to choose its output file.
 
 After mise run server:install, pick Restart hub in the chooser to pick up the new binary, or reload the Hammerspoon config, which restarts a hub older than its binary.
 
@@ -83,7 +73,7 @@ After mise run server:install, pick Restart hub in the chooser to pick up the ne
 
 Press the chooser hotkey (hyper P with the snippet above) to open a searchable list of every action. Press it again to close it. Type a few letters to filter; the search is fuzzy, so "frm rst" finds Reset frame. It uses the fuzzy chooser from the Clay spoon when ~/.hammerspoon/Spoons/Clay.spoon/fuzzy_chooser.lua exists, and a plain Hammerspoon chooser otherwise. The list is built each time it opens, so the labels show the current state.
 
-- Open live page: opens the hub's live Excalidraw page as http://localhost:8787/#t=<local token>. The page saves the token and removes it from the address bar. The part after # never reaches the server. The line below the entry shows the address without the token. When the token file cannot be read, the page opens without it and asks for the token itself.
+- Open live page: opens the hub's live Excalidraw page with the local token after #. The page saves the token and removes it from the address bar. The part after # never reaches the server. The line below the entry shows the address without the token. When the token file cannot be read, the page opens without it and asks for the token itself.
 - Show frame or Hide frame: shows or hides the frame outline and its two handles.
 - Reset frame: puts the frame back to the largest tablet shaped area centred on the screen.
 - Send Mac screen to tablet: captures the whole screen (scaled to fit the tablet's screen on its side, whichever way the tablet is turned) and sends it to the tablet, which places it in the note as the Mac screen picture.
@@ -128,10 +118,10 @@ A tablet pairs once. It shows a one-time code of 16 letters and digits, like 7KQ
 1. On the Mac, pick Pair a tablet in the chooser. The hub then accepts a pairing request for 3 minutes; kobodraw-hub pair in a terminal does the same. Without this the hub refuses every request at once, shows no prompt, and the tablet says to choose Pair a tablet on the Mac first.
 2. On the Kobo, tap Pair with Mac.
 3. The Mac shows a prompt: "<tablet name> (<its address>) wants to pair", with a code box and two buttons, Pair and Not now. Hammerspoon comes to the front for it, and the app you were in comes back afterwards.
-4. Type the code and press Pair, or Return. Spaces, dashes and upper or lower case do not matter. I and L count as 1 and O counts as 0.
-5. A code that is not 16 characters of the code alphabet shows the prompt again with a short hint and what you typed. It is not sent and does not use up a try.
+4. Type the code and press Pair, or Return. The hub checks the code format and match.
+5. If the code format is wrong, the hub asks again and the prompt keeps what you typed. A bad format does not use up a try.
 6. Not now, or Escape, declines the request.
-7. An alert says how it ended: paired, the code did not match, declined, timed out, or the tablet went away.
+7. An alert shows the hub's message for the result.
 
 - The prompt opens on its own turn of the run loop, not inside the WebSocket callback, since it waits for you.
 - The hub sends the request again when the overlay reconnects while it is open. A prompt that is already open, or a request this Mac already answered, opens no second prompt. A request that comes back with an error from the hub opens the prompt again and shows the error.
@@ -175,7 +165,7 @@ Send Mac screen to tablet, or the screenshot button on the tablet, does this:
 
 The overlay table of run. All optional.
 
-- url: hub WebSocket address. Default ws://127.0.0.1:8787/ws.
+- url: hub WebSocket address. Defaults to the hub's `ws` value from `kobodraw-hub info -json`.
 - screen: hs.screen, index, or name. Default is the main screen.
 - alpha: opacity of the whole overlay from 0 to 1. Default 1.
 - mapping: "fit" (default) or "canvas".

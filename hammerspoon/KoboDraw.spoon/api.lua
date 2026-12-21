@@ -10,7 +10,7 @@ HubApi.__index = HubApi
 
 local BODY_LIMIT = 200
 
--- base is the hub's HTTP address, like http://127.0.0.1:8787. token is a
+-- base is the hub's HTTP address. token is a
 -- LocalToken.
 function HubApi.new(base, token)
     return setmetatable({ base = base, token = token }, HubApi)
