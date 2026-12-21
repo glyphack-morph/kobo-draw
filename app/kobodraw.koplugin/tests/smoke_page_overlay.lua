@@ -159,9 +159,9 @@ end
 
 -- Counts note loads and index lookups.
 local loads, lookups = 0, 0
-local load, book_pages = store.load, store.book_pages
+local load, page_notes = store.load, store.page_notes
 store.load = function(self, id) loads = loads + 1; return load(self, id) end
-store.book_pages = function(self, b) lookups = lookups + 1; return book_pages(self, b) end
+store.page_notes = function(self, b) lookups = lookups + 1; return page_notes(self, b) end
 
 local function box(id, x, y, w, h)
     return X.box(id, "rectangle", "#1e1e1e", 2, x, y, x + w, y + h, 1, 1)
