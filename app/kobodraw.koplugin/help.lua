@@ -63,7 +63,7 @@ The settings are under Settings in the Draw menu, in groups:
 - Screen: how live ink and the page are refreshed.
 - Mac: hub address, pairing, test connection, pen hover.
 - Email: the mail account for sharing.
-- Problems and tests: the slower safe ways to update and paint the screen, CPU boost, display power, diagnostics, debug logging, Speed test and Picture speed test. When the screen or drawing misbehaves, look here first.
+- Problems and tests: the slower safe ways to update and paint the screen, CPU boost, display power, diagnostics, debug logging, Speed test, Picture speed test and Send logs to the Mac. When the screen or drawing misbehaves, look here first.
 
 Settings changed while a note is open (Menu on the side bar opens the menu over the note) take effect in that note at once, so you can try one refresh mode or width after another without closing it. Only Page pattern of new notes and Open notes with the toolbar shown wait for the next note you open or create. Hub address and Hub port apply at once, Export folder at the next export. A number that a setting cannot use (an empty field, 0 as Hub port, a fraction where a whole number goes) is not saved; a message says what the setting takes, and the window stays open. Such a number saved by an older version counts as not set, so the default is used.]],
     },
@@ -203,9 +203,14 @@ Measures how fast the tablet and this app are, and writes a plain text report. I
 
 The whole test takes about seven minutes. It runs in parts and asks before each one, so any part can be skipped. First it times drawing work without the screen. Then it times every kind of screen update; the screen shows flashing boxes for about three minutes, so do not touch it until it asks a question. It asks ten: four after experiments where updates overlap on a square near the top (is the square gone and the screen all white, or is a small black box there), then six about a black square sent with different settings. Then a blank note opens three times, once per live ink refresh mode (DU, A2, A2 pen mode): scribble with the pen for 5 seconds each time, then say whether ink appeared under the pen (sharp, faint or broken, or not at all). Last, a dense note opens three times, once per drag refresh mode (fast, A2 fast, DU): drag it with one finger for 5 seconds each time, then say whether the page followed your finger (and looked right, or with marks or missing parts, or stood still). Nothing is drawn into your notes and no setting changes. The experiments, the new modes and the questions are new in version 3 of the report and not yet tried on the tablet.
 
-The report shows on the screen at the end. It is saved in the kobodraw/reports folder of KOReader's data folder, and when Wi-Fi is on and a paired Mac is reachable it also goes to the Mac, which saves it and says where.
+The report shows on the screen at the end. It is saved in the kobodraw/reports folder of KOReader's data folder. If the Mac is not reachable, it stays on the tablet; a later successful Sync notes now sends waiting reports. When Wi-Fi is on and a paired Mac answers, the hub saves it and the tablet records that it was sent.
 
 If the test ever stops with nothing to tap, hold the power button for about three seconds until the tablet says Powered off, then turn it on again. Only that run's report is lost.]],
+    },
+    {
+        "Send logs to the Mac",
+        [[
+Use this after turning on Debug logging and doing the thing that went wrong. It sends reports waiting on the tablet, then the end of KOReader's crash.log with the device, KOReader and plugin versions and the reportable settings. Settings marked private, including pairing details, email account values and folders, are left out. It is in Draw > Settings > Problems and tests, under the two speed tests. If the Mac does not answer, the log stays in the tablet's kobodraw/reports folder and Sync notes now tries saved reports again after the notes sync succeeds.]],
     },
     {
         "Picture speed test",
@@ -214,7 +219,7 @@ Measures how the tablet handles notes with pictures, and writes a plain text rep
 
 After you tap Start it runs by itself for about ten minutes: do not touch the screen. It uses nine pictures that come with the plugin (screenshots of a text editor, a code editor, a terminal, web pages and whole Mac screens, a window with a see-through shadow, and a photo as JPEG): it times reading and decoding each and making the screen-sized copy of the large ones, then on throwaway notes with ink and shapes it adds 0, 1, 3, 6 and 10 pictures, a mix of kinds and 8 large ones, opens the note again, drags it with a made up finger, also once right after the drag before and once right after writing, zooms it and drags it zoomed, selects a picture with the lasso and moves and resizes it (and in the note without pictures moves a few lines of ink), and reads how much memory the pictures take. Between steps a window with Cancel shows for a moment; tap Cancel to stop early and get the report of what was done.
 
-The throwaway notes are kept apart from yours and deleted at the end; no setting changes. The report shows on the screen, is saved in the kobodraw/reports folder of KOReader's data folder as a pictures file, and when Wi-Fi is on and a paired Mac is reachable it also goes to the Mac.]],
+The throwaway notes are kept apart from yours and deleted at the end; no setting changes. The report shows on the screen, is saved in the kobodraw/reports folder of KOReader's data folder as a pictures file, and when Wi-Fi is on and a paired Mac is reachable it also goes to the Mac. If it cannot be sent, a later successful Sync notes now tries it again.]],
     },
     {
         "Update",

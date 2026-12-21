@@ -168,6 +168,24 @@ Settings.PRIVATE = {
     email_to = true,
 }
 
+-- Settings included in tablet reports. Keep privacy filtering here so the
+-- speed test and log report cannot drift apart.
+function Settings.report_values(settings)
+    local keys = {}
+    for k in pairs(Settings.DEFAULTS) do
+        if not Settings.PRIVATE[k] then
+            keys[#keys + 1] = k
+        end
+    end
+    table.sort(keys)
+    local values = {}
+    for _, k in ipairs(keys) do
+        local v = settings:get(k)
+        values[#values + 1] = { k, type(v) == "table" and "(table)" or tostring(v) }
+    end
+    return values
+end
+
 -- The number settings and the numbers each takes: whole (no fraction),
 -- min (at least), above (more than) and max (at most). Settings.number
 -- checks a typed value against them; the settings menu and the email

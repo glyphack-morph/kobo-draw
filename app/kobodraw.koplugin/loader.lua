@@ -75,6 +75,7 @@ Loader.MODULES = {
     "protocol",
     "raster",
     "render",
+    "reports",
     "scroll",
     "selection",
     "snap",

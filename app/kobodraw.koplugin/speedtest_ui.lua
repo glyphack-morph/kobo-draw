@@ -28,7 +28,6 @@ local DataStorage = require("datastorage")
 local Device = require("device")
 local Geom = require("ui/geometry")
 local InfoMessage = require("ui/widget/infomessage")
-local NetworkMgr = require("ui/network/manager")
 local PluginShare = require("pluginshare")
 local TextViewer = require("ui/widget/textviewer")
 local UIManager = require("ui/uimanager")
@@ -44,16 +43,15 @@ local T = require("ffi/util").template
 local Canvas = require("kobodraw.canvas_widget")
 local Geometry = require("kobodraw.geometry")
 local Ink = require("kobodraw.ink")
-local Messages = require("kobodraw.messages")
 local PageBackdrop = require("kobodraw.page_backdrop")
 local Paper = require("kobodraw.paper")
 local Raster = require("kobodraw.raster")
+local Reports = require("kobodraw.reports")
 local Renderer = require("kobodraw.render")
 local Scroll = require("kobodraw.scroll")
 local Settings = require("kobodraw.settings")
 local SpeedTest = require("kobodraw.speedtest")
 local Store = require("kobodraw.store")
-local SyncClient = require("kobodraw.sync")
 local codec = require("kobodraw.jsoncodec")
 
 local C = ffi.C
@@ -165,17 +163,8 @@ local function facts(ctx)
     if ctx.hwtcon then
         add("display power down delay", (ctx.hw.get_delay() or "unknown") .. " ms")
     end
-    local settings = ctx.settings
-    local keys = {}
-    for k in pairs(Settings.DEFAULTS) do
-        if not Settings.PRIVATE[k] then
-            keys[#keys + 1] = k
-        end
-    end
-    table.sort(keys)
-    for _, k in ipairs(keys) do
-        local v = settings:get(k)
-        add("setting " .. k, type(v) == "table" and "(table)" or tostring(v))
+    for _, pair in ipairs(Settings.report_values(ctx.settings)) do
+        add("setting " .. pair[1], pair[2])
     end
     return out
 end
@@ -1145,43 +1134,15 @@ end
 -- KIND-YYYYMMDD-HHMMSS.txt (kind "speed" when nil). Returns the path, or
 -- nil and why.
 function SpeedTestUI.save(text, kind)
-    local dir = DataStorage:getDataDir() .. "/kobodraw/reports"
-    util.makePath(dir)
-    local path = dir .. "/" .. (kind or "speed") .. "-" .. os.date("%Y%m%d-%H%M%S") .. ".txt"
-    local ok, err = Store.write_atomic(path, text)
-    if not ok then
-        return nil, err
-    end
-    return path
+    return Reports.save(text, kind)
 end
 
 -- Sends the report to the paired Mac when Wi-Fi is on. Returns one line
 -- saying what happened.
 function Run:send(text)
-    local s = self.opts.shared
     local target = self.opts.hub_target and self.opts.hub_target()
-    if not target then
-        return "Not sent to a Mac: no hub address is set."
-    end
-    local missing = SyncClient.missing(s.macs, s.net)
-    if missing then
-        return "Not sent to a Mac: " .. Messages.block(missing)
-    end
-    if not NetworkMgr:isConnected() then
-        return "Not sent to a Mac: Wi-Fi is off."
-    end
-    local result = SyncClient.send_report{
-        net = s.net, host = target.host, port = target.port, macs = s.macs, timeout = 3,
-        now = clock, kind = self.kind, text = text,
-    }
-    if result.ok then
-        return string.format("Sent to %s, saved there as %s", result.mac and result.mac.hub or "the Mac",
-            tostring(result.path or result.file))
-    end
-    if result.kind == "denied" and s.sync then
-        s.sync:pairings_changed()
-    end
-    return "Not sent to a Mac: " .. tostring(result.kind) .. (result.error and (", " .. tostring(result.error)) or "")
+    local _, line = Reports.send(self.opts.shared, target, self.kind, text)
+    return line
 end
 
 return SpeedTestUI

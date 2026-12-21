@@ -25,6 +25,7 @@ local Messages = require("kobodraw.messages")
 local Protocol = require("kobodraw.protocol")
 local ShareUI = require("kobodraw.share_ui")
 local SyncClient = require("kobodraw.sync")
+local Reports = require("kobodraw.reports")
 
 local SyncNow = {}
 SyncNow.__index = SyncNow
@@ -33,7 +34,7 @@ SyncNow.__index = SyncNow
 SyncNow.OPEN_TIMEOUT = 5
 
 local function tell(text)
-    UIManager:show(InfoMessage:new{ text = text })
+    UIManager:show(InfoMessage:new{ text = text, modal = true })
 end
 
 local function now_s()
@@ -196,7 +197,7 @@ local function show_now(info, text)
     if info then
         UIManager:close(info)
     end
-    info = InfoMessage:new{ text = text }
+    info = InfoMessage:new{ text = text, modal = true }
     UIManager:show(info)
     UIManager:forceRePaint()
     return info
@@ -238,11 +239,98 @@ function SyncNow:send(where, opts)
         -- every note still waits for the next sync.
         self:ask_where(function() self:go(opts) end)
     else
-        tell(Messages.sync_result(result, where, opts.note_name))
+        local message = Messages.sync_result(result, where, opts.note_name)
+        if result.ok and not opts.ids then
+            s.sync:hold()
+            local reports_ok, sent = pcall(Reports.send_pending, s, where)
+            s.sync:release()
+            if not reports_ok then
+                logger.err("kobodraw: could not send waiting reports:", sent)
+            elseif sent > 0 then
+                message = message .. string.format("\n%d report%s sent to the Mac.", sent, sent == 1 and "" or "s")
+            end
+        end
+        tell(message)
     end
     if opts.on_done then
         opts.on_done(result)
     end
+end
+
+-- Sends saved reports and the current KOReader log after the same Mac and
+-- Wi-Fi questions as Sync notes now. The log stays on the tablet if its
+-- transfer fails, ready for the next successful sync.
+function SyncNow:send_logs()
+    local s = self.shared
+    if s.pair_run then
+        tell(_("Pairing is in progress. Try again when it has finished."))
+        return
+    end
+    local missing = SyncClient.missing(s.macs, s.net)
+    if missing then
+        tell(Messages.block(missing))
+        return
+    end
+    local function go(log_path)
+        local where = self:target()
+        if not where then return end
+        self:when_connected(where, function()
+            local path, save_error = log_path, nil
+            if not path then path, save_error = Reports.save(Reports.log_text(900 * 1024, s.settings), "log") end
+            s.sync:hold()
+            local pending_ok, sent, failed, failures = pcall(Reports.send_pending, s, where, path)
+            if not pending_ok then
+                s.sync:release()
+                tell("Could not send saved reports: " .. tostring(sent))
+                return
+            end
+            local log_ok, log_line, log_result
+            if path then
+                local f = io.open(path, "rb")
+                if not f then
+                    log_ok, log_line = false, "Could not read the saved log on the tablet: " .. path
+                else
+                    local text = f:read("*a")
+                    f:close()
+                    if not text then
+                        log_ok, log_line = false, "Could not read the saved log on the tablet: " .. path
+                    else
+                        local call_ok, sent_ok, sent_line, result = pcall(Reports.send, s, where, "log", text)
+                        if call_ok then
+                            log_ok, log_line, log_result = sent_ok, sent_line, result
+                        else
+                            log_ok, log_line = false, "Could not send the log: " .. tostring(sent_ok)
+                        end
+                    end
+                end
+            else
+                log_ok, log_line = false, "Could not save the log on the tablet: " .. tostring(save_error)
+            end
+            s.sync:release()
+            if path and log_result then
+                if log_ok then
+                    local marked, err = Reports.mark_sent(path, log_result.path or log_result.file)
+                    if not marked then log_ok, log_line = false, "Sent, but could not record it on the tablet: " .. tostring(err) end
+                end
+            end
+            if log_result and log_result.kind == "connect" then
+                self:ask_where(function() go(path) end)
+                return
+            end
+            local lines = {}
+            if sent > 0 then lines[#lines + 1] = string.format("%d pending report%s sent to the Mac.", sent, sent == 1 and "" or "s") end
+            if failed > 0 then lines[#lines + 1] = string.format("%d pending report%s could not be sent.", failed, failed == 1 and "" or "s") end
+            if log_ok then
+                lines[#lines + 1] = "Log sent to the Mac: " .. tostring(log_result.path or log_result.file)
+            else
+                lines[#lines + 1] = log_line
+                if path then lines[#lines + 1] = "Saved on the tablet: " .. path end
+            end
+            if #failures > 0 then lines[#lines + 1] = failures[1] end
+            tell(table.concat(lines, "\n"))
+        end)
+    end
+    if not self:pick_mac(_("Send logs to which Mac?"), go) then go() end
 end
 
 return SyncNow

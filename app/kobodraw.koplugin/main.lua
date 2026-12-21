@@ -1777,6 +1777,11 @@ function KoboDraw:sync_notes(opts)
     self:sync_now_runner():run(opts)
 end
 
+-- Sends saved reports and the tail of KOReader's crash.log to the Mac.
+function KoboDraw:send_logs()
+    self:sync_now_runner():send_logs()
+end
+
 -- Pairing.
 
 -- Starts pairing: the tablet shows a code that the user types on the
@@ -2134,6 +2139,10 @@ local SETTINGS = {
                 {
                     text = _("Picture speed test"),
                     callback = function() self:picture_test() end,
+                },
+                {
+                    text = _("Send logs to the Mac"),
+                    callback = function() self:send_logs() end,
                 },
             }
         end,
