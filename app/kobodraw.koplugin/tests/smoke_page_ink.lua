@@ -345,6 +345,25 @@ T.case("the Draw book menu entry shows the state and turns it off: the pen swipe
     T.truthy(PageNotes.ink_on(plugin))
 end)
 
+T.case("a save that fails keeps the stroke on the page, says so once and tries again", function()
+    local before = #store:load(first_id).elements
+    local save = store.save
+    store.save = function() return nil, "disk full" end
+    draw({ 200, 380, 300, 390 })
+    lift(300, 390)
+    Env.advance(5)
+    T.truthy(PageReader.has_text(Messages.page_ink_not_saved("disk full")), "said")
+    T.truthy(overlay.held[3], "still painted from memory")
+    Env.dismiss("info")
+    local shown = #Env.widgets
+    Env.advance(5)
+    T.eq(#Env.widgets_of("info", shown + 1), 0, "said once")
+    store.save = save
+    Env.advance(3)
+    T.eq(#store:load(first_id).elements, before + 1, "saved once it can be")
+    T.eq(next(overlay.held), nil)
+end)
+
 T.case("closing the book saves a stroke in progress and takes the callback out", function()
     local before = #store:load(first_id).elements
     draw({ 200, 400, 300, 420 })

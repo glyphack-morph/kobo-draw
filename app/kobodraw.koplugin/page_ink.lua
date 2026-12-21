@@ -600,6 +600,8 @@ function PageInk:save_held(n)
     local ok, err = self.store:save(h.note)
     if not ok then
         logger.warn("kobodraw: the page note", h.note.id, "was not saved:", err)
+        -- Kept and painted; its saver tries again after its delay.
+        h.saver:mark_dirty()
         if not h.told then
             h.told = true
             UIManager:show(InfoMessage:new{ text = Messages.page_ink_not_saved(err) })

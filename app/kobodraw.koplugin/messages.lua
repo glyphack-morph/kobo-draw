@@ -369,7 +369,7 @@ end
 
 -- A stroke written on the page could not be saved into the page's note.
 function Messages.page_ink_not_saved(err)
-    return T(_("What you wrote on the page could not be saved yet: %1\nIt is kept and saved again later."), tostring(err))
+    return T(_("What you wrote on the page could not be saved yet: %1\nIt stays on the page and saving is tried again every few seconds while the book is open."), tostring(err))
 end
 
 -- A note of a page of a flowing book made with another layout, which has

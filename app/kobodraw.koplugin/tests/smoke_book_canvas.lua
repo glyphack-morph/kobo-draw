@@ -322,10 +322,12 @@ T.case("the gesture actions: the old book note action still opens the sheet, unl
     end
     plugin:onDispatcherRegisterActions()
     Dispatcher.registerAction = real
-    T.same(order, { "kobodraw_open", "kobodraw_book_note", "kobodraw_page_notes", "kobodraw_page_picture" })
+    T.same(order, { "kobodraw_open", "kobodraw_book_note", "kobodraw_page_notes", "kobodraw_page_picture",
+        "kobodraw_page_ink" })
     T.eq(actions.kobodraw_page_notes.title, "Draw: draw on this page")
     T.truthy(actions.kobodraw_page_notes.reader, "offered in the Reader section")
     T.truthy(actions.kobodraw_page_picture.reader)
+    T.truthy(actions.kobodraw_page_ink.reader)
     local old = actions.kobodraw_book_note
     -- KOReader's gesture manager lists an action only under a section it
     -- names (dispatcher.lua, Dispatcher:_addItem).

@@ -237,16 +237,16 @@ function KoboDraw:onDispatcherRegisterActions()
         title = _("Draw: draw on this page"),
         reader = true,
     })
-    Dispatcher:registerAction("kobodraw_page_ink", {
-        category = "none",
-        event = "KoboDrawPageInk",
-        title = _("Draw: pen writes on the page on or off"),
-        reader = true,
-    })
     Dispatcher:registerAction("kobodraw_page_picture", {
         category = "none",
         event = "KoboDrawPagePicture",
         title = _("Draw: picture of this page"),
+        reader = true,
+    })
+    Dispatcher:registerAction("kobodraw_page_ink", {
+        category = "none",
+        event = "KoboDrawPageInk",
+        title = _("Draw: pen writes on the page on or off"),
         reader = true,
     })
 end
