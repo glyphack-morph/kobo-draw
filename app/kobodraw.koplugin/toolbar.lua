@@ -134,6 +134,7 @@ Toolbar.SIDE_BUTTONS = {
     { id = "zoom_reset", label = "1:1", icon = "zoom-reset" },
     { id = "fit", label = "Fit", icon = "fit" },
     { id = "home", label = "Home", icon = "home" },
+    { id = "places", label = "Places", icon = "places", only_if = "has_places" },
     { id = "sheet", label = "Sheet", icon = "sheet", only_if = "has_sheet" },
     { id = "page_up", label = "Up", icon = "up" },
     { id = "page_down", label = "Down", icon = "down" },

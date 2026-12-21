@@ -30,6 +30,7 @@ Loader.MODULES = {
     "canvas_clip",
     "canvas_column",
     "canvas_highlight",
+    "canvas_places",
     "cards",
     "crop",
     "crop_ui",

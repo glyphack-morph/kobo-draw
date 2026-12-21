@@ -68,6 +68,13 @@ The settings are under Settings in the Draw menu, in groups:
 Settings changed while a note is open (Menu on the side bar opens the menu over the note) take effect in that note at once, so you can try one refresh mode or width after another without closing it. Only Page pattern of new notes and Open notes with the toolbar shown wait for the next note you open or create. Hub address and Hub port apply at once, Export folder at the next export. A number that a setting cannot use (an empty field, 0 as Hub port, a fraction where a whole number goes) is not saved; a message says what the setting takes, and the window stays open. Such a number saved by an older version counts as not set, so the default is used.]],
     },
     {
+        "Places",
+        [[
+A place is a named frame around an area of your note. Select a handwritten title, open the three dots menu and choose Name this place. The frame extends 12 note units beyond the selection, which stays selected. Or tap Places on the side bar and choose Add a place here to mark the top left of the screen you are looking at. Give it a unique name of 1 to 60 letters, digits, spaces, underscores or hyphens.
+
+The Places list starts with Add a place here and then shows frames from top to bottom, left to right. Tap one to go there at the zoom you are using. Hold one for Rename or Remove place. Removing a place removes only its frame; Undo brings it back and restores any ink that belonged to it. Frames made on the Mac appear here too, with unnamed frames called Frame. In a book column, Places shows the active note, including the free sheet.]],
+    },
+    {
         "Draw on this page, Pen swipe opens the canvas, Notes beside a page",
         [[
 Every page of a book can have a note of its own, with the page under the ink. Swipe sideways over the page with the pen: a swipe to the left drags the page left and opens its note with the empty space on the right, a swipe to the right with the space on the left. A stroke that bends on the way counts by where it went overall. Draw on this page in the Draw menu, or "Draw: draw on this page" on a tap or gesture, opens the book's note at the page in the middle of the screen, with the empty space on the right (on the left with Bars on the right). The page keeps the size and height it had in the book. A swipe with a finger still turns the page, and every other pen gesture does what it does in KOReader. Pen swipe opens the canvas, in Draw > Settings > Notes and books, turns the pen swipe off: the pen in the book then does what it does in KOReader.

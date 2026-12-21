@@ -158,7 +158,7 @@ T.case("a locked shape: a Select tap picks it, no drag, Unlock, move, undo, Lock
         T.eq(c.note.by_id[rect.id].locked, false, "still unlocked")
         -- Lock again from the menu.
         T.truthy(c.selection, "still selected")
-        T.same(menu_entries(c), { "Send to computer", "Share by email", "Lock", "Delete" })
+        T.same(menu_entries(c), { "Send to computer", "Share by email", "Name this place", "Lock", "Delete" })
         press_top("Lock")
         Env.advance(1)
         T.eq(c.note.by_id[rect.id].locked, true, "locked again")
@@ -232,7 +232,7 @@ T.case("a card header part: Unlock takes it out of the header, Lock on the card 
     T.truthy(my > c.card.layout.pane[2], "the quote shows in the pane")
     Env.hold_select(c, mx + 5, my + mh / 2)
     T.same(ids(c.selection:elements()), { quote.id }, "a resting pen selects the unlocked quote")
-    T.same(menu_entries(c), { "Send to computer", "Share by email", "Lock", "Delete" })
+    T.same(menu_entries(c), { "Send to computer", "Share by email", "Name this place", "Lock", "Delete" })
     press_top("Lock")
     Env.advance(1)
     T.eq(note.by_id[quote.id].locked, true)

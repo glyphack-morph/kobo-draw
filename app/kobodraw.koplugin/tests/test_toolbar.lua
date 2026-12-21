@@ -17,7 +17,7 @@ local function new_toolbar(book, right)
 end
 
 local function state(fields)
-    local s = { tool = "pen", top_open = false, side_open = false }
+    local s = { tool = "pen", top_open = false, side_open = false, has_places = true }
     for k, v in pairs(fields or {}) do s[k] = v end
     return s
 end
@@ -321,11 +321,11 @@ T.case("the open side bar stacks the controls under its toggle", function()
     T.eq(tb:hit(100, 160, s), nil)
     T.same(tb:side_cell_rect("sync"), { 0, 152, 74, 76 })
     T.eq(tb:side_cell_rect("background_off"), nil)
-    T.eq(#tb.side_cells, 15)
+    T.eq(#tb.side_cells, 16)
     T.eq(tb.side_cells[#tb.side_cells].def.id, "close")
     s.has_background = true
     tb:layout(s)
-    T.eq(#tb.side_cells, 16)
+    T.eq(#tb.side_cells, 17)
 end)
 
 -- The ids of the side bar cells, comma separated with a comma at each end.
@@ -382,15 +382,39 @@ T.case("the side bar has a Page button between Turn and Clean, pressed while the
     T.eq(def.icon, "paper")
 end)
 
+T.case("Places follows Home in the side bar and has its icon file", function()
+    local tb, s = new_toolbar(), state{ side_open = true }
+    tb:layout(s)
+    local ids = {}
+    for i, cell in ipairs(tb.side_cells) do ids[i] = cell.def.id end
+    local list = "," .. table.concat(ids, ",") .. ","
+    T.truthy(list:find(",home,places,", 1, true), list)
+    local cell = tb:side_cell_rect("places")
+    T.truthy(cell, "Places is shown")
+    local def
+    for _, item in ipairs(tb.side_cells) do
+        if item.def.id == "places" then def = item.def end
+    end
+    T.eq(def.label, "Places")
+    T.eq(def.icon, "places")
+    local dir = debug.getinfo(1, "S").source:match("^@(.*)/tests/[^/]+$")
+    local f = io.open(dir .. "/icons/places.svg")
+    T.truthy(f, "icons/places.svg")
+    local svg = f:read("*a")
+    f:close()
+    T.truthy(svg:find('viewBox="0 0 24 24"', 1, true))
+    T.truthy(svg:find('stroke-width="2"', 1, true))
+end)
+
 T.case("Menu shows when offered, there is no Light or Wi-Fi button, and the side bar still fits sideways", function()
     local tb, s = new_toolbar(), state{ side_open = true, has_menu = true, has_background = true,
         connected = true, mouse_shown = true, can_delete_note = true, can_share = true, can_rename = true }
     tb:layout(s)
-    -- Every side button shows but Sheet (only in a book canvas): 22
+    -- Every side button shows but Sheet (only in a book canvas): 23
     -- cells, a little shorter than the full height upright.
     T.eq(#tb.side_cells, #Toolbar.SIDE_BUTTONS - 1)
-    T.eq(#tb.side_cells, 22)
-    T.eq(tb.side_cells[1].h, 69)
+    T.eq(#tb.side_cells, 23)
+    T.eq(tb.side_cells[1].h, 66)
     local tall = tb.side_cells[#tb.side_cells]
     T.truthy(tall.y + tall.h <= 1680, "ends at " .. tall.y + tall.h)
     local ids = {}
@@ -406,40 +430,38 @@ T.case("Menu shows when offered, there is no Light or Wi-Fi button, and the side
     wide:layout(s)
     local last = wide.side_cells[#wide.side_cells]
     -- Sideways the cells get shorter, but the 40 pixel icons still fit
-    -- with 5 pixels of room above and below (6 before zoom reset came).
-    T.truthy(last.h < 76 and last.h >= Toolbar.ICON_SIZE + 10, "cell height " .. last.h)
-    T.eq(last.h, 50)
+    -- with 4 pixels of room above and below.
+    T.truthy(last.h < 76 and last.h >= Toolbar.ICON_SIZE + 8, "cell height " .. last.h)
+    T.eq(last.h, 48)
     T.truthy(last.y + last.h <= 1264, "the side bar must fit a screen lying on its side, ends at " .. last.y + last.h)
     T.eq(wide:hit(10, last.y + last.h - 1, s), "close")
     T.eq(wide:hit(10, wide.side_cells[2].y, s), wide.side_cells[2].def.id)
     -- In a book canvas (Rename and Sheet, the Book button in the corner):
-    -- all 23 cells from 228 pixels down, 63 high upright and 45 sideways,
-    -- so the 40 pixel icons still fit, with 2 pixels of room around them
-    -- sideways; with the Mac not connected (no Mouse, Mac and Hide) 20
-    -- cells, 51 high sideways.
+    -- all 24 cells from 228 pixels down, 60 high upright and 43 sideways,
+    -- so the 40 pixel icons still fit; with the Mac not connected (no
+    -- Mouse, Mac and Hide) 21 cells, 49 high sideways.
     s.has_sheet = true
-    for __, c in ipairs({ { 1264, 1680, 63, true }, { 1680, 1264, 45, true }, { 1680, 1264, 51, false } }) do
+    for __, c in ipairs({ { 1264, 1680, 60, true }, { 1680, 1264, 43, true }, { 1680, 1264, 49, false } }) do
         s.connected, s.mouse_shown, s.has_background = c[4], c[4], c[4]
         local bar = Toolbar.new{ width = c[1], screen_height = c[2], book = true }
         bar:layout(s)
-        T.eq(#bar.side_cells, c[4] and 23 or 20)
+        T.eq(#bar.side_cells, c[4] and 24 or 21)
         T.eq(bar.side_cells[1].h, c[3], c[1] .. " wide")
         local final = bar.side_cells[#bar.side_cells]
-        T.truthy(final.y + final.h <= c[2] and final.h >= Toolbar.ICON_SIZE + 4, "ends at " .. final.y + final.h)
+        T.truthy(final.y + final.h <= c[2] and final.h >= Toolbar.ICON_SIZE + 2, "ends at " .. final.y + final.h)
     end
     -- Beside a page alone (one page at a time, another layout's note: no
-    -- Rename, no Sheet, the Book button in the corner): 21 cells, 69 high
-    -- upright and 49 sideways, with 4 or 5 pixels of room around the
-    -- icons; 52 sideways without the Book button.
+    -- Rename, no Sheet, the Book button in the corner): 22 cells, 66 high
+    -- upright and 47 sideways; without the Book button they are 69 and 50.
     s.can_rename, s.has_sheet = false, false
     s.connected, s.mouse_shown, s.has_background = true, true, true
-    for __, c in ipairs({ { 1264, 1680, true, 69 }, { 1680, 1264, true, 49 }, { 1680, 1264, false, 52 } }) do
+    for __, c in ipairs({ { 1264, 1680, true, 66 }, { 1680, 1264, true, 47 }, { 1680, 1264, false, 50 } }) do
         local bar = Toolbar.new{ width = c[1], screen_height = c[2], book = c[3] }
         bar:layout(s)
-        T.eq(#bar.side_cells, 21)
+        T.eq(#bar.side_cells, 22)
         T.eq(bar.side_cells[1].h, c[4], c[1] .. " wide")
         local final = bar.side_cells[#bar.side_cells]
-        T.truthy(final.y + final.h <= c[2] and final.h >= Toolbar.ICON_SIZE + 8, "ends at " .. final.y + final.h)
+        T.truthy(final.y + final.h <= c[2] and final.h >= Toolbar.ICON_SIZE + 6, "ends at " .. final.y + final.h)
     end
 end)
 

@@ -40,6 +40,7 @@ local Book = require("kobodraw.book")
 local BoundText = require("kobodraw.boundtext")
 local CanvasClip = require("kobodraw.canvas_clip")
 local CanvasPictures = require("kobodraw.canvas_pictures")
+local CanvasPlaces = require("kobodraw.canvas_places")
 local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
 local Groups = require("kobodraw.groups")
@@ -1599,6 +1600,7 @@ function Canvas:toolbar_state()
     s.mouse_shown = s.connected or s.mouse
     s.can_delete_note = self.on_notes ~= nil and self:acts_on_list_note()
     s.can_share = self.on_share ~= nil and not self.card
+    s.has_places = self:can_use_places()
     s.can_rename = self:can_rename()
     -- The highlighter stays on the bar on the free sheet of a book canvas,
     -- where it makes nothing, so the bar does not change as the pen moves
@@ -4414,6 +4416,7 @@ local ACTION_BUTTONS = {
     zoom_reset = function(self) self:zoom_middle(self:start_scale()) end,
     fit = function(self) self:fit() end,
     home = function(self) self:home() end,
+    places = function(self) self:places_menu() end,
     page_up = function(self) self:page(-1) end,
     page_down = function(self) self:page(1) end,
     clear = function(self) self:confirm_clear() end,
@@ -5077,5 +5080,6 @@ require("kobodraw.canvas_tools").install(Canvas)
 require("kobodraw.canvas_book").install(Canvas)
 require("kobodraw.canvas_pages").install(Canvas)
 require("kobodraw.canvas_highlight").install(Canvas)
+CanvasPlaces.install(Canvas)
 
 return Canvas

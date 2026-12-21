@@ -30,6 +30,7 @@ local Canvas = require("kobodraw.canvas_widget")
 local Cards = require("kobodraw.cards")
 local Event = require("ui/event")
 local Ink = require("kobodraw.ink")
+local Places = require("kobodraw.places")
 local NotesBrowser = require("kobodraw.notes_browser")
 local PageReader = dofile(tests_dir .. "/page_reader.lua")
 local X = require("kobodraw.excalidraw")
@@ -197,6 +198,40 @@ T.case("Sheet jumps to the sheet and back to the page at its view, without measu
     T.truthy(measured <= 4, "only pages near the two places measured: " .. measured)
     close(c)
     T.eq(reader:getCurrentPage(), 5)
+end)
+
+T.case("Places in the book column follows the active page note and free sheet", function()
+    local function has_item(menu, text)
+        for _, line in ipairs(menu.shown) do
+            if line.text == text then return true end
+        end
+        return false
+    end
+    local sheet_frame = Places.frame("sheet-place", "Sheet place", { 20, -180, 420, -100 }, 1, 44)
+    own:apply(Ink.change({}, { sheet_frame }))
+    T.truthy(store:save(own))
+    local c = open(3)
+    local page_frame = Places.frame("page-place", "Page place", { 20, 120, 420, 200 }, 1, 45)
+    c.note:apply(Ink.change({}, { page_frame }))
+    c:after_change()
+    c:on_button("side")
+    c:on_button("places")
+    T.truthy(Env.menu_item("Page place"), "the active page's place is listed")
+    T.falsy(has_item(Env.top(), "Sheet place"), "the inactive sheet's place is not listed")
+    Env.UIManager:close(Env.top())
+    c:on_button("sheet")
+    T.eq(c.column.active, 0)
+    T.eq(c.note.id, own.id, "the free sheet is the active note")
+    T.truthy(c.note.by_id["sheet-place"], "the stored frame came with the free sheet")
+    local names = {}
+    for _, place in ipairs(Places.list(c.note)) do names[#names + 1] = place.name end
+    T.truthy(table.concat(names, ","):find("Sheet place", 1, true), table.concat(names, ","))
+    c:on_button("places")
+    T.truthy(Env.menu_item("Sheet place"), "the active free sheet's place is listed")
+    T.falsy(has_item(Env.top(), "Page place"), "the page place is no longer listed")
+    Env.UIManager:close(Env.top())
+    close(c)
+    Env.check_errors()
 end)
 
 T.case("the page buttons go from page 1 to the sheet and back", function()

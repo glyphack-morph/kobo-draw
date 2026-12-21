@@ -129,6 +129,14 @@ function CanvasClip.install(Canvas, helpers)
                 end,
             } }
         end
+        local place_box = sel:box()
+        if place_box and self:can_use_places() and not sel:is_locked() and not sel:pictures_only() then
+            local place = {
+                place_box[1] - 12, place_box[2] - 12,
+                place_box[3] + 12, place_box[4] + 12,
+            }
+            entry(_("Name this place"), function() self:name_place(place) end)
+        end
         local locked = sel:is_locked()
         if self:selected_highlight() then
             -- A highlight of the book (canvas_highlight.lua): no Unlock,

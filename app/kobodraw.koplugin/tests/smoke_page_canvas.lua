@@ -167,6 +167,7 @@ T.case("a pen swipe to the left opens the canvas on the right at the reader's sc
     T.eq(pen_swipe(500, 100, 400, "west"), PageNotes.ZONE)
     local c = Canvas.current()
     T.truthy(c and c.pages, "a page canvas")
+    T.falsy(c:can_use_places(), "places are in ordinary notes and the book column")
     T.eq(c.note.page.n, 3)
     T.eq(c.note.page.w, 600, "the page as wide as the screen's short side")
     T.eq(c.note.page.of, 10)
