@@ -188,9 +188,10 @@ function PageOverlay.moved_flag_rect(x, y, w, top, mm)
 end
 
 -- The notes of a flowing book written in another layout that have an
--- anchor, by the page of the layout shown that holds the anchor's start:
--- { [page] = { { id, n (its own page), empty }, ... } }, each list in
--- the order of the notes' own pages. `layout` is the layout shown
+-- anchor and hold something of the owner's (not empty), by the page of
+-- the layout shown that holds the anchor's start:
+-- { [page] = { { id, n (its own page) }, ... } }, each list in the order
+-- of the notes' own pages. An empty note costs no lookup. `layout` is the layout shown
 -- (FlowingPage.layout), `notes` the book's page notes (Store:page_notes).
 -- Only for a book that is laid out (not FlowingPage.unready). The one
 -- place that decides where a note of another layout is now.
@@ -199,10 +200,10 @@ function PageOverlay.moved(document, layout, notes)
     for other, pages in pairs(notes) do
         if other ~= layout then
             for n, p in pairs(pages) do
-                local at = p.anchor and FlowingPage.anchor_page(document, layout, p.anchor)
+                local at = not p.empty and p.anchor and FlowingPage.anchor_page(document, layout, p.anchor)
                 if at then
                     out[at] = out[at] or {}
-                    table.insert(out[at], { id = p.id, n = n, empty = p.empty })
+                    table.insert(out[at], { id = p.id, n = n })
                 end
             end
         end
@@ -217,17 +218,6 @@ function PageOverlay.moved(document, layout, notes)
     end
     return out
 end
-
--- True when a list of moved notes (moved) has one that is not empty.
-local function any_ink(list)
-    for __, m in ipairs(list or {}) do
-        if not m.empty then
-            return true
-        end
-    end
-    return false
-end
-PageOverlay.any_ink = any_ink
 
 local function px_per_mm()
     local screen = Device.screen
@@ -362,7 +352,7 @@ function Overlay:paint(bb, x, y)
                 end
                 keep[place.page] = entry
             end
-            local others = any_ink(moved[place.page])
+            local others = moved[place.page] ~= nil
             if entry or others then
                 self:paint_page(bb, place, entry, others)
             end

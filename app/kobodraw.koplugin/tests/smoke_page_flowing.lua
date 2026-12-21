@@ -478,6 +478,19 @@ T.case("another layout: an old note with an anchor shows a grey flag on the page
     doc.size = 12
 end)
 
+T.case("an empty note of another layout (only highlights, or wiped) costs no lookup and shows no flag", function()
+    local calls = doc.anchor_calls
+    local layout = FlowingPage.layout(doc)
+    local moved = PageOverlay.moved(doc, layout, { ["an old layout"] = {
+        [5] = { id = "e5", empty = true, anchor = "/body/w[99]" } } })
+    T.eq(doc.anchor_calls, calls, "crengine not asked")
+    T.eq(next(moved), nil, "nothing placed")
+    moved = PageOverlay.moved(doc, layout, { ["an old layout"] = {
+        [5] = { id = "i5", anchor = "/body/w[99]" } } })
+    T.eq(doc.anchor_calls, calls + 1, "the same note with ink is looked up")
+    T.truthy(next(moved), "and placed")
+end)
+
 T.case("Draw on this page where an old note lies asks: the page's own note, the old one on its picture, or Cancel", function()
     doc.size = 16
     go_to(4)

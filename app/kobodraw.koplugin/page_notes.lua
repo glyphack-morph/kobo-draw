@@ -686,7 +686,7 @@ function PageNotes.open(plugin, how)
     if not (how.sheet or how.asked) then
         local layout = FlowingPage.layout(ui.document)
         local moved = layout and PageOverlay.moved(ui.document, layout, plugin.shared.store:page_notes(book))[place.page]
-        if PageOverlay.any_ink(moved) then
+        if moved then
             PageNotes.ask_moved(plugin, moved, how)
             return
         end
@@ -721,10 +721,8 @@ function PageNotes.ask_moved(plugin, moved, how)
         PageNotes.open(plugin, { card = how.card, stamp_ref = how.stamp_ref, side = how.side, y = how.y, asked = true })
     end) } } }
     for __, m in ipairs(moved) do
-        if not m.empty then
-            buttons[#buttons + 1] = { { text = T(_("Note of p. %1 in the other layout"), m.n),
-                callback = pick(function() PageNotes.open_other(plugin, m.id) end) } }
-        end
+        buttons[#buttons + 1] = { { text = T(_("Note of p. %1 in the other layout"), m.n),
+            callback = pick(function() PageNotes.open_other(plugin, m.id) end) } }
     end
     buttons[#buttons + 1] = { { text = _("Cancel"), callback = pick(nil) } }
     dialog = ButtonDialog:new{ title = Messages.page_notes_moved(), title_align = "center", modal = true,
