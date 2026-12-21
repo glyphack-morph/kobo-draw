@@ -30,81 +30,8 @@ local function report_name(kind)
     return kind .. "-" .. os.date("%Y%m%d-%H%M%S")
 end
 
-function Reports.save(text, kind)
-    local stem, err = report_name(kind)
-    if not stem then return nil, err end
-    local dir = Reports.dir()
-    util.makePath(dir)
-    local path, n = dir .. "/" .. stem .. ".txt", 1
-    local function exists(file)
-        local f = io.open(file, "rb")
-        if not f then return false end
-        f:close()
-        return true
-    end
-    while exists(path) do
-        n = n + 1
-        path = dir .. "/" .. stem .. "-" .. n .. ".txt"
-    end
-    local ok, werr = Store.write_atomic(path, text or "")
-    if not ok then return nil, werr end
-    return path
-end
-
 local function ledger_path()
     return Reports.dir() .. "/sent.lua"
-end
-
-local function read_ledger()
-    local f = io.open(ledger_path(), "rb")
-    if not f then return {} end
-    local data = f:read("*a") or ""
-    f:close()
-    local sent, pos = {}, 1
-    while pos <= #data do
-        local nl = data:find("\n", pos, true) or (#data + 1)
-        local line = data:sub(pos, nl - 1)
-        local name_len, start = line:match("^#(%d+):()")
-        if not name_len then return {} end
-        name_len = tonumber(name_len)
-        local name = line:sub(start, start + name_len - 1)
-        local marker = start + name_len
-        local path_len, path_start = line:sub(marker):match("^#(%d+):()")
-        if not path_len then return {} end
-        path_len = tonumber(path_len)
-        path_start = marker + path_start - 1
-        local remote = line:sub(path_start, path_start + path_len - 1)
-        if path_start + path_len - 1 ~= #line then return {} end
-        sent[name] = remote
-        pos = nl + 1
-    end
-    return sent
-end
-
-local function write_ledger(sent)
-    local names = {}
-    for name in pairs(sent) do names[#names + 1] = name end
-    table.sort(names)
-    local lines = {}
-    for _, name in ipairs(names) do
-        local remote = tostring(sent[name] or ""):gsub("\n", "%%0A"):gsub("\r", "%%0D")
-        lines[#lines + 1] = "#" .. #name .. ":" .. name .. "#" .. #remote .. ":" .. remote .. "\n"
-    end
-    return Store.write_atomic(ledger_path(), table.concat(lines))
-end
-
-local function basename(path)
-    return path:match("([^/]+)$")
-end
-
-function Reports.mark_sent(path, mac_path)
-    local name = basename(path or "")
-    if not name or not name:match("^[A-Za-z0-9_-]+%.txt$") then
-        return false, "invalid report path"
-    end
-    local sent = read_ledger()
-    sent[name] = tostring(mac_path or "")
-    return write_ledger(sent)
 end
 
 local function report_files()
@@ -129,6 +56,110 @@ local function report_files()
         return a.name < b.name
     end)
     return out
+end
+
+-- One ledger line, #N:name#M:mac-path: the name and the Mac path, or nil
+-- when the line is damaged.
+local function ledger_line(line)
+    local name_len, start = line:match("^#(%d+):()")
+    if not name_len then return nil end
+    local name = line:sub(start, start + tonumber(name_len) - 1)
+    local path_len, path_start = line:sub(start + #name):match("^#(%d+):()")
+    if not path_len or #name ~= tonumber(name_len) then return nil end
+    path_start = start + #name + path_start - 1
+    if path_start + tonumber(path_len) - 1 ~= #line then return nil end
+    return name, line:sub(path_start)
+end
+
+local function write_ledger(sent)
+    local names = {}
+    for name in pairs(sent) do names[#names + 1] = name end
+    table.sort(names)
+    local lines = {}
+    for _, name in ipairs(names) do
+        local remote = tostring(sent[name] or ""):gsub("\n", "%%0A"):gsub("\r", "%%0D")
+        lines[#lines + 1] = "#" .. #name .. ":" .. name .. "#" .. #remote .. ":" .. remote .. "\n"
+    end
+    return Store.write_atomic(ledger_path(), table.concat(lines))
+end
+
+-- The reports sent, name to Mac path. A damaged line is skipped, the
+-- others are kept. The first time there is no ledger, every report already
+-- on the tablet counts as sent (the tablet sent them before it kept a
+-- ledger) and the ledger is written.
+local function read_ledger()
+    local f = io.open(ledger_path(), "rb")
+    local sent = {}
+    if not f then
+        for _, report in ipairs(report_files()) do sent[report.name] = "" end
+        write_ledger(sent)
+        return sent
+    end
+    local data = f:read("*a") or ""
+    f:close()
+    for line in data:gmatch("[^\n]+") do
+        local name, remote = ledger_line(line)
+        if name then sent[name] = remote end
+    end
+    return sent
+end
+
+function Reports.save(text, kind)
+    local stem, err = report_name(kind)
+    if not stem then return nil, err end
+    local dir = Reports.dir()
+    util.makePath(dir)
+    -- Before the first new report: reports from before the ledger count as
+    -- sent (read_ledger).
+    read_ledger()
+    local path, n = dir .. "/" .. stem .. ".txt", 1
+    local function exists(file)
+        local f = io.open(file, "rb")
+        if not f then return false end
+        f:close()
+        return true
+    end
+    while exists(path) do
+        n = n + 1
+        path = dir .. "/" .. stem .. "-" .. n .. ".txt"
+    end
+    local ok, werr = Store.write_atomic(path, text or "")
+    if not ok then return nil, werr end
+    return path
+end
+
+local function basename(path)
+    return path:match("([^/]+)$")
+end
+
+function Reports.mark_sent(path, mac_path)
+    local name = basename(path or "")
+    if not name or not name:match("^[A-Za-z0-9_-]+%.txt$") then
+        return false, "invalid report path"
+    end
+    local sent = read_ledger()
+    sent[name] = tostring(mac_path or "")
+    return write_ledger(sent)
+end
+
+-- How many KOReader logs the tablet keeps (about 900 KB each).
+Reports.KEEP_LOGS = 5
+
+-- Removes the KOReader logs but the newest KEEP_LOGS, and their names from
+-- the ledger. Other kinds of report are kept. Called after a new log was
+-- sent.
+function Reports.prune_logs()
+    local logs = {}
+    for _, report in ipairs(report_files()) do
+        if report.kind == "log" then logs[#logs + 1] = report end
+    end
+    if #logs <= Reports.KEEP_LOGS then return end
+    local sent = read_ledger()
+    for i = 1, #logs - Reports.KEEP_LOGS do
+        os.remove(logs[i].path)
+        sent[logs[i].name] = nil
+    end
+    write_ledger(sent)
 end
 
 function Reports.pending()
@@ -160,26 +191,31 @@ function Reports.send(shared, target, kind, text)
         .. (result.error and (", " .. tostring(result.error)) or ""), result
 end
 
+-- Sends the report saved at path and records it as sent. Returns whether it was sent and recorded, one line saying what happened, and the
+-- send result (nil when nothing was sent).
+function Reports.send_saved(shared, target, path)
+    local f = io.open(path, "rb")
+    local text = f and f:read("*a")
+    if f then f:close() end
+    if not text then return false, "Could not read the saved report on the tablet: " .. path end
+    local kind = basename(path):match("^([A-Za-z0-9_-]+)%-%d%d%d%d%d%d%d%d%-%d%d%d%d%d%d")
+    local ok, line, result = Reports.send(shared, target, kind, text)
+    if not ok then return false, line, result end
+    local marked, err = Reports.mark_sent(path, result.path or result.file)
+    if not marked then return false, "Sent, but could not record it on the tablet: " .. tostring(err), result end
+    return true, line, result
+end
+
 function Reports.send_pending(shared, target, exclude_path)
     local sent, failed, lines = 0, 0, {}
     for _, path in ipairs(Reports.pending()) do
         if path ~= exclude_path then
-            local f = io.open(path, "rb")
-            local text = f and f:read("*a")
-            if f then f:close() end
-            if not text then
-                failed = failed + 1
-                lines[#lines + 1] = "Could not read saved report: " .. path
+            local ok, line = Reports.send_saved(shared, target, path)
+            if ok then
+                sent = sent + 1
             else
-                local kind = basename(path):match("^([A-Za-z0-9_-]+)%-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]%-[0-9][0-9][0-9][0-9][0-9][0-9]")
-                local ok, line, result = Reports.send(shared, target, kind, text)
-                if ok then
-                    local marked, err = Reports.mark_sent(path, result.path or result.file)
-                    if marked then sent = sent + 1 else failed = failed + 1; lines[#lines + 1] = tostring(err) end
-                else
-                    failed = failed + 1
-                    lines[#lines + 1] = line
-                end
+                failed = failed + 1
+                lines[#lines + 1] = line
             end
         end
     end

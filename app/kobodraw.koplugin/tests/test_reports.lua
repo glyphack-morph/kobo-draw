@@ -91,6 +91,78 @@ T.case("log reports cut the tail at a line and leave private settings out", func
     T.truthy(exact:find("\nsecond\nthird\n", 1, true), "a cut already at line start keeps that line")
 end)
 
+-- Empties the reports folder and writes the files named in names there.
+local function fresh_reports(names)
+    os.execute("rm -rf " .. string.format("%q", Reports.dir()))
+    os.execute("mkdir -p " .. string.format("%q", Reports.dir()))
+    for _, name in ipairs(names or {}) do
+        local f = assert(io.open(Reports.dir() .. "/" .. name, "wb"))
+        f:write("old report")
+        f:close()
+    end
+end
+
+-- Runs fn with every report send answered by a fake Mac; returns the kinds
+-- sent.
+local function with_fake_mac(fn)
+    local old_missing, old_send = SyncClient.missing, SyncClient.send_report
+    local sends = {}
+    SyncClient.missing = function() return nil end
+    SyncClient.send_report = function(opts)
+        sends[#sends + 1] = opts.kind
+        return { ok = true, mac = { hub = "Desk" }, path = "/reports/" .. opts.kind .. ".txt" }
+    end
+    local ok, err = pcall(fn)
+    SyncClient.missing, SyncClient.send_report = old_missing, old_send
+    assert(ok, err)
+    return sends
+end
+
+T.case("a report sent right after it was saved is not sent again by the next sync", function()
+    fresh_reports()
+    local path = assert(Reports.save("speed test", "speed"))
+    local sends = with_fake_mac(function()
+        T.truthy(Reports.send_saved({ macs = {}, net = {} }, { host = "127.0.0.1" }, path))
+        Reports.send_pending({ macs = {}, net = {} }, { host = "127.0.0.1" })
+    end)
+    T.same(sends, { "speed" })
+end)
+
+T.case("reports from before the ledger count as sent, a new one does not", function()
+    fresh_reports({ "speed-20261201-100000.txt", "log-20261202-100000.txt" })
+    local path = assert(Reports.save("new", "speed"))
+    T.same(Reports.pending(), { path })
+    fresh_reports({ "speed-20261201-100000.txt" })
+    T.same(Reports.pending(), {})
+    T.truthy(io.open(Reports.dir() .. "/sent.lua", "rb"), "the ledger was written")
+end)
+
+T.case("a damaged ledger line loses only that line", function()
+    fresh_reports({ "speed-20261201-100000.txt", "speed-20261202-100000.txt", "speed-20261203-100000.txt" })
+    local f = assert(io.open(Reports.dir() .. "/sent.lua", "wb"))
+    f:write("#25:speed-20261201-100000.txt#2:/a\n#25:speed-20261202-1000#9:/b\n#25:speed-20261203-100000.txt#0:\n")
+    f:close()
+    T.same(Reports.pending(), { Reports.dir() .. "/speed-20261202-100000.txt" })
+end)
+
+T.case("after a log is sent only the newest logs stay on the tablet", function()
+    local names = { "speed-20261201-090000.txt" }
+    for day = 1, 7 do names[#names + 1] = string.format("log-202612%02d-100000.txt", day) end
+    fresh_reports(names)
+    T.same(Reports.pending(), {})
+    Reports.prune_logs()
+    local left = {}
+    for name in io.popen("ls " .. string.format("%q", Reports.dir())):lines() do left[#left + 1] = name end
+    T.same(left, { "log-20261203-100000.txt", "log-20261204-100000.txt", "log-20261205-100000.txt",
+        "log-20261206-100000.txt", "log-20261207-100000.txt", "sent.lua", "speed-20261201-090000.txt" })
+    local f = assert(io.open(Reports.dir() .. "/sent.lua", "rb"))
+    local ledger = f:read("*a")
+    f:close()
+    T.falsy(ledger:find("log-20261201", 1, true), ledger)
+    T.falsy(ledger:find("log-20261202", 1, true), ledger)
+    T.truthy(ledger:find("log-20261203", 1, true), ledger)
+end)
+
 package.loaded.datastorage = old.datastorage
 package.loaded.device = old.device
 package.loaded["ui/network/manager"] = old.network

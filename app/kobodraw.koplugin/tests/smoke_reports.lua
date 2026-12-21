@@ -51,6 +51,21 @@ T.case("Sync notes now sends a waiting report once after success", function()
     T.same(Reports.pending(), {})
 end)
 
+T.case("Send logs to the Mac keeps the newest five logs on the tablet", function()
+    for day = 1, 6 do
+        local f = assert(io.open(string.format("%s/log-202601%02d-100000.txt", Reports.dir(), day), "wb"))
+        f:write("old log")
+        f:close()
+    end
+    Env.settings_item(plugin, "Send logs to the Mac").callback()
+    Env.dismiss(Env.top().kind)
+    local logs = 0
+    for name in io.popen("ls " .. string.format("%q", Reports.dir())):lines() do
+        if name:match("^log%-") then logs = logs + 1 end
+    end
+    T.eq(logs, 5)
+end)
+
 SyncClient.missing, SyncClient.send_report, SyncClient.push_notes = old_missing, old_send, old_push
 Env.check_errors()
 os.exit(T.report() and 0 or 1)

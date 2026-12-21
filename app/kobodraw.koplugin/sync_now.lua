@@ -286,33 +286,17 @@ function SyncNow:send_logs()
             end
             local log_ok, log_line, log_result
             if path then
-                local f = io.open(path, "rb")
-                if not f then
-                    log_ok, log_line = false, "Could not read the saved log on the tablet: " .. path
+                local call_ok, sent_ok, sent_line, result = pcall(Reports.send_saved, s, where, path)
+                if call_ok then
+                    log_ok, log_line, log_result = sent_ok, sent_line, result
                 else
-                    local text = f:read("*a")
-                    f:close()
-                    if not text then
-                        log_ok, log_line = false, "Could not read the saved log on the tablet: " .. path
-                    else
-                        local call_ok, sent_ok, sent_line, result = pcall(Reports.send, s, where, "log", text)
-                        if call_ok then
-                            log_ok, log_line, log_result = sent_ok, sent_line, result
-                        else
-                            log_ok, log_line = false, "Could not send the log: " .. tostring(sent_ok)
-                        end
-                    end
+                    log_ok, log_line = false, "Could not send the log: " .. tostring(sent_ok)
                 end
             else
                 log_ok, log_line = false, "Could not save the log on the tablet: " .. tostring(save_error)
             end
             s.sync:release()
-            if path and log_result then
-                if log_ok then
-                    local marked, err = Reports.mark_sent(path, log_result.path or log_result.file)
-                    if not marked then log_ok, log_line = false, "Sent, but could not record it on the tablet: " .. tostring(err) end
-                end
-            end
+            if log_ok then Reports.prune_logs() end
             if log_result and log_result.kind == "connect" then
                 self:ask_where(function() go(path) end)
                 return

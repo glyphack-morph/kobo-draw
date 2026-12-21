@@ -1115,7 +1115,7 @@ function Run:finish(text, failure)
     local lines = {}
     local path, err = SpeedTestUI.save(text, self.kind)
     lines[#lines + 1] = path and ("Saved on the tablet: " .. path) or ("Not saved: " .. tostring(err))
-    lines[#lines + 1] = self:send(text)
+    lines[#lines + 1] = self:send(path, text)
     if self.reopen then
         self.reopen()
     else
@@ -1137,10 +1137,15 @@ function SpeedTestUI.save(text, kind)
     return Reports.save(text, kind)
 end
 
--- Sends the report to the paired Mac when Wi-Fi is on. Returns one line
--- saying what happened.
-function Run:send(text)
+-- Sends the report saved at path to the paired Mac when Wi-Fi is on and
+-- records it as sent, so Sync notes now does not send it again; text is
+-- sent when it could not be saved. Returns one line saying what happened.
+function Run:send(path, text)
     local target = self.opts.hub_target and self.opts.hub_target()
+    if path then
+        local _, line = Reports.send_saved(self.opts.shared, target, path)
+        return line
+    end
     local _, line = Reports.send(self.opts.shared, target, self.kind, text)
     return line
 end
