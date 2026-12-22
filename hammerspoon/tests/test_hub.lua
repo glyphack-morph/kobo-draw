@@ -234,7 +234,8 @@ hs = {
     menubar = { new = function()
         mac.menuIcons = mac.menuIcons + 1
         return { setIcon = function() end, setTooltip = function() end,
-            setClickCallback = function(_, fn) mac.clickIcon = fn end }
+            setClickCallback = function(_, fn) mac.clickIcon = fn end,
+            delete = function() mac.menuIcons = mac.menuIcons - 1 end }
     end },
     -- The state goes to the page as the Lua table itself.
     json = { encode = function(state)
@@ -287,8 +288,9 @@ hs = {
     },
     alert = { show = function(text) mac.alerts[#mac.alerts + 1] = text end },
     configdir = "/nonexistent",
-    hotkey = { bind = function(mods, key)
+    hotkey = { bind = function(mods, key, fn)
         mac.hotkeys[#mac.hotkeys + 1] = key
+        mac.pressHotkey = fn
         return { delete = function() end }
     end },
 }
@@ -742,7 +744,7 @@ local function openPanel()
     os.execute("mkdir -p " .. data .. " && printf secret > " .. data .. "/local-token")
     local obj = loadSpoon()
     obj:run({ hub = { bin = "/bin/kobodraw-hub", data = data } })
-    mac.clickIcon()
+    mac.pressHotkey()
     mac.fromPage("ready")
     os.execute("rm -r " .. data)
     return obj, liveSessions()[1]
@@ -758,9 +760,9 @@ local function requested(ending)
     error("no request to " .. ending .. " in " .. table.concat(urls, " "), 2)
 end
 
-case("the menu bar icon and the panel's page open, follow the state and close", function()
+case("the hotkey opens the panel, whose page follows the state, and closes it", function()
     local obj = openPanel()
-    check(mac.menuIcons == 1 and mac.view.shown, "no icon or panel")
+    check(mac.view.shown, "no panel")
     check(mac.view.page:find("messageHandlers.kobodraw", 1, true), "not the panel's page")
     check(mac.view.rect.x == 1440 - 300 - 16 and mac.view.rect.y == 41, "place: " .. mac.view.rect.x .. "," .. mac.view.rect.y)
     check(mac.state.note == "Notes" and mac.state.connection == "connected" and mac.state.tablets == nil, "state")
@@ -770,10 +772,26 @@ case("the menu bar icon and the panel's page open, follow the state and close", 
     mac.view.shown = false -- the close button
     run(3)
     check(not obj._debug.panel.timer and #mac.requests == requests, "the closed panel still asks")
-    mac.clickIcon()
+    mac.pressHotkey()
     check(mac.view.shown, "does not open again")
+    mac.pressHotkey()
+    check(not mac.view.shown, "does not close")
+end)
+
+case("the menu bar icon is there only with menubar = true and opens the panel", function()
+    newMac()
+    local obj = loadSpoon()
+    local hub = { bin = "/bin/kobodraw-hub" }
+    obj:run({ hub = hub })
+    check(mac.menuIcons == 0, "an icon by default")
+    for _ = 1, 2 do obj:run({ hub = hub, menubar = true }) end
+    check(mac.menuIcons == 1, "icons: " .. mac.menuIcons)
+    mac.clickIcon()
+    check(mac.view.shown, "does not open")
     mac.clickIcon()
     check(not mac.view.shown, "does not close")
+    obj:run({ hub = hub })
+    check(mac.menuIcons == 0, "the icon stays when turned off")
 end)
 
 case("the panel's page gets a state only when it changed", function()
@@ -849,7 +867,7 @@ case("the panel comes back where it was left, unless that is off every screen", 
         newMac()
         mac.settings["kobodraw.panel"] = { x = c[1], y = c[2] }
         loadSpoon():run({ hub = { bin = "/bin/kobodraw-hub" } })
-        mac.clickIcon()
+        mac.pressHotkey()
         check(mac.view.rect.x == c[3], "x: " .. mac.view.rect.x)
     end
 end)
@@ -858,7 +876,7 @@ case("the panel says what to do when the hub is missing", function()
     newMac()
     mac.hub = "missing"
     loadSpoon():run({ hub = { bin = "/bin/kobodraw-hub" } })
-    mac.clickIcon()
+    mac.pressHotkey()
     check(not mac.state.running and mac.state.problem:find("run the kobo-draw installer again", 1, true), tostring(mac.state.problem))
 end)
 

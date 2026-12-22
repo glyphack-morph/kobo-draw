@@ -32,7 +32,7 @@ run is the only function. It does four things:
 
 - Starts the hub as a detached process.
 - Starts the overlay hidden and connects to the hub. Show it with Show ink in the panel.
-- Adds the menu bar icon and binds the hotkey; both open the panel. Here it is hyper P (cmd, ctrl and alt held, the same hyper key the Clay spoon uses).
+- Binds the hotkey, which opens the panel. Here it is hyper P (cmd, ctrl and alt held, the same hyper key the Clay spoon uses).
 - Waits for the hub and then prints a ready block in the Hammerspoon console: the live page URL, the address and port to type into the tablet for each network interface, the export folder, whether a tablet is connected and the overlay state.
 
 Everything else is in the panel.
@@ -40,6 +40,7 @@ Everything else is in the panel.
 The options of run, all optional:
 
 - hotkey: { mods, key } that opens and closes the panel. Default hyper P.
+- menubar: true adds a KoboDraw icon to the menu bar that opens and closes the panel too. Default false. In 0.17.0 the icon was always there.
 - hub: options for the hub process, see Starting the hub. Set it to false if you run the hub some other way.
 - overlay: options for the overlay, see Overlay options.
 
@@ -77,7 +78,7 @@ After mise run server:install, pick Restart hub in the panel to pick up the new 
 
 ## The panel
 
-Click the KoboDraw icon in the menu bar, or press the hotkey (hyper P with the snippet above), to open a small window with every action. The same click or key closes it, and so do its close button and Escape. It stays open over your other windows and on every Space while you work, follows the state once a second, and comes back where you left it (hs.settings key kobodraw.panel). It is left out of the pictures sent to the tablet. The panel follows the light or dark look of the Mac. Up to 0.16.1 a searchable list (a chooser) did this job.
+Press the hotkey (hyper P with the snippet above), or click the KoboDraw icon in the menu bar if you turned it on with menubar = true, to open a small window with every action. The same key or click closes it, and so do its close button and Escape. It stays open over your other windows and on every Space while you work, follows the state once a second, and comes back where you left it (hs.settings key kobodraw.panel). It is left out of the pictures sent to the tablet. The panel follows the light or dark look of the Mac. Up to 0.16.1 a searchable list (a chooser) did this job.
 
 At the top it says which tablet is connected and which note is open. When the hub's settings could not be read, it says what to do instead and shows nothing else.
 

@@ -6,7 +6,7 @@ Handwriting and Excalidraw style shapes on a Kobo Libra Colour with the Kobo Sty
 
 - app/: the KOReader plugin that runs on the Kobo (app/kobodraw.koplugin). Pen draws, fingers pan and zoom, toolbar on top, notes list, autosave, sync, share by email. See app/README.md.
 - server/: the Go hub and command line tools for the Mac. The command reference is below; server/cmd/fakedevice is a fake tablet for testing without the Kobo. See server/README.md for the API and design.
-- hammerspoon/: the KoboDraw Spoon (hammerspoon/KoboDraw.spoon). The screen overlay, the frame, the hover cursor, the Mac screen capture and a panel with a switch or button for every action, on one hotkey and a menu bar icon. It also starts the hub. See hammerspoon/README.md.
+- hammerspoon/: the KoboDraw Spoon (hammerspoon/KoboDraw.spoon). The screen overlay, the frame, the hover cursor, the Mac screen capture and a panel with a switch or button for every action, on one hotkey and, if you want it, a menu bar icon. It also starts the hub. See hammerspoon/README.md.
 
 ## Hub commands
 
@@ -173,7 +173,7 @@ spoon.KoboDraw:run({
 ```
 <!-- hub-snippet:end -->
 
-run starts the hub, starts the overlay hidden, binds the hotkey and adds a menu bar icon. Both open the panel, a small window with a switch or button for every action. hammerspoon/README.md has the details.
+run starts the hub, starts the overlay hidden and binds the hotkey, which opens the panel, a small window with a switch or button for every action. Add menubar = true to also get a menu bar icon that opens it. hammerspoon/README.md has the details.
 
 ## All tasks
 
