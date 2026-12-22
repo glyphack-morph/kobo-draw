@@ -124,7 +124,7 @@ func pairWithHub(addr, name string) (pairingState, error) {
 func pairFailure(m protocol.PairFailed) error {
 	switch m.Reason {
 	case "not_armed":
-		return errors.New("pairing failed: pairing is not open on the Mac; run kobodraw-hub pair or pick Pair a tablet in the Hammerspoon chooser first, then try again")
+		return errors.New("pairing failed: pairing is not open on the Mac; run kobodraw-hub pair or pick Pair a tablet in the KoboDraw panel first, then try again")
 	case "wait", "closed":
 		return fmt.Errorf("pairing failed: %s, try again in %d seconds", m.Reason, m.Seconds)
 	}

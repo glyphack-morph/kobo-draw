@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>KoboDraw</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f4f5; --card: #ffffff; --line: #e4e4e7; --fg: #1d1d1f; --muted: #6e6e73;
+    --accent: #1971c2; --on-accent: #ffffff; --track: #c7c7cc; --ok: #2f9e44; --warn: #e8590c; --press: #e4e4e7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #232326; --card: #2f2f33; --line: #3f3f45; --fg: #f2f2f3; --muted: #a1a1a8;
+      --accent: #3b8edb; --track: #5a5a61; --ok: #51cf66; --warn: #ff922b; --press: #48484f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 12px; background: var(--bg); color: var(--fg); overflow: hidden;
+    font: 13px/1.35 -apple-system, system-ui, sans-serif; cursor: default; user-select: none; -webkit-user-select: none;
+  }
+  header { display: flex; align-items: center; gap: 8px; padding: 0 4px; }
+  .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--track); }
+  .dot.ok { background: var(--ok); }
+  .dot.warn { background: var(--warn); }
+  header div { min-width: 0; }
+  #headline { font-weight: 600; }
+  #note, small { display: block; color: var(--muted); font-size: 11px; }
+  #note, .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  h2 { margin: 14px 4px 5px; font-size: 11px; font-weight: 600; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 9px; }
+  .row { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 10px; }
+  .row + .row, .row + .buttons { border-top: 1px solid var(--line); }
+  .row > span:first-of-type { flex: 1; min-width: 0; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; }
+  button {
+    flex: 1; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 8px; white-space: nowrap;
+  }
+  button:active { background: var(--press); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 500; }
+  button.primary:active { filter: brightness(0.88); }
+  button.small { flex: none; padding: 3px 9px; font-size: 12px; }
+  button.danger { color: var(--warn); }
+  :disabled { opacity: 0.45; }
+  .row:has(:disabled) > span { opacity: 0.5; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  input[type=checkbox] {
+    appearance: none; -webkit-appearance: none; flex: none; position: relative; margin: 0;
+    width: 34px; height: 20px; border-radius: 10px; background: var(--track); transition: background 0.12s;
+  }
+  input[type=checkbox]::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+    background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); transition: transform 0.12s;
+  }
+  input[type=checkbox]:checked { background: var(--accent); }
+  input[type=checkbox]:checked::after { transform: translateX(14px); }
+  #pair-text { flex: 0 0 100%; padding: 2px; }
+  footer { display: flex; gap: 6px; margin-top: 14px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <header>
+    <span class="dot" id="dot"></span>
+    <div><span id="headline">Starting</span><span id="note"></span></div>
+  </header>
+
+  <main id="controls">
+  <h2>On this screen</h2>
+  <div class="card">
+    <label class="row"><span>Show ink</span><input type="checkbox" data-switch="overlay"></label>
+    <label class="row"><span>Frame<small>The area the tablet maps onto</small></span><input type="checkbox" data-switch="frame"></label>
+    <label class="row"><span>Pen cursor<small>Where the pen hovers</small></span><input type="checkbox" data-switch="hover"></label>
+    <div class="buttons">
+      <button data-action="clear">Clear ink</button>
+      <button data-action="redraw">Redraw ink</button>
+    </div>
+    <div class="buttons" style="padding-top: 0">
+      <button data-action="resetFrame">Reset frame</button>
+      <button data-action="nextScreen" id="next-screen">Next screen</button>
+    </div>
+  </div>
+
+  <h2>Mac screen picture</h2>
+  <div class="card buttons">
+    <button class="primary" data-action="sendScreen">Send to tablet</button>
+    <button data-action="clearBackground">Remove</button>
+  </div>
+
+  <h2>The tablet may</h2>
+  <div class="card">
+    <label class="row"><span>Click and scroll here<small id="mouse-hint">With the pen, inside the frame</small></span><input type="checkbox" data-switch="mouse"></label>
+    <label class="row"><span>Ask for screen pictures</span><input type="checkbox" data-switch="screen"></label>
+  </div>
+
+  <h2>Tablets</h2>
+  <div class="card">
+    <div id="tablets"></div>
+    <div class="buttons">
+      <span id="pair-text"></span>
+      <button data-action="pair" id="pair">Pair a tablet</button>
+    </div>
+  </div>
+
+  <footer>
+    <button data-action="openLive">Live page</button>
+    <button data-action="openReports">Reports</button>
+    <button data-action="restartHub">Restart hub</button>
+  </footer>
+  </main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const post = (action, value = null) => webkit.messageHandlers.kobodraw.postMessage({ action, value });
+
+  // The tablet whose Forget button was pressed once and waits for a second press.
+  let forgetting = null;
+  let state = {};
+
+  function headline(s, tablets) {
+    if (s.problem) return ["warn", s.problem];
+    if (s.connection !== "connected") return ["warn", "Connecting to the hub"];
+    const on = tablets.filter((t) => t.connected);
+    if (on.length) return ["ok", on.map((t) => t.name).join(", ") + " connected"];
+    return ["", "No tablet connected"];
+  }
+
+  function element(tag, props, ...children) {
+    const el = Object.assign(document.createElement(tag), props);
+    el.append(...children);
+    return el;
+  }
+
+  function tabletRow(t) {
+    const about = t.connected ? "connected" : t.added ? "paired " + t.added : "not connected";
+    const label = element("span", {}, element("span", { className: "name", textContent: t.name, style: "display: block" }),
+      element("small", { textContent: forgetting === t.id ? "It must pair again" : about }));
+    const again = (id) => { forgetting = id; renderTablets(); };
+    const buttons = forgetting === t.id
+      ? [element("button", { className: "small", textContent: "Cancel", onclick: () => again(null) }),
+         element("button", { className: "small danger", textContent: "Forget", onclick: () => { again(null); post("forget", t.id); } })]
+      : [element("button", { className: "small", textContent: "Forget", onclick: () => again(t.id) })];
+    return element("div", { className: "row" }, label, ...buttons);
+  }
+
+  let shownTablets = null;
+  function renderTablets() {
+    const tablets = Array.isArray(state.tablets) ? state.tablets : [];
+    const key = JSON.stringify([tablets, forgetting]);
+    if (key === shownTablets) return;
+    shownTablets = key;
+    $("tablets").replaceChildren(...tablets.map(tabletRow));
+    $("tablets").style.borderBottom = tablets.length ? "1px solid var(--line)" : "";
+    fit();
+  }
+
+  function pairText(s) {
+    if (s.pairProblem) return s.pairProblem;
+    if (!s.pairSeconds) return "";
+    const clock = Math.floor(s.pairSeconds / 60) + ":" + String(s.pairSeconds % 60).padStart(2, "0");
+    return "Now tap Pair with Mac on the tablet (" + clock + ")";
+  }
+
+  // Called by the Spoon with the state from panel.lua.
+  function render(s) {
+    state = s;
+    const [dot, text] = headline(s, Array.isArray(s.tablets) ? s.tablets : []);
+    $("controls").hidden = !!s.problem;
+    $("dot").className = "dot " + dot;
+    $("headline").textContent = text;
+    $("note").textContent = !s.running ? "" : s.note ? "Note: " + s.note : "No note open";
+    for (const box of document.querySelectorAll("[data-switch]")) {
+      box.checked = s[box.dataset.switch] === true;
+      box.disabled = !s.running;
+    }
+    for (const button of document.querySelectorAll("[data-action]")) button.disabled = !s.running;
+    // Frame, cursor and tablet clicks only work on a shown overlay.
+    for (const name of ["frame", "hover"]) document.querySelector(`[data-switch=${name}]`).disabled = !s.overlay;
+    $("mouse-hint").textContent = s.mouse && !s.overlay ? "Only while Show ink is on" : "With the pen, inside the frame";
+    for (const name of ["sendScreen", "clearBackground"]) document.querySelector(`[data-action=${name}]`).disabled = !s.note;
+    $("next-screen").hidden = !(s.screens > 1);
+    $("pair-text").textContent = pairText(s);
+    $("pair-text").hidden = !pairText(s);
+    $("pair").hidden = s.pairSeconds > 0;
+    renderTablets();
+    fit();
+  }
+
+  // Asks for the height the page needs, so nothing is cut off or left empty.
+  let asked = 0;
+  function fit() {
+    const need = Math.ceil(document.body.getBoundingClientRect().height);
+    if (need === asked || need === window.innerHeight) return;
+    asked = need;
+    post("grow", need - window.innerHeight);
+  }
+
+  document.addEventListener("change", (e) => post(e.target.dataset.switch, e.target.checked));
+  document.addEventListener("click", (e) => {
+    const button = e.target.closest("[data-action]");
+    if (button) post(button.dataset.action);
+  });
+  post("ready");
+</script>
+</body>
+</html>

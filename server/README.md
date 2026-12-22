@@ -80,7 +80,7 @@ The first time the tablet connects, macOS may ask whether hub may accept incomin
 
 ## Point the tablet at it and pair
 
-- On the Mac, open pairing: pick Pair a tablet in the Hammerspoon chooser, or run kobodraw-hub pair in a terminal. Pairing stays open for 3 minutes.
+- On the Mac, open pairing: pick Pair a tablet in the KoboDraw panel, or run kobodraw-hub pair in a terminal. Pairing stays open for 3 minutes.
 - Tap Pair with Mac in Draw > Settings > Mac. With no hub address set, the tablet asks the network for a hub with pairing open and uses it (with several it lets you pick one). If it finds none, set the hub address on the tablet to one of the addresses the hub printed (the one on your Wi-Fi, usually en0; port 8788) and tap Pair with Mac again. The tablet shows a code like 7KQ2 M9XD 4RTA W8PN.
 - On the Mac, type that code into the Hammerspoon prompt that pops up, or into the waiting kobodraw-hub pair. Spaces, dashes and case do not matter.
 - The tablet says "Paired with" and the Mac's name. From then on it connects by itself.
@@ -105,7 +105,7 @@ Run `kobodraw-hub help pair`, `kobodraw-hub help tablets`, `kobodraw-hub help fo
 
 Rules that keep pairing from being abused:
 
-- Pairing must be opened on the Mac first, with kobodraw-hub pair or Pair a tablet in the Hammerspoon chooser. It then stays open for 3 minutes. A pairing, a decline or a request that times out closes it again. A request while it is not open is refused at once with the reason not_armed: no prompt on the Mac, no failed try, nothing else about the hub's state.
+- Pairing must be opened on the Mac first, with kobodraw-hub pair or Pair a tablet in the KoboDraw panel. It then stays open for 3 minutes. A pairing, a decline or a request that times out closes it again. A request while it is not open is refused at once with the reason not_armed: no prompt on the Mac, no failed try, nothing else about the hub's state.
 - One request at a time, at most one prompt a minute.
 - After 3 requests in a row that are declined, time out, have the wrong code or whose tablet went away after the Mac was asked, pairing closes for 10 minutes. Opening pairing then fails and says how long it stays closed. Restarting the hub opens it again.
 - After 5 failed connections from one address within a minute, the hub ignores that address for a minute. Every failure is logged. A pair request refused before it opens (not_armed, busy, wait, closed) is logged too but does not count, so tapping Pair again on the tablet never gets it ignored; a request that opened and did not pair does count. Up to 0.12.4 those refusals counted, so 5 taps before pairing was opened on the Mac shut the tablet out for a minute, its stroke connection too.
@@ -113,7 +113,7 @@ Rules that keep pairing from being abused:
 
 ## The live page
 
-Open it from the Hammerspoon chooser with Open live page, or start the hub with -open. Both open http://localhost:8787/ with the local key in the part after #, which the page saves and removes from the address bar. -open does it through a small file in the data folder, so the key never appears in a process argument. Opening http://localhost:8787/ without a saved key shows a box that asks for it; kobodraw-hub token prints it.
+Open it with Live page in the KoboDraw panel, or start the hub with -open. Both open http://localhost:8787/ with the local key in the part after #, which the page saves and removes from the address bar. -open does it through a small file in the data folder, so the key never appears in a process argument. Opening http://localhost:8787/ without a saved key shows a box that asks for it; kobodraw-hub token prints it.
 
 - It shows the note the tablet has open, and strokes appear while you draw.
 - Notes opens a list of all notes. Click one to show it instead of the tablet's note.
@@ -344,7 +344,7 @@ Let Hammerspoon start it: spoon.KoboDraw:run({ hub = { export = ... } }) in init
 
 ## Test without the tablet
 
-Start the hub. Open pairing in another terminal with server/bin/kobodraw-hub pair (or pick Pair a tablet in the Hammerspoon chooser). The fake tablet then pairs like the real one, once:
+Start the hub. Open pairing in another terminal with server/bin/kobodraw-hub pair (or pick Pair a tablet in the KoboDraw panel). The fake tablet then pairs like the real one, once:
 
 ```sh
 mise run server:fake -pair
@@ -424,7 +424,7 @@ These are the choices the hub makes where the protocol leaves room.
 - screenshot from the tablet goes to every viewer. When no viewer is connected the hub answers the tablet with {"t":"background","note":"...","error":"The Mac screen picture needs the Hammerspoon overlay on the Mac."}.
 - pair_done tells viewers that a pairing request ended and includes result plus text. The text comes from the same result wording used by the command line pair flow.
 - A background message from the tablet without a url or an error removes that note's background, the same as DELETE /api/notes/NOTE-ID/background. The tablet sends {"t":"background","note":"...","cleared":true} when Hide screen is tapped.
-- A background message with an error from a viewer goes to every tablet. The overlay sends one when screen pictures are off on the Mac (Allow screen pictures in the chooser, off until turned on) or the capture failed.
+- A background message with an error from a viewer goes to every tablet. The overlay sends one when screen pictures are off on the Mac (Ask for screen pictures in the KoboDraw panel, off until turned on) or the capture failed.
 - Backgrounds live in <data-dir>/backgrounds as NOTE-ID.png or NOTE-ID.jpg, one per note. They are not part of the note document and are never exported. rev is at least the time in milliseconds: an image found at start gets the time of its file, and every new image or delete gets a rev later than the last one and than the current time, so revs keep growing across restarts.
 - Viewers get the background url as a path, /api/notes/NOTE-ID/background.png. A tablet gets no url: it fetches the image on a second TLS connection with get_background. The hub sends the background message when the tablet makes a note active that has a background, and whenever a background changes.
 - A background message also carries "file": the id of the same bytes in the note's picture store (the SHA-1 of the bytes, in hex). A tablet with pictures fetches the image, places it in the note as a locked image element with that fileId below everything (customData.kobodraw_role "screen"), and answers {"t":"background","note":"...","rev":R,"taken":true}. When rev still matches, the hub then forgets the background without telling anyone, so it is not offered again; the picture lives on as an element. An older tablet never sends taken and keeps getting the background as before. rev may come as a float such as 3.0.

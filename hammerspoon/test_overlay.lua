@@ -11,7 +11,7 @@ local kobodraw = dofile(here .. "KoboDraw.spoon/init.lua")._debug.api
 local opts = rawget(_G, "KOBODRAW_TEST_OPTS") or {}
 opts.onStatus = function(status) print("kobodraw test: connection " .. status) end
 kobodraw.start(opts)
-kobodraw.toggle()
+kobodraw.setVisible(true)
 
 local checks = 0
 local timer

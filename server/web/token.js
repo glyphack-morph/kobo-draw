@@ -91,7 +91,7 @@ export function askToken(reason) {
   title.className = "title";
   title.textContent = "This page needs the hub's key";
   const help = document.createElement("p");
-  help.textContent = "Run kobodraw-hub token in a terminal and paste what it prints. The Hammerspoon chooser's Open live page opens this page with the key already filled in.";
+  help.textContent = "Run kobodraw-hub token in a terminal and paste what it prints. Live page in the KoboDraw panel opens this page with the key already filled in.";
   const why = document.createElement("p");
   why.className = "why";
   why.textContent = reason || "";

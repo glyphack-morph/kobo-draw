@@ -1,5 +1,5 @@
 -- Tests for KoboDraw.spoon/hub.lua with a fake hs that runs no shell
--- command: starting, stopping and restarting the hub process.
+-- command: starting, stopping and restarting the hub process, and the panel.
 -- Run from the project folder: luajit hammerspoon/tests/test_hub.lua
 
 local here = debug.getinfo(1, "S").source:match("^@(.*/)") or "./"
@@ -36,7 +36,7 @@ local function newMac()
     -- counts the hubs that exited at once because a port was taken.
     mac = { now = 0, timers = {}, procs = {}, exitSeconds = 0, commands = {},
         binaryModified = os.time() - 1000, settings = {}, alerts = {}, clashes = 0, infoOK = true,
-        hotkeys = {}, sessions = {} }
+        hotkeys = {}, sessions = {}, menuIcons = 0, scripts = {}, requests = {} }
 end
 
 -- Starts a process with the command line cmdline that listens on the
@@ -218,7 +218,58 @@ hs = {
             return timerObject(t)
         end,
     },
-    http = { doAsyncRequest = function() end },
+    http = { doAsyncRequest = function(url, method, _, _, callback)
+        mac.requests[#mac.requests + 1] = { url = url, method = method, answer = callback }
+    end },
+    screen = {
+        allScreens = function() return { hs.screen.mainScreen() } end,
+        mainScreen = function() return { frame = function() return { x = 0, y = 25, w = 1440, h = 875 } end } end,
+    },
+    canvas = {
+        windowLevels = { floating = 3 },
+        new = function()
+            return { appendElements = function() end, imageFromCanvas = function() return {} end, delete = function() end }
+        end,
+    },
+    menubar = { new = function()
+        mac.menuIcons = mac.menuIcons + 1
+        return { setIcon = function() end, setTooltip = function() end,
+            setClickCallback = function(_, fn) mac.clickIcon = fn end }
+    end },
+    -- The state goes to the page as the Lua table itself.
+    json = { encode = function(state)
+        mac.state = state
+        local keys = {}
+        for key, value in pairs(state) do keys[#keys + 1] = key .. "=" .. tostring(value) end
+        table.sort(keys)
+        return table.concat(keys, ",")
+    end },
+    webview = {
+        usercontent = { new = function()
+            return { setCallback = function(_, fn) mac.fromPage = function(action, value)
+                fn({ body = { action = action, value = value } })
+            end end }
+        end },
+        new = function(rect)
+            local view = { rect = rect, shown = false }
+            mac.view = view
+            for _, name in ipairs({ "windowStyle", "level", "behaviorAsLabels", "allowTextEntry", "closeOnEscape", "shadow" }) do
+                view[name] = function() end
+            end
+            function view:html(page) self.page = page end
+            function view:windowCallback(fn) self.callback = fn end
+            function view:show() self.shown = true end
+            function view:hide() self.shown = false end
+            function view:isVisible() return self.shown end
+            function view:alpha(value) self.opacity = value end
+            function view:size(size)
+                if not size then return { w = self.rect.w, h = self.rect.h } end
+                self.rect.w, self.rect.h = size.w, size.h
+            end
+            function view:evaluateJavaScript(script) mac.scripts[#mac.scripts + 1] = script end
+            return view
+        end,
+    },
     settings = {
         get = function(key) return mac.settings[key] end,
         set = function(key, value) mac.settings[key] = value end,
@@ -548,13 +599,14 @@ case("an older running hub without a ready text still gets a ready line", functi
     file:close()
     local Hub = loadHub()
     Hub.start({ bin = "/bin/kobodraw-hub", data = data })
+    local realRequest = hs.http.doAsyncRequest
     hs.http.doAsyncRequest = function(_, _, _, _, callback) callback(200, '{"device_connected":false}') end
     local printed = {}
     local realPrint = print
     print = function(...) printed[#printed + 1] = table.concat({ ... }, " ") end
     local ok, err = pcall(Hub.announce)
     print = realPrint
-    hs.http.doAsyncRequest = function() end
+    hs.http.doAsyncRequest = realRequest
     os.execute("rm -r " .. data)
     check(ok, tostring(err))
     check(table.concat(printed, "\n"):find("the hub answers at", 1, true), table.concat(printed, " | "))
@@ -569,6 +621,13 @@ local function loadSpoon()
         local fake = { settings = settings, connection = { status = "connecting" }, stopped = false }
         function fake.start() mac.sessions[#mac.sessions + 1] = fake end
         function fake.stop() fake.stopped = true end
+        fake.visible = false
+        fake.pairing = obj._debug.import("pairing").new(function() return true end)
+        function fake:setVisible(visible) self.visible = visible end
+        function fake:status()
+            return { running = true, connection = "connected", visible = self.visible, note = "n1", name = "Notes",
+                frame = { visible = false }, pairSeconds = self.pairing:secondsLeft() }
+        end
         return fake
     end
     return obj, obj._debug.import("hub")
@@ -672,6 +731,121 @@ case("a pairing result from an older hub without text still shows, with the tabl
     pairing:done({ id = "r2", name = "Kobo", result = "paired", text = "Paired with Kobo." })
     check(#mac.alerts == 2 and mac.alerts[1] == "Pairing with Kobo ended: paired" and mac.alerts[2] == "Paired with Kobo.",
         "alerts: " .. table.concat(mac.alerts, " | "))
+end)
+
+-- The Spoon running with its panel open and its page loaded. The local
+-- token is a file the hub would have written.
+local function openPanel()
+    newMac()
+    local data = os.tmpname()
+    os.remove(data)
+    os.execute("mkdir -p " .. data .. " && printf secret > " .. data .. "/local-token")
+    local obj = loadSpoon()
+    obj:run({ hub = { bin = "/bin/kobodraw-hub", data = data } })
+    mac.clickIcon()
+    mac.fromPage("ready")
+    os.execute("rm -r " .. data)
+    return obj, liveSessions()[1]
+end
+
+-- The last request to a path that ends in ending.
+local function requested(ending)
+    for i = #mac.requests, 1, -1 do
+        if mac.requests[i].url:sub(-#ending) == ending then return mac.requests[i] end
+    end
+    local urls = {}
+    for i, r in ipairs(mac.requests) do urls[i] = r.url end
+    error("no request to " .. ending .. " in " .. table.concat(urls, " "), 2)
+end
+
+case("the menu bar icon and the panel's page open, follow the state and close", function()
+    local obj = openPanel()
+    check(mac.menuIcons == 1 and mac.view.shown, "no icon or panel")
+    check(mac.view.page:find("messageHandlers.kobodraw", 1, true), "not the panel's page")
+    check(mac.view.rect.x == 1440 - 300 - 16 and mac.view.rect.y == 41, "place: " .. mac.view.rect.x .. "," .. mac.view.rect.y)
+    check(mac.state.note == "Notes" and mac.state.connection == "connected" and mac.state.tablets == nil, "state")
+    requested("/api/tablets").answer(200, '[{"id":"t1","name":"Kobo","added":1765000000,"connected":true},{"name":"no id"}]')
+    check(#mac.state.tablets == 1 and mac.state.tablets[1].name == "Kobo" and mac.state.tablets[1].connected, "tablets")
+    local requests = #mac.requests
+    mac.view.shown = false -- the close button
+    run(3)
+    check(not obj._debug.panel.timer and #mac.requests == requests, "the closed panel still asks")
+    mac.clickIcon()
+    check(mac.view.shown, "does not open again")
+    mac.clickIcon()
+    check(not mac.view.shown, "does not close")
+end)
+
+case("the panel's page gets a state only when it changed", function()
+    openPanel()
+    local sent = #mac.scripts
+    mac.fromPage("grow", 100)
+    check(#mac.scripts == sent and mac.view.rect.h == 660, "sent " .. #mac.scripts - sent .. ", height " .. mac.view.rect.h)
+    mac.fromPage("overlay", true)
+    check(#mac.scripts == sent + 1 and mac.state.overlay == true, "show ink")
+    mac.fromPage("mouse", true)
+    check(mac.settings["kobodraw.allowMouse"] == true and mac.state.mouse == true, "tablet mouse")
+    mac.fromPage("no such action")
+end)
+
+case("every switch and button of the panel's page has an action", function()
+    local obj = openPanel()
+    local actions, n = obj._debug.import("panel").actions, 0
+    for name in mac.view.page:gmatch('data%-%a+="(%a+)"') do
+        n = n + 1
+        check(actions[name], "no action " .. name)
+    end
+    for name in mac.view.page:gmatch('post%("(%a+)"') do
+        n = n + 1
+        check(actions[name], "no action " .. name)
+    end
+    check(n >= 17, "found only " .. n)
+end)
+
+case("the panel opens pairing, counts down and stops when the request ended", function()
+    local _, session = openPanel()
+    local realTime = os.time
+    local now = realTime()
+    os.time = function() return now end
+    local ok, err = pcall(function()
+        session.pairing:opened(180)
+        run(1)
+        check(mac.state.pairSeconds == 180, "seconds: " .. tostring(mac.state.pairSeconds))
+        now = now + 30
+        run(1)
+        check(mac.state.pairSeconds == 150, "seconds: " .. tostring(mac.state.pairSeconds))
+        session.pairing:done({ id = "r1", name = "Kobo", result = "paired" })
+        run(1)
+        check(mac.state.pairSeconds == nil, "still open: " .. tostring(mac.state.pairSeconds))
+    end)
+    os.time = realTime
+    check(ok, err)
+end)
+
+case("the panel is invisible while the screen is captured", function()
+    local _, session = openPanel()
+    session.onCapture(true)
+    check(mac.view.opacity == 0 and mac.view.shown, "in the picture")
+    session.onCapture(false)
+    check(mac.view.opacity == 1, "does not come back")
+end)
+
+case("the panel comes back where it was left, unless that is off every screen", function()
+    for _, c in ipairs({ { 100, 200, 100 }, { 5000, 200, 1124 } }) do
+        newMac()
+        mac.settings["kobodraw.panel"] = { x = c[1], y = c[2] }
+        loadSpoon():run({ hub = { bin = "/bin/kobodraw-hub" } })
+        mac.clickIcon()
+        check(mac.view.rect.x == c[3], "x: " .. mac.view.rect.x)
+    end
+end)
+
+case("the panel says what to do when the hub is missing", function()
+    newMac()
+    mac.hub = "missing"
+    loadSpoon():run({ hub = { bin = "/bin/kobodraw-hub" } })
+    mac.clickIcon()
+    check(not mac.state.running and mac.state.problem:find("run the kobo-draw installer again", 1, true), tostring(mac.state.problem))
 end)
 
 print(string.format("%d passed, %d failed", passed, failed))

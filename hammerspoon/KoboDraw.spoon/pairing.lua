@@ -19,9 +19,25 @@ Pairing.__index = Pairing
 -- send sends a message table to the hub and returns false when the hub is
 -- not connected. requests holds the requests seen and not ended, by id.
 -- open is the id whose prompt is open or about to open, queued the id of a
--- request that arrived meanwhile.
+-- request that arrived meanwhile. openUntil is when pairing, opened from this
+-- Mac, closes again, in os.time seconds.
 function Pairing.new(send)
-    return setmetatable({ send = send, requests = {}, open = nil, queued = nil, stopped = false }, Pairing)
+    return setmetatable({ send = send, requests = {}, open = nil, queued = nil, openUntil = nil, stopped = false }, Pairing)
+end
+
+-- The hub accepts pairing requests for this many seconds from now.
+function Pairing:opened(seconds)
+    self.openUntil = os.time() + seconds
+end
+
+function Pairing:closed()
+    self.openUntil = nil
+end
+
+-- How many seconds pairing stays open, or nil when it is not open.
+function Pairing:secondsLeft()
+    local left = self.openUntil and self.openUntil - os.time() or 0
+    return left > 0 and left or nil
 end
 
 -- A pair_request from the hub. Opens a prompt unless one is open for the
@@ -112,6 +128,7 @@ end
 -- A pair_done from the hub: marks the request as ended and shows how, in
 -- the hub's words. An older hub sends no text: then the result shows.
 function Pairing:done(msg)
+    self:closed()
     local req = type(msg.id) == "string" and self.requests[msg.id] or nil
     local result = Util.cleanText(msg.result, TEXT_LIMIT) or "unknown"
     if req then

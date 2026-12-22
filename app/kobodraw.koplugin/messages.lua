@@ -74,7 +74,7 @@ local PAIR_FAILED = {
         return T(_("The Mac only asks once a minute. Try again in %1."), duration(result.seconds))
     end,
     not_armed = function()
-        return _("The Mac is not ready to pair. On the Mac, choose Pair a tablet in the KoboDraw chooser or run kobodraw-hub pair, then tap Pair with Mac again.")
+        return _("The Mac is not ready to pair. On the Mac, choose Pair a tablet in the KoboDraw panel or run kobodraw-hub pair, then tap Pair with Mac again.")
     end,
     closed = function(result)
         return T(_("Pairing is closed on the Mac after three tries that did not work. It opens again in %1, or when the hub restarts."), duration(result.seconds))
@@ -144,9 +144,9 @@ function Messages.pair_none(failure, result)
     if result.error then
         why = T(_("The tablet could not ask the network for a Mac either.\n%1"), tostring(result.error))
     elseif #result.hubs > 0 then
-        why = _("No Mac on this network has pairing open. Open pairing on the Mac first: choose Pair a tablet in the KoboDraw chooser, or run kobodraw-hub pair. Then tap Pair with Mac again.")
+        why = _("No Mac on this network has pairing open. Open pairing on the Mac first: choose Pair a tablet in the KoboDraw panel, or run kobodraw-hub pair. Then tap Pair with Mac again.")
     else
-        why = no_mac_answered() .. "\n" .. _("Open pairing on the Mac first: choose Pair a tablet in the KoboDraw chooser, or run kobodraw-hub pair. Then tap Pair with Mac again.")
+        why = no_mac_answered() .. "\n" .. _("Open pairing on the Mac first: choose Pair a tablet in the KoboDraw panel, or run kobodraw-hub pair. Then tap Pair with Mac again.")
     end
     return failure .. "\n\n" .. why
 end

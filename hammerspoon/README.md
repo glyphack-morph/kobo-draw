@@ -31,15 +31,15 @@ spoon.KoboDraw:run({
 run is the only function. It does four things:
 
 - Starts the hub as a detached process.
-- Starts the overlay hidden and connects to the hub. Show it with Toggle overlay in the chooser.
-- Binds the hotkey to the chooser. Here it is hyper P (cmd, ctrl and alt held, the same hyper key the Clay spoon uses).
+- Starts the overlay hidden and connects to the hub. Show it with Show ink in the panel.
+- Adds the menu bar icon and binds the hotkey; both open the panel. Here it is hyper P (cmd, ctrl and alt held, the same hyper key the Clay spoon uses).
 - Waits for the hub and then prints a ready block in the Hammerspoon console: the live page URL, the address and port to type into the tablet for each network interface, the export folder, whether a tablet is connected and the overlay state.
 
-Everything else is in the chooser.
+Everything else is in the panel.
 
 The options of run, all optional:
 
-- hotkey: { mods, key } that opens and closes the chooser. Default hyper P.
+- hotkey: { mods, key } that opens and closes the panel. Default hyper P.
 - hub: options for the hub process, see Starting the hub. Set it to false if you run the hub some other way.
 - overlay: options for the overlay, see Overlay options.
 
@@ -67,48 +67,65 @@ When the hub the Spoon started exits at once, an alert (for 10 seconds) and the 
 
 Every option of `kobodraw-hub config` can be given in the `hub` table, with `_` for `-`; the table wins over a saved value. Keep `bin` to choose another hub binary and `log` to choose its output file.
 
-Before anything else run asks the binary `kobodraw-hub info -json` for its resolved settings: the addresses, the data folder with the local token, and the reports folder. It first checks with `kobodraw-hub help info` that the binary knows info, so an older binary, which would start a hub in the foreground instead, never runs it, and info itself is stopped after 5 seconds. When the binary is missing or too old, or an option in the `hub` table is wrong, an alert says so and what to do (run the installer again to update the hub), and only the chooser hotkey is bound.
+Before anything else run asks the binary `kobodraw-hub info -json` for its resolved settings: the addresses, the data folder with the local token, and the reports folder. It first checks with `kobodraw-hub help info` that the binary knows info, so an older binary, which would start a hub in the foreground instead, never runs it, and info itself is stopped after 5 seconds. When the binary is missing or too old, or an option in the `hub` table is wrong, an alert and the panel say so and what to do (run the installer again to update the hub), and nothing else starts.
 
 With hub = false run starts no hub: it still reads the info from ~/.local/bin/kobodraw-hub, and when that binary is missing it connects the overlay to overlay.url and reads the token from the default data folder. Restart hub then does nothing.
 
 Restart hub reads the info again, so options saved with `kobodraw-hub config` since the last start are used; when the hub's address changed, the overlay connects to the new one.
 
-After mise run server:install, pick Restart hub in the chooser to pick up the new binary, or reload the Hammerspoon config, which restarts a hub older than its binary.
+After mise run server:install, pick Restart hub in the panel to pick up the new binary, or reload the Hammerspoon config, which restarts a hub older than its binary.
 
-## The chooser
+## The panel
 
-Press the chooser hotkey (hyper P with the snippet above) to open a searchable list of every action. Press it again to close it. Type a few letters to filter; the search is fuzzy, so "frm rst" finds Reset frame. It uses the fuzzy chooser from the Clay spoon when ~/.hammerspoon/Spoons/Clay.spoon/fuzzy_chooser.lua exists, and a plain Hammerspoon chooser otherwise. The list is built each time it opens, so the labels show the current state.
+Click the KoboDraw icon in the menu bar, or press the hotkey (hyper P with the snippet above), to open a small window with every action. The same click or key closes it, and so do its close button and Escape. It stays open over your other windows and on every Space while you work, follows the state once a second, and comes back where you left it (hs.settings key kobodraw.panel). It is left out of the pictures sent to the tablet. The panel follows the light or dark look of the Mac. Up to 0.16.1 a searchable list (a chooser) did this job.
 
-- Open live page: opens the hub's live Excalidraw page with the local token after #. The page saves the token and removes it from the address bar. The part after # never reaches the server. The line below the entry shows the address without the token. When the token file cannot be read, the page opens without it and asks for the token itself.
-- Show frame or Hide frame: shows or hides the frame outline and its two handles.
-- Reset frame: puts the frame back to the largest tablet shaped area centred on the screen.
-- Send Mac screen to tablet: captures the whole screen (scaled to fit the tablet's screen on its side, whichever way the tablet is turned) and sends it to the tablet, which places it in the note as the Mac screen picture.
-- Clear tablet background: removes the Mac screen picture from the note.
-- Hover cursor: on or off: asks the tablet to start or stop sending the pen's hover position. The label shows the state the hub last reported.
-- Allow tablet mouse: on or off: whether pen taps and pen scrolls from the tablet click and scroll on the Mac. Off by default. See Mac switches.
-- Allow screen pictures: on or off: whether the tablet may ask for the screen. Off by default. See Mac switches.
-- Pair a tablet: opens pairing on the hub for 3 minutes (POST /api/pair/arm with the local token). An alert says to tap Pair with Mac on the tablet now. While pairing is closed after failed tries, the alert says so and for how long. See Pairing a tablet.
-- Paired tablets: the tablets that may connect to this hub. The line below the entry shows how many are paired and connected, from the list fetched when the chooser opened. Picking it fetches the list again and shows each tablet with its name, the day it was paired and whether it is connected now. Picking a tablet asks "Forget <name>?" and, after Forget, tells the hub to forget it. The hub closes that tablet's connections and it must pair again. Cancel is the default button.
-- Reports from the tablet: opens the reports folder from `kobodraw-hub info -json` in Finder.
-- Toggle overlay: shows or hides the ink on the Mac screen. The text is always the same, so typing "toggle" finds it; the line below it says whether the overlay is shown now.
-- Clear overlay: empties the Mac overlay. The note itself does not change.
-- Follow tablet: show whatever note the tablet shows.
-- Overlay to next screen: moves the overlay and the frame to the next screen. The frame keeps its relative position and size.
+At the top it says which tablet is connected and which note is open. When the hub's settings could not be read, it says what to do instead and shows nothing else.
+
+On this screen:
+
+- Show ink: shows or hides the overlay with the ink. Frame and Pen cursor only work while it is on.
+- Frame: shows or hides the frame outline and its two handles.
+- Pen cursor: asks the tablet to start or stop sending the pen's hover position. See Hover cursor.
+- Clear ink: empties the Mac overlay. The note itself does not change.
+- Redraw ink: asks the hub for the note again, which brings cleared ink back.
+- Reset frame: puts the frame back to its default place, a tablet shaped area centred on the screen.
+- Next screen: moves the overlay and the frame to the next screen. The frame keeps its relative position and size. Only there with more than one screen.
+
+Mac screen picture:
+
+- Send to tablet: captures the whole screen (scaled to fit the tablet's screen on its side, whichever way the tablet is turned) and sends it to the tablet, which places it in the note as the Mac screen picture.
+- Remove: removes the Mac screen picture from the note.
+
+The tablet may:
+
+- Click and scroll here: whether pen taps and pen scrolls from the tablet click and scroll on the Mac. Off by default. See Mac switches.
+- Ask for screen pictures: whether the tablet may ask for the screen. Off by default. See Mac switches.
+
+Tablets:
+
+- The tablets that may connect to this hub, each with the day it was paired or that it is connected now. Forget asks once more, then tells the hub to forget it. The hub closes that tablet's connections and it must pair again.
+- Pair a tablet: opens pairing on the hub for 3 minutes (POST /api/pair/arm with the local token) and counts down. While pairing is closed after failed tries, the panel says so and for how long. See Pairing a tablet.
+
+At the bottom:
+
+- Live page: opens the hub's live Excalidraw page with the local token after #. The page saves the token and removes it from the address bar. The part after # never reaches the server. When the token file cannot be read, the page opens without it and asks for the token itself.
+- Reports: opens the folder with the tablet's reports, from `kobodraw-hub info -json`, in Finder.
 - Restart hub: stops the hub, and a hub from another path that has its ports (see Starting the hub), and starts it again with the hub options of run once they have exited, then prints the ready block. The old hub saves and exports pending notes first, which can take a while in a cloud folder: after 15 seconds the console says it still saves, and the wait goes on, also through a config reload, until it exits. After 10 minutes the old hub must be stuck: the console says to quit kobodraw-hub in Activity Monitor and pick Restart hub again. Up to 0.12.4 the wait ended after 15 seconds without a new hub, so a hub that saved longer left no hub running at all, and a config reload during the wait did the same. With hub = false in run it does nothing and says so in the console.
-- Status: shows a one line summary (connection, note, element count, frame size) and prints the full status table in the console.
+
+The window is an hs.webview: panel.html is the page and panel.lua sends it the state and runs what it asks for. spoon.KoboDraw._debug.api.status() in the console returns the full status.
 
 ## The frame
 
-The frame is the rectangle on the Mac screen that the tablet screen maps onto. It always has the tablet's shape, 1264 by 1680. Whatever the tablet shows lands inside the frame on the Mac. Send Mac screen to tablet always captures the whole screen, not only the frame.
+The frame is the rectangle on the Mac screen that the tablet screen maps onto. It always has the tablet's shape, 1264 by 1680. Whatever the tablet shows lands inside the frame on the Mac. Send to tablet always captures the whole screen, not only the frame.
 
 - By default it is the largest tablet shaped area centred on the screen.
-- Show it from the chooser. A thin grey outline with a small "Kobo" label appears, plus two handles of the same size, 26 by 26 points.
+- Show it from the panel. A thin grey outline with a small "Kobo" label appears, plus two handles of the same size, 26 by 26 points.
 - Drag the handle in the middle of the top edge to move the frame anywhere on the screen.
 - Drag the handle in the bottom right corner to resize it. The top left corner stays put and the shape stays the same. The smallest width is 200 points.
 - A new frame is centred and three quarters of the largest size, so it has room to move. Grow it with the corner handle when you want the whole screen height.
 - The frame stays inside the screen. The ink follows live while you drag.
 - While the overlay is hidden nothing is drawn into its canvases and no redraw timer runs. Changes that arrive meanwhile are drawn in one pass when the overlay is shown again.
-- While Mouse is on at the tablet and Allow tablet mouse is on in the chooser, a pen tap with the pen key that pans held arrives as a mouse message and the overlay posts a left click at the screen point the hover cursor would show; taps that follow within the system double click time and 8 points count as a double click. A pen scroll puts the pointer at that point and posts a pixel scroll event, so the content follows the pen. Both are ignored while the overlay is hidden. A click or scroll whose point falls outside the visible frame (the part of it on the screen) is dropped, not moved to the edge, so the tablet can only click inside the frame. With the tablet on its side that is the whole screen; with mapping = "canvas" it is the area the tablet view covers from the top left of the screen. Posting events needs the Accessibility permission for Hammerspoon.
+- While Mouse is on at the tablet and Click and scroll here is on in the panel, a pen tap with the pen key that pans held arrives as a mouse message and the overlay posts a left click at the screen point the hover cursor would show; taps that follow within the system double click time and 8 points count as a double click. A pen scroll puts the pointer at that point and posts a pixel scroll event, so the content follows the pen. Both are ignored while the overlay is hidden. A click or scroll whose point falls outside the visible frame (the part of it on the screen) is dropped, not moved to the edge, so the tablet can only click inside the frame. With the tablet on its side that is the whole screen; with mapping = "canvas" it is the area the tablet view covers from the top left of the screen. Posting events needs the Accessibility permission for Hammerspoon.
 - While the tablet screen is turned on its side (Turn on its side bar) the frame is not used: the tablet maps onto the whole screen from the top left corner, at one scale, so every point of the screen can be reached. The part of the tablet that does not fit, usually a strip at its bottom, maps below the screen. The frame outline then shows the whole screen without handles, and the saved frame comes back when the tablet is upright again.
 - The frame is saved after every change (hs.settings key kobodraw.frame) and comes back after a reload, as long as that screen is still connected. Otherwise it starts centred on the main screen.
 - When the overlay moves to another screen, or a screen changes size, the frame moves along and keeps its relative position and size.
@@ -116,13 +133,13 @@ The frame is the rectangle on the Mac screen that the tablet screen maps onto. I
 
 ## Close button
 
-A small button with a cross sits inside the top right corner of the frame whenever the overlay is shown, also while the frame outline is hidden. Clicking it hides the overlay, exactly like Toggle overlay. Bring the overlay back from the chooser.
+A small button with a cross sits inside the top right corner of the frame whenever the overlay is shown, also while the frame outline is hidden. Clicking it hides the overlay, exactly like Show ink. Bring the overlay back from the panel.
 
 ## Pairing a tablet
 
 A tablet pairs once. It shows a one-time code of 16 letters and digits, like 7KQ2 M9XD 4RTA W8PN, and you type it on the Mac.
 
-1. On the Mac, pick Pair a tablet in the chooser. The hub then accepts a pairing request for 3 minutes; kobodraw-hub pair in a terminal does the same. Without this the hub refuses every request at once, shows no prompt, and the tablet says to choose Pair a tablet on the Mac first.
+1. On the Mac, press Pair a tablet in the panel. The hub then accepts a pairing request for 3 minutes; kobodraw-hub pair in a terminal does the same. Without this the hub refuses every request at once, shows no prompt, and the tablet says to choose Pair a tablet on the Mac first.
 2. On the Kobo, tap Pair with Mac.
 3. The Mac shows a prompt: "<tablet name> (<its address>) wants to pair", with a code box and two buttons, Pair and Not now. Hammerspoon comes to the front for it, and the app you were in comes back afterwards.
 4. Type the code and press Pair, or Return. The hub checks the code format and match.
@@ -138,16 +155,16 @@ A tablet pairs once. It shows a one-time code of 16 letters and digits, like 7KQ
 
 ## Mac switches
 
-Two switches in the chooser, saved with hs.settings so they survive a reload:
+Two switches in the panel, saved with hs.settings so they survive a reload:
 
-- Allow tablet mouse (key kobodraw.allowMouse). Off by default. While it is off the overlay ignores every mouse message from the tablet.
-- Allow screen pictures (key kobodraw.allowScreen). Off by default; a choice saved before keeps its value. While it is off the overlay answers a screenshot request from the tablet with {"t":"background","note":<id>,"error":"Screen pictures are off on the Mac. Turn on Allow screen pictures in the KoboDraw chooser there."}, which the tablet shows, and captures nothing.
+- Click and scroll here (key kobodraw.allowMouse). Off by default. While it is off the overlay ignores every mouse message from the tablet.
+- Ask for screen pictures (key kobodraw.allowScreen). Off by default; a choice saved before keeps its value. While it is off the overlay answers a screenshot request from the tablet with {"t":"background","note":<id>,"error":"Screen pictures are off on the Mac. Turn on Ask for screen pictures in the KoboDraw panel there."}, which the tablet shows, and captures nothing.
 
 ## Hover cursor
 
 When hover is on, the tablet sends the pen's position while it floats above the glass. The overlay shows it as a small crosshair: a ring with four ticks, dark grey with a thin white edge so it shows on light and dark content. It keeps its size at any zoom. It hides when the pen leaves hover range, when a stroke starts, or when no position arrives for 0.4 seconds.
 
-Hover is on by default. Turn it on and off from the chooser. The choice is saved with hs.settings (key kobodraw.hover; no saved value means on) and sent to the hub every time the overlay connects, so it survives a reload and a hub restart. The hub also starts with hover on. The tablet can still refuse it with its own setting.
+Hover is on by default. Turn it on and off with Pen cursor in the panel. The choice is saved with hs.settings (key kobodraw.hover; no saved value means on) and sent to the hub every time the overlay connects, so it survives a reload and a hub restart. The hub also starts with hover on. The tablet can still refuse it with its own setting.
 
 ## Selections from the tablet
 
@@ -155,15 +172,15 @@ When the tablet sends a selection with Send to computer, the hub saves it as an 
 
 ## Mac screen to tablet
 
-Send Mac screen to tablet, or the screenshot button on the tablet, does this:
+Send to tablet in the panel, or the screenshot button on the tablet, does this:
 
-1. Hides every overlay window for a moment.
+1. Hides the panel and every overlay window for a moment.
 2. Captures the whole screen and scales it to fit the tablet's screen lying on its side, also on a Retina screen and also while the tablet is upright: 1680 pixels wide on a screen that is wider in shape than the tablet (1680 x 1050 for 16:10), 1264 high on one that is narrower. With the tablet on its side that is the tablet's own scale, so the picture lines up with the mapping. Up to 0.11.0 an upright tablet got only the screen inside the frame.
-3. Shows the overlay again.
+3. Shows them again.
 4. Flashes the whole screen white with a blue edge for a moment and shows the alert "Sending screen to tablet". This happens on every capture, also while the overlay is hidden, so a capture never goes unnoticed.
-5. Posts the PNG to the hub at /api/notes/<note id>/background with the local token. The hub sends it to the tablet, which puts it in the note as a locked picture (an Excalidraw image element) below the ink, fitted with its own proportions into the part of the page it showed when it asked (or shows now, when you sent it from the chooser), from the top left corner. A new one replaces the earlier one. The picture is then part of the note: the live page shows it and it is saved and exported with the note. The overlay does not draw pictures; it skips image elements like other unknown types.
+5. Posts the PNG to the hub at /api/notes/<note id>/background with the local token. The hub sends it to the tablet, which puts it in the note as a locked picture (an Excalidraw image element) below the ink, fitted with its own proportions into the part of the page it showed when it asked (or shows now, when you sent it from the panel), from the top left corner. A new one replaces the earlier one. The picture is then part of the note: the live page shows it and it is saved and exported with the note. The overlay does not draw pictures; it skips image elements like other unknown types.
 
-- A request from the tablet is only served while Allow screen pictures is on. Send Mac screen to tablet in the chooser works either way, since you start it yourself.
+- A request from the tablet is only served while Ask for screen pictures is on. Send to tablet in the panel works either way, since you start it yourself.
 - When no note is open on the tablet it shows "No note open on the tablet".
 - When the capture or the upload fails, an alert says so and the console shows why. When the tablet asked for the picture, it also gets {"t":"background","note":<id>,"error":"The Mac could not send its screen"}.
 - Hammerspoon needs the Screen Recording permission in System Settings, or the capture shows only the desktop.
@@ -186,7 +203,7 @@ The overlay table of run. All optional.
 
 ## Test it
 
-The parts that need no Hammerspoon (where a tablet click or scroll may land, and starting and restarting the hub, with a fake hs) have tests that run with luajit:
+The parts that need no Hammerspoon (where a tablet click or scroll may land, starting and restarting the hub, and what the panel does, with a fake hs) have tests that run with luajit:
 
 ```sh
 mise run hammerspoon:unit
@@ -253,9 +270,9 @@ Hammerspoon redraws every element of a canvas whenever one element changes. Meas
 
 ### Multiple screens
 
-- The overlay covers one screen. Use Overlay to next screen in the chooser to move it.
+- The overlay covers one screen. Use Next screen in the panel to move it.
 - If screens are plugged in or removed, the overlay stays on the same screen when it still exists, and moves to the main screen otherwise.
-- With only one screen, Overlay to next screen does nothing.
+- With only one screen, the panel has no Next screen.
 
 ### Performance
 
@@ -277,5 +294,5 @@ Where the time goes while writing with hover: about 2% is receiving 50 messages 
 
 - Text uses the system font at fontSize, not Excalidraw's hand drawn font, so it is a bit narrower. The text box is made larger than the element's width and height so text is not cut off.
 - Rectangles, diamonds and ellipses are drawn as clean outlines, not rough hand drawn ones. Fill, stroke style and angle are ignored.
-- Clear overlay only affects the Mac overlay. It does not change the note.
+- Clear ink only affects the Mac overlay. It does not change the note.
 - Events for a note other than the one shown are ignored.

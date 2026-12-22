@@ -6,7 +6,7 @@ Handwriting and Excalidraw style shapes on a Kobo Libra Colour with the Kobo Sty
 
 - app/: the KOReader plugin that runs on the Kobo (app/kobodraw.koplugin). Pen draws, fingers pan and zoom, toolbar on top, notes list, autosave, sync, share by email. See app/README.md.
 - server/: the Go hub and command line tools for the Mac. The command reference is below; server/cmd/fakedevice is a fake tablet for testing without the Kobo. See server/README.md for the API and design.
-- hammerspoon/: the KoboDraw Spoon (hammerspoon/KoboDraw.spoon). The screen overlay, the frame, the hover cursor, the Mac screen capture and a chooser on one hotkey with every action. It also starts the hub. See hammerspoon/README.md.
+- hammerspoon/: the KoboDraw Spoon (hammerspoon/KoboDraw.spoon). The screen overlay, the frame, the hover cursor, the Mac screen capture and a panel with a switch or button for every action, on one hotkey and a menu bar icon. It also starts the hub. See hammerspoon/README.md.
 
 ## Hub commands
 
@@ -161,7 +161,7 @@ To put the hub binary somewhere else, set KOBODRAW_BIN_DIR. Then pass it to the 
 
 ## Hammerspoon
 
-mise run install copies the Spoon into ~/.hammerspoon/Spoons. Run it again after you change the Spoon. To get the screen overlay and the chooser, add these lines to ~/.hammerspoon/init.lua and reload the config:
+mise run install copies the Spoon into ~/.hammerspoon/Spoons. Run it again after you change the Spoon. To get the screen overlay and the panel, add these lines to ~/.hammerspoon/init.lua and reload the config:
 
 <!-- hub-snippet:begin -->
 ```lua
@@ -173,7 +173,7 @@ spoon.KoboDraw:run({
 ```
 <!-- hub-snippet:end -->
 
-run starts the hub, starts the overlay hidden and binds the hotkey. The hotkey opens the chooser with every action. hammerspoon/README.md has the details.
+run starts the hub, starts the overlay hidden, binds the hotkey and adds a menu bar icon. Both open the panel, a small window with a switch or button for every action. hammerspoon/README.md has the details.
 
 ## All tasks
 
@@ -216,7 +216,7 @@ server/bin/fakedevice -find 255.255.255.255:8788
 ## On the Kobo
 
 1. Copy the plugin with mise run app:install and restart KOReader.
-2. Pair once: on the Mac, pick Pair a tablet in the chooser (or run kobodraw-hub pair in a terminal). Pairing then stays open for 3 minutes. Tap Pair with Mac on the tablet. With no hub address set, the tablet asks the Wi-Fi network for a Mac with pairing open and uses it (with several, you pick one by name). It shows a code; type it into the prompt on the Mac. The hub refuses pairing requests while pairing is not open. If the tablet finds no Mac (some routers keep broadcasts from reaching a Mac on a cable), set the hub address in the plugin settings to the address the hub prints at start, port 8788, and tap Pair with Mac again.
+2. Pair once: on the Mac, pick Pair a tablet in the KoboDraw panel (or run kobodraw-hub pair in a terminal). Pairing then stays open for 3 minutes. Tap Pair with Mac on the tablet. With no hub address set, the tablet asks the Wi-Fi network for a Mac with pairing open and uses it (with several, you pick one by name). It shows a code; type it into the prompt on the Mac. The hub refuses pairing requests while pairing is not open. If the tablet finds no Mac (some routers keep broadcasts from reaching a Mac on a cable), set the hub address in the plugin settings to the address the hub prints at start, port 8788, and tap Pair with Mac again.
 3. The address may change later: when the saved address stops answering, the tablet asks the network where its Mac is now, recognises it by its certificate and switches once a secure connection there works. Hub address, Find the Mac on this network does the same by hand.
 4. Open Draw at the top of the tools tab. app/README.md explains the toolbar, the settings and what to check if something feels off.
 5. While reading a book, Draw offers Draw on this page, New note, Open last note, Notes in this book, Notes and Sync notes now, followed by Pen writes on the page, Settings, Help and Update. Draw on this page opens the book's one note (named after its title) at the page you are reading; Notes in this book lists what is in it: the free sheet above page 1, the drawings and the pages with notes, and Picture of this page, which makes a drawing from a part of the page; Pen writes on the page turns writing straight on the page on or off. Select text and tap Draw note to draw on a highlight; tap the highlight later to open the drawing again. app/README.md, "Notes for books", has the details.

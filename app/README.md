@@ -276,7 +276,7 @@ What only the Kobo can tell, and what a finished version needs:
 
 ## Mac screen picture
 
-Open the side bar and tap Mac screen. The Mac takes a picture of its whole screen and the tablet puts it in the note, so you can draw on top of what the Mac shows. It needs the hub connected, the Hammerspoon overlay running on the Mac and Allow screen pictures turned on in the KoboDraw chooser there (it is off until you turn it on); otherwise a message says what is missing.
+Open the side bar and tap Mac screen. The Mac takes a picture of its whole screen and the tablet puts it in the note, so you can draw on top of what the Mac shows. It needs the hub connected, the Hammerspoon overlay running on the Mac and Ask for screen pictures turned on in the KoboDraw panel there (it is off until you turn it on); otherwise a message says what is missing.
 
 Step by step:
 
@@ -313,7 +313,7 @@ For code inside the plugin, the open canvas (Canvas.current()) has:
 1. Start the hub on the Mac. It prints the addresses the tablet can use, for example 192.168.1.20.
 2. On the Kobo, open Draw > Settings > Mac > Hub address, then Find the Mac on this network. The tablet asks the Wi-Fi network which hubs are there (about 2 seconds) and lists each one with its name, its address and whether this tablet is paired with it; tap one to make it the hub address. When it finds nothing (an old hub, or a router that keeps broadcasts from a Mac on a cable), tap Type an address instead and type that IP address. Every address you used is kept in the list under it (the last 8); tap one to switch to it. A name like mymac.local also works, but it is looked up once each time a note opens, and the screen waits for that lookup. When Wi-Fi comes back or the lookup failed, it is looked up again only once the pen has been away for a second, retrying after 5, 15 and then every 60 seconds. An IP address avoids all of this. A changed address applies at once.
 3. Leave Hub port at 8788 unless you started the hub with another TCP port.
-4. On the Mac, open pairing first: pick Pair a tablet in the KoboDraw chooser (Hammerspoon), or run kobodraw-hub pair in a terminal. Pairing stays open for 3 minutes. The hub refuses every pairing request while it is not open, so a tablet that taps Pair with Mac before that says the Mac is not ready to pair.
+4. On the Mac, open pairing first: pick Pair a tablet in the KoboDraw panel (Hammerspoon), or run kobodraw-hub pair in a terminal. Pairing stays open for 3 minutes. The hub refuses every pairing request while it is not open, so a tablet that taps Pair with Mac before that says the Mac is not ready to pair.
 5. Tap Pair with Mac. With no hub address set, or when the address set does not answer, the tablet first asks the network for a Mac with pairing open: with one it goes on with that Mac without asking, with several it lists them by name and address to pick from, with none it says so and reminds you to open pairing on the Mac first. Once paired, the Mac found becomes the hub address. The tablet shows a code like 7KQ2 M9XD 4RTA W8PN. The Mac asks for it (the Hammerspoon prompt, or kobodraw-hub pair in the terminal). Type it there. The tablet then says "Paired with" and the Mac's name. Cancel stops the request. Pair once with each Mac you use.
 6. Tap Test connection. It says how many notes the hub holds, or why it could not connect.
 
@@ -395,7 +395,7 @@ A group that fails to build shows "Settings failed to load (tap for details)" in
 
 - Hub address: IP address of the computer running the hub, with the list of addresses used before. Remove the other addresses, at the end of the list, drops every address but the one in use; the paired Macs are kept.
 - Hub port: TCP port of the hub for the tablet, 8788 by default.
-- Pair with Mac: shows a one-time code to type on the Mac, then stores the token and the Mac's certificate. Open pairing on the Mac first (Pair a tablet in the chooser, or kobodraw-hub pair).
+- Pair with Mac: shows a one-time code to type on the Mac, then stores the token and the Mac's certificate. Open pairing on the Mac first (Pair a tablet in the KoboDraw panel, or kobodraw-hub pair).
 - Forget this Mac: deletes the pairing of the Mac at the address in use from the tablet.
 - Test connection: connects once over TLS, checks the certificate, says hello with the token and waits for the hub's answer.
 - Pair with Mac, Test connection and Find the Mac on this network turn Wi-Fi on when it is off, with the same waiting window and Cancel as Sync notes now, so nothing is drawn while they wait.
@@ -674,7 +674,7 @@ Then on the canvas:
 
 ### 8. Sync
 
-1. Clear the hub address (Type an address, leave it empty, Save). Tap Pair with Mac before opening pairing on the Mac: the tablet looks for a Mac for about 2 seconds and should say that no Mac on this network has pairing open, and the Mac should show no prompt. Then pick Pair a tablet in the chooser on the Mac and tap Pair with Mac again: it should go straight to the code without asking. Type the code on the Mac. Hub address should now show the Mac's address. Report the messages. If the tablet says no Mac answered, set the hub address by hand and pair as before; with an address set, Pair with Mac before opening pairing says the Mac is not ready to pair. If it says the tablet has no TLS support, stop here and report that.
+1. Clear the hub address (Type an address, leave it empty, Save). Tap Pair with Mac before opening pairing on the Mac: the tablet looks for a Mac for about 2 seconds and should say that no Mac on this network has pairing open, and the Mac should show no prompt. Then pick Pair a tablet in the KoboDraw panel on the Mac and tap Pair with Mac again: it should go straight to the code without asking. Type the code on the Mac. Hub address should now show the Mac's address. Report the messages. If the tablet says no Mac answered, set the hub address by hand and pair as before; with an address set, Pair with Mac before opening pairing says the Mac is not ready to pair. If it says the tablet has no TLS support, stop here and report that.
 2. Run Test connection. Report the message.
 3. Open a note and write while the hub's web page is open on the Mac. Strokes should appear there as you write, as fast as before.
 4. Turn Wi-Fi off, write something, turn Wi-Fi on. The plugin reconnects by itself; tapping the sync button also works. The Mac should catch up.
