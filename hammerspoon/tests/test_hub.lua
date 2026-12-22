@@ -262,9 +262,9 @@ hs = {
             function view:hide() self.shown = false end
             function view:isVisible() return self.shown end
             function view:alpha(value) self.opacity = value end
-            function view:size(size)
-                if not size then return { w = self.rect.w, h = self.rect.h } end
-                self.rect.w, self.rect.h = size.w, size.h
+            function view:frame(frame)
+                self.rect = frame or self.rect
+                return self.rect
             end
             function view:evaluateJavaScript(script) mac.scripts[#mac.scripts + 1] = script end
             return view
@@ -780,7 +780,7 @@ case("the panel's page gets a state only when it changed", function()
     openPanel()
     local sent = #mac.scripts
     mac.fromPage("grow", 100)
-    check(#mac.scripts == sent and mac.view.rect.h == 660, "sent " .. #mac.scripts - sent .. ", height " .. mac.view.rect.h)
+    check(#mac.scripts == sent, "sent " .. #mac.scripts - sent)
     mac.fromPage("overlay", true)
     check(#mac.scripts == sent + 1 and mac.state.overlay == true, "show ink")
     mac.fromPage("mouse", true)
@@ -800,6 +800,20 @@ case("every switch and button of the panel's page has an action", function()
         check(actions[name], "no action " .. name)
     end
     check(n >= 17, "found only " .. n)
+    -- The tablet's messages send people to these two.
+    for _, label in ipairs({ "Pair a tablet", "Ask for screen pictures" }) do
+        check(mac.view.page:find(">" .. label .. "<", 1, true), "no " .. label)
+    end
+end)
+
+case("the panel grows with its page and moves up at the bottom of the screen", function()
+    openPanel()
+    local rect = mac.view.rect
+    mac.fromPage("grow", 100)
+    check(mac.view.rect.h == rect.h + 100 and mac.view.rect.y == rect.y, "height " .. mac.view.rect.h .. ", y " .. mac.view.rect.y)
+    mac.view.rect = { x = rect.x, y = 600, w = rect.w, h = 250 }
+    mac.fromPage("grow", 200)
+    check(mac.view.rect.h == 450 and mac.view.rect.y == 450, "height " .. mac.view.rect.h .. ", y " .. mac.view.rect.y)
 end)
 
 case("the panel opens pairing, counts down and stops when the request ended", function()

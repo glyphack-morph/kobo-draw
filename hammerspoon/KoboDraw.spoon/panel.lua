@@ -10,7 +10,8 @@ local Util = import("util")
 local PAGE_FILE = debug.getinfo(1, "S").source:match("^@(.*/)") .. "panel.html"
 local PORT = "kobodraw" -- webkit.messageHandlers.kobodraw in the page
 local POSITION_KEY = "kobodraw.panel"
-local WIDTH, HEIGHT, MARGIN = 300, 560, 16
+-- HEIGHT is only the first guess; the page asks for what it needs.
+local WIDTH, HEIGHT, MARGIN = 300, 290, 16
 local REFRESH_SECONDS = 1
 local NAME_LIMIT = 64
 
@@ -36,18 +37,21 @@ local function readPage()
     return html
 end
 
+-- The usable area of the screen a panel at x, y is on, or nil when it is
+-- on none.
+local function areaAround(x, y)
+    for _, screen in ipairs(hs.screen.allScreens()) do
+        local f = screen:frame()
+        if x >= f.x and x <= f.x + f.w - WIDTH and y >= f.y and y < f.y + f.h - MARGIN then return f end
+    end
+    return nil
+end
+
 -- Where the panel opens: where it was left when that is still on a screen,
 -- else the top right corner of the main screen.
 local function startPosition()
     local saved = hs.settings.get(POSITION_KEY)
-    if type(saved) == "table" and saved.x and saved.y then
-        for _, screen in ipairs(hs.screen.allScreens()) do
-            local f = screen:frame()
-            if saved.x >= f.x and saved.x <= f.x + f.w - WIDTH and saved.y >= f.y and saved.y < f.y + f.h - MARGIN then
-                return saved
-            end
-        end
-    end
+    if type(saved) == "table" and saved.x and saved.y and areaAround(saved.x, saved.y) then return saved end
     local f = hs.screen.mainScreen():frame()
     return { x = f.x + f.w - WIDTH - MARGIN, y = f.y + MARGIN }
 end
@@ -107,11 +111,14 @@ function Panel:conceal(concealed)
     if self.view then self.view:alpha(concealed and 0 or 1) end
 end
 
--- Gives the window the height the page needs. short is how many points the
--- page is short of, negative when it has room to spare.
+-- Gives the window the height the page needs, and moves it up when it would
+-- reach below its screen. short is how many points the page is short of,
+-- negative when it has room to spare.
 function Panel:grow(short)
-    local size = self.view:size()
-    self.view:size({ w = size.w, h = size.h + short })
+    local at = self.view:frame()
+    local h, area = at.h + short, areaAround(at.x, at.y)
+    local y = area and math.max(area.y, math.min(at.y, area.y + area.h - h)) or at.y
+    self.view:frame({ x = at.x, y = y, w = at.w, h = h })
 end
 
 ------------------------------------------------------------------------------

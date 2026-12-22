@@ -81,30 +81,30 @@ Click the KoboDraw icon in the menu bar, or press the hotkey (hyper P with the s
 
 At the top it says which tablet is connected and which note is open. When the hub's settings could not be read, it says what to do instead and shows nothing else.
 
-On this screen:
+Below that are the two things you use most, as large tiles:
 
 - Show ink: shows or hides the overlay with the ink. Frame and Pen cursor only work while it is on.
-- Frame: shows or hides the frame outline and its two handles.
-- Pen cursor: asks the tablet to start or stop sending the pen's hover position. See Hover cursor.
+- Send screen: captures the whole screen (scaled to fit the tablet's screen on its side, whichever way the tablet is turned) and sends it to the tablet, which places it in the note as the Mac screen picture.
+
+Then the rest for while you write:
+
 - Clear ink: empties the Mac overlay. The note itself does not change.
 - Redraw ink: asks the hub for the note again, which brings cleared ink back.
-- Reset frame: puts the frame back to its default place, a tablet shaped area centred on the screen.
-- Next screen: moves the overlay and the frame to the next screen. The frame keeps its relative position and size. Only there with more than one screen.
+- Remove picture: removes the Mac screen picture from the note.
+- Frame: the switch shows or hides the frame outline and its two handles. Reset puts the frame back to its default place, a tablet shaped area centred on the screen. Next screen moves the overlay and the frame to the next screen, where the frame keeps its relative position and size; it is only there with more than one screen.
+- Pen cursor: asks the tablet to start or stop sending the pen's hover position. See Hover cursor.
 
-Mac screen picture:
-
-- Send to tablet: captures the whole screen (scaled to fit the tablet's screen on its side, whichever way the tablet is turned) and sends it to the tablet, which places it in the note as the Mac screen picture.
-- Remove: removes the Mac screen picture from the note.
-
-The tablet may:
-
-- Click and scroll here: whether pen taps and pen scrolls from the tablet click and scroll on the Mac. Off by default. See Mac switches.
-- Ask for screen pictures: whether the tablet may ask for the screen. Off by default. See Mac switches.
+Everything you need now and then is folded under Tablets and settings. Click that line to open it, and again to fold it. The window grows and shrinks with it, and moves up when it would reach below the screen.
 
 Tablets:
 
 - The tablets that may connect to this hub, each with the day it was paired or that it is connected now. Forget asks once more, then tells the hub to forget it. The hub closes that tablet's connections and it must pair again.
 - Pair a tablet: opens pairing on the hub for 3 minutes (POST /api/pair/arm with the local token) and counts down. While pairing is closed after failed tries, the panel says so and for how long. See Pairing a tablet.
+
+The tablet may:
+
+- Click and scroll here: whether pen taps and pen scrolls from the tablet click and scroll on the Mac. Off by default. See Mac switches.
+- Ask for screen pictures: whether the tablet may ask for the screen. Off by default. See Mac switches.
 
 At the bottom:
 
@@ -112,11 +112,13 @@ At the bottom:
 - Reports: opens the folder with the tablet's reports, from `kobodraw-hub info -json`, in Finder.
 - Restart hub: stops the hub, and a hub from another path that has its ports (see Starting the hub), and starts it again with the hub options of run once they have exited, then prints the ready block. The old hub saves and exports pending notes first, which can take a while in a cloud folder: after 15 seconds the console says it still saves, and the wait goes on, also through a config reload, until it exits. After 10 minutes the old hub must be stuck: the console says to quit kobodraw-hub in Activity Monitor and pick Restart hub again. Up to 0.12.4 the wait ended after 15 seconds without a new hub, so a hub that saved longer left no hub running at all, and a config reload during the wait did the same. With hub = false in run it does nothing and says so in the console.
 
+With the keyboard: Tab goes from one switch or button to the next, Space presses it, Escape closes the panel.
+
 The window is an hs.webview: panel.html is the page and panel.lua sends it the state and runs what it asks for. spoon.KoboDraw._debug.api.status() in the console returns the full status.
 
 ## The frame
 
-The frame is the rectangle on the Mac screen that the tablet screen maps onto. It always has the tablet's shape, 1264 by 1680. Whatever the tablet shows lands inside the frame on the Mac. Send to tablet always captures the whole screen, not only the frame.
+The frame is the rectangle on the Mac screen that the tablet screen maps onto. It always has the tablet's shape, 1264 by 1680. Whatever the tablet shows lands inside the frame on the Mac. Send screen always captures the whole screen, not only the frame.
 
 - By default it is the largest tablet shaped area centred on the screen.
 - Show it from the panel. A thin grey outline with a small "Kobo" label appears, plus two handles of the same size, 26 by 26 points.
@@ -139,7 +141,7 @@ A small button with a cross sits inside the top right corner of the frame whenev
 
 A tablet pairs once. It shows a one-time code of 16 letters and digits, like 7KQ2 M9XD 4RTA W8PN, and you type it on the Mac.
 
-1. On the Mac, press Pair a tablet in the panel. The hub then accepts a pairing request for 3 minutes; kobodraw-hub pair in a terminal does the same. Without this the hub refuses every request at once, shows no prompt, and the tablet says to choose Pair a tablet on the Mac first.
+1. On the Mac, press Pair a tablet in the panel, under Tablets and settings. The hub then accepts a pairing request for 3 minutes; kobodraw-hub pair in a terminal does the same. Without this the hub refuses every request at once, shows no prompt, and the tablet says to choose Pair a tablet on the Mac first.
 2. On the Kobo, tap Pair with Mac.
 3. The Mac shows a prompt: "<tablet name> (<its address>) wants to pair", with a code box and two buttons, Pair and Not now. Hammerspoon comes to the front for it, and the app you were in comes back afterwards.
 4. Type the code and press Pair, or Return. The hub checks the code format and match.
@@ -155,7 +157,7 @@ A tablet pairs once. It shows a one-time code of 16 letters and digits, like 7KQ
 
 ## Mac switches
 
-Two switches in the panel, saved with hs.settings so they survive a reload:
+Two switches in the panel, under Tablets and settings, saved with hs.settings so they survive a reload:
 
 - Click and scroll here (key kobodraw.allowMouse). Off by default. While it is off the overlay ignores every mouse message from the tablet.
 - Ask for screen pictures (key kobodraw.allowScreen). Off by default; a choice saved before keeps its value. While it is off the overlay answers a screenshot request from the tablet with {"t":"background","note":<id>,"error":"Screen pictures are off on the Mac. Turn on Ask for screen pictures in the KoboDraw panel there."}, which the tablet shows, and captures nothing.
@@ -172,7 +174,7 @@ When the tablet sends a selection with Send to computer, the hub saves it as an 
 
 ## Mac screen to tablet
 
-Send to tablet in the panel, or the screenshot button on the tablet, does this:
+Send screen in the panel, or the screenshot button on the tablet, does this:
 
 1. Hides the panel and every overlay window for a moment.
 2. Captures the whole screen and scales it to fit the tablet's screen lying on its side, also on a Retina screen and also while the tablet is upright: 1680 pixels wide on a screen that is wider in shape than the tablet (1680 x 1050 for 16:10), 1264 high on one that is narrower. With the tablet on its side that is the tablet's own scale, so the picture lines up with the mapping. Up to 0.11.0 an upright tablet got only the screen inside the frame.
@@ -180,7 +182,7 @@ Send to tablet in the panel, or the screenshot button on the tablet, does this:
 4. Flashes the whole screen white with a blue edge for a moment and shows the alert "Sending screen to tablet". This happens on every capture, also while the overlay is hidden, so a capture never goes unnoticed.
 5. Posts the PNG to the hub at /api/notes/<note id>/background with the local token. The hub sends it to the tablet, which puts it in the note as a locked picture (an Excalidraw image element) below the ink, fitted with its own proportions into the part of the page it showed when it asked (or shows now, when you sent it from the panel), from the top left corner. A new one replaces the earlier one. The picture is then part of the note: the live page shows it and it is saved and exported with the note. The overlay does not draw pictures; it skips image elements like other unknown types.
 
-- A request from the tablet is only served while Ask for screen pictures is on. Send to tablet in the panel works either way, since you start it yourself.
+- A request from the tablet is only served while Ask for screen pictures is on. Send screen in the panel works either way, since you start it yourself.
 - When no note is open on the tablet it shows "No note open on the tablet".
 - When the capture or the upload fails, an alert says so and the console shows why. When the tablet asked for the picture, it also gets {"t":"background","note":<id>,"error":"The Mac could not send its screen"}.
 - Hammerspoon needs the Screen Recording permission in System Settings, or the capture shows only the desktop.
