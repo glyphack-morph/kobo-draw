@@ -345,6 +345,18 @@ The live connection only runs while a note is open. To send notes you finished e
 3. A message says "Connecting to" the Mac and its address, then "Sending N notes to" the Mac. The screen waits meanwhile: at most about 5 seconds for each step of opening the connection, and about 10 seconds for each note the hub must confirm.
 4. At the end a message says which Mac got how many notes, that it already had every note, or why it failed: not paired with the Mac at that address, the certificate changed, the Mac forgot this tablet, or the connection broke after some notes (tap again to send the rest). When nothing answers at the address (no TCP connection, or it timed out) it asks where to sync instead (see "Where to sync").
 
+### Send notes from another plugin
+
+Another KOReader plugin or a user patch can have all notes sent that the Mac lacks, for example at the end of its own sync, in the reader or in the file manager:
+
+```lua
+UIManager:broadcastEvent(Event:new("KoboDrawSendNotes", function(result) ... end))
+```
+
+- It does what Sync notes now does with the Mac in use, but shows and asks nothing, never turns Wi-Fi on and does not send saved reports. Ink on the page that is not saved yet is saved first.
+- The callback runs once, before the broadcast returns, with `{ ok = true, sent = 2 }` or `{ ok = false, reason = ..., sent = 0 }`, where sent counts the notes the Mac confirmed. The reason is `not_paired`; `no_answer` (nothing answers at the address, there is no address, or Wi-Fi is off); `busy` (a note is open, which sends over its own connection, the pen is drawing, or pairing runs); or `failed`. Without Draw, or with a version before this event, the callback never runs.
+- The screen waits meanwhile: about 2 seconds when nothing answers, at most about 2 seconds for each step of opening the connection, then as long as the notes take, as with Sync notes now.
+
 ### Where to sync
 
 One question, "which Mac", serves the hold on the sync cell, Sync notes now and a sync that found no Mac (SyncNow:pick_mac, the one place that builds it). It lists each paired Mac by name and address, the one in use first and marked "in use" (or the address in use when no paired Mac is known there), then Find the Mac on this network and Type an address, then Cancel. Picking a Mac makes its address the hub address in use and syncs again. Find the Mac on this network and Type an address run the entries of the same name under Hub address (KoboDraw:find_mac, KoboDraw:type_address over the same edit_setting dialog); once they set an address, the sync starts again. Every window of these is modal, so over an open note it shows above the canvas.

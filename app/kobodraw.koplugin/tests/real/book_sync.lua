@@ -11,6 +11,8 @@ the changes kept for notes that are not open), without a hub: with the
 reader alone (the note's file takes the change and the reader's page shows
 it at its next paint, the book not opened again), with the book canvas
 open (a passive page shows it, the active page too), and on the sheet.
+Last, the event KoboDrawSendNotes, broadcast as another plugin does, gets
+one answer in the reader and in the file manager and shows nothing.
 ]]
 
 local D = dofile(os.getenv("KOBODRAW_REAL") .. "/tests/real/drive.lua")
@@ -178,6 +180,24 @@ local function main(ui)
         close(c)
         local back = store:load(id)
         T.truthy(back.by_id.macsheet and back.by_id.ownsheet, "both saved")
+    end)
+
+    T.case(tag .. ": KoboDrawSendNotes gets one answer in the reader and in the file manager", function()
+        local FileManager = require("apps/filemanager/filemanager")
+        local ReaderUI = require("apps/reader/readerui")
+        local function ask()
+            local answers, shown = {}, #UIManager._window_stack
+            UIManager:broadcastEvent(Event:new("KoboDrawSendNotes", function(r) answers[#answers + 1] = r end))
+            T.same(answers, { { ok = false, reason = "not_paired", sent = 0 } })
+            T.eq(#UIManager._window_stack, shown, "nothing shown")
+        end
+        ask()
+        local folder = ui.document.file:match("^(.*)/")
+        ui:onClose()
+        FileManager:showFiles(folder)
+        wait(1)
+        T.truthy(FileManager.instance and not ReaderUI.instance, "the file manager shows")
+        ask()
     end)
 
     T.case(tag .. ": nothing was logged as an error by the plugin", function()

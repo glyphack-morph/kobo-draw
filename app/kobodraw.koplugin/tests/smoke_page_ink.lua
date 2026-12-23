@@ -563,6 +563,43 @@ T.case("a flowing book: a new note all erased, then another font size, then the 
     UIManager:close(r)
 end)
 
+T.case("another plugin asks to send the notes: ink not saved yet is saved first; a stroke in progress is not cut", function()
+    local file = Env.data_dir .. "/Send.pdf"
+    io.open(file, "wb"):close()
+    local r = new_reader{ file = file, page = 3, title = "Send", md5 = "md5send" }
+    Env.ReaderUI.instance = r
+    local p = KoboDraw:new{ ui = r }
+    UIManager:show(r)
+    p:onReaderReady()
+    local SyncClient = require("kobodraw.sync")
+    local shared = p.shared
+    local net, push, wifi = shared.net, SyncClient.push_notes, Env.NetworkMgr.wifi
+    shared.net = { socket = net.socket, ssl = {} }
+    shared.macs:add{ fingerprint = string.rep("ab", 32), token = "t", hub = "Studio", host = "192.168.1.20" }
+    Env.NetworkMgr.wifi = true
+    local on_disk
+    SyncClient.push_notes = function()
+        local page = store:book_pages(p:open_book())[3]
+        on_disk = page and #store:load(page.id).elements
+        return { ok = true, sent = 1, total = 1, mac = { hub = "Studio" } }
+    end
+    local function ask()
+        local answer
+        p:onKoboDrawSendNotes(function(result) answer = result end)
+        return answer
+    end
+    T.truthy(draw({ 100, 300, 200, 300 }), "written")
+    T.eq(ask().reason, "busy", "the pen is down")
+    T.eq(on_disk, nil, "nothing sent")
+    lift(200, 300)
+    T.eq(next(store:book_pages(p:open_book())), nil, "not on disk yet")
+    T.same(ask(), { ok = true, sent = 1 })
+    T.eq(on_disk, 1, "saved before the notes went")
+    SyncClient.push_notes, shared.net, Env.NetworkMgr.wifi = push, net, wifi
+    p:onCloseDocument()
+    UIManager:close(r)
+end)
+
 T.case("a flowing book: a saved page gets its picture and anchor; background work waits for the pen; an outside write is kept", function()
     -- Page 7: the books of the fake reader are one book to the store.
     local epub = Env.data_dir .. "/Gallery.epub"

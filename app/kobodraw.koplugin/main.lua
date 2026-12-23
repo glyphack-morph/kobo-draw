@@ -360,6 +360,28 @@ end
 KoboDraw.onPosUpdate = KoboDraw.onPageUpdate
 KoboDraw.onSuspend = KoboDraw.onPageUpdate
 
+-- For other plugins and user patches: sends the notes the Mac lacks, on
+-- UIManager:broadcastEvent(Event:new("KoboDrawSendNotes", callback)). callback(result) is called once, before the event returns,
+-- with the result of SyncNow:run_quiet, which shows nothing. While a note
+-- is open or a stroke is drawn nothing is done (busy): an open note goes
+-- over its own connection, and the screen must not wait under the pen.
+function KoboDraw:onKoboDrawSendNotes(callback)
+    local result = { ok = false, reason = "busy", sent = 0 }
+    if not Canvas.current() and not PageNotes.stroke_down(self) then
+        local ok, answer = pcall(function()
+            PageNotes.flush_ink(self)
+            return self:sync_now_runner():run_quiet()
+        end)
+        if not ok then
+            logger.err("kobodraw: sending the notes for another plugin failed:", answer)
+            answer = { ok = false, reason = "failed", sent = 0 }
+        end
+        result = answer
+    end
+    callback(result)
+    return true
+end
+
 -- The page canvas left page n of `book` (a page turn or closing), whose
 -- note may have changed: the reader loads that note again at its next
 -- paint.

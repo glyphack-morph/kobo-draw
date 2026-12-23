@@ -392,6 +392,11 @@ function PageNotes.flush_ink(plugin)
     end
 end
 
+-- True while the pen draws a stroke on the page of the plugin's reader.
+function PageNotes.stroke_down(plugin)
+    return PageNotes.ink_on(plugin) and watch.ink.pen.down
+end
+
 -- True while the pen writes on the page in the plugin's reader.
 function PageNotes.ink_on(plugin)
     return watch.plugin == plugin and watch.ink ~= nil

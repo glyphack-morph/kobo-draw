@@ -11,10 +11,14 @@ Wi-Fi is only turned on by the tap that started it, as the sync cell on
 the canvas does, under the same waiting dialog with Cancel as Share by
 email. The screen waits while the notes go, with a message that says to
 which Mac and how many.
+
+run_quiet is the same sending for other plugins (the event
+KoboDrawSendNotes in main.lua): it shows and asks nothing.
 ]]
 
 local ButtonDialog = require("ui/widget/buttondialog")
 local InfoMessage = require("ui/widget/infomessage")
+local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local time = require("ui/time")
@@ -32,6 +36,13 @@ SyncNow.__index = SyncNow
 
 -- Seconds each step of opening the connection may take.
 SyncNow.OPEN_TIMEOUT = 5
+-- The same for run_quiet, where nobody is told why the screen waits.
+SyncNow.QUIET_OPEN_TIMEOUT = 2
+
+-- The reason run_quiet gives for the kinds of SyncClient.push_notes; the
+-- others are "failed".
+local QUIET_REASONS = { not_paired = "not_paired", unknown_mac = "not_paired", denied = "not_paired",
+    connect = "no_answer" }
 
 local function tell(text)
     UIManager:show(InfoMessage:new{ text = text, modal = true })
@@ -123,8 +134,8 @@ end
 
 -- Where to send, as { host, port, hub }: the hub address in use and the
 -- name of the paired Mac known there. With no address set and a single
--- paired Mac, that Mac's address becomes the one in use. nil after telling
--- the user to set an address first.
+-- paired Mac, that Mac's address becomes the one in use. nil when there is
+-- no address.
 function SyncNow:target()
     local s = self.shared
     local settings = s.settings
@@ -137,7 +148,6 @@ function SyncNow:target()
         end
     end
     if not host or host == "" then
-        tell(_("Set the hub address first."))
         return nil
     end
     local mac = s.macs:at_host(host)
@@ -146,6 +156,15 @@ function SyncNow:target()
         port = tonumber(settings:get("hub_port")) or Protocol.DEFAULT_PORT,
         hub = mac and mac.hub,
     }
+end
+
+-- target, telling the user to set an address first when there is none.
+function SyncNow:told_target()
+    local where = self:target()
+    if not where then
+        tell(_("Set the hub address first."))
+    end
+    return where
 end
 
 -- Runs fn once Wi-Fi is connected. When it is off, the tap that got here
@@ -185,10 +204,31 @@ end
 
 -- Sends to the hub address in use, once Wi-Fi is on. opts as for run.
 function SyncNow:go(opts)
-    local where = self:target()
+    local where = self:told_target()
     if where then
         self:when_connected(where, function() self:send(where, opts) end)
     end
+end
+
+-- Sends every note the hub lacks or holds an older copy of to the hub
+-- address in use, without a dialog, message or question, and only when
+-- Wi-Fi is connected already. Returns { ok = true, sent } or { ok = false,
+-- reason, sent } with the reason not_paired, no_answer (also without Wi-Fi
+-- or an address), busy (pairing) or failed. Unlike Sync notes now it sends
+-- no saved reports.
+function SyncNow:run_quiet()
+    local s = self.shared
+    if s.pair_run then
+        return { ok = false, reason = "busy", sent = 0 }
+    end
+    local missing = SyncClient.missing(s.macs, s.net)
+    local result = { ok = false, kind = missing or "connect" }
+    local where = not missing and NetworkMgr:isConnected() and self:target()
+    if where then
+        result = self:push(where, SyncNow.QUIET_OPEN_TIMEOUT)
+    end
+    return { ok = result.ok, sent = result.sent or 0,
+        reason = not result.ok and (QUIET_REASONS[result.kind] or "failed") or nil }
 end
 
 -- Shows a message in place of `info` (closing it when given) and paints
@@ -203,29 +243,24 @@ local function show_now(info, text)
     return info
 end
 
--- Opens the connection, sends the notes and tells the result. The stroke
--- connection is held closed meanwhile.
-function SyncNow:send(where, opts)
+-- Opens the connection and sends the notes, the stroke connection held
+-- closed meanwhile. timeout is for each step of opening; ids and on_count
+-- as for SyncClient.push_notes, whose result it returns.
+function SyncNow:push(where, timeout, ids, on_count)
     local s = self.shared
-    local info = show_now(nil, Messages.sync_connecting(where))
     s.sync:hold()
     local ok, result = pcall(SyncClient.push_notes, {
         net = s.net,
         host = where.host,
         port = where.port,
         macs = s.macs,
-        timeout = SyncNow.OPEN_TIMEOUT,
+        timeout = timeout,
         store = s.store,
         now = now_s,
-        ids = opts.ids,
-        on_count = function(total, mac)
-            if total > 0 then
-                info = show_now(info, Messages.sync_sending(total, mac.hub))
-            end
-        end,
+        ids = ids,
+        on_count = on_count,
     })
     s.sync:release()
-    UIManager:close(info)
     if not ok then
         logger.err("kobodraw: sync now failed:", result)
         result = { ok = false, kind = "lost", error = tostring(result), sent = 0 }
@@ -234,6 +269,19 @@ function SyncNow:send(where, opts)
     if result.kind == "denied" then
         s.sync:pairings_changed()
     end
+    return result
+end
+
+-- Sends the notes (push) with messages about it and tells the result.
+function SyncNow:send(where, opts)
+    local s = self.shared
+    local info = show_now(nil, Messages.sync_connecting(where))
+    local result = self:push(where, SyncNow.OPEN_TIMEOUT, opts.ids, function(total, mac)
+        if total > 0 then
+            info = show_now(info, Messages.sync_sending(total, mac.hub))
+        end
+    end)
+    UIManager:close(info)
     if result.kind == "connect" then
         -- Nobody answered: ask where to send instead. Nothing was sent, so
         -- every note still waits for the next sync.
@@ -272,7 +320,7 @@ function SyncNow:send_logs()
         return
     end
     local function go(log_path)
-        local where = self:target()
+        local where = self:told_target()
         if not where then return end
         self:when_connected(where, function()
             local path, save_error = log_path, nil

@@ -329,5 +329,61 @@ T.case("Sync notes now that finds no Mac asks where; another Mac gets the notes;
     Env.check_errors()
 end)
 
+-- Sends the event another plugin sends and returns the one answer.
+local function ask_to_send()
+    local answers, shown = {}, #Env.widgets
+    plugin:onKoboDrawSendNotes(function(result) answers[#answers + 1] = result end)
+    T.eq(#answers, 1, "one answer, before the event returns")
+    T.eq(#Env.widgets, shown, "nothing shown")
+    return answers[1]
+end
+
+T.case("another plugin asks to send the notes: nothing is shown, and the answer says how it went", function()
+    local c = fresh(true)
+    T.same(ask_to_send(), { ok = false, reason = "busy", sent = 0 }, "a note is open")
+    UIManager:close(c)
+    Env.tick()
+    while Env.top() do UIManager:close(Env.top()) end
+    -- Through the real sending: nobody listens at the address in use.
+    T.same(ask_to_send(), { ok = false, reason = "no_answer", sent = 0 })
+    local pushed
+    local real_push = SyncClient.push_notes
+    local answer = { ok = true, sent = 2, total = 2, mac = { hub = "Desk Mac" } }
+    SyncClient.push_notes = function(o)
+        pushed = o
+        return type(answer) == "function" and answer() or answer
+    end
+    T.same(ask_to_send(), { ok = true, sent = 2 })
+    T.eq(pushed.host, DESK, "the Mac in use, with two paired")
+    T.eq(pushed.ids, nil, "every note it lacks")
+    T.eq(pushed.timeout, 2)
+    T.eq(shared.sync.held, false)
+    for kind, reason in pairs({ connect = "no_answer", denied = "not_paired", unknown_mac = "not_paired",
+            cert_changed = "failed", lost = "failed" }) do
+        answer = { ok = false, kind = kind, sent = 1 }
+        T.same(ask_to_send(), { ok = false, reason = reason, sent = 1 }, kind)
+    end
+    answer = function() error("a fault") end
+    T.same(ask_to_send(), { ok = false, reason = "failed", sent = 0 }, "a fault")
+    T.eq(shared.sync.held, false)
+    -- Nothing goes out in these.
+    pushed = nil
+    shared.pair_run = {}
+    T.same(ask_to_send(), { ok = false, reason = "busy", sent = 0 }, "pairing")
+    shared.pair_run = nil
+    local connect = Env.NetworkMgr.runWhenConnected
+    Env.NetworkMgr.wifi = false
+    Env.NetworkMgr.runWhenConnected = function() error("Wi-Fi asked for") end
+    T.same(ask_to_send(), { ok = false, reason = "no_answer", sent = 0 }, "Wi-Fi off")
+    Env.NetworkMgr.wifi, Env.NetworkMgr.runWhenConnected = true, connect
+    plugin:use_hub("")
+    T.same(ask_to_send(), { ok = false, reason = "no_answer", sent = 0 }, "two Macs and no address")
+    shared.macs:remove(FP)
+    shared.macs:remove(OTHER)
+    T.same(ask_to_send(), { ok = false, reason = "not_paired", sent = 0 }, "no Mac")
+    T.eq(pushed, nil)
+    SyncClient.push_notes = real_push
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)
