@@ -192,9 +192,10 @@ local function main(ui)
             T.eq(#UIManager._window_stack, shown, "nothing shown")
         end
         ask()
-        local folder = ui.document.file:match("^(.*)/")
         ui:onClose()
-        FileManager:showFiles(folder)
+        -- A folder without books: the cover browser would read their covers
+        -- in the background, past the end of this run.
+        FileManager:showFiles(store.dir)
         wait(1)
         T.truthy(FileManager.instance and not ReaderUI.instance, "the file manager shows")
         ask()
