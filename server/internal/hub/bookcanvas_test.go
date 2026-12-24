@@ -549,6 +549,47 @@ func TestHubPagePictureArrivesLater(t *testing.T) {
 	}
 }
 
+// TestBookCanvasNoEmptyPages: a page of a flowing book with highlights
+// only, or one only a sheet's arrow reaches, is not in the file until the
+// hub holds its picture, and then it comes with it; ink shows at once, on
+// the outline of its page. A PDF page never waits.
+func TestBookCanvasNoEmptyPages(t *testing.T) {
+	const layout = "1339990873 68 1264x1680"
+	files, _ := openFiles(t.TempDir())
+	ex, _ := newExporter(t.TempDir(), true, files)
+	highlight := func(n *note.Note) *note.Note {
+		n.Elements[0].CustomData = json.RawMessage(`{"kobodraw":true,"kobodraw_highlight":{"text":"two words"}}`)
+		return n
+	}
+	own := note.New("own", "Classical Mechanics", 1)
+	own.Kobodraw.Book = epubPage("x", 1, layout).Kobodraw.Book
+	own.Elements = pageNoteOf("x", 1, "arrow").Elements
+	first, marked, inked := epubPage("n1", 1, layout), highlight(epubPage("n2", 4, layout, "hl")), epubPage("n3", 9, layout, "ink")
+	first.Kobodraw.Page.Reached = "own_arrow"
+	pics := map[*note.Note]string{}
+	for i, n := range []*note.Note{first, marked, inked} {
+		pics[n] = pagePicture(t, n, nil, testImage(t, "png", 4+i, 3))
+	}
+	got, _ := sceneOf(t, exportBook(t, ex, own, first, marked, inked))
+	if got["page_1"].ID != "" || got["page_4"].ID != "" || got["label_4"].ID != "" || got["n2_hl"].ID != "" ||
+		got["page_9"].Type != excalidraw.Rectangle || got["n3_ink"].ID == "" || got["own_arrow"].ID == "" {
+		t.Fatalf("without the pictures: %v", got)
+	}
+	for i, n := range []*note.Note{first, marked, inked} {
+		if _, _, err := files.put(n.ID(), pics[n], "", testImage(t, "png", 4+i, 3)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ = sceneOf(t, exportBook(t, ex, own, first, marked, inked))
+	if got["page_1"].FileID != pics[first] || got["page_4"].FileID != pics[marked] || got["page_9"].FileID != pics[inked] || got["n2_hl"].ID == "" {
+		t.Errorf("with the pictures: %v", got)
+	}
+	pdf := highlight(pageNoteOf("p1", 2, "hl"))
+	if got, _ := sceneOf(t, exportBook(t, ex, pdf)); got["page_2"].Type != excalidraw.Image || got["p1_hl"].ID == "" {
+		t.Errorf("a PDF page: %v", got)
+	}
+}
+
 // TestHubPageAnchorKept: the anchor of a page (where it is in the book's
 // text) reaches the book file, in both kinds of export: the label names
 // the chapter and the page element keeps the text; an edit of the ink in

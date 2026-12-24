@@ -38,6 +38,17 @@ T.case("the web link of a book is the first one in its identifiers, without what
     T.eq(Book.web_link("ISBN:978 123\nURI:http://ex.org/a\nhttps://ex.org/b"), "http://ex.org/a")
 end)
 
+T.case("a page block keeps the names of the ink that reached it, when they are not too long", function()
+    local function reached(v)
+        return Book.page({ n = 1, w = 2, h = 3, reached = v }).reached
+    end
+    T.eq(reached("own_a own_b"), "own_a own_b")
+    T.eq(Book.encode_page(Book.page({ n = 1, w = 2, h = 3, reached = "own_a" })).reached, "own_a")
+    for _, v in ipairs({ "", 7, false, {}, string.rep("a", Book.REACHED_MAX + 1) }) do
+        T.eq(reached(v), nil)
+    end
+end)
+
 T.case("the book block survives save, load and an encode round trip", function()
     local note = Ink.new_note{ id = "n1", name = "Rose", created = 1, updated = 1, book = BOOK }
     local t = codec.decode(codec.encode(note:to_table()))

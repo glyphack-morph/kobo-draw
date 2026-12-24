@@ -290,14 +290,14 @@ end)
 T.case("a line for a note the tablet does not have makes nothing", function()
     local c = open(3)
     local doc = { type = "excalidraw", elements = { stroke_el("mac6", 100, 100, 90) },
-        kobodraw = { id = "20261218-120000-hub6", name = "Mechanics p. 6", created = 3, updated = 3,
+        kobodraw = { id = "20261218-120000-hub6", name = "Mechanics p. 9", created = 3, updated = 3,
             book = { title = book.title, file = book.file, id = book.id },
-            page = { n = 6, w = 600, h = 840, of = 10 } } }
+            page = { n = 9, w = 600, h = 840, of = 10 } } }
     hub({ t = "update", note = doc.kobodraw.id, el = stroke_el("x", 1, 1, 1) })
     hub({ t = "delete", note = doc.kobodraw.id, ids = { "x" } })
     hub({ t = "note", note = doc })
     T.falsy(store:exists(doc.kobodraw.id), "no file")
-    T.eq(store:find_page(book, 6), nil, "page 6 has no note")
+    T.eq(store:find_page(book, 9), nil, "page 9 has no note")
     T.eq(c.note.id, p3.id, "the canvas as it was")
     close(c)
 end)

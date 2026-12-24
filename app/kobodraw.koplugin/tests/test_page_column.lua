@@ -120,3 +120,22 @@ T.case("the sheet shows an empty note a screen above y 0, else its content with 
     T.same({ Column.sheet_span({ 0, 100, 400, 300 }, 800, 20) }, { -480, 320 })
     T.same({ Column.sheet_span({ 0, -2000, 400, -1500 }, 800, 20) }, { -2020, 0 })
 end)
+
+T.case("ink touches a box with a part of its line, not with the box around it", function()
+    local function line(...)
+        local p = { ... }
+        local el = { type = "freedraw", x = p[1], y = p[2], points = {} }
+        local box = { p[1], p[2], p[1], p[2] }
+        for i = 1, #p, 2 do
+            el.points[#el.points + 1] = { p[i] - p[1], p[i + 1] - p[2] }
+            box = { math.min(box[1], p[i]), math.min(box[2], p[i + 1]), math.max(box[3], p[i]), math.max(box[4], p[i + 1]) }
+        end
+        return Column.touches(el, box, 0, 0, 100, 200)
+    end
+    T.truthy(line(50, 50), "a dot")
+    T.truthy(line(-50, 100, 150, 100), "through it, both ends outside")
+    T.falsy(line(90, -30, 130, 60), "past the corner")
+    T.falsy(line(120, 50, 300, 90), "beside it")
+    T.truthy(line(150, 50, 150, 210, 90, 190), "with its last part")
+    T.truthy(Column.touches({ type = "text", x = 90, y = 190 }, { 90, 190, 150, 240 }, 0, 0, 100, 200), "a text with its box")
+end)

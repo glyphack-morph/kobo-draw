@@ -693,7 +693,7 @@ T.case("a flowing book: a saved page gets its picture and anchor; background wor
     os.remove(store:page_picture(note))
     T.truthy(draw({ 100, 400, 200, 400 }), "written again")
     lift(200, 400)
-    PageNotes.Pages.new(p, book):fill_pages({ 7 }, true)
+    PageNotes.Pages.new(p, book):fill_pages({ 7 })
     Env.advance(PageNotes.PICTURE_WAIT + 0.1)
     T.falsy(store:has_file(id, store:load(id).page.picture), "not while the pen holds the note")
     -- Someone else writes the note meanwhile (the pages with highlights):

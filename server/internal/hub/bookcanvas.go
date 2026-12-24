@@ -481,11 +481,17 @@ func (e *exporter) renderBook(id string, notes []*note.Note) bookRender {
 	r := bookRender{shown: slices.Clone(own), name: bookName(notes)}
 	var columns []note.CanvasColumn
 	for _, ns := range layouts {
-		pages := note.BookPages(ns, e.allPages)
-		for i, p := range pages {
+		var pages []note.CanvasPage
+		for _, p := range note.BookPages(ns, e.allPages, own...) {
+			p.Picture = e.pagePicture(p.Notes)
+			p.Anchor = note.PageAnchor(p.Notes)
+			// A page of a flowing book comes with its picture: until that
+			// is here only ink shows without it, never an empty page.
+			if ns[0].PageOf().Layout != "" && p.Picture == "" && !e.allPages && !p.Noted() {
+				continue
+			}
 			r.shown = append(r.shown, p.Notes...)
-			pages[i].Picture = e.pagePicture(p.Notes)
-			pages[i].Anchor = note.PageAnchor(p.Notes)
+			pages = append(pages, p)
 		}
 		if len(pages) > 0 {
 			columns = append(columns, note.CanvasColumn{Layout: ns[0].PageOf().Layout, Pages: pages})
@@ -507,7 +513,7 @@ func (e *exporter) renderBook(id string, notes []*note.Note) bookRender {
 
 // pagePicture returns the picture of a page that its notes name
 // (Page.Picture) and the hub holds the bytes of, the first such; "" for
-// none, and the page shows as an outline until its bytes arrive (see
+// none, and a page with ink shows as an outline until its bytes arrive (see
 // storeFile).
 func (e *exporter) pagePicture(notes []*note.Note) string {
 	for _, n := range notes {

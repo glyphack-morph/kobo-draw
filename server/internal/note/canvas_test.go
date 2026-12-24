@@ -124,8 +124,8 @@ func byID(els []excalidraw.Element) map[string]excalidraw.Element {
 
 func TestBookCanvasLayout(t *testing.T) {
 	const w, h = 100.0, 200.0
-	// Page 1: ink left of, right of and far below the page.
-	p1 := pageNote("n1", 1, w, h, 1, rect("a", -300, 10), rect("b", w+50, 20), rect("c", 10, h+500))
+	// Page 1: ink on, left of, right of and far below the page.
+	p1 := pageNote("n1", 1, w, h, 1, rect("on", 40, 40), rect("a", -300, 10), rect("b", w+50, 20), rect("c", 10, h+500))
 	empty := pageNote("n2", 2, w, h, 2)
 	p3 := pageNote("n3", 3, w, h, 3, rect("a", 5, 5))
 	pages := note.BookPages([]*note.Note{p3, empty, p1}, false)
@@ -171,6 +171,90 @@ func TestBookCanvasLayout(t *testing.T) {
 	if err := plain.Validate(); err != nil {
 		t.Error(err)
 	}
+}
+
+// penLine is a line through pts, in the note's units.
+func penLine(id string, pts ...[2]float64) excalidraw.Element {
+	el := excalidraw.Defaults(excalidraw.Freedraw)
+	el.ID, el.X, el.Y = id, pts[0][0], pts[0][1]
+	for _, p := range pts {
+		el.Points = append(el.Points, [2]float64{p[0] - el.X, p[1] - el.Y})
+	}
+	return el
+}
+
+// TestBookPagesRule: the pages of a book canvas are those with ink on
+// them, also ink that starts beside the page or at another page or sheet,
+// and those with highlights. Ink that touches no page keeps its place
+// without the page.
+func TestBookPagesRule(t *testing.T) {
+	const w, h, gap = 320.0, 400.0, 10.0
+	mark := rect("hl", 5, 5)
+	mark.CustomData = []byte(`{"kobodraw_highlight":{"text":"two words"}}`)
+	gone := rect("gone", 5, 5)
+	gone.IsDeleted = true
+	sheet := note.New("own", "Mechanics", 1)
+	sheet.Elements = []excalidraw.Element{penLine("arrow", [2]float64{0, 0}, [2]float64{0, 50}), gone}
+	for _, tc := range []struct {
+		name  string
+		notes []*note.Note
+		want  string
+	}{
+		{"ink on the page", []*note.Note{pageNote("n", 3, w, h, 1, rect("a", 5, 5))}, "3"},
+		{"a highlight only", []*note.Note{pageNote("n", 3, w, h, 1, mark)}, "3"},
+		{"ink in the margin only", []*note.Note{pageNote("n", 3, w, h, 1, rect("a", w+20, 5))}, "3 bare"},
+		{"an arrow from the margin onto the page",
+			[]*note.Note{pageNote("n", 3, w, h, 1, rect("a", w+90, 5), penLine("s", [2]float64{w + 80, 5}, [2]float64{w - 5, 40}))}, "3"},
+		{"a stroke whose box meets the page and whose line does not",
+			[]*note.Note{pageNote("n", 3, w, h, 1, penLine("s", [2]float64{w - 3, -8}, [2]float64{w + 30, 60}))}, "3 bare"},
+		{"an arrow from the margin of a page to the next", []*note.Note{
+			pageNote("n", 3, w, h, 1, penLine("s", [2]float64{w + 50, 100}, [2]float64{w + 50, h + gap + 50}, [2]float64{w - 50, h + gap + 100})),
+			pageNote("m", 4, w, h, 2)}, "3 bare, 4 joined"},
+		{"a stroke up to the page before", []*note.Note{
+			pageNote("n", 4, w, h, 1, penLine("s", [2]float64{50, 50}, [2]float64{50, -gap - 50})),
+			pageNote("m", 3, w, h, 2)}, "3, 4 joined"},
+		{"ink in the gap reaches no other page", []*note.Note{
+			pageNote("n", 3, w, h, 1, penLine("s", [2]float64{50, 50}, [2]float64{50, h + 5})),
+			pageNote("m", 4, w, h, 2)}, "3"},
+		{"a page looked at or wiped", []*note.Note{pageNote("n", 3, w, h, 1, gone)}, ""},
+		{"a page the sheet's arrow reaches", []*note.Note{reached(pageNote("n", 1, w, h, 1), "own_other own_arrow")}, "1"},
+		{"a page of a sheet's arrow erased since", []*note.Note{reached(pageNote("n", 1, w, h, 1), "own_gone")}, ""},
+	} {
+		var got []string
+		for _, p := range note.BookPages(tc.notes, false, sheet) {
+			s := fmt.Sprint(p.N)
+			if p.Bare {
+				s += " bare"
+			}
+			if p.Joined {
+				s += " joined"
+			}
+			got = append(got, s)
+		}
+		if s := strings.Join(got, ", "); s != tc.want {
+			t.Errorf("%s: pages %q, want %q", tc.name, s, tc.want)
+		}
+	}
+
+	// A page that ink joins to the one before lies under it as on the
+	// tablet, so the arrow ends where it was drawn; the place between
+	// belongs to the nearer page. The next page has the usual gap.
+	n, m := pageNote("n", 3, w, h, 1, penLine("s", [2]float64{w + 50, 100}, [2]float64{w + 50, h + gap + 50}, [2]float64{w - 50, h + gap + 100})), pageNote("m", 4, w, h, 2)
+	c, layout, _ := note.BookCanvas("book-1", "Mechanics", n.Kobodraw.Book, nil,
+		[]note.CanvasColumn{{Pages: note.BookPages([]*note.Note{n, m, pageNote("k", 5, w, h, 3, mark)}, false)}}, "")
+	got := byID(c.Elements)
+	if got["page_3"].ID != "" || got["label_3"].ID == "" || got["n_s"].Y != 100 || got["page_4"].Y != h+gap || got["page_5"].Y < 2*h+gap+note.PageGap {
+		t.Errorf("joined pages: %+v", got)
+	}
+	if layout.At(5, h) != "n" || layout.At(5, h+gap) != "m" || layout.At(5, 3*h) != "k" {
+		t.Errorf("blocks %+v", layout.Blocks)
+	}
+}
+
+// reached marks n as a page ink of a sheet reached (Page.Reached).
+func reached(n *note.Note, ids string) *note.Note {
+	n.Kobodraw.Page.Reached = ids
+	return n
 }
 
 func TestBookCanvasIDsAreUnique(t *testing.T) {
@@ -225,7 +309,7 @@ func TestBookCanvasSheetsAndColumns(t *testing.T) {
 	second := note.New("own2", "Second", 2)
 	second.Elements = []excalidraw.Element{rect("x", 0, 0)}
 	empty := note.New("own3", "Empty", 3)
-	p1 := pageNote("n1", 1, 100, 200, 5, rect("a", -20, -50))
+	p1 := pageNote("n1", 1, 100, 200, 5, rect("a", -20, -50), rect("on", 5, 5))
 	q1 := pageNote("q1", 1, 300, 400, 4, rect("a", 0, 0))
 	c, _, _ := note.BookCanvas("book-1", "My book", own.Kobodraw.Book, []*note.Note{own, empty, second},
 		[]note.CanvasColumn{{Layout: "new", Pages: note.BookPages([]*note.Note{p1}, false)}, {Layout: "old", Pages: note.BookPages([]*note.Note{q1}, false)}}, "")
@@ -380,7 +464,7 @@ func TestBookCanvasBlocksAllPages(t *testing.T) {
 // that is no file id, or of a note that is no page note, does not.
 func TestPagePicture(t *testing.T) {
 	const pic = "0f3a9c1e5b7d2468ace013579bdf2468ace01357"
-	n, err := note.Decode([]byte(pageDoc(`{"n":68,"w":1264,"h":1680,"layout":"77 120 1264x1680","picture":"` + pic + `"}`)))
+	n, err := note.Decode([]byte(pageDoc(`{"n":68,"w":1264,"h":1680,"layout":"77 120 1264x1680","picture":"` + pic + `","reached":"own_a own_b"}`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +476,7 @@ func TestPagePicture(t *testing.T) {
 	}
 	b, _ := n.Encode()
 	back, err := note.Decode(b)
-	if err != nil || !bytes.Contains(b, []byte(`"picture":"`+pic+`"`)) || !back.Kobodraw.Equal(n.Kobodraw) {
+	if err != nil || !bytes.Contains(b, []byte(`"picture":"`+pic+`","reached":"own_a own_b"`)) || !back.Kobodraw.Equal(n.Kobodraw) {
 		t.Fatalf("read back: %v %s", err, b)
 	}
 	c := n.Clone()

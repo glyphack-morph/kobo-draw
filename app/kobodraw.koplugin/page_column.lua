@@ -146,6 +146,28 @@ function Column.sheet_span(box, screen, margin)
     return min(box[2] - margin, bottom - screen), bottom
 end
 
+-- True when the element `el` with the box `box` (Note:bbox), in the units
+-- of its note, reaches into x1..x2, y1..y2 there: a stroke, line or arrow
+-- with a part of its line, any other element with its box. The hub's rule
+-- too (Element.Touches in svg.go).
+function Column.touches(el, box, x1, y1, x2, y2)
+    if box[3] < x1 or box[1] > x2 or box[4] < y1 or box[2] > y2 then
+        return false
+    end
+    local points = el.points
+    if not points or not points[1] or (el.angle or 0) ~= 0 then
+        return true
+    end
+    local last = points[1]
+    for __, p in ipairs(points) do
+        if Geometry.segment_in_box(el.x + last[1], el.y + last[2], el.x + p[1], el.y + p[2], x1, y1, x2, y2) then
+            return true
+        end
+        last = p
+    end
+    return false
+end
+
 -- The viewport of a page's note for the column viewport cv: the note's
 -- page lies at the page's top, k column units per note unit.
 function Column.note_view(cv, top, k)

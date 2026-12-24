@@ -315,7 +315,7 @@ T.case("one page at a time: write, turn with the page keys, close; the ink shows
         loads = loads + 1
         return load(...)
     end
-    again.pages:fill_page(3, true)
+    again.pages:fill_page(3)
     store.load = load
     T.eq(loads, 0, "a page with its picture is not read again")
     T.eq(cre.page, 1, "crengine is back where it was")
@@ -522,7 +522,7 @@ T.case("Draw on this page where an old note lies asks: the page's own note, the 
     Env.check_errors()
 end)
 
-T.case("an old note without an anchor gets one when its layout shows again, without a picture", function()
+T.case("a note without an anchor and picture gets both when its layout shows again", function()
     doc.size = 12
     local layout = FlowingPage.layout(doc)
     local old = assert(store:new_page(os.time(), book, { n = 6, w = 600, h = 800, of = 30, layout = layout }))
@@ -549,9 +549,9 @@ T.case("an old note without an anchor gets one when its layout shows again, with
     Env.tick()
     local got = store:load(old.id)
     T.eq(got.page.anchor and got.page.anchor.from, "/body/w[165]", "where page 6 starts")
-    T.eq(got.page.picture, nil, "no picture: that comes only after the canvas left the page")
+    T.truthy(store:page_picture(got), "and its picture")
     T.eq(#got.elements, 1, "the ink as it was")
-    T.truthy(sent[1] == old.id, "sent to the hub")
+    T.truthy(require("util").arrayContains(sent, old.id), "sent to the hub")
     plugin.shared.sync.send_saved = send_saved
     doc.size = 16
     go_to(10)
@@ -564,6 +564,31 @@ T.case("an old note without an anchor gets one when its layout shows again, with
     T.truthy(found, "listed at the page that holds it now: " .. table.concat(texts, ", "))
     doc.size = 12
     store:delete(old.id)
+end)
+
+T.case("the canvas closed while the Mac was connected: the picture made after it goes there too, once", function()
+    local sync, quiet, runs = plugin.shared.sync, plugin.send_quietly, 0
+    function plugin:send_quietly(opts)
+        runs = runs + 1
+        T.eq(opts.limit, 10)
+        T.truthy(store:page_picture(assert(store:load(store:book_pages(book, FlowingPage.layout(doc))[9].id))), "written by then")
+    end
+    for _, live in ipairs({ true, false }) do
+        go_to(9)
+        local c = open_page()
+        c.note:apply(require("kobodraw.ink").change({}, { require("kobodraw.excalidraw").box(live and "r1" or "r2", "rectangle",
+            "#1e1e1e", 2, 0, 0, 5, 5, 1, 1) }))
+        c.autosaver:mark_dirty()
+        sync.was_ready, sync.unsent = live, false
+        close(c)
+        T.eq(runs, live and 0 or 1, "the reader shows first")
+        for _ = 1, 10 do
+            Env.advance(1)
+        end
+        T.eq(runs, 1, "with the Mac there, and not again without it")
+    end
+    plugin.send_quietly = quiet
+    store:delete(store:book_pages(book, FlowingPage.layout(doc))[9].id)
 end)
 
 T.case("deleting the whole note of the book deletes the notes of every layout and their pictures", function()

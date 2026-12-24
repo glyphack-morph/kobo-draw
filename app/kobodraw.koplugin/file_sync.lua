@@ -274,19 +274,26 @@ function FileSync:_get(item)
 end
 
 function FileSync:_put(item)
-    local data, mime = self.sync.store:read_file(item.note, item.file)
+    return FileSync.put(self.link, self.mac.token, self.sync.store, item)
+end
+
+-- Sends the bytes of the picture item.file of the note item.note on an
+-- open files connection and waits for the answer. Returns true, or nil and
+-- a failure { kind, error }.
+function FileSync.put(link, token, store, item)
+    local data, mime = store:read_file(item.note, item.file)
     if not data then
         return nil, { kind = "refused", error = "no bytes" }
     end
     if #data > FileSync.MAX_BYTES then
         return nil, { kind = "refused", error = "too large" }
     end
-    local head = Protocol.put_file_line(item.note, item.file, mime, #data, self.mac.token)
-    local ok, err = send_all(self.link, head .. data)
+    local head = Protocol.put_file_line(item.note, item.file, mime, #data, token)
+    local ok, err = send_all(link, head .. data)
     if not ok then
         return nil, { kind = "lost", error = tostring(err) }
     end
-    local reply, failure = read_reply(self.link)
+    local reply, failure = read_reply(link)
     if not reply then
         return nil, failure
     end

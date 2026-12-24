@@ -262,6 +262,10 @@ function Messages.sync_result(result, where, note_name)
         if result.sent == 0 and (result.unreadable or 0) > 0 then
             return T(_("Nothing was sent to %1 at %2."), name, where.host) .. unreadable_text(result)
         end
+        if result.sent == 0 and (result.pictures or 0) > 0 then
+            return T(_("%1 at %2 had every note and lacked some pictures. Pictures sent: %3."), name, where.host,
+                result.pictures)
+        end
         if result.sent == 0 then
             return T(_("%1 at %2 already has every note from this tablet. Nothing was sent."), name, where.host)
         end

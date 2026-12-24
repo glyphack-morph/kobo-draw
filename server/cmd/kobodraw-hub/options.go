@@ -100,7 +100,7 @@ var options = []option{
 		func(c *hub.Config, v bool) { c.NoDailyLink = v }, func(c hub.Config) bool { return c.NoDailyLink }),
 	{
 		name: "book-pages", kind: "choice", def: func() string { return hub.BookPagesNoted },
-		help: "pages a book canvas shows: noted (the pages with notes) or all (every page of the book; slow in Obsidian for a long book)",
+		help: "pages a book canvas shows: noted (the pages with ink on them or highlights) or all (every page of the book; slow in Obsidian for a long book)",
 		set: func(c *hub.Config, v string) error {
 			if v != hub.BookPagesNoted && v != hub.BookPagesAll {
 				return fmt.Errorf("use %s or %s", hub.BookPagesNoted, hub.BookPagesAll)

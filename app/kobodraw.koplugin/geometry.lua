@@ -195,6 +195,22 @@ function Geometry.dist_sq_point_segment(px, py, ax, ay, bx, by)
     return qx * qx + qy * qy
 end
 
+-- True when the segment (ax, ay) to (bx, by) has a part in the box x1..x2,
+-- y1..y2: what is left of it between the box's sides, first across, then
+-- down.
+function Geometry.segment_in_box(ax, ay, bx, by, x1, y1, x2, y2)
+    local from, to = 0, 1
+    local function cut(at, d, low, high)
+        if d == 0 then
+            return at >= low and at <= high
+        end
+        local t1, t2 = (low - at) / d, (high - at) / d
+        from, to = max(from, min(t1, t2)), min(to, max(t1, t2))
+        return from <= to
+    end
+    return cut(ax, bx - ax, x1, x2) and cut(ay, by - ay, y1, y2)
+end
+
 -- Writes the top left corners of the square stamps covering the segment
 -- (x1, y1) to (x2, y2) into `out` as x, y pairs and returns the stamp count.
 -- Stamps are half a width apart, so neighbours overlap, and the last one

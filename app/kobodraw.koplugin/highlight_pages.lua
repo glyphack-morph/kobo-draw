@@ -193,14 +193,14 @@ end
 -- The book when the pass can run now, else nil and why not: a reader
 -- that keeps highlights, the pen holding no notes (PageNotes.pen_busy:
 -- "canvas" while a canvas is open, "ink" while the pen writes on the
--- page), the pages of a flowing book able to show.
-function HighlightPages:ready()
+-- page; `asked` as there), the pages of a flowing book able to show.
+function HighlightPages:ready(asked)
     local ui = self.ui
     if not (ui and ui.document and Highlights.supported(ui)) then
         return nil
     end
     local PageNotes = package.loaded["kobodraw.page_notes"]
-    local busy = PageNotes and PageNotes.pen_busy()
+    local busy = PageNotes and PageNotes.pen_busy(asked)
     if busy then
         return nil, busy
     end
@@ -370,7 +370,7 @@ function HighlightPages:page(work, n)
     elseif wanted[1] then
         work.rec.pages[n] = sig
         if work.layout then
-            work.pages:fill_pages({ n }, true)
+            work.pages:fill_pages({ n })
         end
     else
         work.rec.pages[n] = HighlightPages.NONE .. sig
@@ -446,9 +446,10 @@ end
 
 -- Runs the pass at once for at most `budget` seconds (BUDGET by
 -- default): the book closes, or KOReader saves the book's settings, which
--- the record goes with. What is left waits for the next moment.
-function HighlightPages:now(budget)
-    local book = self:ready()
+-- the record goes with, or the notes are sent (`asked`, see ready). What
+-- is left waits for the next moment.
+function HighlightPages:now(budget, asked)
+    local book = self:ready(asked)
     if not book then
         return
     end

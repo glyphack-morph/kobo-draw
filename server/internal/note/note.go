@@ -585,6 +585,9 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 			if page.Picture == "" {
 				page.Picture = sp.Picture
 			}
+			if page.Reached == "" {
+				page.Reached = sp.Reached
+			}
 			if page.Anchor == (Anchor{}) {
 				page.Anchor = sp.Anchor
 			}

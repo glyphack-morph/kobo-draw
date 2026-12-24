@@ -301,9 +301,34 @@ function CanvasColumn.install(Canvas)
         if e.images then
             e.images:free()
         end
+        if e.autosaver then
+            self:note_reach(e)
+        end
         self.column.held[e.n] = nil
         if e.autosaver then
             self.pages:left(e.n)
+        end
+    end
+
+    -- Tells the pages (Pages:note_reached) which other pages the ink of a
+    -- held page or of the free sheet reaches onto, such as an arrow drawn
+    -- from a remark to a page. On the sheet only what starts on it counts:
+    -- the drawings of highlights grow down past its bottom.
+    function Canvas:note_reach(e)
+        local L, note = self.column.layout, e.note
+        local origin, k = self:entry_origin(e), e.k
+        local b1, b2 = L:band(e.n)
+        for __, el in ipairs(note and note.elements or {}) do
+            local box = note:bbox(el)
+            local y1, y2 = origin + box[2] * k, origin + box[4] * k
+            if (y1 < b1 or y2 >= b2) and not Highlights.is(el) and (e.n > 0 or origin + el.y * k < b2) then
+                for __, n in ipairs(L:pages_in(y1, y2, e.n)) do
+                    local top = (L:top(n) - origin) / k
+                    if n > 0 and n ~= e.n and Column.touches(el, box, 0, top, L.w / k, top + L:height(n) / k) then
+                        self.pages:note_reached(n, e.n == 0 and note.id .. "_" .. el.id or nil)
+                    end
+                end
+            end
         end
     end
 
@@ -739,6 +764,9 @@ function CanvasColumn.install(Canvas)
         end
         local middle = self:middle_page()
         for n, e in pairs(col.held) do
+            if (e.autosaver or n == col.active) and not self.deleting then
+                self:note_reach(e)
+            end
             if (e.autosaver or n == col.active) and n ~= middle then
                 self.pages:left(n)
             end

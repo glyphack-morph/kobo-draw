@@ -580,6 +580,44 @@ T.case("the Book button under the toggles closes the column, saved, on the page 
     Env.check_errors()
 end)
 
+T.case("an arrow from beside a page onto the next: that page gets a note, for its picture; ink in the margin gives none", function()
+    local c = open(8)
+    Env.stroke({ 400, 300, 400, 500, 400, 720 }, { after = 0.1 })
+    close(c)
+    T.eq(store:find_page(book, 9), nil, "beside page 9 only")
+    c = open(8)
+    Env.stroke({ 400, 300, 400, 690, 150, 720 }, { after = 0.1 })
+    T.eq(c.note.page.n, 8)
+    close(c)
+    local note = store:load(assert(store:find_page(book, 9)))
+    T.eq(#note.elements, 0)
+    T.eq(note.page.reached, nil, "the Mac sees page 8's ink on it by itself")
+    T.truthy(store:has_book_notes(book))
+end)
+
+T.case("an arrow from the free sheet onto page 1 is named in page 1's note, once, with its other content kept", function()
+    plugin:book_note_id(book)
+    local names
+    for i = 1, 2 do
+        reader:handleEvent(Event:new("GotoPage", 1))
+        reader.view.state.page = 1
+        plugin:onKoboDrawBookNote()
+        Env.tick()
+        local c = Canvas.current()
+        T.eq(c.column.active, 0, "the sheet")
+        pan(c, 0, -500, 6)
+        local __, y1 = c.column.layout:screen_rect(1, c:column_view())
+        T.truthy(y1 > 100 and y1 < 700, "page 1 in view at " .. y1)
+        Env.stroke({ 150, y1 - 60, 150, y1 + 40 }, { after = 0.1 })
+        Env.stroke({ 250, y1 - 90, 260, y1 - 60 }, { after = 0.1 })
+        T.eq(c.column.active, 0)
+        local els = c.note.elements
+        names = (names and names .. " " or "") .. c.note.id .. "_" .. els[#els - 1].id
+        close(c)
+        T.eq(store:load(assert(store:find_page(book, 1))).page.reached, names, "opening " .. i)
+    end
+end)
+
 T.case("the setting switches between the two ways", function()
     Env.choose_setting(plugin, "Notes beside a page", "One page at a time")
     T.eq(settings:get("page_notes"), "page")

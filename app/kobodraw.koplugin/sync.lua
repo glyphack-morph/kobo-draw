@@ -131,6 +131,9 @@ function SyncClient.new(opts)
         view_throttle = Protocol.Throttle.new(Protocol.VIEW_INTERVAL),
         resend = {},
         active_id = nil,
+        -- Set by stop and send_saved (PageNotes.send_after).
+        was_ready = false,
+        unsent = false,
         snapshot_due = false,
         last_snapshot = -math.huge,
         -- State and queued count last handed to on_status.
@@ -240,6 +243,8 @@ end
 
 function SyncClient:stop()
     self.enabled = false
+    -- For PageNotes.send_after: whether the hub was there until now.
+    self.was_ready, self.unsent = self.state == "ready", false
     self:_store_changes()
     self:_forget_find()
     if self.seen_due and not self.busy() then
@@ -458,10 +463,13 @@ end
 
 -- The note `id` changed on disk outside a canvas (the picture of its
 -- page): its file goes to the hub once the pen is away. Not connected,
--- the comparison at the next welcome sends it.
+-- the comparison at the next welcome sends it; `unsent` says there is one
+-- since the client stopped.
 function SyncClient:send_saved(id)
     if self.state == "ready" then
         self:_resend_once(id)
+    else
+        self.unsent = true
     end
 end
 
@@ -1273,6 +1281,56 @@ local function snapshot_id(msg)
     return type(id) == "string" and id or nil
 end
 
+-- Sends the bytes of the pictures the hub lacks, `need` being the need list
+-- of its welcome: those the store holds, and with `ids` only those of
+-- these notes. They go on a files connection of their own (file_sync.lua).
+-- stop: when to stop, in opts.now's seconds, or nil. A picture the hub
+-- refuses is skipped. Returns how many went, and a failure { kind, error }
+-- when the rest could not be sent.
+local function push_pictures(opts, mac, need, ids, stop)
+    local wanted
+    if ids then
+        wanted = {}
+        for _, id in ipairs(ids) do
+            wanted[id] = true
+        end
+    end
+    local todo = {}
+    for _, ref in ipairs(type(need) == "table" and need or {}) do
+        if type(ref) == "table" and type(ref.note) == "string" and type(ref.file) == "string"
+                and (not wanted or wanted[ref.note]) and opts.store:has_file(ref.note, ref.file) then
+            todo[#todo + 1] = ref
+        end
+    end
+    if not todo[1] then
+        return 0
+    end
+    local link, failure = Tls.open(opts.net, opts.host, tonumber(opts.port) or Protocol.DEFAULT_PORT, opts.macs,
+        opts.timeout or 3)
+    if not link then
+        return 0, { kind = "lost", error = failure.error or failure.kind }
+    end
+    local sent = 0
+    for _, ref in ipairs(todo) do
+        local left = stop and stop - opts.now() or math.huge
+        if left <= 0 then
+            failure = { kind = "time" }
+            break
+        end
+        link:settimeout(math.min(FileSync.STEP_TIMEOUT, left))
+        local ok
+        ok, failure = FileSync.put(link, mac.token, opts.store, ref)
+        if ok then
+            sent = sent + 1
+        elseif failure.kind ~= "refused" then
+            break
+        end
+        failure = nil
+    end
+    link:close()
+    return sent, failure
+end
+
 -- Reads lines until the hub confirms the note `id`: an ack, or a note line
 -- with its merged copy when the hub holds changes the tablet's copy lacks.
 -- Merged copies of any note are folded into store. Other lines are
@@ -1319,6 +1377,10 @@ end
 -- tablet's note. Each note goes as it loads (Store:load), so a file that
 -- broke after it was listed or checked is never sent; unreadable counts
 -- those, which are left out of total like a note whose file is gone.
+-- After the notes go the bytes of the pictures the hub lacks
+-- (push_pictures), those of the notes just sent and any older ones;
+-- `pictures` counts them, and the kind is "time" or "lost" when not all
+-- went, so the caller tries again.
 -- A denied token is removed from macs.
 function SyncClient.push_notes(opts)
     local link, mac, welcome = open_session(opts)
@@ -1333,6 +1395,7 @@ function SyncClient.push_notes(opts)
     end
     link:settimeout(SyncClient.FETCH_TIMEOUT)
     local stop = opts.limit and opts.now() + opts.limit
+    local shows_pictures = false
     for _, id in ipairs(ids) do
         local left = stop and stop - opts.now()
         if left and left <= 0 then
@@ -1369,9 +1432,30 @@ function SyncClient.push_notes(opts)
             if answer == "merged" then
                 result.merged = result.merged + 1
             end
+            local page = note.page
+            shows_pictures = shows_pictures or page and page.picture ~= nil or note:file_ids()[1] ~= nil
         end
     end
     link:close()
+    if welcome.files == true then
+        local need = welcome.need
+        if shows_pictures then
+            -- The hub says what it lacks of the notes just sent in the
+            -- welcome of a new connection.
+            local again, failed, now_welcome = open_session(opts)
+            if not again then
+                failed.total, failed.sent = result.total, result.sent
+                return failed
+            end
+            again:close()
+            need = now_welcome.need
+        end
+        local failure
+        result.pictures, failure = push_pictures(opts, mac, need, opts.ids, stop)
+        if failure then
+            result.ok, result.kind, result.error = false, failure.kind, failure.error
+        end
+    end
     return result
 end
 

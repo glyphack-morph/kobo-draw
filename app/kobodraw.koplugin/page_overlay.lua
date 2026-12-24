@@ -39,7 +39,7 @@ so a paint only looks it up). That page shows a grey flag under the
 right one for it, never its ink: the words moved, and old ink is never
 drawn over other text. Notes in this book lists it at that page. The
 first paint of each layout tells the plugin (opts.layout_shown) so the
-notes of that layout get their anchor (PageNotes.fill_anchors).
+notes of that layout get their anchor and picture (PageNotes.fill_lacking).
 
 A page note's page lies at x 0..page.w, y 0..page.h in note units, so the
 note shows with the scale zoom * native page width / page.w, its origin on

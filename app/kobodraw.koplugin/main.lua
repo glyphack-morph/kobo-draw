@@ -239,7 +239,7 @@ function KoboDraw:page_notes_opts()
     return { ui = self.ui, store = self.shared.store, settings = self.shared.settings,
         book = function() return self:open_book() end,
         open_other = function(id) PageNotes.open_other(self, id) end,
-        layout_shown = function(layout) PageNotes.fill_anchors(self, layout) end }
+        layout_shown = function(layout) PageNotes.fill_lacking(self, layout) end }
 end
 
 function KoboDraw:onDispatcherRegisterActions()
@@ -320,12 +320,13 @@ function KoboDraw:onCloseWidget()
 end
 
 -- The book closes: after the pen's ink is saved, the pages with
--- highlights are brought up to date one last time (KOReader's
+-- highlights are brought up to date and get their pictures one last time (KOReader's
 -- SaveSettings comes after the document is gone).
 function KoboDraw:onCloseDocument()
     PageNotes.detach(self)
     if self.highlight_pages then
         self.highlight_pages:closing()
+        PageNotes.fill_now(HighlightPages.BUDGET)
     end
 end
 
@@ -363,9 +364,22 @@ end
 KoboDraw.onPosUpdate = KoboDraw.onPageUpdate
 KoboDraw.onSuspend = KoboDraw.onPageUpdate
 
+-- Writes at once, for about `budget` seconds, what still waits to be
+-- written of the open book's page notes: the ink on the page, the pages
+-- with highlights and the pictures of the pages, so the Mac gets each page
+-- with its content.
+function KoboDraw:finish_pages(budget)
+    local t0 = time.now()
+    PageNotes.flush_ink(self)
+    if self.highlight_pages then
+        self.highlight_pages:now(budget, true)
+    end
+    PageNotes.fill_now(budget - time.to_s(time.now() - t0))
+end
+
 -- Sends the notes the Mac lacks without a tap, and returns the result of
--- SyncNow:run_quiet; opts as there. Ink on the page that is not saved yet
--- is saved first. While a note is open or a stroke is drawn nothing is
+-- SyncNow:run_quiet; opts as there. What is not written yet of the open
+-- book's page notes is written first (finish_pages). While a note is open or a stroke is drawn nothing is
 -- done (busy): an open note goes over its own connection, and the screen
 -- must not wait under the pen.
 function KoboDraw:send_quietly(opts)
@@ -373,7 +387,6 @@ function KoboDraw:send_quietly(opts)
         return { ok = false, reason = "busy", sent = 0 }
     end
     local ok, result = pcall(function()
-        PageNotes.flush_ink(self)
         return self:sync_now_runner():run_quiet(opts)
     end)
     if not ok then
@@ -1817,6 +1830,7 @@ function KoboDraw:sync_now_runner()
         use_hub = function(host) self:use_hub(host) end,
         find_mac = function(after) self:find_mac(after) end,
         type_address = function(after) self:type_address(after) end,
+        prepare = function(budget) self:finish_pages(budget) end,
     }
 end
 

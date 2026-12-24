@@ -101,7 +101,7 @@ clips                                     folder for clips sent from the tablet 
 reports          <data>/reports           folder for reports received from the tablet; default <data>/reports
 obsidian         true                     write notes and clips as name.excalidraw.md for the Obsidian Excalidraw plugin (the default; at start the hub replaces its own .excalidraw exports); -obsidian=false writes plain .excalidraw files
 no-daily-link    false                    with -obsidian, do not link a new note's file to the daily note of its creation day
-book-pages       noted                    pages a book canvas shows: noted (the pages with notes) or all (every page of the book; slow in Obsidian for a long book)
+book-pages       noted                    pages a book canvas shows: noted (the pages with ink on them or highlights) or all (every page of the book; slow in Obsidian for a long book)
 no-discovery     false                    do not answer the tablet's search for hubs on the network (UDP on the -tcp port number); the tablet then needs the address typed
 ```
 <!-- hub-help:end -->

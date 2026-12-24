@@ -388,6 +388,13 @@ T.case("status is reported once per change, not on every pass", function()
     T.same(seen, { "ready:0" })
     c:stop()
     T.same(seen, { "ready:0", "off:0" })
+    -- What PageNotes.send_after asks: was the hub there, is anything new.
+    T.eq(c.was_ready, true)
+    T.eq(c.unsent, false)
+    c:send_saved("n")
+    T.eq(c.unsent, true)
+    c:stop()
+    T.eq(c.was_ready, false)
 end)
 
 local function ready_client(live, store, busy)
@@ -1093,6 +1100,58 @@ T.case("a merged copy from the hub confirms the note and goes into the store", f
     T.eq(result.sent, 1)
     T.eq(result.merged, 1)
     T.same(got.store.merged, { "z", "a" })
+end)
+
+-- A store whose note "a" has the picture PIC of its page, and a fake hub
+-- that answers each connection of a push in turn; `lost` breaks it at the
+-- picture.
+local PIC = string.rep("ab", 20)
+local function push_picture(lost, extra)
+    local png = Fakes.png(3, 2, "page")
+    local store = push_store({ { id = "a", updated = 5 } })
+    local load = store.load
+    store.load = function(self, id)
+        local note, err, kind = load(self, id)
+        if note then
+            note.page = { n = 1, w = 2, h = 3, layout = "l", picture = PIC }
+        end
+        return note, err, kind
+    end
+    store.has_file = function(_, id, file) return id == "a" and file == PIC end
+    store.read_file = function() return png, "image/png" end
+    local need = '"need":[{"note":"a","file":"' .. PIC .. '"},{"note":"z","file":"' .. PIC .. '"}],"files":true}\n'
+    local known = extra and extra.known or "[]"
+    local replies = '{"t":"welcome","proto":3,"known":' .. known .. "," .. (known == "[]" and '"files":true}\n' .. ack("a")
+        .. '{"t":"welcome","proto":3,"known":[],' or "") .. need
+        .. (lost and "" or '{"t":"file_stored","note":"a","file":"' .. PIC .. '"}\n')
+    local result, conn = push_with(replies, { store = store, limit = extra and extra.limit })
+    return result, conn, png
+end
+
+T.case("the picture of a page goes after its note, on the word of the hub about what it lacks", function()
+    local result, conn, png = push_picture()
+    T.truthy(result.ok, tostring(result.error))
+    T.eq(result.sent, 1)
+    T.eq(result.pictures, 1, "the hub's other wish is not here")
+    local at = conn.sent:find('"put_file"', 1, true)
+    T.truthy(at and at > conn.sent:find('"note"', 1, true), "after the note")
+    T.eq(conn.sent:sub(-#png), png, "its bytes")
+    -- A note sent before without its picture: only the picture goes.
+    result = push_picture(false, { known = '[{"id":"a","updated":5}]' })
+    T.truthy(result.ok, tostring(result.error))
+    T.eq(result.sent, 0)
+    T.eq(result.pictures, 1)
+end)
+
+T.case("a picture that did not go makes the push fail, so it is tried again", function()
+    local result = push_picture(true)
+    T.falsy(result.ok)
+    T.eq(result.kind, "lost")
+    T.eq(result.sent, 1)
+    -- The clock of push_with moves 1 second each time it is read.
+    result = push_picture(false, { limit = 3 })
+    T.falsy(result.ok)
+    T.eq(result.kind, "time")
 end)
 
 T.case("a note whose file is gone is skipped and not counted", function()

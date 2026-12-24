@@ -24,7 +24,11 @@ and
            text between them (both left out on the last page; at most
            ANCHOR_TEXT_MAX bytes), chapter the title of its chapter
            (optional). Unlike n it holds in every layout
-           (flowing_page.lua) }
+           (flowing_page.lua),
+           reached = the ink of the book's own note that reached onto the
+           page on the canvas, "<note id>_<element id>" with a space
+           between two (Pages:mark_reached): the Mac shows the page for
+           it while that ink is there }
 A page note is never the book's note: there is one of each page at most,
 and in a flowing book one of each page of each layout.
 
@@ -237,8 +241,12 @@ function Book.page(t)
     end
     local picture = require("kobodraw.ink").valid_file_id(t.picture) and t.picture or nil
     return { n = t.n, w = t.w, h = t.h, of = Book.page_number(t.of), layout = str(t.layout), picture = picture,
-        anchor = Book.anchor(t.anchor) }
+        anchor = Book.anchor(t.anchor), reached = str(t.reached) and #t.reached <= Book.REACHED_MAX and t.reached or nil }
 end
+
+-- The most bytes the reached field of a page block takes (the hub's limit
+-- too).
+Book.REACHED_MAX = 4096
 
 -- The longest xpointer an anchor keeps, in bytes (the hub's limit too).
 Book.XPOINTER_MAX = 1024
@@ -359,7 +367,7 @@ end
 function Book.encode_page(p)
     local anchor = p.anchor and Book.encode_anchor(p.anchor) or nil
     return codec.object({ n = p.n, w = p.w, h = p.h, of = p.of, layout = p.layout, picture = p.picture,
-        anchor = anchor })
+        anchor = anchor, reached = p.reached })
 end
 
 -- References to a place in the book.

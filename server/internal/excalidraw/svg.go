@@ -67,6 +67,13 @@ func (e *Element) Bounds() (minX, minY, maxX, maxY float64) {
 // bounds is the box the element covers on the page, turned with it.
 func (e *Element) bounds() box {
 	pad := e.drawWidth() / 2
+	b := pointBox(e.turned())
+	return box{b.minX - pad, b.minY - pad, b.maxX + pad, b.maxY + pad}
+}
+
+// turned returns the points of a stroke, line or arrow, else the corners
+// of the element's box, turned with it.
+func (e *Element) turned() [][2]float64 {
 	pts := [][2]float64{{e.X, e.Y}, {e.X + e.Width, e.Y}, {e.X, e.Y + e.Height}, {e.X + e.Width, e.Y + e.Height}}
 	if e.linear() {
 		pts = e.abs()
@@ -79,8 +86,46 @@ func (e *Element) bounds() box {
 			pts[i] = [2]float64{cx + dx*c - dy*s, cy + dx*s + dy*c}
 		}
 	}
-	b := pointBox(pts)
-	return box{b.minX - pad, b.minY - pad, b.maxX + pad, b.maxY + pad}
+	return pts
+}
+
+// Touches reports whether the element reaches into the box x1..x2, y1..y2:
+// a stroke, line or arrow with a point or a part between two points, any
+// other element with its own box.
+func (e *Element) Touches(x1, y1, x2, y2 float64) bool {
+	b := e.bounds()
+	if b.maxX < x1 || b.minX > x2 || b.maxY < y1 || b.minY > y2 {
+		return false
+	}
+	if !e.linear() {
+		return true
+	}
+	pts := e.turned()
+	for i, p := range pts {
+		if q := pts[max(i-1, 0)]; crosses(q[0], q[1], p[0], p[1], x1, y1, x2, y2) {
+			return true
+		}
+	}
+	return false
+}
+
+// crosses reports whether the line from ax, ay to bx, by has a part in the
+// box x1..x2, y1..y2: what is left of it between the box's sides, first
+// across, then down.
+func crosses(ax, ay, bx, by, x1, y1, x2, y2 float64) bool {
+	from, to := 0.0, 1.0
+	for _, s := range [][4]float64{{ax, bx - ax, x1, x2}, {ay, by - ay, y1, y2}} {
+		at, d, low, high := s[0], s[1], s[2], s[3]
+		if d == 0 {
+			if at < low || at > high {
+				return false
+			}
+			continue
+		}
+		t1, t2 := (low-at)/d, (high-at)/d
+		from, to = max(from, min(t1, t2)), min(to, max(t1, t2))
+	}
+	return from <= to
 }
 
 // drawWidth is the line width the element is drawn with. Freedraw follows

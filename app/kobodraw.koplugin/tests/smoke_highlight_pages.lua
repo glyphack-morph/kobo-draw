@@ -280,6 +280,23 @@ T.case("EPUB: a hand-made highlight on page 7 gets a note of this layout and the
     T.same(texts(PageOverlay.page_items(plugin:page_notes_opts())), { "p. 2" })
 end)
 
+T.case("EPUB: a page highlighted just now has its note and its picture before the notes are sent, and when the book closes", function()
+    local layout = FlowingPage.layout(doc)
+    for _, how in ipairs({ { 11, function() plugin:finish_pages(2) end }, { 13, function() plugin:onCloseDocument() end } }) do
+        local n = how[1]
+        local xp = "/p[" .. n .. "]/l[2]/w[1].0"
+        table.insert(reader.annotation.annotations, { pos0 = xp, pos1 = "/p[" .. n .. "]/l[2]/w[2].1", text = "now",
+            page = xp, drawer = "lighten", color = "yellow", datetime = "2026-12-20 12:1" .. n % 10 .. ":00" })
+        plugin:onAnnotationsModified()
+        how[2]()
+        local p = store:book_pages(book, layout)[n]
+        T.truthy(p and store:page_picture(store:load(p.id)), "page " .. n)
+        table.remove(reader.annotation.annotations)
+    end
+    plugin:onReaderReady()
+    settle(plugin)
+end)
+
 T.case("EPUB: nothing runs in scroll mode; switching back runs it", function()
     local layout = FlowingPage.layout(doc)
     table.insert(reader.annotation.annotations, { pos0 = "/p[9]/l[2]/w[1].0", pos1 = "/p[9]/l[2]/w[2].1",

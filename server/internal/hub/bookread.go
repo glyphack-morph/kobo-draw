@@ -278,7 +278,7 @@ func customKeys(el excalidraw.Element) []string {
 // isHighlight reports whether el is the tablet's copy of a highlight of
 // the book, which the tablet makes from the book's highlights.
 func isHighlight(el excalidraw.Element) bool {
-	return slices.Contains(customKeys(el), "kobodraw_highlight")
+	return note.IsHighlight(el)
 }
 
 // plainInk reports whether el carries nothing of the tablet's own in its

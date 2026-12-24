@@ -50,13 +50,18 @@ func (b *Book) Key() string {
 // with the notes written on it (none for a page without notes). Picture is
 // the file id of a picture of the page to show under them, "" for none
 // (see pageElement). Anchor is where the page is in the book's text, the
-// zero Anchor for none (see PageAnchor).
+// zero Anchor for none (see PageAnchor). Bare is a page that only has ink
+// beside it: its ink shows, the page does not. Joined is a page that lies
+// under the one before it, when that one shows, as on the tablet, since ink
+// reaches from one to the other (see BookPages).
 type CanvasPage struct {
 	N       int
 	W, H    float64
 	Notes   []*Note
 	Picture string
 	Anchor  Anchor
+	Bare    bool
+	Joined  bool
 }
 
 // PageAnchor returns the anchor of a page that its notes give, the first
@@ -86,14 +91,98 @@ func noted(n *Note) bool {
 	return slices.ContainsFunc(n.Elements, func(el excalidraw.Element) bool { return !el.IsDeleted })
 }
 
+// IsHighlight reports whether el is the tablet's copy of a highlight of
+// the book.
+func IsHighlight(el excalidraw.Element) bool {
+	var custom struct {
+		Highlight json.RawMessage `json:"kobodraw_highlight"`
+	}
+	json.Unmarshal(el.CustomData, &custom)
+	return custom.Highlight != nil
+}
+
+// Noted reports whether the page holds more than copies of highlights.
+func (p *CanvasPage) Noted() bool {
+	return slices.ContainsFunc(p.Notes, func(n *Note) bool {
+		return slices.ContainsFunc(n.Elements, func(el excalidraw.Element) bool { return !el.IsDeleted && !IsHighlight(el) })
+	})
+}
+
+// tabletGap is the gap between two pages on the tablet's canvas, as a
+// share of the page's width (Column.GAP_SHARE in page_column.lua).
+const tabletGap = 1.0 / 32
+
+// inkOnPages says, from the page notes of one layout by page, which pages
+// have ink on them or a highlight (on), ink that starts at another page
+// included, with the pages placed as on the tablet's canvas; and which
+// pages such ink joins to the one before (joined). Ink of the sheets
+// counts where the tablet found it on a page (Page.Reached).
+func inkOnPages(byPage map[int][]*Note, sheets []*Note) (on, joined map[int]bool) {
+	on, joined = map[int]bool{}, map[int]bool{}
+	drawn := map[string]bool{}
+	for _, s := range sheets {
+		for _, el := range s.Elements {
+			if !el.IsDeleted {
+				drawn[CanvasPrefix(s.ID())+el.ID] = true
+			}
+		}
+	}
+	for n, notes := range byPage {
+		for _, s := range notes {
+			on[n] = on[n] || slices.ContainsFunc(strings.Fields(s.PageOf().Reached), func(id string) bool { return drawn[id] })
+			own := s.PageOf()
+			height := func(m int) float64 {
+				if other := byPage[m]; len(other) > 0 {
+					return other[0].PageOf().H * own.W / other[0].PageOf().W
+				}
+				return own.H
+			}
+			for _, el := range s.Elements {
+				if el.IsDeleted {
+					continue
+				}
+				_, y1, _, y2 := el.Bounds()
+				on[n] = on[n] || IsHighlight(el) || el.Touches(0, 0, own.W, own.H)
+				top := own.H + own.W*tabletGap
+				for m := n + 1; top <= y2 && m-n < maxReach; m++ {
+					if el.Touches(0, top, own.W, top+height(m)) {
+						on[m] = true
+						for j := n + 1; j <= m; j++ {
+							joined[j] = true
+						}
+					}
+					top += height(m) + own.W*tabletGap
+				}
+				bottom := -own.W * tabletGap
+				for m := n - 1; m >= 1 && bottom >= y1 && n-m < maxReach; m-- {
+					if el.Touches(0, bottom-height(m), own.W, bottom) {
+						on[m] = true
+						for j := m + 1; j <= n; j++ {
+							joined[j] = true
+						}
+					}
+					bottom -= height(m) + own.W*tabletGap
+				}
+			}
+		}
+	}
+	return on, joined
+}
+
+// maxReach bounds how many pages on ink is looked for.
+const maxReach = 1000
+
 // BookPages returns the pages a book canvas shows, in page order, from the
-// page notes of one book. By default only the pages with a noted page
-// note; with all every page from 1 to the greatest page count or page
-// number the notes give. A page takes the size its first page note (oldest
+// page notes of one book, sheets being the book's own notes. By default
+// the pages with ink on them, also ink that only reaches onto the page
+// from another page or a sheet, and the pages with highlights; a page
+// whose note has ink only beside the page comes Bare, so no ink is lost.
+// With all every page from 1 to the greatest page count or page number
+// the notes give. A page takes the size its first page note (oldest
 // first) gives; a page without one that of the nearest page that has one,
 // the lower one on a tie. Only page notes with elements are listed with
-// their page.
-func BookPages(notes []*Note, all bool) []CanvasPage {
+// their page, but for a page only ink from elsewhere reaches.
+func BookPages(notes []*Note, all bool, sheets ...*Note) []CanvasPage {
 	byPage := map[int][]*Note{}
 	last := 0
 	for _, n := range notes {
@@ -109,6 +198,7 @@ func BookPages(notes []*Note, all bool) []CanvasPage {
 			}
 		}
 	})
+	on, joined := inkOnPages(byPage, sheets)
 	var out []CanvasPage
 	add := func(n int) {
 		size := byPage[nearest(known, n)]
@@ -120,6 +210,11 @@ func BookPages(notes []*Note, all bool) []CanvasPage {
 				page.Notes = append(page.Notes, m)
 			}
 		}
+		if on[n] && len(page.Notes) == 0 {
+			page.Notes = byPage[n]
+		}
+		page.Bare = !all && !on[n]
+		page.Joined = joined[n]
 		if all || len(page.Notes) > 0 {
 			out = append(out, page)
 		}
@@ -326,6 +421,9 @@ func BookCanvas(id, name string, book *Book, sheets []*Note, columns []CanvasCol
 		under, labels, ink = append(under, u...), append(labels, l...), append(ink, k...)
 		if pdf != "" {
 			for _, p := range col.Pages {
+				if p.Bare {
+					continue
+				}
 				links = append(links, excalidraw.EmbeddedFile{ID: PageFileID(id, prefix+strconv.Itoa(p.N)), Raw: fmt.Sprintf("[[%s#page=%d]]", pdf, p.N)})
 			}
 		}
@@ -364,11 +462,13 @@ type area struct{ x1, y1, x2, y2 float64 }
 //
 // x stays as in the page notes, so ink on, left and right of a page stays
 // there. Each page's block (its rect, its label and all of its ink) starts
-// PageGap below the bottom of the block before it; the first page lies at
-// y 0. The ink of a page note is moved by its page's offset and otherwise
+// PageGap below the bottom of the blocks before it; the first page lies at
+// y 0. A joined page (CanvasPage.Joined) lies under the page before it as
+// on the tablet, so the ink between the two is where it was drawn. A bare
+// page has its room and its label, and no page element. The ink of a page note is moved by its page's offset and otherwise
 // copied as it is.
 func column(c *Note, id, prefix string, pages []CanvasPage, linked bool, layout *BookLayout) (under, labels, ink []excalidraw.Element, b area, bands []Block) {
-	y := 0.0
+	y, end := 0.0, 0.0
 	for i, p := range pages {
 		n := prefix + strconv.Itoa(p.N)
 		label := stampText("label_"+n, pageLabel(p), int64(p.N))
@@ -384,10 +484,17 @@ func column(c *Note, id, prefix string, pages []CanvasPage, linked bool, layout 
 			els = append(els, moved...)
 			c.took(pn)
 		}
-		if i > 0 {
-			y += PageGap - top
-		} else {
+		before := end + PageGap/2 // the middle between this block and the one before
+		joined := p.Joined && i > 0 && pages[i-1].N == p.N-1
+		switch {
+		case i == 0:
 			b.y1 = top
+		case joined:
+			y += pages[i-1].H + p.W*tabletGap
+			before = y - p.W*tabletGap/2
+			b.y1 = min(b.y1, y+top)
+		default:
+			y = end + PageGap - top
 		}
 		for j := range els {
 			els[j].Y += y
@@ -396,14 +503,19 @@ func column(c *Note, id, prefix string, pages []CanvasPage, linked bool, layout 
 			layout.Notes[pn.ID()] = Offset{DY: y}
 		}
 		if len(p.Notes) > 0 {
-			bands = append(bands, Block{Note: p.Notes[0].ID(), Y1: y + top - PageGap/2, Y2: y + bottom + PageGap/2})
+			if joined && len(bands) > 0 {
+				bands[len(bands)-1].Y2 = before
+			}
+			bands = append(bands, Block{Note: p.Notes[0].ID(), Y1: before, Y2: max(end, y+bottom) + PageGap/2})
 		}
 		ink = append(ink, els...)
 		label.Y = y - label.Height - stampGap
 		labels = append(labels, label)
-		under = append(under, pageElement(id, n, p, y, linked))
+		if !p.Bare {
+			under = append(under, pageElement(id, n, p, y, linked))
+		}
 		b.x2 = max(b.x2, p.W)
-		y += bottom
+		end = max(end, y+bottom)
 	}
 	if len(bands) > 0 {
 		bands[0].Y1, bands[len(bands)-1].Y2 = -Unbounded, Unbounded

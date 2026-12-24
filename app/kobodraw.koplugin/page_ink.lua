@@ -229,10 +229,10 @@ end
 
 -- True while the pen writes or is near, or a held note waits to be saved:
 -- work on the book's notes in the background waits then
--- (PageNotes.pen_busy).
-function PageInk:busy()
+-- (PageNotes.pen_busy). `asked`: the pen being near does not count.
+function PageInk:busy(asked)
     local pen = self.pen
-    return pen.down or now_s() - pen.near < PEN_NEAR or next(self.held) ~= nil
+    return pen.down or not asked and now_s() - pen.near < PEN_NEAR or next(self.held) ~= nil
 end
 
 -- True when the reader is the topmost widget shown, under toasts (the

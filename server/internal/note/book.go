@@ -20,6 +20,7 @@ const (
 	maxBookFileID = 256
 	maxBookLink   = 2048
 	maxLayout     = 200
+	maxReached    = 4096 // bytes, the tablet's limit too (Book.REACHED_MAX)
 	// The limits of a page's anchor, the tablet's too (Book.anchor in
 	// book.lua): an xpointer, the page's text and its chapter, in bytes.
 	maxXPointer      = 1024
@@ -139,6 +140,10 @@ type Page struct {
 	Layout  string  `json:"layout,omitempty"`
 	Picture string  `json:"picture,omitempty"`
 	Anchor  Anchor  `json:"anchor,omitzero"`
+	// Reached names the ink of the book's own notes that reached onto the
+	// page on the tablet, as the book canvas names it (CanvasPrefix and
+	// the element's id), with a space between two; see BookPages.
+	Reached string `json:"reached,omitempty"`
 }
 
 // Anchor is where the page of a page note of a flowing book is in the
@@ -208,6 +213,7 @@ func decodePage(raw json.RawMessage) *Page {
 	var f struct {
 		N, W, H, Of             json.Number
 		Layout, Picture, Anchor json.RawMessage
+		Reached                 json.RawMessage
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &f) != nil {
 		return nil
@@ -231,6 +237,10 @@ func decodePage(raw json.RawMessage) *Page {
 		p.Picture = picture
 	}
 	p.Anchor = decodeAnchor(f.Anchor)
+	var reached string
+	if json.Unmarshal(f.Reached, &reached) == nil && len(reached) <= maxReached {
+		p.Reached = reached
+	}
 	return p
 }
 

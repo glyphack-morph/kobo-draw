@@ -39,6 +39,10 @@ SyncNow.__index = SyncNow
 SyncNow.OPEN_TIMEOUT = 5
 -- The same for run_quiet, where nobody is told why the screen waits.
 SyncNow.QUIET_OPEN_TIMEOUT = 2
+-- Seconds the pages of the open book that still wait for their picture may
+-- take before the notes are sent (prepare): after a tap, and for run_quiet.
+SyncNow.PREPARE = 10
+SyncNow.QUIET_PREPARE = 2
 -- Seconds all the notes may take before the device sleeps. The newest go
 -- first; the rest goes at the next sleep.
 SyncNow.SLEEP_LIMIT = 10
@@ -60,9 +64,10 @@ end
 -- macs, pair_run), use_hub(host) switches the hub address in use,
 -- find_mac(after) and type_address(after) are the Hub address menu's
 -- Find the Mac on this network and Type an address, which call after()
--- once the address in use changed.
+-- once the address in use changed. prepare(budget) finishes what still
+-- waits to be written of the open book's notes, so it goes along.
 function SyncNow.new(opts)
-    return setmetatable({ shared = opts.shared, use_hub = opts.use_hub, find_mac = opts.find_mac,
+    return setmetatable({ prepare = opts.prepare, shared = opts.shared, use_hub = opts.use_hub, find_mac = opts.find_mac,
         type_address = opts.type_address }, SyncNow)
 end
 
@@ -231,6 +236,9 @@ function SyncNow:run_quiet(opts)
     local missing = SyncClient.missing(s.macs, s.net)
     local result = { ok = false, kind = missing or "connect" }
     local where = not missing and NetworkMgr:isConnected() and self:target()
+    if where then
+        self.prepare(SyncNow.QUIET_PREPARE)
+    end
     if where and opts.only_new and self:has_all(where) then
         result = { ok = true }
     elseif where then
@@ -307,6 +315,7 @@ end
 function SyncNow:send(where, opts)
     local s = self.shared
     local info = show_now(nil, Messages.sync_connecting(where))
+    self.prepare(SyncNow.PREPARE)
     local result = self:push(where, SyncNow.OPEN_TIMEOUT, opts.ids, function(total, mac)
         if total > 0 then
             info = show_now(info, Messages.sync_sending(total, mac.hub))
