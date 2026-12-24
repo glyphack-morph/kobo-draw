@@ -12,7 +12,9 @@ reader alone (the note's file takes the change and the reader's page shows
 it at its next paint, the book not opened again), with the book canvas
 open (a passive page shows it, the active page too), and on the sheet.
 Last, the event KoboDrawSendNotes, broadcast as another plugin does, gets
-one answer in the reader and in the file manager and shows nothing.
+one answer in the reader and in the file manager and shows nothing, and
+KOReader sleeps with Send notes before sleep on, with its own sockets and
+LuaSec against an address that takes the connection and then says nothing.
 ]]
 
 local D = dofile(os.getenv("KOBODRAW_REAL") .. "/tests/real/drive.lua")
@@ -199,6 +201,43 @@ local function main(ui)
         wait(1)
         T.truthy(FileManager.instance and not ReaderUI.instance, "the file manager shows")
         ask()
+    end)
+
+    T.case(tag .. ": Send notes before sleep: a Mac that does not answer holds up the sleep for about 2 seconds", function()
+        local socket = require("socket")
+        local silent = assert(socket.bind("127.0.0.1", 0))
+        local shared, port = plugin.shared, settings:get("hub_port")
+        local sleeps, sleep = 0, Device.simulateSuspend
+        Device.simulateSuspend = function(self)
+            sleeps = sleeps + 1
+            sleep(self)
+        end
+        local function suspend()
+            local from = socket.gettime()
+            sleeps = 0
+            UIManager.event_handlers.Suspend()
+            local took = socket.gettime() - from
+            wait(1)
+            T.eq(sleeps, 1, "sleeps once")
+            UIManager.event_handlers.Resume()
+            wait(0.5)
+            return took
+        end
+        shared.macs:add({ fingerprint = string.rep("ab", 32), token = "t", hub = "Silent", host = "127.0.0.1" })
+        settings:set("hub_port", (select(2, silent:getsockname())))
+        plugin:use_hub("127.0.0.1")
+        local off = suspend()
+        settings:set("send_before_sleep", true)
+        local on = suspend()
+        D.note("seconds before the sleep, off and on:", off, on)
+        T.truthy(on > 1.5 and on < 4, "one step of 2 seconds: " .. on)
+        T.truthy(off < 1.5, "off, nothing is tried: " .. off)
+        settings:set("send_before_sleep", false)
+        settings:set("hub_port", port)
+        plugin:use_hub("")
+        shared.macs:remove(string.rep("ab", 32))
+        Device.simulateSuspend = sleep
+        silent:close()
     end)
 
     T.case(tag .. ": nothing was logged as an error by the plugin", function()

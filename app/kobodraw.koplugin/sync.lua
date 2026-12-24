@@ -1310,7 +1310,9 @@ end
 -- net, host, port, macs, timeout (for opening) as for test_connection;
 -- store; now() seconds; ids, the notes to send, or nil for every note the
 -- hub lacks or holds an older copy of; on_count(total, mac) optional,
--- called once the welcome says how many notes go. Returns { ok = true,
+-- called once the welcome says how many notes go; limit optional, the
+-- seconds all the notes may take together: when they are over the rest is
+-- not sent and the kind is "time". Returns { ok = true,
 -- mac, total, sent, merged, unreadable } or { ok = false, kind, error,
 -- mac, total, sent } with the kinds of test_connection. merged counts
 -- notes the hub answered with its merged copy, which is folded into the
@@ -1330,7 +1332,15 @@ function SyncClient.push_notes(opts)
         opts.on_count(#ids, mac)
     end
     link:settimeout(SyncClient.FETCH_TIMEOUT)
+    local stop = opts.limit and opts.now() + opts.limit
     for _, id in ipairs(ids) do
+        local left = stop and stop - opts.now()
+        if left and left <= 0 then
+            link:close()
+            return { ok = false, kind = "time", mac = mac, total = result.total, sent = result.sent }
+        elseif left then
+            link:settimeout(math.min(SyncClient.FETCH_TIMEOUT, left))
+        end
         local note, __, kind = store:load(id)
         local line = note and note_line(store:encode(note))
         if not line then
@@ -1339,7 +1349,7 @@ function SyncClient.push_notes(opts)
                 result.unreadable = result.unreadable + 1
             end
         else
-            local clock = { now = opts.now, deadline = opts.now() + SyncClient.FETCH_TOTAL }
+            local clock = { now = opts.now, deadline = math.min(stop or math.huge, opts.now() + SyncClient.FETCH_TOTAL) }
             local ok, serr = link:send(line)
             local answer, failure
             if ok then

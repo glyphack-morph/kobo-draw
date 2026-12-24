@@ -85,6 +85,7 @@ Loader.MODULES = {
     "share",
     "share_png",
     "share_ui",
+    "sleep_send",
     "smtp",
     "spatial",
     "speedtest",

@@ -211,7 +211,7 @@ end
 
 -- UIManager.
 
-local UIManager = { _window_stack = {}, dirty = {}, repaints = 0, zmq = {} }
+local UIManager = { _window_stack = {}, dirty = {}, repaints = 0, zmq = {}, event_handlers = {} }
 Env.UIManager = UIManager
 
 function UIManager:show(widget, refreshtype)
@@ -323,11 +323,14 @@ function UIManager:nextTick(fn, ...)
 end
 UIManager.tickAfterNext = UIManager.nextTick
 function UIManager:unschedule(fn)
+    local removed = false
     for i = #Env.tasks, 1, -1 do
         if Env.tasks[i].fn == fn then
             table.remove(Env.tasks, i)
+            removed = true
         end
     end
+    return removed
 end
 function UIManager:preventStandby() self.standby_held = (self.standby_held or 0) + 1 end
 function UIManager:allowStandby() self.standby_held = (self.standby_held or 0) - 1 end

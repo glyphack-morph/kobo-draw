@@ -1024,6 +1024,7 @@ local function push_with(reply, extra)
         store = store,
         now = extra.now or function() t = t + 1 return t end,
         ids = extra.ids,
+        limit = extra.limit,
         on_count = function(n, mac) counted = { n = n, hub = mac.hub } end,
     }
     return result, conn, { macs = macs, store = store, counted = counted }
@@ -1044,6 +1045,21 @@ T.case("sync now sends every note the hub lacks or has older, newest first, each
     T.eq(lines[2].t, "note")
     T.eq(lines[2].note.kobodraw.id, "b")
     T.eq(lines[3].note.kobodraw.id, "c")
+    T.truthy(conn.closed)
+end)
+
+T.case("with a limit the sending stops between two notes when the time is over, the newest sent", function()
+    local welcome = '{"t":"welcome","proto":3,"known":[]}\n'
+    -- The clock of push_with moves 1 second each time it is read.
+    local result, conn = push_with(welcome .. ack("b") .. ack("a") .. ack("c"), { limit = 4 })
+    T.falsy(result.ok)
+    T.eq(result.kind, "time")
+    T.eq(result.sent, 1)
+    T.eq(result.total, 3)
+    local lines = sent_lines(conn)
+    T.eq(#lines, 2)
+    T.eq(lines[2].note.kobodraw.id, "b")
+    T.eq(conn.timeout, 3, "no wait longer than what was left")
     T.truthy(conn.closed)
 end)
 

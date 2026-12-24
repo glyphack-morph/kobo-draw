@@ -86,6 +86,7 @@ local FLAT = {
     { "Screen updates through KOReader", "koreader_updates", "toggle" },
     { "Open notes with the toolbar shown", "show_toolbar", "toggle" },
     { "Bars on the right", "bars_right", "toggle" },
+    { "Send notes before sleep", "send_before_sleep", "toggle" },
     { "Send pen hover to the Mac", "hover_cursor", "toggle" },
     { "Export folder", "export_dir", "input", "/mnt/onboard/exports" },
     { "Email" },

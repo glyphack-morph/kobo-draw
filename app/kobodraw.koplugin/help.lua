@@ -61,7 +61,7 @@ The settings are under Settings in the Draw menu, in groups:
 - Pen and tools: pen and shape widths, eraser, default colour, width and text size, snapping shapes, the pen keys.
 - Notes and books: page pattern, toolbar shown, bars on the right, pen writes on the page, pen swipe opens the canvas, notes beside a page, Draw buttons on pictures, export folder.
 - Screen: how live ink and the page are refreshed.
-- Mac: hub address, pairing, test connection, pen hover.
+- Mac: hub address, pairing, test connection, send notes before sleep, pen hover.
 - Email: the mail account for sharing.
 - Problems and tests: the slower safe ways to update and paint the screen, CPU boost, display power, diagnostics, debug logging, Speed test, Picture speed test and Send logs to the Mac. When the screen or drawing misbehaves, look here first.
 
@@ -350,6 +350,13 @@ Off: a note opens with only the two arrows in the corner, leaving the whole page
         "Bars on the right",
         [[
 Off: the two arrows and the bars they open sit in the top left corner. On: they sit in the top right corner, so a left hand that holds the pen does not cover them. The top bar then opens to the left, with its buttons in the same order seen from the corner, and the side bar runs down the right edge; the Done button of writing in a box moves to the top left. With a note open the bars move at once.]],
+    },
+    {
+        "Send notes before sleep",
+        [[
+Off: notes go to the Mac while a note is open and when you tap Sync notes now. On: also each time the Kobo goes to sleep, if Wi-Fi is on and the Mac answers, the notes the Mac does not have yet or has an older copy of go first. Turn it on when you write a lot on the pages of books, without opening a note. Wi-Fi is never turned on for it and nothing is asked; with Wi-Fi off the Kobo sleeps at once, and with nothing new to send it usually does too.
+
+A message shows only while notes really go. When the Mac does not answer, for example away from home, the Kobo sleeps about 2 seconds later. With many notes it stops after about 10 seconds and sends the rest at the next sleep. Notes that did not go stay on the tablet and go the next time. With a note open nothing is sent here: an open note sends by itself while it is connected. Powering off or restarting sends nothing. With a name instead of a number as Hub address, looking up the name can take longer.]],
     },
     {
         "Send pen hover to the Mac",

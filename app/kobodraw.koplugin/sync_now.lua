@@ -12,8 +12,9 @@ the canvas does, under the same waiting dialog with Cancel as Share by
 email. The screen waits while the notes go, with a message that says to
 which Mac and how many.
 
-run_quiet is the same sending for other plugins (the event
-KoboDrawSendNotes in main.lua): it shows and asks nothing.
+run_quiet is the same sending without a tap, before the device sleeps and
+for other plugins (KoboDraw:send_quietly in main.lua): it shows and asks
+nothing.
 ]]
 
 local ButtonDialog = require("ui/widget/buttondialog")
@@ -38,6 +39,9 @@ SyncNow.__index = SyncNow
 SyncNow.OPEN_TIMEOUT = 5
 -- The same for run_quiet, where nobody is told why the screen waits.
 SyncNow.QUIET_OPEN_TIMEOUT = 2
+-- Seconds all the notes may take before the device sleeps. The newest go
+-- first; the rest goes at the next sleep.
+SyncNow.SLEEP_LIMIT = 10
 
 -- The reason run_quiet gives for the kinds of SyncClient.push_notes; the
 -- others are "failed".
@@ -215,8 +219,11 @@ end
 -- Wi-Fi is connected already. Returns { ok = true, sent } or { ok = false,
 -- reason, sent } with the reason not_paired, no_answer (also without Wi-Fi
 -- or an address), busy (pairing) or failed. Unlike Sync notes now it sends
--- no saved reports.
-function SyncNow:run_quiet()
+-- no saved reports. opts: limit and on_count as for
+-- SyncClient.push_notes, only_new (true: no connection when nothing
+-- changed since that Mac had every note).
+function SyncNow:run_quiet(opts)
+    opts = opts or {}
     local s = self.shared
     if s.pair_run then
         return { ok = false, reason = "busy", sent = 0 }
@@ -224,11 +231,31 @@ function SyncNow:run_quiet()
     local missing = SyncClient.missing(s.macs, s.net)
     local result = { ok = false, kind = missing or "connect" }
     local where = not missing and NetworkMgr:isConnected() and self:target()
-    if where then
-        result = self:push(where, SyncNow.QUIET_OPEN_TIMEOUT)
+    if where and opts.only_new and self:has_all(where) then
+        result = { ok = true }
+    elseif where then
+        result = self:push(where, SyncNow.QUIET_OPEN_TIMEOUT, nil, opts.on_count, opts.limit)
     end
     return { ok = result.ok, sent = result.sent or 0,
         reason = not result.ok and (QUIET_REASONS[result.kind] or "failed") or nil }
+end
+
+-- The notes of the tablet with the times that say which are newer, as one
+-- string to compare.
+local function state_of(store)
+    local parts = {}
+    for __, note in ipairs(store:list()) do
+        parts[#parts + 1] = note.id .. " " .. tostring(note.updated)
+    end
+    return table.concat(parts, "\n")
+end
+
+-- True when no note changed since the Mac at `where` had every one, as
+-- the last push of all notes in this session found (push). False when
+-- that is not known, as after KOReader starts.
+function SyncNow:has_all(where)
+    local all = self.shared.had_all
+    return all ~= nil and all.mac == self.shared.macs:at_host(where.host) and all.state == state_of(self.shared.store)
 end
 
 -- Shows a message in place of `info` (closing it when given) and paints
@@ -244,9 +271,9 @@ local function show_now(info, text)
 end
 
 -- Opens the connection and sends the notes, the stroke connection held
--- closed meanwhile. timeout is for each step of opening; ids and on_count
--- as for SyncClient.push_notes, whose result it returns.
-function SyncNow:push(where, timeout, ids, on_count)
+-- closed meanwhile. timeout is for each step of opening; ids, on_count and
+-- limit as for SyncClient.push_notes, whose result it returns.
+function SyncNow:push(where, timeout, ids, on_count, limit)
     local s = self.shared
     s.sync:hold()
     local ok, result = pcall(SyncClient.push_notes, {
@@ -259,6 +286,7 @@ function SyncNow:push(where, timeout, ids, on_count)
         now = now_s,
         ids = ids,
         on_count = on_count,
+        limit = limit,
     })
     s.sync:release()
     if not ok then
@@ -268,6 +296,9 @@ function SyncNow:push(where, timeout, ids, on_count)
     logger.info("kobodraw: sync now:", result.ok and "sent" or result.kind, result.sent, result.total, result.error)
     if result.kind == "denied" then
         s.sync:pairings_changed()
+    end
+    if result.ok and not ids then
+        s.had_all = { mac = result.mac, state = state_of(s.store) }
     end
     return result
 end

@@ -120,6 +120,9 @@ Settings.DEFAULTS = {
     -- Send the pen position while it floats above the screen, when the hub
     -- asks for it, so the Mac can show where the pen points.
     hover_cursor = true,
+    -- Send the notes the Mac lacks when the device goes to sleep, if Wi-Fi
+    -- is on and the Mac answers (sleep_send.lua).
+    send_before_sleep = false,
     -- Ignore finger drags, pinches and two finger taps on the canvas.
     pan_lock = false,
     -- Show notes with the screen turned on its side.

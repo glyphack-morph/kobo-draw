@@ -563,7 +563,10 @@ T.case("a flowing book: a new note all erased, then another font size, then the 
     UIManager:close(r)
 end)
 
-T.case("another plugin asks to send the notes: ink not saved yet is saved first; a stroke in progress is not cut", function()
+T.case("notes sent before sleep or for another plugin: ink not saved yet is saved first; a stroke in progress is not cut", function()
+    local handlers, slept_with = UIManager.event_handlers, nil
+    local on_disk
+    handlers.Suspend = function() slept_with = on_disk or "nothing sent" end
     local file = Env.data_dir .. "/Send.pdf"
     io.open(file, "wb"):close()
     local r = new_reader{ file = file, page = 3, title = "Send", md5 = "md5send" }
@@ -577,7 +580,6 @@ T.case("another plugin asks to send the notes: ink not saved yet is saved first;
     shared.net = { socket = net.socket, ssl = {} }
     shared.macs:add{ fingerprint = string.rep("ab", 32), token = "t", hub = "Studio", host = "192.168.1.20" }
     Env.NetworkMgr.wifi = true
-    local on_disk
     SyncClient.push_notes = function()
         local page = store:book_pages(p:open_book())[3]
         on_disk = page and #store:load(page.id).elements
@@ -595,6 +597,15 @@ T.case("another plugin asks to send the notes: ink not saved yet is saved first;
     T.eq(next(store:book_pages(p:open_book())), nil, "not on disk yet")
     T.same(ask(), { ok = true, sent = 1 })
     T.eq(on_disk, 1, "saved before the notes went")
+    shared.settings:set("send_before_sleep", true)
+    on_disk = nil
+    T.truthy(draw({ 100, 400, 200, 400 }), "written")
+    handlers.Suspend()
+    T.eq(slept_with, "nothing sent", "the pen is down")
+    lift(200, 400)
+    handlers.Suspend()
+    T.eq(slept_with, 2, "saved and sent before the device sleeps")
+    shared.settings:set("send_before_sleep", false)
     SyncClient.push_notes, shared.net, Env.NetworkMgr.wifi = push, net, wifi
     p:onCloseDocument()
     UIManager:close(r)
