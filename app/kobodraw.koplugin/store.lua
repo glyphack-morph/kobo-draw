@@ -435,7 +435,10 @@ end
 --   json     the file is no complete JSON: cut short or damaged
 --   format   saved by a newer Draw, in a note format this one does not know
 --   invalid  JSON, but no note of this plugin
-function Store:load(id)
+-- With `book`, the book open in the reader that the note belongs to, the
+-- note gets the book's link: one made before links were kept, or before
+-- the book had one, has it from its next save on.
+function Store:load(id, book)
     local data, rerr, code = read_file(self:path(id))
     if not data then
         if code == ENOENT then
@@ -457,6 +460,9 @@ function Store:load(id)
         return nil, tostring(derr), (format and format > Ink.FORMAT) and "format" or "invalid"
     end
     note.id = id
+    if note.book and book and book.link then
+        note.book.link = book.link
+    end
     return note
 end
 

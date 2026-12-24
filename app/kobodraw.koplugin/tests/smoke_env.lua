@@ -1083,7 +1083,10 @@ function Env.new_reader(o)
         paging = (not o.epub) and { current_page = o.page or 12 } or nil,
         page = o.page or 12,
         doc_props = { title = o.title or "A Book", authors = o.authors or "Some One" },
-        doc_settings = { readSetting = function(_, k) if k == "partial_md5_checksum" then return o.md5 or "md5abc" end end },
+        doc_settings = { readSetting = function(_, k)
+            if k == "partial_md5_checksum" then return o.md5 or "md5abc" end
+            if k == "doc_props" then return o.stored_props or { identifiers = o.identifiers } end
+        end },
         toc = { getTocTitleByPage = function() return "Chapter One" end },
         annotation = { annotations = {} },
         link = { stack = 0, addCurrentLocationToStack = function(self) self.stack = self.stack + 1 end },

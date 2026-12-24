@@ -583,7 +583,7 @@ function KoboDraw:book_cards(create)
     if not id then
         return nil, nil, why
     end
-    local note, err, kind = store:load(id)
+    local note, err, kind = store:load(id, book)
     if not note then
         logger.warn("kobodraw: cannot read the note of the book", id, err)
         return nil, nil, Messages.note_unreadable(kind, err, store:path(id))

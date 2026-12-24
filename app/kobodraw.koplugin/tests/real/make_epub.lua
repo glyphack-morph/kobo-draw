@@ -3,7 +3,8 @@ Writes a small EPUB for the real runs of a book that flows its text
 (tests/real/flowing.lua, started by run.sh). No library: the zip, the PNG
 picture and the XHTML are written by hand, stored without compression.
 
-  MakeEpub.write(path)   writes the file
+  MakeEpub.write(path, identifiers)   writes the file; identifiers: the
+                         dc:identifier elements after its own, if any
   MakeEpub.CHAPTERS      the chapters: { title, paragraphs, linear }
 
 Six chapters in the spine, a heading each and enough plain text for some
@@ -14,7 +15,7 @@ third holds one picture and a footnote link, the fifth is a long chapter
 starts with its own words ("Chapter 2, paragraph 5.") so a test can tell
 where a word comes from. Deterministic: the same bytes every time.
 
-Run alone: luajit make_epub.lua <out.epub>
+Run alone: luajit make_epub.lua <out.epub> [identifiers]
 ]]
 
 local bit = require("bit")
@@ -176,7 +177,7 @@ local function zip(entries)
         .. u32(#cd) .. u32(offset) .. u16(0)
 end
 
-function MakeEpub.write(path)
+function MakeEpub.write(path, identifiers)
     seed = 12345
     local manifest, spine, nav = {}, {}, {}
     local files = {
@@ -201,7 +202,7 @@ function MakeEpub.write(path)
     files[#files + 1] = { "OEBPS/content.opf", '<?xml version="1.0" encoding="utf-8"?>\n'
         .. '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid">'
         .. '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The Quay</dc:title><dc:creator>kobo-draw tests</dc:creator>'
-        .. '<dc:language>en</dc:language><dc:identifier id="uid">kobodraw-epub-spike</dc:identifier></metadata>'
+        .. '<dc:language>en</dc:language><dc:identifier id="uid">kobodraw-epub-spike</dc:identifier>' .. (identifiers or "") .. '</metadata>'
         .. '<manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
         .. '<item id="css" href="style.css" media-type="text/css"/><item id="quay" href="quay.png" media-type="image/png"/>'
         .. table.concat(manifest) .. '</manifest><spine toc="ncx">' .. table.concat(spine) .. '</spine></package>\n' }
@@ -211,7 +212,7 @@ function MakeEpub.write(path)
 end
 
 if arg and arg[0] and arg[0]:find("make_epub%.lua$") and arg[1] then
-    MakeEpub.write(arg[1])
+    MakeEpub.write(arg[1], arg[2])
 end
 
 return MakeEpub

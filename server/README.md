@@ -229,6 +229,7 @@ tags:
 book: "[[Dune Messiah]]"
 author:
   - "[[Frank Herbert]]"
+link: https://example.org/dune-messiah
 created: 2026-12-08T09:14
 updated: 2026-12-08T10:02
 source: kobo-draw
@@ -260,14 +261,14 @@ a word I wrote ^k3v9x0aq
 
 From top to bottom:
 
-- Properties. excalidraw-plugin and the excalidraw tag are what the plugin writes. The hub owns created and updated (local time, from the tablet's note), source (always kobo-draw) and kobodraw-id (the note id). A book's canvas (see Book canvases) also gets book, a link to a note named after the book's title, and author, a list with a link per author. Characters Obsidian does not allow in note names (* " \ / < > : | ? # ^ [ ]) are left out of these links, so "Dune: Messiah" links to [[Dune Messiah]]. A note without a book leaves book and author alone, so you may set them yourself.
+- Properties. excalidraw-plugin and the excalidraw tag are what the plugin writes. The hub owns created and updated (local time, from the tablet's note), source (always kobo-draw) and kobodraw-id (the note id). A book's canvas (see Book canvases) also gets book, a link to a note named after the book's title, author, a list with a link per author, and link, the web link of the book as plain text, when the tablet found one in the book's identifiers. Characters Obsidian does not allow in note names (* " \ / < > : | ? # ^ [ ]) are left out of the book and author links, so "Dune: Messiah" links to [[Dune Messiah]]. A note without a book leaves book, author and link alone, and one whose book has no web link leaves link alone, so you may set them yourself.
 - The plugin's notice line, then the back of the note: your own Markdown. A new file starts it with a link to the daily note of the day the note was created ([[YYYY-MM-DD]], left out with -no-daily-link); a book's canvas starts it with a link to the book instead. These lines are only written into a new file. After that they are yours: change or delete them and they stay that way.
 - # Excalidraw Data down to the end of the Drawing section: the drawing. Text Elements lists each text, as typed (not as wrapped in its shape, the way the plugin writes it), with its 8 character block id, Embedded Files links the picture files, and Drawing holds the scene JSON. The scene also keeps the note's kobodraw block.
 - Elements erased on the tablet or the live page since the file was written last stay in the scene once more, marked "isDeleted": true, with no Text Elements line. The plugin merges a file that changes under a drawing it has open: it takes out what the file marks deleted but keeps what the file only lacks, and saves that back, so without the marks an erased element stayed in Obsidian and the hub wrote the file again and again. The next write leaves the marks out, and they change nothing when the hub reads the file. Up to 0.12.4 an erased text that came back this way also came back on the tablet, as a new text.
 
 ### What the hub keeps
 
-Before it writes a file that exists, the hub reads it and checks its kobodraw-id property. Only the note's own file is changed, and in it only the hub's properties (created, updated, source, kobodraw-id, and book and author in a book's canvas) and the Excalidraw Data are replaced. Kept byte for byte:
+Before it writes a file that exists, the hub reads it and checks its kobodraw-id property. Only the note's own file is changed, and in it only the hub's properties (created, updated, source, kobodraw-id, and book, author and link in a book's canvas) and the Excalidraw Data are replaced. Kept byte for byte:
 
 - every other property and every line of the front matter around them: tags you added, aliases, comments, the way Obsidian formats lists. A hub property you deleted comes back; one you moved stays where you put it. excalidraw-plugin is only added when it is missing, so raw stays raw.
 - everything between the front matter and # Excalidraw Data: the notice and your text, including back-of-the-note cards and the plugin's Markdown image blocks.
@@ -293,7 +294,7 @@ When you rename a note on the tablet, the file under the new name takes over you
 - Deleting in excalidraw.com, or another app that keeps no deleted elements in the file, only the elements the hub wrote last and nothing else of that write: the deletion is not taken, since the file cannot show that the app had them. Delete them on the tablet, on the live page or in Obsidian.
 - Renaming or moving the file in Obsidian stops the hub from reading it, and the next change from the tablet writes a new file under the tablet's name (see What the hub keeps).
 - The daily link is always [[YYYY-MM-DD]]. With another daily note format, turn it off with -no-daily-link and link the day yourself.
-- The book and author properties of a book's canvas are rewritten from the tablet on every export.
+- The book, author and link properties of a book's canvas are rewritten from the tablet on every export.
 
 ### Pictures
 
@@ -489,12 +490,12 @@ A note the tablet wrote in a book names it in its kobodraw block:
 
 ```json
 "kobodraw": {"format": 2, "id": "...", "created": 1765185240, "updated": 1765188120, "device": "...",
-  "book": {"title": "Dune Messiah", "authors": ["Frank Herbert"], "file": "/mnt/onboard/Books/Dune Messiah.epub", "id": "b-42"}}
+  "book": {"title": "Dune Messiah", "authors": ["Frank Herbert"], "file": "/mnt/onboard/Books/Dune Messiah.epub", "id": "b-42", "link": "https://example.org/dune-messiah"}}
 ```
 
-- title is a string, authors a list of strings, file the path of the book on the tablet, id an optional stable id of the book file. The hub writes authors as [] when there are none and leaves out file and id when they are empty.
-- The book is read leniently, so a note is never refused for it: a book that is not an object, or that has neither a title nor a file, is no book; fields of the wrong type are left out; authors may be a single string, and {} (an empty Lua table) counts as no authors. Strings are trimmed and cut to 300 characters for the title, 200 for an author, 1024 for file and 256 for id; at most 16 authors are kept.
-- The book is part of the block like the rest: a snapshot that is newer than the hub's copy sets it, also to no book; an older one does not. It is stored, in the .excalidraw export and in the Obsidian file's scene, and gives the Obsidian file its book and author properties and book link.
+- title is a string, authors a list of strings, file the path of the book on the tablet, id an optional stable id of the book file, link an optional web link the book names itself by. The hub writes authors as [] when there are none and leaves out file, id and link when they are empty.
+- The book is read leniently, so a note is never refused for it: a book that is not an object, or that has neither a title nor a file, is no book; fields of the wrong type are left out; authors may be a single string, and {} (an empty Lua table) counts as no authors. Strings are trimmed and cut to 300 characters for the title, 200 for an author, 1024 for file and 256 for id; at most 16 authors are kept. A link is trimmed and kept only when it starts with http:// or https://, has no white space and is at most 2048 bytes long.
+- The book is part of the block like the rest: a snapshot that is newer than the hub's copy sets it, also to no book; an older one does not. It is stored, in the .excalidraw export and in the Obsidian file's scene, and gives the Obsidian file its book, author and link properties and book link.
 - A page note, the notes of one page of a book with fixed pages (a PDF, say), also has a page block next to book: "page": {"n": 41, "w": 1264, "h": 1788, "of": 312}. n is the page number from 1, w and h the size of the page in note units (the page lies at x 0..w, y 0..h of the note), of the number of pages of the book (optional). Numbers may come as 41.0. A page of a book that flows its text adds "layout" (the layout it was laid out with) and, once the tablet made the picture of the page, "picture": the file id of that picture, whose bytes go with the note's pictures though no element shows it (see Book canvases), and, once the tablet found it, "anchor": {"from", "to", "text", "chapter"}, where the page is in the book's text (the crengine xpointer of its start, that of the next page's start, the page's text between them, at most 4096 bytes, and its chapter, at most 300 bytes; to and text are left out on the last page). Like the picture, the anchor is the tablet's alone: an older copy from the tablet still brings it to the hub's newer one (Note.Merge), and none takes it away. A block without a page number from 1 or without a positive size is no page block, and the note is an ordinary note; a broken of, layout or picture is left out, as is an anchor without an xpointer from (one starting with "/", at most 1024 bytes); a longer text or chapter is cut short. The block is stored and written back as it is.
 - The notes of one book are those with the same book id, or the same file when they have no id (else the same title). Its own notes (a book and no page block) and its page notes make up the book's canvas (see Book canvases). In it each element of a note gets the note's id and an underscore in front of its id, its groups and its references (20261217-100000-ab12_f12), so the ids stay unique and say whose each element is, whatever the layout; page elements are page_41 (page_c1_41 in the first column of an earlier layout), their labels label_41, the label of an earlier layout layout_1. Up to 0.14.0 book.8 the page number and the note's place were in front instead (41_0_f12, s0_f12 for an own note).
 - Elements may point into the book through customData, for example customData.kobodraw_ref. The hub keeps customData as the tablet sent it, in every element type, through snapshots, merges, storage and exports. Only spaces may change.

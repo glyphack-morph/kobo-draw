@@ -4,7 +4,8 @@ kobodraw block, references to a place in the book, and the page stamps.
 
 A book note's kobodraw block has
   book = { title = string, authors = { strings }, file = path of the book
-           on the tablet, id = KOReader's partial MD5 of the file }
+           on the tablet, id = KOReader's partial MD5 of the file,
+           link = the web link the book names itself by (Book.web_link) }
 Only title is required; the others are left out when unknown.
 
 A page note (the note beside one page of a book) has the same book block
@@ -116,6 +117,26 @@ function Book.authors(s)
     return out
 end
 
+-- The longest link of a book kept, in bytes (the hub's limit too): one
+-- cut short would lead elsewhere, so a longer one is no link.
+Book.LINK_MAX = 2048
+
+-- v when it is a web link: http or https with a host, no white space or
+-- control characters, not too long; else nil.
+local function web_link(v)
+    return type(v) == "string" and #v <= Book.LINK_MAX and v:find("^https?://[%w%[\128-\255]") and not v:find("[%s%c]")
+        and v or nil
+end
+
+-- The web link in a book's identifiers as KOReader gives them (one per
+-- line, each with its scheme in front when the book names one: "ISBN:...",
+-- "someapp:https://..."): the first http or https link, up to the next
+-- white space. nil when there is none, as for most books: nothing else
+-- depends on it.
+function Book.web_link(identifiers)
+    return type(identifiers) == "string" and web_link(identifiers:match("https?://%S+")) or nil
+end
+
 -- The book block of a decoded kobodraw block as a plain table, or nil when
 -- it is missing or has no title. Unknown fields are dropped.
 function Book.block(t)
@@ -127,6 +148,7 @@ function Book.block(t)
         authors = Book.authors(t.authors),
         file = str(t.file),
         id = str(t.id),
+        link = web_link(t.link),
     }
 end
 
@@ -137,6 +159,7 @@ function Book.encode(b)
         authors = codec.array(b.authors or {}),
         file = b.file,
         id = b.id,
+        link = b.link,
     })
 end
 

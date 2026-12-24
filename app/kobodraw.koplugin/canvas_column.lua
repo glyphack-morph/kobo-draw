@@ -189,7 +189,7 @@ function CanvasColumn.install(Canvas)
             w = L.w, h = L:height(n), later = true } }
         local p = load and self.pages:listed(n)
         if p then
-            local note, err, kind = self.store:load(p.id)
+            local note, err, kind = self.store:load(p.id, self.pages.book)
             if note and note.page then
                 self:page_note_in(e, note)
             else

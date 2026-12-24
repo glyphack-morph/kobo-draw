@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"kobodraw/internal/excalidraw"
@@ -17,6 +18,7 @@ const (
 	maxAuthors    = 16
 	maxBookFile   = 1024
 	maxBookFileID = 256
+	maxBookLink   = 2048
 	maxLayout     = 200
 	// The limits of a page's anchor, the tablet's too (Book.anchor in
 	// book.lua): an xpointer, the page's text and its chapter, in bytes.
@@ -27,14 +29,15 @@ const (
 
 // Book is the book a note was written in, as the tablet names it in the
 // kobodraw block: its title, its authors, the path of the book file on the
-// tablet and, when the tablet has one, a stable id of that file. Elements
-// may point into the book through their customData, which the hub keeps as
-// it is.
+// tablet and, when the tablet has them, a stable id of that file and the
+// http or https link the book names itself by. Elements may point into the
+// book through their customData, which the hub keeps as it is.
 type Book struct {
 	Title   string   `json:"title"`
 	Authors []string `json:"authors"`
 	File    string   `json:"file,omitempty"`
 	ID      string   `json:"id,omitempty"`
+	Link    string   `json:"link,omitempty"`
 }
 
 // MarshalJSON writes authors as a list, [] when there are none.
@@ -50,8 +53,9 @@ func (b Book) MarshalJSON() ([]byte, error) {
 // for its book: a value that is not an object is no book, fields of the
 // wrong type are left out, a single author string is a list of one, and an
 // empty object for authors (how an empty Lua table may encode) is no
-// authors. Strings are trimmed and cut to the limits. A book with neither a
-// title nor a file is no book.
+// authors. Strings are trimmed and cut to the limits, but a link that is
+// too long is left out (see webLink). A book with neither a title nor a
+// file is no book.
 func decodeBook(raw json.RawMessage) *Book {
 	var fields map[string]json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil || fields == nil {
@@ -64,7 +68,8 @@ func decodeBook(raw json.RawMessage) *Book {
 		}
 		return cut(strings.TrimSpace(s), limit)
 	}
-	b := &Book{Title: str("title", maxBookTitle), File: str("file", maxBookFile), ID: str("id", maxBookFileID)}
+	b := &Book{Title: str("title", maxBookTitle), File: str("file", maxBookFile), ID: str("id", maxBookFileID),
+		Link: webLink(fields["link"])}
 	var one string
 	var many []json.RawMessage
 	switch {
@@ -86,6 +91,25 @@ func decodeBook(raw json.RawMessage) *Book {
 		return nil
 	}
 	return b
+}
+
+// webLink returns the trimmed http or https link in raw; "" for anything
+// else, for one without a host, for one with white space or control
+// characters in it and for one of more than maxBookLink bytes, since a link
+// cut short leads elsewhere.
+func webLink(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	s = strings.TrimSpace(s)
+	_, host, _ := strings.Cut(s, "://")
+	odd := func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }
+	if !strings.HasPrefix(s, "http://") && !strings.HasPrefix(s, "https://") || host == "" || strings.HasPrefix(host, "/") ||
+		len(s) > maxBookLink || strings.ContainsFunc(s, odd) {
+		return ""
+	}
+	return s
 }
 
 // cut shortens s to at most limit runes.
@@ -215,7 +239,7 @@ func equalBooks(a, b *Book) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.Title == b.Title && a.File == b.File && a.ID == b.ID && slices.Equal(a.Authors, b.Authors)
+	return a.Title == b.Title && a.File == b.File && a.ID == b.ID && a.Link == b.Link && slices.Equal(a.Authors, b.Authors)
 }
 
 // clone returns a deep copy of the book.

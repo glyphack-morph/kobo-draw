@@ -263,6 +263,36 @@ func TestBookEditsReachTheirNotes(t *testing.T) {
 	}
 }
 
+// TestBookLinkEditedOnMac: the canvas has the link of the newest note that
+// has one, a link changed in Obsidian is written again, and ink drawn in
+// the same save reaches its note.
+func TestBookLinkEditedOnMac(t *testing.T) {
+	const link = "https://example.org/an-article"
+	p2, p5 := pageInk("n2", 2, "r1"), pageInk("n5", 5, "r1")
+	p2.Kobodraw.Book.Link = link // n5, the newest, is from before links
+	h := bookHub(t, true, p2, p5)
+	id := bookFile(p5)
+	path := writeCanvas(t, h, id)
+	if md := readString(t, path); !strings.Contains(md, "\nlink: "+link+"\n") {
+		t.Fatalf("no link in\n%s", md)
+	}
+	writeString(t, path, strings.Replace(readString(t, path), "link: "+link, "link: other\nmine: kept", 1))
+	page5, _ := sceneOf(t, path)
+	editCanvas(t, path, func(els []map[string]any) []map[string]any {
+		return append(els, drawnOnMac(t, els, "n5_r1", "macpage5", page5["page_5"].X+30, page5["page_5"].Y+30))
+	})
+	if !readCanvas(h, id) {
+		t.Fatal("the file was not read")
+	}
+	if n2, n5 := heldNote(t, h, "n2"), heldNote(t, h, "n5"); len(n5.Elements) != 2 || len(n2.Elements) != 1 || n2.Kobodraw.Book.Link != link {
+		t.Errorf("n2 %+v, n5 %+v", n2, n5)
+	}
+	md := readString(t, writeCanvas(t, h, id))
+	if !strings.Contains(md, "\nlink: "+link+"\nmine: kept\n") || !strings.Contains(md, "n5_") || strings.Contains(md, "link: other") {
+		t.Errorf("written again as\n%s", md)
+	}
+}
+
 // TestBookOlderSaveKeepsTabletInk saves a copy of the file an app read
 // before the hub's last writes, with edits: what the tablet drew or
 // changed since stays, an edit of a note the file still shows where it

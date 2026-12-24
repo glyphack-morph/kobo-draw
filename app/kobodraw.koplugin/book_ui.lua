@@ -59,7 +59,11 @@ function BookUI.book_of(ui)
     local props = ui.doc_props or {}
     local title = title_text(props.title) or title_text(props.display_title) or base_name(doc.file)
     local id = ui.doc_settings and ui.doc_settings:readSetting("partial_md5_checksum")
-    return Book.block{ title = title, authors = props.authors, file = doc.file, id = id }
+    -- doc_props has only what KOReader's Book information shows; the
+    -- identifiers are in what it stores of the document.
+    local stored = ui.doc_settings and ui.doc_settings:readSetting("doc_props")
+    local link = type(stored) == "table" and Book.web_link(stored.identifiers) or nil
+    return Book.block{ title = title, authors = props.authors, file = doc.file, id = id, link = link }
 end
 
 -- The title of the chapter at a page number or xpointer, or "".

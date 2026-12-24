@@ -113,6 +113,18 @@ func newestNote(notes []*note.Note) *note.Note {
 	return slices.MaxFunc(notes, func(a, b *note.Note) int { return cmp.Compare(a.Kobodraw.Updated, b.Kobodraw.Updated) })
 }
 
+// bookOf returns the book of its notes as the note last changed names it,
+// with the link of the newest note that has one: a note from before the
+// tablet kept links has none until the tablet saves it again.
+func bookOf(notes []*note.Note) *note.Book {
+	book := *newestNote(notes).Kobodraw.Book
+	linked := slices.DeleteFunc(slices.Clone(notes), func(n *note.Note) bool { return n.Kobodraw.Book.Link == "" })
+	if len(linked) > 0 {
+		book.Link = newestNote(linked).Kobodraw.Book.Link
+	}
+	return &book
+}
+
 // splitBook splits the notes of one book into its own notes, oldest
 // first, and its page notes by layout, the layout written in most
 // recently first.
@@ -479,7 +491,7 @@ func (e *exporter) renderBook(id string, notes []*note.Note) bookRender {
 			columns = append(columns, note.CanvasColumn{Layout: ns[0].PageOf().Layout, Pages: pages})
 		}
 	}
-	book := newestNote(notes).Kobodraw.Book
+	book := bookOf(notes)
 	link := ""
 	if e.obsidian {
 		link = pdfLink(book)

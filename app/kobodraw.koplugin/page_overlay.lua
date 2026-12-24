@@ -369,7 +369,8 @@ end
 -- What a page shows of the note `id`. A note that does not load (or is no
 -- page note) shows no ink but both flags: there is something.
 function Overlay:load(id)
-    local note = self.store:load(id)
+    -- The pen may write into this very note (page_ink.lua).
+    local note = self.store:load(id, self.book())
     if not (note and note.page) then
         return { id = id, left = true, right = true }
     end

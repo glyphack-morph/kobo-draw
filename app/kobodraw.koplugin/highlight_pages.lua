@@ -327,7 +327,7 @@ function HighlightPages:strip(work, s)
     if not (p and p.empty) then
         return
     end
-    local note = self.store:load(p.id)
+    local note = self.store:load(p.id, work.book)
     if not (note and note.page and note:is_empty() and Highlights.ids(note)) then
         return
     end
@@ -343,7 +343,7 @@ function HighlightPages:page(work, n)
     local p = store:book_pages(work.book, work.layout)[n]
     local note
     if p then
-        note = store:load(p.id)
+        note = store:load(p.id, work.book)
         if not (note and note.page) then
             work.rec.pages[n] = sig
             return

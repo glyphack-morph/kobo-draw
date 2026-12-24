@@ -451,7 +451,7 @@ function Pages:note(n, listed)
         id = store:find_page(self.book, n, self.layout)
     end
     if id then
-        local note, err, kind = store:load(id)
+        local note, err, kind = store:load(id, self.book)
         if not note then
             logger.warn("kobodraw: cannot open the note of page", n, id, err)
             tell(Messages.note_unreadable(kind, err, store:path(id)))
@@ -649,7 +649,7 @@ function Pages:fill_page(n, picture)
     if not (add.anchor or add.picture) then
         return
     end
-    local note = self.store:load(p.id)
+    local note = self.store:load(p.id, self.book)
     if not note then
         return
     end
@@ -829,7 +829,7 @@ end
 function PageNotes.open_other(plugin, id)
     PageNotes.flush_ink(plugin)
     local store = plugin.shared.store
-    local note, err, kind = store:load(id)
+    local note, err, kind = store:load(id, plugin:open_book())
     if not (note and note.page) then
         tell(Messages.note_unreadable(kind, err, store:path(id)))
         return

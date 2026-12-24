@@ -672,7 +672,7 @@ function PageInk:save_held(h)
     end
     local overlay = PageOverlay.of(self.ui)
     if overlay and overlay:held_stale(h.n, h.layout) then
-        local fresh = self.store:load(h.note.id)
+        local fresh = self.store:load(h.note.id, h.note.book)
         if fresh and fresh.page then
             PageInk.replay(fresh, h.ops)
             h.note = fresh

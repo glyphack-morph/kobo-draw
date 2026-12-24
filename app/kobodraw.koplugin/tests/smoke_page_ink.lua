@@ -611,6 +611,47 @@ T.case("notes sent before sleep or for another plugin: ink not saved yet is save
     UIManager:close(r)
 end)
 
+T.case("the note of a page gets the link of its book: a new one at once, one from before with its next save", function()
+    local file = Env.data_dir .. "/Linked.pdf"
+    io.open(file, "wb"):close()
+    local function open_with(identifiers)
+        local r = new_reader{ file = file, page = 3, title = "Linked", md5 = "md5linked", identifiers = identifiers }
+        Env.ReaderUI.instance = r
+        local p = KoboDraw:new{ ui = r }
+        UIManager:show(r)
+        p:onReaderReady()
+        return p, r
+    end
+    local function write(y)
+        T.truthy(draw({ 100, y, 200, y }), "written")
+        lift(200, y)
+        Env.advance(3)
+    end
+    local function shut(p, r)
+        p:onCloseDocument()
+        UIManager:close(r)
+    end
+    local p, r = open_with(nil)
+    write(300)
+    local id = store:book_pages(p:open_book())[3].id
+    T.eq(store:load(id).book.link, nil)
+    shut(p, r)
+    p, r = open_with("ISBN:978 123\nsomeapp:https://ex.org/a?b=1")
+    T.eq(p:open_book().link, "https://ex.org/a?b=1")
+    T.eq(store:load(id).book.link, nil, "opening the book writes nothing")
+    local before = store:load(id).updated
+    Env.advance(2)
+    write(340)
+    local note = store:load(id)
+    T.eq(note.book.link, "https://ex.org/a?b=1")
+    T.eq(#note.elements, 2, "both strokes")
+    T.truthy(note.updated > before, "newer, so the hub gets it")
+    T.truthy(store:encode(note):find('"link":"https://ex.org/a?b=1"', 1, true)
+        or store:encode(note):find('"link":"https:\\/\\/ex.org\\/a?b=1"', 1, true), "in what goes to the hub")
+    r.page, r.paging.current_page = 4, 4
+    shut(p, r)
+end)
+
 T.case("a flowing book: a saved page gets its picture and anchor; background work waits for the pen; an outside write is kept", function()
     -- Page 7: the books of the fake reader are one book to the store.
     local epub = Env.data_dir .. "/Gallery.epub"

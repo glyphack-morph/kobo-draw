@@ -25,6 +25,19 @@ T.case("a book block needs a title and drops unknown fields", function()
     T.same(b, { title = "T", authors = { "A", "B" } })
 end)
 
+T.case("the web link of a book is the first one in its identifiers, without what is in front", function()
+    for _, none in ipairs({ false, 7, {}, "", "9780441172696", "ISBN:978 123", "urn:uuid:1234\nsomeapp:x",
+            "http://", "https://\nISBN:978", "https:/ex.org", "https:///a", "https://ex.org/\1",
+            "https://ex.org/" .. ("x"):rep(2048) }) do
+        T.eq(Book.web_link(none), nil, tostring(none):sub(1, 30))
+        T.eq(Book.block({ title = "T", link = none }).link, nil)
+    end
+    T.eq(Book.web_link(nil), nil)
+    T.eq(Book.web_link("urn:uuid:1234\nISBN:978 123"), nil)
+    T.eq(Book.web_link("someapp:https://ex.org/a/b?x=1&y=2,3;z#frag"), "https://ex.org/a/b?x=1&y=2,3;z#frag")
+    T.eq(Book.web_link("ISBN:978 123\nURI:http://ex.org/a\nhttps://ex.org/b"), "http://ex.org/a")
+end)
+
 T.case("the book block survives save, load and an encode round trip", function()
     local note = Ink.new_note{ id = "n1", name = "Rose", created = 1, updated = 1, book = BOOK }
     local t = codec.decode(codec.encode(note:to_table()))

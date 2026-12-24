@@ -509,7 +509,8 @@ func (n *Note) forgetOldDeleted(now int64) {
 // deleted. Elements keep the document's order, followed by the ones only the
 // note held. The name, view and kobodraw block come from the document unless
 // it is older than the note; an older document still gives a page note
-// without a picture of its page the one it names.
+// without a picture of its page the one it names, and a note whose book
+// has no link the book's link.
 func (n *Note) Merge(snap *Note) (Merged, error) {
 	if snap.ID() != n.ID() {
 		return Merged{}, fmt.Errorf("snapshot id %q does not match note %q", snap.ID(), n.ID())
@@ -574,18 +575,25 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 		head := snap.Clone()
 		head.Elements = nil
 		*n = *head
-	} else if p, sp := n.Kobodraw.Page, snap.Kobodraw.Page; p != nil && sp != nil {
-		// The picture of the page and its anchor are the tablet's alone,
-		// so an older document still brings them: a change made on the
-		// Mac while the tablet was away must not leave the page without.
-		page := *p
-		if page.Picture == "" {
-			page.Picture = sp.Picture
+	} else {
+		// The picture of the page, its anchor and the book's link are the
+		// tablet's alone, so an older document still brings them: a change
+		// made on the Mac while the tablet was away must not leave the
+		// note without.
+		if p, sp := n.Kobodraw.Page, snap.Kobodraw.Page; p != nil && sp != nil {
+			page := *p
+			if page.Picture == "" {
+				page.Picture = sp.Picture
+			}
+			if page.Anchor == (Anchor{}) {
+				page.Anchor = sp.Anchor
+			}
+			n.Kobodraw.Page = &page
 		}
-		if page.Anchor == (Anchor{}) {
-			page.Anchor = sp.Anchor
+		if b, sb := n.Kobodraw.Book, snap.Kobodraw.Book; b != nil && sb != nil && b.Link == "" && b.Key() == sb.Key() {
+			n.Kobodraw.Book = b.clone()
+			n.Kobodraw.Book.Link = sb.Link
 		}
-		n.Kobodraw.Page = &page
 	}
 	n.Elements = merged
 	n.Files = files
@@ -775,7 +783,7 @@ func (n *Note) obsidianLinks(loc *time.Location, daily bool) []string {
 }
 
 // hubKeys are the properties obsidianProps can write.
-var hubKeys = []string{"book", "author", "created", "updated", "source", excalidraw.IDKey}
+var hubKeys = []string{"book", "author", "link", "created", "updated", "source", excalidraw.IDKey}
 
 // HubText reports whether f, a file the hub wrote for the note without a
 // daily note link (a book canvas), holds no text of the owner's beside
@@ -785,10 +793,11 @@ func (n *Note) HubText(f *excalidraw.ObsidianFile) bool {
 }
 
 // obsidianProps returns the properties the hub owns, in the order a new
-// file lists them: book and author for a note written in a book, then
-// created, updated, source and kobodraw-id. book and author are links, the
-// way Obsidian links notes from properties. A note without a book leaves
-// book and author alone, so the user may set them.
+// file lists them: book, author and link for a note written in a book,
+// then created, updated, source and kobodraw-id. book and author are
+// links, the way Obsidian links notes from properties; link is the book's
+// web link as it is. A note without a book leaves the three alone, and one
+// whose book has no link leaves link alone, so the user may set them.
 func (n *Note) obsidianProps(loc *time.Location) []excalidraw.Property {
 	var props []excalidraw.Property
 	if book := n.Kobodraw.Book; book != nil {
@@ -803,6 +812,9 @@ func (n *Note) obsidianProps(loc *time.Location) []excalidraw.Property {
 		}
 		if len(authors) > 0 {
 			props = append(props, excalidraw.Property{Key: "author", Values: authors, List: true})
+		}
+		if book.Link != "" {
+			props = append(props, excalidraw.Property{Key: "link", Values: []string{book.Link}})
 		}
 	}
 	created, updated := n.Kobodraw.Created, n.Kobodraw.Updated

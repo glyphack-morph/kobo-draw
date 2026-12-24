@@ -18,7 +18,9 @@ const bookNote = `{"type":"excalidraw","version":2,"source":"kobo-draw","element
  "customData":{"kobodraw":true,"kobodraw_ref":{"page":12,"pos0":"/body/DocFragment[3]/body/p[4]/text().17","big":12345678901234567890}}}],
 "appState":{"name":"Margins","viewBackgroundColor":"#ffffff","gridSize":null,"scrollX":0,"scrollY":0,"zoom":{"value":1}},"files":{},
 "kobodraw":{"format":2,"id":"` + noteID + `","created":1765185240,"updated":1765188120,"device":"kobo",
- "book":{"title":"Dune: Messiah","authors":["Frank Herbert","Ann Other"],"file":"/mnt/onboard/Books/Dune Messiah.epub","id":"b-42"}}}`
+ "book":{"title":"Dune: Messiah","authors":["Frank Herbert","Ann Other"],"file":"/mnt/onboard/Books/Dune Messiah.epub","id":"b-42","link":"` + bookLink + `"}}}`
+
+const bookLink = "https://example.org/dune/a?x=1&y=2,3#part"
 
 func decodeBookNote(t *testing.T) *note.Note {
 	t.Helper()
@@ -32,7 +34,7 @@ func decodeBookNote(t *testing.T) *note.Note {
 func TestBookSurvivesStorageAndSnapshots(t *testing.T) {
 	n := decodeBookNote(t)
 	want := note.Book{Title: "Dune: Messiah", Authors: []string{"Frank Herbert", "Ann Other"},
-		File: "/mnt/onboard/Books/Dune Messiah.epub", ID: "b-42"}
+		File: "/mnt/onboard/Books/Dune Messiah.epub", ID: "b-42", Link: bookLink}
 	if n.Kobodraw.Book == nil || !reflect.DeepEqual(*n.Kobodraw.Book, want) {
 		t.Fatalf("book %+v", n.Kobodraw.Book)
 	}
@@ -45,7 +47,7 @@ func TestBookSurvivesStorageAndSnapshots(t *testing.T) {
 		t.Fatalf("stored and read back: %v %+v", err, back.Kobodraw.Book)
 	}
 	withFiles, _ := n.EncodeWithFiles(nil)
-	if !bytes.Contains(withFiles, []byte(`"book":{"title":"Dune: Messiah","authors":["Frank Herbert","Ann Other"],"file":"/mnt/onboard/Books/Dune Messiah.epub","id":"b-42"}`)) {
+	if !bytes.Contains(withFiles, []byte(`"book":{"title":"Dune: Messiah","authors":["Frank Herbert","Ann Other"],"file":"/mnt/onboard/Books/Dune Messiah.epub","id":"b-42","link":"`+strings.ReplaceAll(bookLink, "&", `\u0026`)+`"}`)) {
 		t.Errorf(".excalidraw export misses the book: %s", withFiles)
 	}
 	c := n.Clone()
@@ -80,6 +82,17 @@ func TestBookSurvivesStorageAndSnapshots(t *testing.T) {
 	if n.Kobodraw.Book == nil {
 		t.Error("merge of an older snapshot without a book dropped the note's book")
 	}
+	// The link is the tablet's alone: an older copy still brings it, and
+	// one without it (an older tablet's) takes none away.
+	older = decodeBookNote(t)
+	older.Kobodraw.Updated, n.Kobodraw.Book.Link = 1, ""
+	if m, err := n.Merge(older); err != nil || !m.Changed || n.Kobodraw.Book.Link != bookLink {
+		t.Errorf("an older snapshot with the link: %v %+v %+v", err, m, n.Kobodraw.Book)
+	}
+	older.Kobodraw.Book.Link = ""
+	if m, err := n.Merge(older); err != nil || m.Changed || n.Kobodraw.Book.Link != bookLink {
+		t.Errorf("an older snapshot without the link: %v %+v %+v", err, m, n.Kobodraw.Book)
+	}
 }
 
 func TestBookIsReadLeniently(t *testing.T) {
@@ -90,9 +103,20 @@ func TestBookIsReadLeniently(t *testing.T) {
 		`{}`:                             nil,
 		`{"title":"  T  ","authors":{}}`: {Title: "T"},
 		`{"title":"T","authors":"Solo"}`: {Title: "T", Authors: []string{"Solo"}},
-		`{"title":"T","authors":["A",3,null,"  ","B"],"id":7}`:        {Title: "T", Authors: []string{"A", "B"}},
-		`{"title":5,"file":"/mnt/onboard/x.pdf"}`:                     {File: "/mnt/onboard/x.pdf"},
-		`{"title":"` + strings.Repeat("é", 400) + `","authors":null}`: {Title: strings.Repeat("é", 300)},
+		`{"title":"T","authors":["A",3,null,"  ","B"],"id":7}`:                 {Title: "T", Authors: []string{"A", "B"}},
+		`{"title":"T","link":"  http://a.b/c "}`:                               {Title: "T", Link: "http://a.b/c"},
+		`{"title":"T","link":"someapp:https://a.b"}`:                           {Title: "T"},
+		`{"title":"T","link":"https://a.b/c d"}`:                               {Title: "T"},
+		`{"title":"T","link":null}`:                                            {Title: "T"},
+		`{"title":"T","link":""}`:                                              {Title: "T"},
+		`{"title":"T","link":"https://"}`:                                      {Title: "T"},
+		`{"title":"T","link":"https:///a"}`:                                    {Title: "T"},
+		`{"title":"T","link":"9780441172696"}`:                                 {Title: "T"},
+		`{"title":"T","link":"https://a.b/\u0001"}`:                            {Title: "T"},
+		`{"title":"T","link":["https://a.b"]}`:                                 {Title: "T"},
+		`{"title":"T","link":"https://a.b/` + strings.Repeat("x", 2048) + `"}`: {Title: "T"},
+		`{"title":5,"file":"/mnt/onboard/x.pdf"}`:                              {File: "/mnt/onboard/x.pdf"},
+		`{"title":"` + strings.Repeat("é", 400) + `","authors":null}`:          {Title: strings.Repeat("é", 300)},
 	}
 	for raw, want := range cases {
 		doc := strings.Replace(bookNote, bookNote[strings.Index(bookNote, `"book":`):strings.LastIndex(bookNote, "}}")], `"book":`+raw, 1)

@@ -1051,6 +1051,30 @@ T.case("a moved book: Go to opens it at its new place, a gone one says so", func
     Env.check_errors()
 end)
 
+T.case("a book without a usable web link is a book as before: its note opens, is saved, and names no link", function()
+    local cases = { false, "a string", {}, { identifiers = "" }, { identifiers = 7 }, { identifiers = { "https://ex.org" } },
+        { identifiers = "ISBN:9780441172696\nurn:uuid:12" }, { identifiers = "someapp:https://" },
+        { identifiers = "https://ex.org/" .. ("x"):rep(3000) } }
+    for i, stored in ipairs(cases) do
+        local f = Env.data_dir .. "/Plain " .. i .. ".pdf"
+        io.open(f, "wb"):close()
+        local r = Env.new_reader{ file = f, title = "Plain " .. i, md5 = "md5plain" .. i, stored_props = stored }
+        if not stored then
+            -- KOReader stored nothing at all.
+            local read = r.doc_settings.readSetting
+            r.doc_settings.readSetting = function(s, k) if k ~= "doc_props" then return read(s, k) end end
+        end
+        Env.ReaderUI.instance = r
+        local p = KoboDraw:new{ ui = r }
+        T.same(p:open_book(), { title = "Plain " .. i, authors = { "Some One" }, file = f, id = "md5plain" .. i }, "case " .. i)
+        local id = p:book_note_id(p:open_book())
+        T.truthy(id, "case " .. i .. ": its note")
+        T.same(p.shared.store:load(id, p:open_book()).book, p:open_book(), "case " .. i .. ": as before in the file")
+    end
+    Env.ReaderUI.instance = nil
+    Env.check_errors()
+end)
+
 T.case("a title of only white space: the note is named after the file", function()
     local f = Env.data_dir .. "/No title here.pdf"
     io.open(f, "wb"):close()

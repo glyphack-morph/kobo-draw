@@ -21,7 +21,7 @@ func TestObsidianFileOfABookNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"\nbook: \"[[Dune Messiah]]\"\nauthor:\n  - \"[[Frank Herbert]]\"\n  - \"[[Ann Other]]\"\ncreated: 2025-12-08T10:14\nupdated: 2025-12-08T11:02\nsource: kobo-draw\nkobodraw-id: " + noteID + "\n---\n",
+		"\nbook: \"[[Dune Messiah]]\"\nauthor:\n  - \"[[Frank Herbert]]\"\n  - \"[[Ann Other]]\"\nlink: \"" + bookLink + "\"\ncreated: 2025-12-08T10:14\nupdated: 2025-12-08T11:02\nsource: kobo-draw\nkobodraw-id: " + noteID + "\n---\n",
 		"⚠==\n\n[[2025-12-08]]\n[[Dune Messiah]]\n\n# Excalidraw Data\n",
 	} {
 		if !bytes.Contains(md, []byte(want)) {
@@ -44,6 +44,24 @@ func TestObsidianFileOfABookNote(t *testing.T) {
 		if !bytes.Contains(again, []byte(want)) {
 			t.Errorf("rewritten file misses %q:\n%s", want, again)
 		}
+	}
+	if !bytes.Contains(again, []byte("\nlink: \""+bookLink+"\"\n")) {
+		t.Errorf("a note without a book touched link:\n%s", again)
+	}
+	// Changed in Obsidian, link is the hub's again at the next write; with
+	// no link in the book it is the owner's.
+	prev, _ = excalidraw.ParseObsidian([]byte(strings.Replace(string(md), "link: \""+bookLink+"\"", "link: mine", 1)))
+	n.Kobodraw.Book = decodeBookNote(t).Kobodraw.Book
+	if back, _ := n.Obsidian(prev, note.ObsidianOptions{Location: ams}); !bytes.Contains(back, []byte("\nlink: \""+bookLink+"\"\n")) ||
+		bytes.Contains(back, []byte("mine")) {
+		t.Errorf("link was not written again:\n%s", back)
+	}
+	n.Kobodraw.Book.Link = ""
+	if kept, _ := n.Obsidian(prev, note.ObsidianOptions{Location: ams}); !bytes.Contains(kept, []byte("\nlink: mine\n")) {
+		t.Errorf("a book without a link touched link:\n%s", kept)
+	}
+	if fresh, _ := n.Obsidian(nil, note.ObsidianOptions{Location: ams}); bytes.Contains(fresh, []byte("\nlink:")) {
+		t.Errorf("a book without a link got the property:\n%s", fresh)
 	}
 	if bytes.Contains(again, []byte("[[2025-12-08]]")) {
 		t.Error("the daily link came back into an existing file")

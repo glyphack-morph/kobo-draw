@@ -11,6 +11,8 @@ else; a finger swipe still turns the page; a page turn during a stroke
 saves the stroke on its own page first. Then with the setting off (the
 Draw book menu entry) a pen swipe opens the page canvas as before, with
 the ink in it. On the EPUB, scroll mode leaves the pen to the reader.
+The EPUB has a web link among its identifiers, which the page's note
+gets; the PDF has none and its note has no link.
 ]]
 
 local D = dofile(os.getenv("KOBODRAW_REAL") .. "/tests/real/drive.lua")
@@ -121,6 +123,9 @@ local function main(ui)
         T.truthy(listed, "no page note on disk")
         local n = store:load(listed.id)
         T.eq(n.page.n, START)
+        T.eq(ui.doc_settings:readSetting("doc_props").identifiers,
+            kind == "epub" and "kobodraw-epub-spike\nsomeapp:https://example.org/a?b=1&c=2\nurn:isbn:123" or nil)
+        T.eq(n.book.link, kind == "epub" and "https://example.org/a?b=1&c=2" or nil)
         T.eq(#n.elements, 1)
         local el = n.elements[1]
         local px, py = PagePoint.view(pl, native_w(START), n.page):to_canvas(path[1][1], path[1][2])

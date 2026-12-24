@@ -67,7 +67,9 @@ cp "$alice" "$out/taps-alice.pdf"
 cp "$out/test.epub" "$out/hlp-book.epub"
 cp "$alice" "$out/hlp-alice.pdf"
 # And for the pen on the page.
-cp "$out/test.epub" "$out/ink-book.epub"
+# This EPUB names a web link among its identifiers (book.lua, web_link).
+"$build/luajit" "$plugin/tests/real/make_epub.lua" "$out/ink-book.epub" \
+    '<dc:identifier>someapp:https://example.org/a?b=1&amp;c=2</dc:identifier><dc:identifier>urn:isbn:123</dc:identifier>' || exit 2
 cp "$alice" "$out/ink-alice.pdf"
 # And for one note per book.
 cp "$out/test.epub" "$out/book.epub"
