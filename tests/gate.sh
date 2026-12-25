@@ -45,7 +45,7 @@ hub() {
     $mx go vet ./... && $mx go test -count=1 ./...
 }
 spoon() {
-    luajit "$root/hammerspoon/tests/test_frame.lua" && luajit "$root/hammerspoon/tests/test_hub.lua"
+    "$root/hammerspoon/build.sh" && node --test --test-reporter=tap "$root/hammerspoon/tests/spoon.test.js"
 }
 smoke() {
     if [ "$c_required" = 1 ] && [ -z "${KOBODRAW_LIBBLITBUFFER:-}" ]; then
@@ -105,14 +105,14 @@ if [ "$release" = 1 ]; then
 fi
 
 # What a failed suite's log says failed: the Lua runner's failure section,
-# the failing Go tests and gofmt's files, the Spoon's FAIL lines, and the
+# the failing Go tests and gofmt's files, the Spoon's failing tests, and the
 # harness's launches that failed or never gave a summary with their FAIL
 # lines. The log's last lines when none of that is there.
 failures() {
     case $1 in
         unit | smoke | smoke-lua) sed -n '/^[0-9]* passed, [0-9]* failed$/,$p' "$out/$1.log" ;;
         hub) grep -E '^(--- FAIL|FAIL|panic:|gofmt:)|\.go:[0-9]+:' "$out/$1.log" ;;
-        spoon) grep -E '^  FAIL|^       ' "$out/$1.log" ;;
+        spoon) grep -E '^not ok|^  error:|error TS' "$out/$1.log" ;;
         real-*) awk '
             function title() { if (t != "") print t; t = "" }
             /^== |^logs and screenshots: / {

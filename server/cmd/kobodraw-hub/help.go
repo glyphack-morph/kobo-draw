@@ -85,7 +85,7 @@ Pair the Kobo (once), in a second terminal while the hub runs:
   kobodraw-hub pair
   then on the Kobo: Draw > Settings > Mac > Pair with Mac, and type the code it shows here
 Everything else: kobodraw-hub help
-The screen overlay and drawing on the Mac screen need Hammerspoon; install it and run this installer again.
+The screen overlay and drawing on the Mac screen need Hammerspoon 2; install it and run this installer again.
 `
 
 func usageText() string {

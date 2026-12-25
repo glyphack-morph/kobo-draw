@@ -4,7 +4,7 @@ go = "1.26.7"
 # Everything at once
 
 [tasks.install]
-description = "Install the hub binary, the Hammerspoon Spoon and the Kobo plugin"
+description = "Install the hub binary, the Hammerspoon 2 Spoon and the Kobo plugin"
 run = [
   { task = "server:install" },
   { task = "hammerspoon:install" },
@@ -12,7 +12,7 @@ run = [
 ]
 
 [tasks.test]
-description = "Run the hub tests, the plugin tests and the Spoon's pure tests"
+description = "Run the hub tests, the plugin tests and the Spoon's tests"
 run = [{ task = "server:test" }, { task = "app:test" }, { task = "hammerspoon:unit" }]
 
 [tasks.gate]
@@ -52,8 +52,8 @@ set -euo pipefail
 bin_dir="${KOBODRAW_BIN_DIR:-$HOME/.local/bin}"
 GOBIN="$bin_dir" go install ./cmd/kobodraw-hub
 echo "Installed $bin_dir/kobodraw-hub"
-if [ -d "$HOME/.hammerspoon" ]; then
-  echo "A hub that is already running keeps the old version until you pick Restart hub in the KoboDraw panel or reload the Hammerspoon config."
+if [ -d "$HOME/.config/Hammerspoon2" ]; then
+  echo "A hub that is already running keeps the old version until you pick Restart hub in the KoboDraw panel or reload the Hammerspoon 2 config."
 else
   "$bin_dir/kobodraw-hub" help quickstart
 fi
@@ -69,29 +69,33 @@ description = "Set this checkout's pre-commit hook, which stops a commit while t
 dir = "{{config_root}}"
 run = "git config core.hooksPath .githooks"
 
-# hammerspoon: the screen overlay Spoon
+# hammerspoon: the screen overlay Spoon for Hammerspoon 2. Needs node
+
+[tasks."hammerspoon:build"]
+description = "Compile the Spoon into hammerspoon/build/KoboDraw.spoon2"
+run = "{{config_root}}/hammerspoon/build.sh"
 
 [tasks."hammerspoon:install"]
-description = "Copy the Spoon into ~/.hammerspoon/Spoons when ~/.hammerspoon exists"
+description = "Build the Spoon and copy it into ~/.config/Hammerspoon2/Spoons when ~/.config/Hammerspoon2 exists"
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
-if [ ! -d "$HOME/.hammerspoon" ]; then
-  echo "No ~/.hammerspoon folder, skipping the Spoon"
+spoons="$HOME/.config/Hammerspoon2/Spoons"
+if [ ! -d "$(dirname "$spoons")" ]; then
+  echo "No ~/.config/Hammerspoon2 folder, skipping the Spoon"
   exit 0
 fi
-mkdir -p "$HOME/.hammerspoon/Spoons"
-cp -R hammerspoon/KoboDraw.spoon "$HOME/.hammerspoon/Spoons/"
-echo "Copied the Spoon to ~/.hammerspoon/Spoons/KoboDraw.spoon. Reload the Hammerspoon config to use it."
+hammerspoon/build.sh
+mkdir -p "$spoons"
+rm -rf "$spoons/KoboDraw"
+cp -R hammerspoon/build/KoboDraw.spoon2 "$spoons/KoboDraw"
+echo "Copied the Spoon to ~/.config/Hammerspoon2/Spoons/KoboDraw. Reload the Hammerspoon 2 config to use it."
 '''
 
 [tasks."hammerspoon:unit"]
-description = "Run the Spoon's tests that need no Hammerspoon, with luajit"
-run = "luajit {{config_root}}/hammerspoon/tests/test_frame.lua && luajit {{config_root}}/hammerspoon/tests/test_hub.lua"
-
-[tasks."hammerspoon:test"]
-description = "Load the overlay from this folder into the running Hammerspoon and print its status five times"
-run = '''hs -t 20 -c 'dofile("{{config_root}}/hammerspoon/test_overlay.lua")' '''
+description = "Build the Spoon and run its tests, which need no Hammerspoon"
+depends = ["hammerspoon:build"]
+run = "node --test {{config_root}}/hammerspoon/tests/spoon.test.js"
 
 # app: the KOReader plugin
 

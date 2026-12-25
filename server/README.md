@@ -341,7 +341,7 @@ GET /api/notes/NOTE-ID.excalidraw.md with the local key gives the Obsidian file 
 
 ## Start the hub at login
 
-Let Hammerspoon start it: spoon.KoboDraw:run({ hub = { export = ... } }) in init.lua starts ~/.local/bin/kobodraw-hub detached and skips the start when one is already running. Logs go to ~/Library/Logs/kobo-draw/hub.log. See hammerspoon/README.md.
+Let Hammerspoon 2 start it: hs.spoons.load("KoboDraw").run({ hub: { export: ... } }) in init.js starts ~/.local/bin/kobodraw-hub detached and skips the start when one is already running. Logs go to ~/Library/Logs/kobo-draw/hub.log. See hammerspoon/README.md.
 
 ## Test without the tablet
 

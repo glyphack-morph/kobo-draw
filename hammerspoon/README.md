@@ -1,14 +1,14 @@
-# KoboDraw Spoon for Hammerspoon
+# KoboDraw Spoon for Hammerspoon 2
 
 KoboDraw draws the pen strokes from the kobo-draw hub on top of your Mac screen. The overlay is transparent and click-through. You keep using your apps while the drawing sits on top.
 
 It asks `kobodraw-hub info -json` for the hub's WebSocket address and local token location, then connects as a viewer (protocol version 3). It shows the note the tablet is showing, and it draws strokes live while you write. It also opens pairing on the hub (Pair a tablet), shows the prompt when a tablet asks to pair, and holds two switches that decide whether the tablet may click on the Mac and ask for screen pictures. Notes arrive as Excalidraw documents and elements, so the overlay draws freedraw, rectangle, ellipse, line, arrow and text elements. Other element types are skipped.
 
-Tested with Hammerspoon 1.1.1.
+It is written in TypeScript and checked against the API of Hammerspoon 2.0.0-rc.5. It does not run in Hammerspoon 1; 0.20.0 was the last version with a Spoon for it. Switches, the frame and the panel's place that were saved in Hammerspoon 1 do not come along.
 
 ## Install
 
-mise run install copies the Spoon to ~/.hammerspoon/Spoons/KoboDraw.spoon when ~/.hammerspoon exists. To copy only the Spoon, run:
+The installer in the main README puts the Spoon in ~/.config/Hammerspoon2/Spoons/KoboDraw when ~/.config/Hammerspoon2 exists. From source, mise run install does the same, and to install only the Spoon, run:
 
 ```sh
 mise run hammerspoon:install
@@ -16,16 +16,23 @@ mise run hammerspoon:install
 
 Run it again after you change the Spoon, then reload the config. The hub binary comes from mise run server:install.
 
-## Add it to init.lua
+Hammerspoon 2 can also install it from the release by itself:
 
-Add these lines to ~/.hammerspoon/init.lua and reload the config:
+```js
+hs.spoons.install("KoboDraw", { source: "https://github.com/glyphack-morph/kobo-draw/releases/latest/download/KoboDraw.spoon2.zip" })
+```
 
-```lua
-hs.loadSpoon("KoboDraw")
-spoon.KoboDraw:run({
-    hotkey = { { "cmd", "ctrl", "alt" }, "p" },
-    hub = { export = os.getenv("HOME") .. "/Kobo notes" },
-})
+hs.spoons.update("KoboDraw") then gets newer versions. The hub still needs the installer.
+
+## Add it to init.js
+
+Add these lines to ~/.config/Hammerspoon2/init.js and reload the config:
+
+```js
+hs.spoons.load("KoboDraw").run({
+	hotkey: [["cmd", "ctrl", "alt"], "p"],
+	hub: { export: `${hs.fs.homeDirectory()}/Kobo notes` },
+});
 ```
 
 run is the only function. It does four things:
@@ -39,14 +46,14 @@ Everything else is in the panel.
 
 The options of run, all optional:
 
-- hotkey: { mods, key } that opens and closes the panel. Default hyper P.
+- hotkey: [mods, key] that opens and closes the panel. Default hyper P.
 - menubar: true adds a KoboDraw icon to the menu bar that opens and closes the panel too. Default false. In 0.17.0 the icon was always there.
 - hub: options for the hub process, see Starting the hub. Set it to false if you run the hub some other way.
 - overlay: options for the overlay, see Overlay options.
 
 ### hs.ipc
 
-If you never use the hs command line tool, remove require("hs.ipc") from your init.lua. Any program running as you can run Lua inside Hammerspoon through it, and Hammerspoon holds the Screen Recording and Accessibility permissions. Removing it closes that one local route. Programs running as you can still edit init.lua, so it narrows the risk, it does not remove it. The hs examples under Test it need hs.ipc.
+The Spoon does not need hs.ipc. If you never use the hs2 command line tool, leave hs.ipc.start() out of your config: with it, programs running as you can run code inside Hammerspoon 2, which holds the Screen Recording and Accessibility permissions. Programs running as you can still edit init.js, so it narrows the risk, it does not remove it.
 
 ## Local token
 
@@ -55,7 +62,7 @@ Every request to the hub's local port carries the local token. The hub makes it 
 - The overlay reads the file every time it connects, with white space at the ends trimmed. It sends the token as the first WebSocket frame, {"t":"auth","token":"..."}, before anything else.
 - Every /api request (the screen picture upload and delete, the status check in announce, the paired tablets list, opening pairing) sends it as Authorization: Bearer <token>. Those read the file each time too.
 - When the file is missing the console says so once, with the path, and the overlay tries again every 2 seconds.
-- When the hub closes the connection before it sent anything, the console says the token may not be the one the hub uses. This happens when the overlay reads the token from another data folder than the hub uses. Pass the same folder to run with hub = { data = ... }.
+- When the hub closes the connection before it sent anything, the console says the token may not be the one the hub uses. This happens when the overlay reads the token from another data folder than the hub uses. Pass the same folder to run with hub: { data: ... }.
 - kobodraw-hub token prints the token. kobodraw-hub token -new makes a new one. The hub then closes every WebSocket and the overlay reconnects 2 seconds later with the new token, without a reload.
 
 ## Starting the hub
@@ -70,15 +77,15 @@ Every option of `kobodraw-hub config` can be given in the `hub` table, with `_` 
 
 Before anything else run asks the binary `kobodraw-hub info -json` for its resolved settings: the addresses, the data folder with the local token, and the reports folder. It first checks with `kobodraw-hub help info` that the binary knows info, so an older binary, which would start a hub in the foreground instead, never runs it, and info itself is stopped after 5 seconds. When the binary is missing or too old, or an option in the `hub` table is wrong, an alert and the panel say so and what to do (run the installer again to update the hub), and nothing else starts.
 
-With hub = false run starts no hub: it still reads the info from ~/.local/bin/kobodraw-hub, and when that binary is missing it connects the overlay to overlay.url and reads the token from the default data folder. Restart hub then does nothing.
+With hub: false run starts no hub: it still reads the info from ~/.local/bin/kobodraw-hub, and when that binary is missing it connects the overlay to overlay.url and reads the token from the default data folder. Restart hub then does nothing.
 
 Restart hub reads the info again, so options saved with `kobodraw-hub config` since the last start are used; when the hub's address changed, the overlay connects to the new one.
 
-After mise run server:install, pick Restart hub in the panel to pick up the new binary, or reload the Hammerspoon config, which restarts a hub older than its binary.
+After mise run server:install, pick Restart hub in the panel to pick up the new binary, or reload the Hammerspoon 2 config, which restarts a hub older than its binary.
 
 ## The panel
 
-Press the hotkey (hyper P with the snippet above), or click the KoboDraw icon in the menu bar if you turned it on with menubar = true, to open a small window with every action. The same key or click closes it, and so do its close button and Escape. It stays open over your other windows and on every Space while you work, follows the state once a second, and comes back where you left it (hs.settings key kobodraw.panel). It is left out of the pictures sent to the tablet. The panel follows the light or dark look of the Mac. Up to 0.16.1 a searchable list (a chooser) did this job.
+Press the hotkey (hyper P with the snippet above), or click the KoboDraw icon in the menu bar if you turned it on with menubar: true, to open a small window with every action. The same key or click closes it, and so do its close button and Escape. It stays open over your other windows and on every Space while you work, follows the state once a second, and comes back where you left it (hs.userdefaults key kobodraw.panel). It is hidden for a moment while a picture for the tablet is taken. The panel follows the light or dark look of the Mac. Up to 0.16.1 a searchable list (a chooser) did this job.
 
 At the top it says which tablet is connected and which note is open. When the hub's settings could not be read, it says what to do instead and shows nothing else.
 
@@ -111,11 +118,11 @@ At the bottom:
 
 - Live page: opens the hub's live Excalidraw page with the local token after #. The page saves the token and removes it from the address bar. The part after # never reaches the server. When the token file cannot be read, the page opens without it and asks for the token itself.
 - Reports: opens the folder with the tablet's reports, from `kobodraw-hub info -json`, in Finder.
-- Restart hub: stops the hub, and a hub from another path that has its ports (see Starting the hub), and starts it again with the hub options of run once they have exited, then prints the ready block. The old hub saves and exports pending notes first, which can take a while in a cloud folder: after 15 seconds the console says it still saves, and the wait goes on, also through a config reload, until it exits. After 10 minutes the old hub must be stuck: the console says to quit kobodraw-hub in Activity Monitor and pick Restart hub again. Up to 0.12.4 the wait ended after 15 seconds without a new hub, so a hub that saved longer left no hub running at all, and a config reload during the wait did the same. With hub = false in run it does nothing and says so in the console.
+- Restart hub: stops the hub, and a hub from another path that has its ports (see Starting the hub), and starts it again with the hub options of run once they have exited, then prints the ready block. The old hub saves and exports pending notes first, which can take a while in a cloud folder: after 15 seconds the console says it still saves, and the wait goes on, also through a config reload, until it exits. After 10 minutes the old hub must be stuck: the console says to quit kobodraw-hub in Activity Monitor and pick Restart hub again. Up to 0.12.4 the wait ended after 15 seconds without a new hub, so a hub that saved longer left no hub running at all, and a config reload during the wait did the same. With hub: false in run it does nothing and says so in the console.
 
-With the keyboard: Tab goes from one switch or button to the next, Space presses it, Escape closes the panel.
+With the keyboard: Tab goes from one switch or button to the next, Space presses it, Escape closes the panel. Opening the panel brings Hammerspoon 2 to the front for this, and closing it gives the front back to the app you were in.
 
-The window is an hs.webview: panel.html is the page and panel.lua sends it the state and runs what it asks for. spoon.KoboDraw._debug.api.status() in the console returns the full status.
+The window is an hs.ui.window with a web view: panel.html is the page and panel.ts sends it the state and runs what it asks for. hs.spoons.KoboDraw._debug.api.status() in the console returns the full status.
 
 ## The frame
 
@@ -128,15 +135,15 @@ The frame is the rectangle on the Mac screen that the tablet screen maps onto. I
 - A new frame is centred and three quarters of the largest size, so it has room to move. Grow it with the corner handle when you want the whole screen height.
 - The frame stays inside the screen. The ink follows live while you drag.
 - While the overlay is hidden nothing is drawn into its canvases and no redraw timer runs. Changes that arrive meanwhile are drawn in one pass when the overlay is shown again.
-- While Mouse is on at the tablet and Click and scroll here is on in the panel, a pen tap with the pen key that pans held arrives as a mouse message and the overlay posts a left click at the screen point the hover cursor would show; taps that follow within the system double click time and 8 points count as a double click. A pen scroll puts the pointer at that point and posts a pixel scroll event, so the content follows the pen. Both are ignored while the overlay is hidden. A click or scroll whose point falls outside the visible frame (the part of it on the screen) is dropped, not moved to the edge, so the tablet can only click inside the frame. With the tablet on its side that is the whole screen; with mapping = "canvas" it is the area the tablet view covers from the top left of the screen. Posting events needs the Accessibility permission for Hammerspoon.
+- While Mouse is on at the tablet and Click and scroll here is on in the panel, a pen tap with the pen key that pans held arrives as a mouse message and the overlay posts a left click at the screen point the hover cursor would show; a tap that follows within the system double click time and 8 points is sent as a double click. A pen scroll puts the pointer at that point and scrolls there, so the content follows the pen. Hammerspoon 2 scrolls in whole lines of about 10 points; what is left over counts for the next scroll. Both are ignored while the overlay is hidden. A click or scroll whose point falls outside the visible frame (the part of it on the screen) is dropped, not moved to the edge, so the tablet can only click inside the frame. With the tablet on its side that is the whole screen; with mapping: "canvas" it is the area the tablet view covers from the top left of the screen. Posting events needs the Accessibility permission for Hammerspoon 2.
 - While the tablet screen is turned on its side (Turn on its side bar) the frame is not used: the tablet maps onto the whole screen from the top left corner, at one scale, so every point of the screen can be reached. The part of the tablet that does not fit, usually a strip at its bottom, maps below the screen. The frame outline then shows the whole screen without handles, and the saved frame comes back when the tablet is upright again.
-- The frame is saved after every change (hs.settings key kobodraw.frame) and comes back after a reload, as long as that screen is still connected. Otherwise it starts centred on the main screen.
+- The frame is saved after every change (hs.userdefaults key kobodraw.frame) and comes back after a reload, as long as that screen is still connected. Otherwise it starts centred on the main screen.
 - When the overlay moves to another screen, or a screen changes size, the frame moves along and keeps its relative position and size.
 - Hiding the frame only hides the outline and handles. The tablet still maps onto it.
 
 ## Close button
 
-A small button with a cross sits inside the top right corner of the frame whenever the overlay is shown, also while the frame outline is hidden. Clicking it hides the overlay, exactly like Show ink. Bring the overlay back from the panel.
+A small button with a cross sits inside the top right corner of the frame while the overlay is shown and there is something to close: ink or the frame outline. Clicking it hides the overlay, exactly like Show ink. Bring the overlay back from the panel.
 
 ## Pairing a tablet
 
@@ -144,7 +151,7 @@ A tablet pairs once. It shows a one-time code of 16 letters and digits, like 7KQ
 
 1. On the Mac, press Pair a tablet in the panel, under Tablets and settings. The hub then accepts a pairing request for 3 minutes; kobodraw-hub pair in a terminal does the same. Without this the hub refuses every request at once, shows no prompt, and the tablet says to choose Pair a tablet on the Mac first.
 2. On the Kobo, tap Pair with Mac.
-3. The Mac shows a prompt: "<tablet name> (<its address>) wants to pair", with a code box and two buttons, Pair and Not now. Hammerspoon comes to the front for it, and the app you were in comes back afterwards.
+3. The Mac shows a prompt: "<tablet name> (<its address>) wants to pair", with a code box and two buttons, Pair and Not now. Hammerspoon 2 comes to the front for it, and the app you were in comes back afterwards.
 4. Type the code and press Pair, or Return. The hub checks the code format and match.
 5. If the code format is wrong, the hub asks again and the prompt keeps what you typed. A bad format does not use up a try.
 6. Not now, or Escape, declines the request.
@@ -158,7 +165,7 @@ A tablet pairs once. It shows a one-time code of 16 letters and digits, like 7KQ
 
 ## Mac switches
 
-Two switches in the panel, under Tablets and settings, saved with hs.settings so they survive a reload:
+Two switches in the panel, under Tablets and settings, saved with hs.userdefaults so they survive a reload:
 
 - Click and scroll here (key kobodraw.allowMouse). Off by default. While it is off the overlay ignores every mouse message from the tablet.
 - Ask for screen pictures (key kobodraw.allowScreen). Off by default; a choice saved before keeps its value. While it is off the overlay answers a screenshot request from the tablet with {"t":"background","note":<id>,"error":"Screen pictures are off on the Mac. Turn on Ask for screen pictures in the KoboDraw panel there."}, which the tablet shows, and captures nothing.
@@ -167,18 +174,18 @@ Two switches in the panel, under Tablets and settings, saved with hs.settings so
 
 When hover is on, the tablet sends the pen's position while it floats above the glass. The overlay shows it as a small crosshair: a ring with four ticks, dark grey with a thin white edge so it shows on light and dark content. It keeps its size at any zoom. It hides when the pen leaves hover range, when a stroke starts, or when no position arrives for 0.4 seconds.
 
-Hover is on by default. Turn it on and off with Pen cursor in the panel. The choice is saved with hs.settings (key kobodraw.hover; no saved value means on) and sent to the hub every time the overlay connects, so it survives a reload and a hub restart. The hub also starts with hover on. The tablet can still refuse it with its own setting.
+Hover is on by default. Turn it on and off with Pen cursor in the panel. The choice is saved with hs.userdefaults (key kobodraw.hover; no saved value means on) and sent to the hub every time the overlay connects, so it survives a reload and a hub restart. The hub also starts with hover on. The tablet can still refuse it with its own setting.
 
 ## Selections from the tablet
 
-When the tablet sends a selection with Send to computer, the hub saves it as an SVG and an .excalidraw file in its clips folder (an .excalidraw.md file with the obsidian option) and tells the overlay, which shows the alert "Kobo selection saved: <name>" for 4 seconds and logs the full path in the console. Not tried in Hammerspoon yet.
+When the tablet sends a selection with Send to computer, the hub saves it as an SVG and an .excalidraw file in its clips folder (an .excalidraw.md file with the obsidian option) and tells the overlay, which shows the alert "Kobo selection saved: <name>" for 4 seconds and logs the full path in the console. Not tried on a Mac yet.
 
 ## Mac screen to tablet
 
 Send screen in the panel, or the screenshot button on the tablet, does this:
 
 1. Hides the panel and every overlay window for a moment.
-2. Captures the whole screen and scales it to fit the tablet's screen lying on its side, also on a Retina screen and also while the tablet is upright: 1680 pixels wide on a screen that is wider in shape than the tablet (1680 x 1050 for 16:10), 1264 high on one that is narrower. With the tablet on its side that is the tablet's own scale, so the picture lines up with the mapping. Up to 0.11.0 an upright tablet got only the screen inside the frame.
+2. Captures the whole screen with macOS's screencapture and scales it to fit the tablet's screen lying on its side, also on a Retina screen and also while the tablet is upright: 1680 pixels wide on a screen that is wider in shape than the tablet (1680 x 1050 for 16:10), 1264 high on one that is narrower. With the tablet on its side that is the tablet's own scale, so the picture lines up with the mapping. Up to 0.11.0 an upright tablet got only the screen inside the frame.
 3. Shows them again.
 4. Flashes the whole screen white with a blue edge for a moment and shows the alert "Sending screen to tablet". This happens on every capture, also while the overlay is hidden, so a capture never goes unnoticed.
 5. Posts the PNG to the hub at /api/notes/<note id>/background with the local token. The hub sends it to the tablet, which puts it in the note as a locked picture (an Excalidraw image element) below the ink, fitted with its own proportions into the part of the page it showed when it asked (or shows now, when you sent it from the panel), from the top left corner. A new one replaces the earlier one. The picture is then part of the note: the live page shows it and it is saved and exported with the note. The overlay does not draw pictures; it skips image elements like other unknown types.
@@ -186,73 +193,58 @@ Send screen in the panel, or the screenshot button on the tablet, does this:
 - A request from the tablet is only served while Ask for screen pictures is on. Send screen in the panel works either way, since you start it yourself.
 - When no note is open on the tablet it shows "No note open on the tablet".
 - When the capture or the upload fails, an alert says so and the console shows why. When the tablet asked for the picture, it also gets {"t":"background","note":<id>,"error":"The Mac could not send its screen"}.
-- Hammerspoon needs the Screen Recording permission in System Settings, or the capture shows only the desktop.
+- Hammerspoon 2 needs the Screen Recording permission in System Settings, or the capture shows only the desktop.
 
 ## Overlay options
 
 The overlay table of run. All optional.
 
 - url: hub WebSocket address. Defaults to the hub's `ws` value from `kobodraw-hub info -json`.
-- screen: hs.screen, index, or name. Default is the main screen.
+- screen: an HSScreen, a number counted from 1, or a part of a screen's name. Default is the main screen.
 - alpha: opacity of the whole overlay from 0 to 1. Default 1.
 - mapping: "fit" (default) or "canvas".
   - fit: the area the tablet shows right now is scaled to fill the frame (see The frame). That area starts at the scene point (-scrollX, -scrollY) and is 1264 / zoom by 1680 / zoom scene units. When you pan or zoom on the tablet, the overlay follows.
   - canvas: 1 scene unit is 1 screen point. The top left of the tablet view sits at the top left of the screen. Panning on the tablet moves the drawing. Zooming on the tablet does not change the size on the Mac.
 - strokeScale: multiplies line widths and text size. Default 1. Excalidraw widths are 1, 2 or 4 scene units, which look thin on a big screen, so the overlay always draws them twice as wide and then applies strokeScale.
-- colorOverride: draw everything in one color. A hex string like "#e03131" or an hs.drawing color table. Default off.
-- background: a color for a layer behind the drawing, for example { white = 1, alpha = 0.3 } to fade the screen. Default none, fully transparent.
+- colorOverride: draw everything in one color. A hex string like "#e03131" or an hs.canvas color object. Default off.
+- background: a color for a layer behind the drawing, for example { white: 1, alpha: 0.3 } to fade the screen. Default none, fully transparent.
 - level: window level name or number. Default "screenSaver".
 - onStatus: function called with "connecting", "connected" or "disconnected".
 
 ## Test it
 
-The parts that need no Hammerspoon (where a tablet click or scroll may land, starting and restarting the hub, and what the panel does, with a fake hs) have tests that run with luajit:
+The tests need node but no Hammerspoon and no Mac. They build the Spoon and run it on a fake Mac: starting and restarting the hub, the connection, the panel, and where a tablet click may land.
 
 ```sh
 mise run hammerspoon:unit
 ```
 
-To try the Spoon itself:
-
-1. Start the hub (see server/README.md) and, if you have no tablet, the fake device. The hub writes the local token on its first start, and the overlay needs it to connect.
-2. From the project folder run:
+To try your changes in Hammerspoon 2 without installing them, build the Spoon and load it from this folder:
 
 ```sh
-mise run hammerspoon:test
+mise run hammerspoon:build
 ```
 
-   The test loads the Spoon from this folder, not from ~/.hammerspoon/Spoons. It starts only the overlay, without the hub or the hotkey.
-
-3. The console prints the connection state and then the status every 2 seconds, five times. Strokes appear on the main screen. A small dot in the bottom right corner is green when connected and gray when not.
-4. Stop it in the Hammerspoon console with:
-
-```lua
-kobodrawTest.stop()
+```js
+hs.spoons.load("KoboDraw", { path: "~/kobo-draw/hammerspoon/build/KoboDraw.spoon2" }).run({ hub: false })
 ```
 
-To point the test at another hub address, set this in the console before step 2:
-
-```lua
-KOBODRAW_TEST_OPTS = { url = "ws://127.0.0.1:8787/ws" }
-```
-
-The test task uses the hs command line tool, so your config must load hs.ipc. It passes -t, since a plain hs -c can hang.
+With hub: false it uses the hub that runs already (see server/README.md, also for the fake device when you have no tablet). A small dot in the bottom right corner is green when connected and gray when not.
 
 ## How it draws
 
-Hammerspoon redraws every element of a canvas whenever one element changes. Measured on this Mac, a redraw costs about 1 ms plus about 0.2 ms for every element and 0.01 ms for every point on that canvas. So the ink is split over three canvas windows by age:
+A canvas draws every element again whenever one element changes. So the ink is split over three canvas windows by age:
 
 - live: strokes still being drawn, one line each. On every redraw the points of that line are replaced. Once the line holds 100 points it moves to the recent canvas and the live line starts again at its last point, so a long stroke never makes a redraw slower.
 - recent: elements finished since the last settle. It is redrawn when a stroke ends or a part of a long stroke moves there.
 - ink: everything else. It is only redrawn when elements settle, change or are removed, never while the pen moves.
 - Recent elements settle into the ink canvas in one batch once no stroke has started for 1 second, or when they get heavy. The weight of an element is its point count plus 25. The limit is 700, or 14 times the square root of the weight on the ink canvas when that is more, so a large note settles less often.
 - Incoming messages are collected and drawn every 30 ms, so a burst of messages costs one redraw.
-- Every line has a fixed frame in points. Without one Hammerspoon parses its default frame, written as percentages, on every redraw of every line, which made a redraw about six times slower.
-- Messages are decoded by a small JSON reader in plain Lua (KoboDraw.spoon/json.lua). hs.json.decode slows down sharply with the number of lists in a message: a 514 KB note with 192 strokes and 15000 points took 34 seconds, the Lua reader takes 76 ms. Its time grows in step with the message size, about 150 ms per MB. It refuses values nested deeper than 64 levels.
+- The overlay has its own small WebSocket client on hs.socket (connection.ts), since the one in hs.http fails on a message over 1 MiB, and a note with a lot of ink is larger than that.
 - A full note for the note already shown only redraws the elements that look different. Elements are compared by type, position, size, color, width, text, point count and last point.
 - Coordinates stay in Excalidraw scene units. A transformation on the canvas maps them to the screen, so a pan or zoom on the tablet is one cheap update and line widths scale with it.
-- The hover cursor is one image in a window that covers the screen and never moves. Each hover position shifts the image with the canvas transformation. Moving a small window instead cost about half as much again, because every window move goes through the window server.
-- Strokes, lines and arrows are segments with round caps and joins. Rectangles, diamonds and ellipses are outlines. Text is drawn at its top left corner.
+- The hover cursor is one image in a window that covers the screen and never moves. Each hover position shifts the image with the canvas transformation. Moving a small window instead costs more, because every window move goes through the window server.
+- Strokes, lines and arrows are segments. A canvas line has flat ends and pointed corners, so a stroke gets its sharp corners cut and parts of one stroke overlap by one point. Rectangles, diamonds and ellipses are outlines. Text is drawn at its top left corner.
 - Pen pressure is ignored. A stroke has one width.
 - If the connection drops, it tries again every 2 seconds, and reads the local token again each time.
 
@@ -260,15 +252,14 @@ Hammerspoon redraws every element of a canvas whenever one element changes. Meas
 
 ### Click-through
 
-- Clicks pass through the overlay to the app below. Hammerspoon creates canvas windows that ignore the mouse unless a mouse callback is set, and none of the overlay windows has one. While the overlay is shown, an event tap watches mouse presses: a press inside the close button (22 by 22 points) or one of the two handle windows (26 by 26 points each) is swallowed together with the moves and the release that follow, and every other press passes through untouched. The close button hides the overlay on release; a handle moves or resizes the frame. While the overlay is hidden the event tap is off. Verified on this Mac by posting mouse events: a press on the move handle moved the frame, a press and release on the close button hid the overlay, a press elsewhere did nothing.
-- clickActivating(false) is set too, so Hammerspoon never comes to the front, but it only matters when a callback exists.
-- Scrolling and hovering should pass through too, since the window ignores all mouse events. Only clicks were tested.
+- Clicks pass through the overlay to the app below. All of its windows ignore the mouse. While the overlay is shown, an event tap watches mouse presses: a press inside the close button (22 by 22 points) or one of the two handle windows (26 by 26 points each) is swallowed together with the moves and the release that follow, and every other press passes through untouched. The close button hides the overlay on release; a handle moves or resizes the frame. While the overlay is hidden the event tap is off.
+- Scrolling and hovering pass through too, since the windows ignore all mouse events.
 
 ### Window level and full screen apps
 
 - The default level is screenSaver (1000). It sits above normal windows, the menu bar, the Dock and overlay level (102) windows.
 - The windows use canJoinAllSpaces and stationary. They show on every Space and stay put during Mission Control.
-- Over full screen apps: canJoinAllSpaces with a high level is the usual way to show above full screen apps, and this was not tested here because it would switch your Spaces. If it does not show over a full screen app on your Mac, try level = "cursor" or check the Hammerspoon console for errors.
+- Over full screen apps: canJoinAllSpaces with a high level is the usual way to show above full screen apps, and this was not tested. If it does not show over a full screen app on your Mac, try level: "cursor" or check the Hammerspoon 2 console for errors.
 - Screen recording and screen sharing capture the overlay like any window.
 
 ### Multiple screens
@@ -279,19 +270,11 @@ Hammerspoon redraws every element of a canvas whenever one element changes. Meas
 
 ### Performance
 
-Measured on this Mac with fakedevice at 200 points per second, with the overlay shown, as the Hammerspoon CPU share in top:
-
-- Nothing happening: under 0.1%.
-- Writing short strokes with hover between them (-load): about 9.5%.
-- Hover positions only, 30 per second: about 5.7%.
-- Replaying a 192 stroke note with 15000 points: about 7.5%.
-- Long strokes of 1500 points each: about 9%.
-
-Where the time goes while writing with hover: about 2% is receiving 50 messages per second over the WebSocket, about 3% is the hover cursor, and the rest is redrawing the live and recent canvases. Each redraw has a fixed cost of about 1 ms inside Hammerspoon, so 20 redraws per second cost 2% before any ink is drawn.
+Not measured in Hammerspoon 2 yet.
 
 - Deleting or erasing rebuilds the whole ink canvas, which is fine for normal notes but gets slower with thousands of strokes.
-- A settle redraws the whole ink canvas once. With 15000 points that takes about 0.15 seconds, during which Hammerspoon does nothing else.
-- A pan or zoom changes one transformation, but Hammerspoon still redraws every element, so very large notes may lag while panning.
+- A settle redraws the whole ink canvas once. Hammerspoon 2 does nothing else during that time.
+- A pan or zoom changes one transformation, but every element is still drawn again, so very large notes may lag while panning.
 
 ### Other
 

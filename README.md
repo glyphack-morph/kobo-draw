@@ -1,12 +1,12 @@
 # kobo-draw
 
-Handwriting and Excalidraw style shapes on a Kobo Libra Colour with the Kobo Stylus 2, streamed live over Wi-Fi to your Mac. Notes are real Excalidraw files. The Mac shows them live in Excalidraw in the browser and, if you want, as a transparent overlay on top of your screen through Hammerspoon. To draw on a chosen part of the Mac screen there is a movable frame, a hover cursor that follows the pen before it touches, and a Mac screen snapshot placed in the note on the tablet under the ink. Notes can hold pictures (Excalidraw image elements); their bytes sync over the same paired, encrypted connection and they show on the tablet, on the live page and in exports, Obsidian included. Named Excalidraw frames show as non-interactive place markers on the tablet; name a place around a selection or add one from the Places list, then jump back to it without changing zoom. A note or a selection can also be shared by email straight from the tablet, as a PNG picture and an Excalidraw file, without the Mac (see Share by email in app/README.md).
+Handwriting and Excalidraw style shapes on a Kobo Libra Colour with the Kobo Stylus 2, streamed live over Wi-Fi to your Mac. Notes are real Excalidraw files. The Mac shows them live in Excalidraw in the browser and, if you want, as a transparent overlay on top of your screen through Hammerspoon 2. To draw on a chosen part of the Mac screen there is a movable frame, a hover cursor that follows the pen before it touches, and a Mac screen snapshot placed in the note on the tablet under the ink. Notes can hold pictures (Excalidraw image elements); their bytes sync over the same paired, encrypted connection and they show on the tablet, on the live page and in exports, Obsidian included. Named Excalidraw frames show as non-interactive place markers on the tablet; name a place around a selection or add one from the Places list, then jump back to it without changing zoom. A note or a selection can also be shared by email straight from the tablet, as a PNG picture and an Excalidraw file, without the Mac (see Share by email in app/README.md).
 
 ## Parts
 
 - app/: the KOReader plugin that runs on the Kobo (app/kobodraw.koplugin). Pen draws, fingers pan and zoom, toolbar on top, notes list, autosave, sync, share by email. See app/README.md.
 - server/: the Go hub and command line tools for the Mac. The command reference is below; server/cmd/fakedevice is a fake tablet for testing without the Kobo. See server/README.md for the API and design.
-- hammerspoon/: the KoboDraw Spoon (hammerspoon/KoboDraw.spoon). The screen overlay, the frame, the hover cursor, the Mac screen capture and a panel with a switch or button for every action, on one hotkey and, if you want it, a menu bar icon. It also starts the hub. See hammerspoon/README.md.
+- hammerspoon/: the KoboDraw Spoon for Hammerspoon 2, in TypeScript (hammerspoon/KoboDraw.spoon2). The screen overlay, the frame, the hover cursor, the Mac screen capture and a panel with a switch or button for every action, on one hotkey and, if you want it, a menu bar icon. It also starts the hub. See hammerspoon/README.md.
 
 ## Hub commands
 
@@ -118,7 +118,7 @@ On the Mac, with the Kobo connected over USB if you want the plugin copied too:
 curl -fsSL https://github.com/glyphack-morph/kobo-draw/releases/latest/download/install.sh | bash
 ```
 
-It downloads the latest release and puts the hub at ~/.local/bin/kobodraw-hub, the Spoon in ~/.hammerspoon/Spoons (when Hammerspoon is installed) and the plugin on the Kobo (when it is connected). Run it again to update. Set KOBODRAW_BIN_DIR to put the hub somewhere else. To install another version of the hub, the Spoon and the plugin, a release or a test version, take the installer from that version's own release and name its tag, so the installer and the files it downloads belong together:
+It downloads the latest release and puts the hub at ~/.local/bin/kobodraw-hub, the Spoon in ~/.config/Hammerspoon2/Spoons (when Hammerspoon 2 has been set up) and the plugin on the Kobo (when it is connected). Run it again to update. Set KOBODRAW_BIN_DIR to put the hub somewhere else. To install another version of the hub, the Spoon and the plugin, a release or a test version, take the installer from that version's own release and name its tag, so the installer and the files it downloads belong together:
 
 ```bash
 curl -fsSL https://github.com/glyphack-morph/kobo-draw/releases/download/v0.13.1/install.sh | KOBODRAW_VERSION=v0.13.1 bash
@@ -131,7 +131,7 @@ To do it by hand, take the files from the [latest release](https://github.com/gl
 - kobodraw.koplugin.zip: unzip it into .adds/koreader/plugins on the Kobo and restart KOReader. Its version.lua holds the release's tag, which Draw > Update compares with the latest release.
 - kobodraw.koplugin.zip.sha256: the SHA-256 of that zip (shasum -a 256 -c kobodraw.koplugin.zip.sha256 checks it). Draw > Update checks the download against it.
 - kobodraw-hub-macos-arm64.zip: the hub for Apple Silicon Macs. `kobodraw-hub-macos-amd64.zip` is for Intel Macs. Neither is notarized, so a copy downloaded with a browser needs `xattr -d com.apple.quarantine kobodraw-hub` once. The installer above chooses the right one and does not have this problem.
-- KoboDraw.spoon.zip: unzip it and double-click KoboDraw.spoon to install it in Hammerspoon.
+- KoboDraw.spoon2.zip: unzip it and double-click KoboDraw.spoon2 to install it in Hammerspoon 2. Up to 0.20.0 the Spoon was KoboDraw.spoon.zip, for Hammerspoon 1.
 
 Then continue with "Hammerspoon" and "On the Kobo" below.
 
@@ -152,44 +152,43 @@ mise run install
 This does three things in order:
 
 1. Installs the hub from this folder with go install and puts it at ~/.local/bin/kobodraw-hub.
-2. Copies the Spoon to ~/.hammerspoon/Spoons/KoboDraw.spoon. It skips this when there is no ~/.hammerspoon folder.
+2. Compiles the Spoon and copies it to ~/.config/Hammerspoon2/Spoons/KoboDraw. It skips this when there is no ~/.config/Hammerspoon2 folder.
 3. Copies the plugin to /Volumes/KOBOeReader/.adds/koreader/plugins. It skips this when no Kobo is connected over USB.
 
 Each step also runs on its own: mise run server:install, mise run hammerspoon:install and mise run app:install.
 
-To put the hub binary somewhere else, set KOBODRAW_BIN_DIR. Then pass it to the Spoon with hub = { bin = ... }.
+To put the hub binary somewhere else, set KOBODRAW_BIN_DIR. Then pass it to the Spoon with hub: { bin: ... }.
 
 ## Hammerspoon
 
-mise run install copies the Spoon into ~/.hammerspoon/Spoons. Run it again after you change the Spoon. To get the screen overlay and the panel, add these lines to ~/.hammerspoon/init.lua and reload the config:
+mise run install copies the Spoon into ~/.config/Hammerspoon2/Spoons. Run it again after you change the Spoon. To get the screen overlay and the panel, add these lines to ~/.config/Hammerspoon2/init.js and reload the config:
 
 <!-- hub-snippet:begin -->
-```lua
-hs.loadSpoon("KoboDraw")
-spoon.KoboDraw:run({
-    hotkey = { { "cmd", "ctrl", "alt" }, "p" },
-    hub = { export = os.getenv("HOME") .. "/Kobo notes" },
-})
+```js
+hs.spoons.load("KoboDraw").run({
+	hotkey: [["cmd", "ctrl", "alt"], "p"],
+	hub: { export: `${hs.fs.homeDirectory()}/Kobo notes` },
+});
 ```
 <!-- hub-snippet:end -->
 
-run starts the hub, starts the overlay hidden and binds the hotkey, which opens the panel, a small window with a switch or button for every action. Add menubar = true to also get a menu bar icon that opens it. hammerspoon/README.md has the details.
+run starts the hub, starts the overlay hidden and binds the hotkey, which opens the panel, a small window with a switch or button for every action. Add menubar: true to also get a menu bar icon that opens it. hammerspoon/README.md has the details.
 
 ## All tasks
 
 Run mise tasks to see the list. The main ones:
 
 - mise run install: the hub, the Spoon and the plugin.
-- mise run test: hub tests, plugin tests and the Spoon's tests that run without Hammerspoon (mise run hammerspoon:unit).
+- mise run test: hub tests, plugin tests and the Spoon's tests, which need no Hammerspoon (mise run hammerspoon:unit).
 - mise run gate: unit, smoke, hub and Spoon tests plus the real KOReader harness on each build folder. Smoke uses KOReader's C blitter and real runs skip idle waits; for example `mise run gate vendor/koreader-emu/<version>/lib/koreader`. Use `mise run gate --release <build> ...` before a release to also run smoke with Lua blitting and the real harness with full waits, then compare both modes' notes. Prints one line per suite and PASS or FAIL.
 - mise run server:build: build kobodraw-hub and fakedevice into server/bin.
 - mise run server:run: run the hub from server/bin with exports in server/export and open the live page. Extra args go to the hub.
 - mise run server:fake: run the fake tablet against the local hub. Extra args go to fakedevice, for example mise run server:fake -loop.
 - mise run app:package: zip the plugin without its tests into app/dist.
 - mise run app:log: copy KOReader's crash.log from the Kobo.
-- mise run hammerspoon:test: load the overlay from this folder into the running Hammerspoon and print its status.
+- mise run hammerspoon:build: compile the Spoon into hammerspoon/build/KoboDraw.spoon2.
 
-The plugin tests and the Spoon tests need luajit (brew install luajit). mise installs the Go version the hub needs.
+The plugin tests need luajit (brew install luajit). Building and testing the Spoon needs node, and downloads the TypeScript compiler and the Hammerspoon 2 API types the first time. mise installs the Go version the hub needs.
 
 ## Try the Mac side without the Kobo
 

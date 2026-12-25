@@ -24,7 +24,7 @@ help_text = subprocess.check_output(
     cwd=ROOT / "server",
     text=True,
 )
-snippet = (ROOT / "hammerspoon/KoboDraw.spoon/snippet.lua").read_text()
+snippet = (ROOT / "hammerspoon/KoboDraw.spoon2/snippet.js").read_text()
 readme = README.read_text()
 readme = replace(
     readme,
@@ -36,6 +36,6 @@ readme = replace(
     readme,
     "<!-- hub-snippet:begin -->",
     "<!-- hub-snippet:end -->",
-    block("<!-- hub-snippet:begin -->", "<!-- hub-snippet:end -->", "lua", snippet),
+    block("<!-- hub-snippet:begin -->", "<!-- hub-snippet:end -->", "js", snippet),
 )
 README.write_text(readme)

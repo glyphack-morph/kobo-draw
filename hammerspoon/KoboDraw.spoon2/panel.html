@@ -148,8 +148,7 @@
     return ["", "No tablet connected"];
   }
 
-  // An empty Lua table can arrive as an object.
-  const tabletList = () => Array.isArray(state.tablets) ? state.tablets : [];
+  const tabletList = () => state.tablets ?? [];
 
   function element(tag, props, ...children) {
     const el = Object.assign(document.createElement(tag), props);
@@ -188,7 +187,7 @@
     return "Tap Pair with Mac on the tablet (" + clock + ")";
   }
 
-  // Called by the Spoon with the state from panel.lua.
+  // Called by the Spoon with the state from panel.ts.
   function render(s) {
     state = s;
     const [dot, text] = headline(s);
@@ -215,6 +214,8 @@
   // height is what the window gets once the requests on their way are done.
   let height = null;
   function fit() {
+    // The page can load before it is laid out in the window.
+    if (!window.innerHeight) return;
     const need = Math.ceil(document.body.getBoundingClientRect().height);
     height ??= window.innerHeight;
     if (need !== height) post("grow", need - height);
@@ -225,6 +226,8 @@
   // the Mac's Keyboard navigation setting is on.
   for (const el of document.querySelectorAll("button, input, summary")) el.tabIndex = 0;
   $("more").addEventListener("toggle", fit);
+  window.addEventListener("resize", fit);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") post("close"); });
   document.addEventListener("change", (e) => post(e.target.dataset.switch, e.target.checked));
   document.addEventListener("click", (e) => {
     const button = e.target.closest("[data-action]");

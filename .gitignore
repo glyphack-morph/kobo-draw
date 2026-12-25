@@ -13,3 +13,5 @@ fakedevice-pairing.json
 *.swp
 *~
 .env
+hammerspoon/build/
+hammerspoon/types/

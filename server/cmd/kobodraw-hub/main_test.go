@@ -282,7 +282,7 @@ func TestReadmeHubHelp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snippet, err := os.ReadFile(filepath.Join(root, "hammerspoon", "KoboDraw.spoon", "snippet.lua"))
+	snippet, err := os.ReadFile(filepath.Join(root, "hammerspoon", "KoboDraw.spoon2", "snippet.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestReadmeHubHelp(t *testing.T) {
 		body  string
 	}{
 		{"<!-- hub-help:begin -->", "<!-- hub-help:end -->", "text", allHelpText()},
-		{"<!-- hub-snippet:begin -->", "<!-- hub-snippet:end -->", "lua", string(snippet)},
+		{"<!-- hub-snippet:begin -->", "<!-- hub-snippet:end -->", "js", string(snippet)},
 	}
 	for _, check := range checks {
 		want := check.begin + "\n```" + check.lang + "\n" + strings.TrimRight(check.body, "\n") + "\n```\n" + check.end

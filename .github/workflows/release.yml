@@ -38,7 +38,7 @@ jobs:
         working-directory: app/kobodraw.koplugin
         run: luajit tests/run.lua
       - name: Spoon tests
-        run: luajit hammerspoon/tests/test_frame.lua && luajit hammerspoon/tests/test_hub.lua
+        run: hammerspoon/build.sh && node --test hammerspoon/tests/spoon.test.js
 
   # The tablet's files and the installer need no Mac, so they are published
   # from here as soon as the tests pass: a tablet can update while the hub
@@ -65,8 +65,12 @@ jobs:
           fi
           (cd stage && zip -qr ../dist/kobodraw.koplugin.zip kobodraw.koplugin)
           (cd dist && sha256sum kobodraw.koplugin.zip > kobodraw.koplugin.zip.sha256)
-      - name: Zip the Hammerspoon Spoon
-        run: (cd hammerspoon && zip -qr ../dist/KoboDraw.spoon.zip KoboDraw.spoon -x '*.DS_Store')
+      - name: Build and zip the Hammerspoon 2 Spoon, with the tag as its version
+        run: |
+          version=""
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version="$GITHUB_REF_NAME"; fi
+          hammerspoon/build.sh "$version"
+          (cd hammerspoon/build && zip -qr ../../dist/KoboDraw.spoon2.zip KoboDraw.spoon2)
       - name: Add the installer
         run: cp install.sh dist/install.sh
       - uses: actions/upload-artifact@v4

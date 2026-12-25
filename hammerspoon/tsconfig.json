@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "rootDir": "KoboDraw.spoon2",
+    "outDir": "build/KoboDraw.spoon2",
+    "target": "ES2025",
+    "module": "commonjs",
+    "lib": ["ES2025"],
+    "strict": true,
+    "noEmitOnError": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": ["KoboDraw.spoon2/*.ts", "types/*.d.ts"]
+}

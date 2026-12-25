@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the latest kobo-draw release on a Mac:
 #   - the hub, kobodraw-hub, into ~/.local/bin (or KOBODRAW_BIN_DIR)
-#   - the Hammerspoon Spoon, when ~/.hammerspoon exists
+#   - the Hammerspoon 2 Spoon, when ~/.config/Hammerspoon2 exists
 #   - the KOReader plugin, when a Kobo is connected over USB
 # Run it again to update. Nothing here needs sudo.
 # KOBODRAW_VERSION=v0.14.0-book.1 installs that version (a release or a
@@ -56,17 +56,20 @@ mkdir -p "$bin_dir"
 unzip -qo "$tmp/$hub_asset" -d "$tmp/hub"
 install -m 755 "$tmp/hub/kobodraw-hub" "$bin_dir/kobodraw-hub"
 
-if [ -d "$HOME/.hammerspoon" ]; then
-  echo "Installing the Spoon into ~/.hammerspoon/Spoons"
-  fetch KoboDraw.spoon.zip
-  mkdir -p "$HOME/.hammerspoon/Spoons"
-  rm -rf "$HOME/.hammerspoon/Spoons/KoboDraw.spoon"
-  unzip -qo "$tmp/KoboDraw.spoon.zip" -d "$HOME/.hammerspoon/Spoons"
-  if [ -f "$HOME/.hammerspoon/init.lua" ] && grep -q 'KoboDraw' "$HOME/.hammerspoon/init.lua"; then
-    echo "Reload the Hammerspoon config"
+config="$HOME/.config/Hammerspoon2"
+if [ -d "$config" ]; then
+  echo "Installing the Spoon into ~/.config/Hammerspoon2/Spoons"
+  fetch KoboDraw.spoon2.zip
+  unzip -qo "$tmp/KoboDraw.spoon2.zip" -d "$tmp"
+  mkdir -p "$config/Spoons"
+  rm -rf "$config/Spoons/KoboDraw"
+  mv "$tmp/KoboDraw.spoon2" "$config/Spoons/KoboDraw"
+  # The config may be split over several files.
+  if grep -rq --include='*.js' --exclude-dir=Spoons KoboDraw "$config/"; then
+    echo "Reload the Hammerspoon 2 config"
   else
-    echo "Add these lines to ~/.hammerspoon/init.lua and reload the config:"
-    cat "$HOME/.hammerspoon/Spoons/KoboDraw.spoon/snippet.lua"
+    echo "Add these lines to ~/.config/Hammerspoon2/init.js and reload the config:"
+    cat "$config/Spoons/KoboDraw/snippet.js"
   fi
 else
   "$bin_dir/kobodraw-hub" help quickstart
