@@ -588,8 +588,12 @@ T.case("an arrow from beside a page onto the next: that page gets a note, for it
     c = open(8)
     Env.stroke({ 400, 300, 400, 690, 150, 720 }, { after = 0.1 })
     T.eq(c.note.page.n, 8)
+    -- Also when the notes are sent with the canvas open.
+    plugin:finish_pages(1)
+    local id9 = assert(store:find_page(book, 9), "sent with the canvas open")
     close(c)
-    local note = store:load(assert(store:find_page(book, 9)))
+    T.eq(store:find_page(book, 9), id9, "the same note after it closed")
+    local note = store:load(id9)
     T.eq(#note.elements, 0)
     T.eq(note.page.reached, nil, "the Mac sees page 8's ink on it by itself")
     T.truthy(store:has_book_notes(book))
@@ -613,6 +617,8 @@ T.case("an arrow from the free sheet onto page 1 is named in page 1's note, once
         T.eq(c.column.active, 0)
         local els = c.note.elements
         names = (names and names .. " " or "") .. c.note.id .. "_" .. els[#els - 1].id
+        plugin:finish_pages(1)
+        T.eq(store:load(assert(store:find_page(book, 1))).page.reached, names, "sent with the canvas open")
         close(c)
         T.eq(store:load(assert(store:find_page(book, 1))).page.reached, names, "opening " .. i)
     end

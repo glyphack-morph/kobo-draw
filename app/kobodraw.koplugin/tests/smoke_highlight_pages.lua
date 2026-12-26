@@ -10,7 +10,8 @@ line the tablet would send the hub carries it; a changed colour follows;
 removing the last highlight takes the copy out and the note stays, empty.
 Ink drawn later on that page lands in the same note. A book without a
 note of the owner's gets nothing. Nothing runs while a canvas is open, nor
-in scroll mode; it runs after. KOReader saving the book's settings runs
+in scroll mode; it runs after. Notes sent with a canvas open take its pages'
+highlights and pictures along, and the canvas stays as it was. KOReader saving the book's settings runs
 the pass at once and keeps its record. An EPUB page gets its picture; a
 new layout takes the old layout's highlight-only page out and makes the
 new one. Run on its own:
@@ -358,5 +359,76 @@ T.case("EPUB: a new layout takes the old layout's highlight-only pages out and m
     T.eq(#hl_rects(store:load(p.id)), 2)
     T.eq(reader.saved[HighlightPages.KEY].layout, new)
 end)
+
+-- The notes sent with the canvas open -------------------------------------
+
+for _, mode in ipairs({ "column", "page" }) do
+    T.case("notes sent with the canvas open (" .. mode .. "): its pages get their highlights and pictures, and it stays", function()
+        plugin:onCloseDocument()
+        reader, plugin = open_book("epub", "Open " .. mode .. ".epub")
+        plugin.shared.settings:set("page_notes", mode)
+        book, doc = plugin:open_book(), reader.document
+        for n = 4, 6 do
+            local xp = "/p[" .. n .. "]/l[2]/w[1].0"
+            table.insert(reader.annotation.annotations, { pos0 = xp, pos1 = "/p[" .. n .. "]/l[2]/w[2].1", text = "now",
+                page = xp, drawer = "lighten", color = "yellow", datetime = "2026-12-21 12:1" .. n .. ":00" })
+        end
+        plugin:onKoboDrawPageNotes()
+        Env.tick()
+        local c = Canvas.current()
+        local layout = FlowingPage.layout(doc)
+        Env.stroke({ 60, 250, 120, 280, 180, 250 })
+        PageReader.key("RPgFwd")
+        local new = c:held_page_note(4)
+        T.truthy(new and store:unwritten(new), "page 4 shows its highlight, in memory only")
+        local shows = { c.view.x, c.view.y, c.view.scale }
+        plugin:finish_pages(10)
+        Env.check_errors()
+
+        -- Every page is on disk, once, with its picture.
+        local function pages_on_disk(what)
+            local seen = {}
+            for _, id in ipairs((store:book_page_ids(book))) do
+                local note = assert(store:load(id))
+                T.eq(seen[note.page.n], nil, what .. ": one note of page " .. note.page.n)
+                seen[note.page.n] = note
+                T.truthy(store:page_picture(note), what .. ": the picture of page " .. note.page.n)
+            end
+            return seen
+        end
+        local disk = pages_on_disk("sent")
+        T.eq(#disk[3].elements, 1, "the ink of page 3")
+        T.eq(disk[4].id, new.id, "page 4's note is the one the canvas holds")
+        for n = 4, 6 do
+            T.eq(#hl_rects(disk[n]), 1, "the highlight of page " .. n)
+        end
+        T.eq(doc._document.page, 1, "crengine is back where it was")
+
+        -- The canvas goes on: same view, and what it writes keeps the pictures.
+        T.eq(Canvas.current(), c, "the canvas is still open")
+        T.same({ c.view.x, c.view.y, c.view.scale }, shows, "at the same place")
+        T.eq(c:held_page_note(4), new)
+        Env.stroke({ 60, 450, 120, 480, 180, 450 })
+        T.eq(c.note.id, new.id, "ink on page 4 goes to that note")
+        PageReader.key("RPgBack")
+        Env.stroke({ 60, 350, 120, 380, 180, 350 })
+        T.eq(c.note.page.n, 3)
+        T.eq(#c.note.elements, 2)
+        if mode == "column" then
+            c:undo()
+            c:undo()
+            T.eq(#c.note.elements, 0, "undo still reaches what was written before")
+            c:redo()
+            c:redo()
+        end
+        plugin:finish_pages(10)
+        close(c)
+        settle(plugin)
+        disk = pages_on_disk("closed")
+        T.eq(#disk[3].elements, 2, "all the ink of page 3")
+        T.eq(#disk[4].elements, 2, "the highlight and the ink of page 4")
+        T.eq(#store:book_page_ids(book), 4)
+    end)
+end
 
 T.report()

@@ -34,7 +34,8 @@ settings while it is open (going to sleep, its timer). Never while a canvas is o
 paint, and not while the pages of a flowing book cannot show
 (FlowingPage.unready: scroll mode, two pages, being laid out again): it
 waits for the next of those moments, and the new layout or view mode is
-one. Notes written while no canvas is open reach the hub at the next
+one. Only when the owner sends the notes does it run with the canvas open
+(PageNotes.pen_busy). Notes written while no canvas is open reach the hub at the next
 connection by the welcome comparison (sync.lua), as do their pictures.
 
 Cost. A small record per book in KOReader's settings of the book
@@ -339,11 +340,20 @@ end
 -- the page: the stored note, or a new one when the page has highlights and
 -- the book still has a note of the owner's (they may have been deleted
 -- since the pass began).
--- A note that cannot be read is left as it is.
+-- A note that cannot be read is left as it is. One the open canvas holds
+-- has the copy already (Canvas:show_highlights) and is only written when it
+-- is not on disk yet; the pass after the canvas closed checks it as any
+-- other, so the record does not name it.
 function HighlightPages:page(work, n)
     local store, sig = self.store, work.sigs[n]
     local p = store:book_pages(work.book, work.layout)[n]
-    local note
+    local note = work.pages:held(n)
+    if note then
+        if not p and sig and Highlights.ids(note) and store:has_book_notes(work.book) then
+            self:save(note)
+        end
+        return
+    end
     if p then
         note = store:load(p.id, work.book)
         if not (note and note.page) then

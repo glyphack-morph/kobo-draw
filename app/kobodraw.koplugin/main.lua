@@ -378,15 +378,20 @@ KoboDraw.onPosUpdate = KoboDraw.onPageUpdate
 KoboDraw.onSuspend = KoboDraw.onPageUpdate
 
 -- Writes at once, for about `budget` seconds, what still waits to be
--- written of the open book's page notes: the ink on the page, the pages
--- with highlights and the pictures of the pages, so the Mac gets each page
--- with its content.
+-- written of the open book's page notes: the ink on the page or in the open
+-- canvas, the pages with highlights and the pictures of the pages, so the
+-- Mac gets each page with its content. The canvas stays as it is.
 function KoboDraw:finish_pages(budget)
     local t0 = time.now()
     PageNotes.flush_ink(self)
+    local canvas = Canvas.current()
+    if canvas and not canvas:finish_notes() then
+        return
+    end
     if self.highlight_pages then
         self.highlight_pages:now(budget, true)
     end
+    PageNotes.fill_lacking(self)
     PageNotes.fill_now(budget - time.to_s(time.now() - t0))
 end
 

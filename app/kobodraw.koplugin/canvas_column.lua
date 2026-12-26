@@ -332,6 +332,15 @@ function CanvasColumn.install(Canvas)
         end
     end
 
+    -- note_reach of every held page the pen was on.
+    function Canvas:note_reaches()
+        for n, e in pairs(self.column.held) do
+            if e.autosaver or n == self.column.active then
+                self:note_reach(e)
+            end
+        end
+    end
+
     -- Saves every note but the active one that has unsaved changes.
     -- Returns false when one failed.
     function Canvas:flush_pages()
@@ -759,10 +768,8 @@ function CanvasColumn.install(Canvas)
         local col = self.column
         UIManager:unschedule(col.render_fn)
         local middle = self:middle_page()
+        self:note_reaches()
         for n, e in pairs(col.held) do
-            if e.autosaver or n == col.active then
-                self:note_reach(e)
-            end
             if (e.autosaver or n == col.active) and n ~= middle then
                 self.pages:left(n)
             end

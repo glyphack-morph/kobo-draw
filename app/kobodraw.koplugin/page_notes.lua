@@ -20,15 +20,16 @@ entry and the action say what to switch and offer the free sheet or a picture of
 KOReader lays the book out again they say to wait. A note of another
 layout opens from Notes in this book (open_other) on the picture of
 its page that was kept when it was written: after the canvas closed,
-never while a canvas is open, the page of each note left that is on disk
+or when the owner sends the notes with it open, the page of each note left that is on disk
 and has no picture yet, of each note the pages with highlights wrote
 (highlight_pages.lua) and of each note without one when its layout shows
 (fill_lacking), is drawn in grey into the note's pictures folder
 and its page block names it (Store:fill_page; about 75 ms on this
 machine). That is a change of the note, sent to the hub with the
 picture's bytes, and the Mac's file of the book shows the picture under
-the page's ink. Pages still waiting are done at once before notes are sent
-and when the book closes (fill_now), and when the Mac was connected as the
+the page's ink. Pages still waiting are done at once before notes are sent,
+also those of an open canvas (KoboDraw:finish_pages), and when the book
+closes (fill_now), and when the Mac was connected as the
 canvas closed, what was made after it goes there too (send_after). A note
 that has none opens on white and says why.
 
@@ -414,10 +415,14 @@ end
 -- note it wrote waits to be saved (PageInk:busy), else nil. Work on the
 -- book's notes in the background (pictures and anchors, the pages with
 -- highlights) waits while it is not nil. `asked`: the owner waits for that
--- work (notes are sent), so a pen that is only near does not count. The
--- one place that says so.
+-- work (notes are sent), so a pen that is only near does not count, nor
+-- does a canvas on the pages the reader shows (Pages:held gives its
+-- notes). The one place that says so.
 function PageNotes.pen_busy(asked)
-    if Canvas.current() then
+    local canvas = Canvas.current()
+    local pages = canvas and canvas.pages
+    if canvas and not (asked and pages and not canvas.pen.down and pages.ui.document
+            and FlowingPage.layout(pages.ui.document) == pages.layout) then
         return "canvas"
     end
     if watch.ink and watch.ink:busy(asked) then
@@ -463,11 +468,30 @@ function Pages:listed(n)
     return self.store:book_pages(self.book, self.layout)[n]
 end
 
--- The note of page n: the stored one, or a new one that is not on disk
--- until it gets ink. nil when it cannot be read or made, and the owner is
--- told. `listed` asks the store's index only (a page turn); otherwise the
--- notes folder is listed first, so a note copied in shows.
+-- The note of page n in the memory of the open canvas, when that shows
+-- these pages; nil otherwise. It may hold more than the disk, or not be on
+-- disk yet (a page with only highlights), so who changes a page's note
+-- asks here first: a second copy, or a second note of the page, would
+-- overwrite the canvas's or be overwritten by it.
+function Pages:held(n)
+    local canvas = Canvas.current()
+    local pages = canvas and canvas.pages
+    if pages and pages.ui == self.ui and pages.layout == self.layout then
+        return canvas:held_page_note(n)
+    end
+    return nil
+end
+
+-- The note of page n: the one the canvas holds, the stored one, or a new
+-- one that is not on disk until it gets ink. nil when it cannot be read or
+-- made, and the owner is told. `listed` asks the store's index only (a
+-- page turn); otherwise the notes folder is listed first, so a note copied
+-- in shows.
 function Pages:note(n, listed)
+    local held = self:held(n)
+    if held then
+        return held
+    end
     local store = self.store
     local id
     if listed then
@@ -771,7 +795,7 @@ function Pages:fill_page(n)
     if not (add.anchor or add.picture) then
         return
     end
-    local note = self.store:load(p.id, self.book)
+    local note = self:held(n) or self.store:load(p.id, self.book)
     if not note then
         return
     end
@@ -786,15 +810,17 @@ function Pages:fill_page(n)
     end
 end
 
--- The reader shows `layout` of the open book (page_overlay.lua tells it
--- once per layout and reader): the notes of its pages that have no
+-- The notes of the pages of the layout the reader shows that have no
 -- anchor or no picture yet get them (Pages:fill_page), as after a canvas
--- closed. A picture is missing when the book closed or the tablet went off
--- before it was written.
+-- closed: when the reader shows `layout` of the open book (page_overlay.lua
+-- tells it once per layout and reader), and before notes are sent (`layout`
+-- nil: the one shown). A picture is missing when the book closed or the
+-- tablet went off before it was written, or while the canvas is open.
 function PageNotes.fill_lacking(plugin, layout)
     local book = plugin:open_book()
-    local ui = plugin.ui
-    if not (book and ui.document and FlowingPage.layout(ui.document) == layout) then
+    local shown = book and FlowingPage.layout(plugin.ui.document)
+    layout = layout or shown
+    if not shown or shown ~= layout then
         return
     end
     local pages = Pages.new(plugin, book)

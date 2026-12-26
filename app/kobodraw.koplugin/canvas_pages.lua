@@ -138,6 +138,30 @@ function CanvasPages.install(Canvas)
         self:full_repaint("partial")
     end
 
+    -- The note of page n this canvas holds in memory, or nil.
+    function Canvas:held_page_note(n)
+        if self.column then
+            local e = self.column.held[n]
+            return e and e.note
+        end
+        return self.note.page.n == n and self.note or nil
+    end
+
+    -- The notes are sent with the canvas open (KoboDraw:finish_pages):
+    -- saves every note it holds and gives the pages its ink reaches their
+    -- notes, as closing does; what shows and the undo history stay. Returns
+    -- false when a note could not be saved (the owner is told).
+    function Canvas:finish_notes()
+        if not self:save_now() then
+            return false
+        end
+        if self.column then
+            self:note_reaches()
+            self.pages:mark_reached()
+        end
+        return true
+    end
+
     -- The canvas closes: the reader goes to the page shown.
     function Canvas:close_pages()
         if self.column then
