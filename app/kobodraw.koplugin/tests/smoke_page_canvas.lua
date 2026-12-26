@@ -419,18 +419,19 @@ T.case("a save that fails keeps the canvas on its page and says so", function()
     close(c)
 end)
 
-T.case("a page note deleted from Notes in this book while its canvas is open is not written back", function()
+T.case("a page note deleted while its canvas is open is saved, and not written back", function()
     plugin:onKoboDrawPageNotes()
     Env.tick()
     local c = Canvas.current()
     local id = c.note.id
     Env.stroke({ 300, 600, 400, 620 })
-    NotesBrowser.delete_notes(store, settings, { id })
+    NotesBrowser.delete_notes(store, { id })
     Env.tick()
     T.eq(Canvas.current(), nil, "the canvas closed")
     Env.advance(5)
     Env.tick()
     T.truthy(not store:exists(id), "the note stays deleted")
+    T.eq(#store.deleted.trash:load(id).elements, #c.note.elements, "with the last stroke")
 end)
 
 -- The Book button: the third cell of the corner column, under the two

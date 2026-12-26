@@ -34,6 +34,8 @@ Loader.MODULES = {
     "cards",
     "crop",
     "crop_ui",
+    "deleted_browser",
+    "deleted_notes",
     "discovery",
     "docjson",
     "canvas_pictures",

@@ -335,7 +335,9 @@ local Note = {}
 Note.__index = Note
 Ink.Note = Note
 
--- fields: id, name, created, updated (unix seconds), view (Viewport),
+-- fields: id, name, created, updated (unix seconds), restored (unix
+-- milliseconds the owner last put the note back from Recently deleted at,
+-- deleted_notes.lua, or nil), view (Viewport),
 -- elements, unread (see below), deleted (element id to the unix
 -- milliseconds it was deleted at), app_state (extra appState keys to
 -- keep), clock (returns unix milliseconds).
@@ -345,6 +347,7 @@ function Ink.new_note(fields)
         name = fields.name or fields.id,
         created = fields.created or 0,
         updated = fields.updated or fields.created or 0,
+        restored = fields.restored,
         device = fields.device or Ink.DEVICE,
         view = fields.view or Geometry.Viewport.new(0, 0, 1),
         elements = fields.elements or {},
@@ -481,6 +484,7 @@ function Ink.note_from_table(t, clock)
         name = type(app.name) == "string" and app.name or meta.id,
         created = tonumber(meta.created) or 0,
         updated = tonumber(meta.updated) or 0,
+        restored = tonumber(meta.restored),
         device = type(meta.device) == "string" and meta.device or Ink.DEVICE,
         view = Geometry.Viewport.from_scroll(app.scrollX, app.scrollY, zoom),
         elements = elements,
@@ -539,6 +543,7 @@ function Note:to_table()
         id = self.id,
         created = self.created,
         updated = self.updated,
+        restored = self.restored,
         device = self.device,
     }
     if self.book then
@@ -750,10 +755,14 @@ local function put_unread(self, el, after, before)
     self.unread_by_id[el.id] = entry
 end
 
--- Marks the note as changed at `now` (unix seconds).
+-- Marks the note as changed at `now` (unix seconds). A note last changed on
+-- a Mac whose clock is ahead still gets a newer time: the sync tells by it
+-- that the Mac has not seen the change.
 function Note:touch(now)
-    if now and now > self.updated then
+    if now > self.updated then
         self.updated = now
+    elseif now < self.updated then
+        self.updated = self.updated + 1
     end
 end
 

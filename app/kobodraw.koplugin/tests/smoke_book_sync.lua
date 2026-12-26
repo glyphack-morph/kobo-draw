@@ -3,7 +3,8 @@ Smoke test of changes from the hub to the notes of a book (its own note,
 the free sheet, and its page notes) in every state they can be in on the
 tablet: shown in the book canvas as the active note, as a passive page or
 sheet, on the card screen, held nowhere, in One page at a time, with no
-canvas open, not on the tablet yet, and new and unwritten. The lines go
+canvas open, not on the tablet yet, new and unwritten, and deleted on the
+Mac. The lines go
 through the real sync client (SyncClient:_apply_line, the path every line
 from the hub takes), the real main.lua and canvas_widget.lua over the
 stand-ins of tests/smoke_env.lua, with the fake reader of
@@ -31,6 +32,8 @@ local Column = require("kobodraw.page_column")
 local Event = require("ui/event")
 local Highlights = require("kobodraw.highlights")
 local Ink = require("kobodraw.ink")
+local NotesBrowser = require("kobodraw.notes_browser")
+local PageNotes = require("kobodraw.page_notes")
 local PageOverlay = require("kobodraw.page_overlay")
 local PageReader = dofile(tests_dir .. "/page_reader.lua")
 local X = require("kobodraw.excalidraw")
@@ -308,6 +311,58 @@ T.case("the active page new and unwritten: the canvas has no connection, nothing
     T.falsy(c.sync, "no connection while the page has nothing")
     T.falsy(hub({ t = "update", note = p8.id, el = stroke_el("lost", 1, 1, 99) }))
     close(c)
+end)
+
+-- What the hub says when the book's file was deleted in Obsidian.
+local function book_deleted()
+    local entries = {}
+    for i, s in ipairs(store:list()) do
+        entries[i] = { id = s.id, updated = s.updated, at = os.time() * 1000 }
+    end
+    return entries
+end
+
+T.case("the book deleted on the Mac: what the canvas holds stays until it closed, and nothing is written back", function()
+    local c = open(3)
+    T.truthy(c.column.held[4] and not c.column.held[8] and not c.column.held[1])
+    T.truthy(PageNotes.holds(p3.id) and PageNotes.holds(p4.id) and not PageNotes.holds(p8.id), "for any connection")
+    sync.mac = { fingerprint = "a Mac" }
+    hub({ t = "deleted", notes = codec.array(book_deleted()) })
+    T.truthy(store:exists(p3.id) and store:exists(p4.id), "the pages in the canvas")
+    T.falsy(store:exists(p8.id) or store:exists(p1.id) or store:exists(own.id))
+    pan(c, 0, 1200, 4)
+    T.truthy(c.column.held[1], "page 1 in view")
+    T.falsy(c.column.held[1].note, "without its note")
+    close(c)
+    -- The next Sync notes now, with no canvas open.
+    store.deleted:take(book_deleted(), "a Mac")
+    T.eq(#store:list(), 0)
+    Env.advance(30)
+    T.eq(#store:list(), 0, "nothing written back")
+    T.eq(#store.deleted:lines(), 1)
+    c = open(3)
+    T.falsy(c.note.by_id.p3, "a new page")
+    close(c)
+    T.eq(#store:list(), 0)
+    -- Back again, with everything.
+    T.truthy(store.deleted:restore(store.deleted:lines()[1].ids))
+    c = open(3)
+    T.eq(c.note.id, p3.id)
+    T.truthy(c.note.by_id.p3 and c.column.held[4].note.by_id.p4)
+    close(c)
+    T.truthy(store:load(own.id).by_id.free1)
+end)
+
+T.case("a page beside the active one deleted with changes not saved yet: Recently deleted has them", function()
+    local c = open(3)
+    hub({ t = "add", note = p4.id, el = stroke_el("late", 200, 300, 9) })
+    T.truthy(c.column.held[4].autosaver.dirty and not store:load(p4.id).by_id.late, "waits to be saved")
+    NotesBrowser.delete_notes(store, { p4.id })
+    T.falsy(c.column.held[4].note, "the page shows without it")
+    close(c)
+    Env.advance(30)
+    T.falsy(store:exists(p4.id), "nothing written back")
+    T.truthy(store.deleted.trash:load(p4.id).by_id.late)
 end)
 
 Env.check_errors()

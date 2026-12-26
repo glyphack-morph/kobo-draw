@@ -12,10 +12,11 @@ without a sheet of 300 strokes and 5 cards (timed), every way in (Draw
 on this page, the free sheet, Sheet on the side bar, the page
 buttons, Draw note on selected text, the notes list), writing in the
 sheet and on a page landing in the right files, the notes list's one
-line for the book, and Delete of the book's line removing exactly its
-note and its page notes, KOReader's highlights untouched. Last, the
-reader closes and the notes list of the file manager opens the book and
-its canvas (the hand-over to the reader's plugin instance).
+line for the book, and Delete of the book's line moving exactly its
+note and its page notes to Recently deleted, KOReader's highlights
+untouched. Last, the reader closes and the notes list of the file manager
+opens the book and its canvas (the hand-over to the reader's plugin
+instance).
 ]]
 
 local D = dofile(os.getenv("KOBODRAW_REAL") .. "/tests/real/drive.lua")
@@ -351,11 +352,23 @@ local function main(ui)
         end
         T.eq(left, others, "the other notes stay")
         T.eq(#cur_ui().annotation.annotations, highlights, "KOReader's highlights untouched")
+        -- The book is one line in Recently deleted, with everything of it.
         menu = notes_menu()
-        if menu then
-            UIManager:close(menu)
-            wait(0.5)
+        for _, it in ipairs(menu.item_table) do
+            if it.text:find("Recently deleted", 1, true) then item = it end
         end
+        item.callback()
+        wait(1)
+        local list = top_widget(function(w) return w.title == "Recently deleted" end)
+        T.truthy(list, "the list of Recently deleted")
+        bshot("recently-deleted")
+        note("deleted:", list.item_table[2].text, list.item_table[2].mandatory)
+        T.truthy(list.item_table[2].text:find("the notes of " .. written .. " pages", 1, true))
+        T.eq(#store.deleted:lines()[1].ids, #pages + 1, "its note and every page note")
+        UIManager:close(list)
+        wait(0.5)
+        UIManager:close(notes_menu())
+        wait(0.5)
     end)
 
     if epub then

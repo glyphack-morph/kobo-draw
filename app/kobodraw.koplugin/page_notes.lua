@@ -426,6 +426,22 @@ function PageNotes.pen_busy(asked)
     return nil
 end
 
+-- True while the note `id` is in memory and may be written from there: the
+-- open canvas has it, or the pen wrote it on the page. A deletion made on
+-- the Mac leaves it then (deleted_notes.lua).
+function PageNotes.holds(id)
+    local canvas = Canvas.current()
+    if canvas and canvas:live_note(id) then
+        return true
+    end
+    for __, h in pairs(watch.ink and watch.ink.held or {}) do
+        if h.note.id == id then
+            return true
+        end
+    end
+    return false
+end
+
 -- The pages of a book, as a page canvas turns them.
 
 Pages = {}

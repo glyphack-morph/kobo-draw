@@ -263,10 +263,55 @@ T.case("a change from the hub to a held note keeps both the hub's change and the
     T.truthy(store:apply_remote(first_id, { { t = "delete", note = first_id, ids = { disk.elements[1].id } } }),
         "the hub deleted the first stroke")
     T.truthy(overlay:held_stale(3), "the held note knows")
+    -- The Mac's clock is ahead.
+    local mac = store:load(first_id)
+    mac.updated = mac.updated + 500
+    store:save(mac)
     Env.advance(3)
     local after = store:load(first_id)
+    T.eq(after.updated, mac.updated + 1, "newer than the hub's copy, so the stroke is sent")
     T.eq(#after.elements, n, "the hub's deletion and the new stroke: one less, one more")
     T.eq(after.by_id[disk.elements[1].id], nil, "the hub's deletion kept")
+end)
+
+T.case("a page note deleted on the Mac: ink not saved yet keeps it; once gone the pen starts a new note", function()
+    local id = store:find_page(book, 3)
+    local function mac_deletes()
+        return #store.deleted:take({ { id = id, updated = os.time() + 1000, at = 1 } }, "a Mac")
+    end
+    reader:paintTo(Screen.bb, 0, 0)
+    T.truthy(overlay.shown[3] and overlay.shown[3].id == id, "the reader shows it")
+    draw({ 200, 400, 260, 420 })
+    lift(260, 420)
+    T.eq(mac_deletes(), 0, "the pen's note is held")
+    -- The notes list saves it first, so a Delete there has it all.
+    local count = #overlay.held[PageOverlay.held_key(nil, 3)].note.elements
+    plugin:show_browser()
+    T.eq(#store:load(id).elements, count, "saved before the list shows")
+    UIManager:close(Env.top())
+    Env.tick()
+
+    local all = 0
+    local real = UIManager.setDirty
+    function UIManager:setDirty(widget, ...)
+        all = all + (widget == "all" and 1 or 0)
+        return real(self, widget, ...)
+    end
+    T.truthy(overlay.shown[3])
+    T.eq(mac_deletes(), 1)
+    UIManager.setDirty = real
+    T.eq(all, 1, "the page is painted again without it")
+    T.eq(overlay.shown[3], nil)
+    draw({ 200, 500, 260, 520 })
+    lift(260, 520)
+    Env.advance(3)
+    T.falsy(store:exists(id), "not written back")
+    local new = store:find_page(book, 3)
+    T.truthy(new and new ~= id)
+    T.eq(#store:load(new).elements, 1)
+    -- For the cases after this one.
+    store.deleted:put({ new })
+    T.truthy(store.deleted:restore({ id }))
 end)
 
 T.case("Draw on this page right after a stroke shows the same ink, editable there", function()

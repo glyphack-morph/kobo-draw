@@ -11,6 +11,8 @@ setting does not take.
 local _ = require("gettext")
 local T = require("ffi/util").template
 
+local DeletedNotes = require("kobodraw.deleted_notes")
+
 local Messages = {}
 
 -- Why the stroke connection stopped, by the sync client's block reason.
@@ -246,11 +248,21 @@ local function unreadable_text(result)
     return ""
 end
 
--- The message for Sync notes now. `where` is { host, port, hub }; result
--- is what SyncClient.push_notes returned. note_name names the one note
--- that was sent from the notes list, or is nil when every note the hub
--- lacked was sent.
-function Messages.sync_result(result, where, note_name)
+-- How many notes went to Recently deleted because their files were
+-- deleted on the Mac (push_notes' deleted), or "".
+local function deleted_text(result)
+    local n = result.deleted or 0
+    if n == 1 then
+        return "\n" .. _("1 note deleted on the Mac is in Recently deleted.")
+    end
+    if n > 1 then
+        return "\n" .. T(_("%1 notes deleted on the Mac are in Recently deleted."), n)
+    end
+    return ""
+end
+
+-- The message for Sync notes now without deleted_text.
+local function sent_text(result, where, note_name)
     local name = mac_name(result, where)
     if result.ok then
         if note_name and result.sent == 1 then
@@ -259,7 +271,8 @@ function Messages.sync_result(result, where, note_name)
         if note_name and (result.unreadable or 0) > 0 then
             return T(_("\"%1\" cannot be read any more, so it was not sent. The notes list marks it."), note_name)
         end
-        if result.sent == 0 and (result.unreadable or 0) > 0 then
+        -- With note_name: the note itself was deleted on the Mac.
+        if result.sent == 0 and ((result.unreadable or 0) > 0 or note_name and (result.deleted or 0) > 0) then
             return T(_("Nothing was sent to %1 at %2."), name, where.host) .. unreadable_text(result)
         end
         if result.sent == 0 and (result.pictures or 0) > 0 then
@@ -291,6 +304,14 @@ function Messages.sync_result(result, where, note_name)
     return Messages.test_result(result, where)
 end
 
+-- The message for Sync notes now. `where` is { host, port, hub }; result
+-- is what SyncClient.push_notes returned. note_name names the one note
+-- that was sent from the notes list, or is nil when every note the hub
+-- lacked was sent.
+function Messages.sync_result(result, where, note_name)
+    return sent_text(result, where, note_name) .. deleted_text(result)
+end
+
 -- Why a note file did not load, by the kind Store:load gives; err is its
 -- error.
 local UNREADABLE = {
@@ -313,14 +334,41 @@ function Messages.note_unreadable(kind, err, path)
             path)
     end
     local why = UNREADABLE[kind] or UNREADABLE.invalid
-    return T(_("This note cannot be read: %1.\n\nIts file stays on the tablet as it is:\n%2\nDraw does not change or delete it; only Delete here does. Copy it to a computer over USB to look at it. If the note went to the Mac before, the hub there keeps a copy of it."),
+    return T(_("This note cannot be read: %1.\n\nIts file stays on the tablet as it is:\n%2\nDraw does not change it. Copy it to a computer over USB to look at it. If the note went to the Mac before, the hub there keeps a copy of it."),
         why(tostring(err)), path)
+end
+
+-- "the notes of N pages": the page notes that go with a book's note.
+function Messages.pages_phrase(n)
+    return n == 1 and _("the notes of 1 page") or T(_("the notes of %1 pages"), n)
+end
+
+-- The question before notes are deleted: `text` asks it, and this adds
+-- where they go. n: how many (one or more).
+function Messages.delete_question(text, n)
+    return text .. "\n" .. T(n == 1
+        and _("The note goes to Recently deleted, where you can restore it for %1 days. The Mac keeps its copy.")
+        or _("The notes go to Recently deleted, where you can restore them for %1 days. The Mac keeps its copies."),
+        DeletedNotes.DAYS)
 end
 
 -- The question before the file of a note that cannot be read is deleted.
 function Messages.delete_unreadable(name)
-    return T(_("Delete the file of the note \"%1\" from this device?\nIt cannot be read, so what is in it cannot be shown first. If the note went to the Mac before, the hub keeps its copy."),
-        name)
+    return T(_("Delete the note \"%1\" from this device?\nIts file goes to Recently deleted as it is, where you can restore it for %2 days. If the note went to the Mac before, the Mac keeps its copy."),
+        name, DeletedNotes.DAYS)
+end
+
+-- The question before what is in Recently deleted goes for good: the note
+-- `name`, or with nil all of it.
+function Messages.delete_for_good(name)
+    return (name and T(_("Delete \"%1\" for good?"), name) or _("Delete everything in Recently deleted for good?"))
+        .. "\n" .. _("Nothing on this device brings it back. Copies on the Mac stay as they are.")
+end
+
+-- A note in Recently deleted that could not be restored or deleted for
+-- good: it is still there.
+function Messages.still_deleted(err)
+    return T(_("That did not work: %1\nWhat is left is still in Recently deleted."), tostring(err))
 end
 
 -- A new note that could not be made, with why.

@@ -252,6 +252,29 @@ end)
 
 plugin:onCloseDocument()
 
+T.case("PDF: the owner's notes deleted while a pass runs: no page is made again, and Restore brings all back", function()
+    for n = 6, 8 do
+        table.insert(reader.annotation.annotations, { pos0 = { x = 30, y = 35, page = n }, pos1 = { x = 60, y = 35, page = n },
+            text = "0.0", page = n, drawer = "underscore", color = "yellow", datetime = "2026-12-20 12:00:0" .. n })
+    end
+    plugin:onAnnotationsModified()
+    Env.advance(HighlightPages.WAIT)
+    T.truthy(store:book_pages(book)[6] and not store:book_pages(book)[8], "the pass is under way")
+    local ids = store:book_page_ids(book)
+    T.eq(store.deleted:put(ids), #ids)
+    for _ = 1, 20 do
+        Env.advance(HighlightPages.STEP)
+    end
+    settle(plugin)
+    T.eq(#store:list(), 0, "no page of its own for a highlight")
+    T.truthy(store.deleted:restore(ids))
+    settle(plugin)
+    T.truthy(store:load(ink_page))
+    T.truthy(store:book_pages(book)[8], "and the pages with highlights go on")
+    reader.annotation.annotations = {}
+    settle(plugin)
+end)
+
 -- The EPUB ----------------------------------------------------------------
 
 reader, plugin = open_book("epub", "Novel.epub")

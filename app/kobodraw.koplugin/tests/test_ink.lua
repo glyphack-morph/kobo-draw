@@ -422,6 +422,17 @@ T.case("change messages use update when an id is replaced", function()
     T.eq(#msgs, 1); T.eq(msgs[1].t, "update"); T.eq(msgs[1].el.x, 5)
 end)
 
+T.case("a change always gives a newer time, also when the Mac's clock is ahead", function()
+    local note = new_note()
+    note.updated = 1762700100
+    note:touch(1762700200)
+    T.eq(note.updated, 1762700200)
+    note:touch(1762700200)
+    T.eq(note.updated, 1762700200, "the same second")
+    note:touch(1762700050)
+    T.eq(note.updated, 1762700201)
+end)
+
 T.case("note document round trip matches the spec", function()
     local note = new_note()
     note.view = G.Viewport.new(100, -50, 2)

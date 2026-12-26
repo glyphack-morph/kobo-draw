@@ -719,15 +719,15 @@ function CanvasColumn.install(Canvas)
         end
     end
 
-    -- A passive page's note was deleted (NotesBrowser.delete_notes): it is
-    -- forgotten unsaved, and the page shows without it.
+    -- A passive page's note is being deleted (NotesBrowser.delete_notes): it
+    -- is saved and let go of, and the page shows without it.
     function Canvas:drop_page_note(id)
         local __, e = self:page_note(id)
         if not e then
             return
         end
         if e.autosaver then
-            e.autosaver:discard()
+            e.autosaver:flush()
         end
         if e.images then
             e.images:free()
@@ -752,19 +752,15 @@ function CanvasColumn.install(Canvas)
         return note
     end
 
-    -- The canvas closes: the notes of pages that changed are saved (a
-    -- deleted active note is not), the reader goes to the page in the
-    -- middle of the screen and hears of every page that may have
+    -- The canvas closes, its notes saved: the reader goes to the page in
+    -- the middle of the screen and hears of every page that may have
     -- changed, and what is held is let go of.
     function Canvas:close_column()
         local col = self.column
         UIManager:unschedule(col.render_fn)
-        if self.deleting then
-            self:flush_pages()
-        end
         local middle = self:middle_page()
         for n, e in pairs(col.held) do
-            if (e.autosaver or n == col.active) and not self.deleting then
+            if e.autosaver or n == col.active then
                 self:note_reach(e)
             end
             if (e.autosaver or n == col.active) and n ~= middle then

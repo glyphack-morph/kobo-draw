@@ -279,8 +279,10 @@ end
 
 -- Drops what the open readers hold of page n of `book` (of all its pages
 -- without n), so the next paint loads the note again. The page canvas
--- calls it when it closes, before the reader shows again.
+-- calls it when it closes, before the reader shows again. True when one
+-- showed such a note.
 function PageOverlay.changed(book, n)
+    local showed = false
     for o in pairs(attached) do
         local shown = o:book_now()
         if shown and Book.match(shown, book) then
@@ -288,6 +290,7 @@ function PageOverlay.changed(book, n)
                 if n == nil or page == n then
                     free(entry)
                     o.shown[page] = nil
+                    showed = true
                 end
             end
             -- A held note is the pen's until it is saved: it is marked, and
@@ -299,6 +302,7 @@ function PageOverlay.changed(book, n)
             end
         end
     end
+    return showed
 end
 
 function Overlay:book_now()

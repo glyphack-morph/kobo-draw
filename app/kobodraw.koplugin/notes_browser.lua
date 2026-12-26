@@ -3,7 +3,8 @@ Notes screen: a full screen list of notes, newest first, with name and
 date. Tap opens a note, long press offers rename, delete, export and send
 to Mac, the first line (or the plus icon) creates a new note, the second
 line sends every note the Mac lacks and the third ("Delete notes") starts
-select mode.
+select mode. With notes in Recently deleted a line under it opens their
+list (deleted_browser.lua).
 
 In select mode a selected note has a filled box in front of its name,
 the others an empty box, and a tap on a note switches its box. The lines
@@ -11,8 +12,8 @@ above the notes then select all notes (or none), delete the selected
 notes after one question, and leave select mode.
 The selection is a set of note ids. Only ids of notes in the list shown
 count and are deleted, so a note that left the list after a sync is never
-deleted unseen. Deleting removes notes from this device only: the hub
-keeps its copies.
+deleted unseen. Deleting moves notes to Recently deleted (deleted_notes.lua)
+on this device only: the hub keeps its copies.
 
 A note whose file cannot be read stays in the list, first, under the name
 the index last knew, with "cannot be read" where the date goes. A tap or a
@@ -45,6 +46,7 @@ local T = require("ffi/util").template
 local _ = require("gettext")
 
 local Book = require("kobodraw.book")
+local DeletedBrowser = require("kobodraw.deleted_browser")
 local Messages = require("kobodraw.messages")
 
 local NotesBrowser = {}
@@ -56,12 +58,6 @@ NotesBrowser.__index = NotesBrowser
 -- and stay put when a box changes.
 local function mark_text(on, name)
     return (on and "\u{25A0} " or "\u{25A1} ") .. name
-end
-
--- "the notes of N pages": the page notes Delete of a book's note
--- removes beside the book's own note.
-local function pages_phrase(n)
-    return n == 1 and _("the notes of 1 page") or T(_("the notes of %1 pages"), n)
 end
 
 -- opts: store, settings, rotation (the rotation to put back, handed over
@@ -148,6 +144,14 @@ function NotesBrowser:items()
             items[3] = {
                 text = _("Delete notes"),
                 callback = function() self:enter_select() end,
+            }
+        end
+        local deleted = self.store.deleted
+        local n = #deleted:lines()
+        if n > 0 then
+            items[#items + 1] = {
+                text = T(_("Recently deleted (%1)"), n),
+                callback = function() DeletedBrowser.show(deleted, function() self:reload() end) end,
             }
         end
     end
@@ -260,10 +264,19 @@ function NotesBrowser:leave_select()
     self:reload()
 end
 
+-- The notes Delete of a line takes: the note `id` (nil for a line made up
+-- for a book) and, with `book`, every page note of the book, of every
+-- layout: the whole note of the book.
+local function line_ids(store, id, book)
+    local ids = book and store:book_page_ids(book) or {}
+    ids[#ids + 1] = id
+    return ids
+end
+
 -- Asks once, then deletes the selected notes in the list shown and leaves
 -- select mode. Cancel in the question keeps the selection.
--- A selected book's line deletes the whole note of the book
--- (delete_book), and the question counts its pages.
+-- A selected book's line deletes the whole note of the book, and the
+-- question counts its pages.
 function NotesBrowser:delete_selected()
     local chosen, items = {}, self.item_table
     local pages = 0
@@ -283,23 +296,19 @@ function NotesBrowser:delete_selected()
     local text = n == 1 and _("Delete 1 note from this device?") or T(_("Delete %1 notes from this device?"), n)
     if pages > 0 then
         text = text .. "\n" .. T(_("With them go %1 of their books. KOReader's highlights stay in the books."),
-            pages_phrase(pages))
+            Messages.pages_phrase(pages))
     end
     UIManager:show(ConfirmBox:new{
-        text = text .. "\n" .. (n == 1 and _("The hub keeps its copy.") or _("The hub keeps its copies.")),
+        text = Messages.delete_question(text, n + pages),
         ok_text = _("Delete"),
         ok_callback = function()
+            local ids = {}
             for __, item in ipairs(chosen) do
-                local ok
-                if item.book then
-                    ok = NotesBrowser.delete_book(self.store, self.settings, item.note_id, item.book)
-                else
-                    ok = NotesBrowser.delete_notes(self.store, self.settings, { item.note_id }, item.name)
-                end
-                if not ok then
-                    break
+                for __, id in ipairs(line_ids(self.store, item.note_id, item.book)) do
+                    ids[#ids + 1] = id
                 end
             end
+            NotesBrowser.delete_notes(self.store, ids, n == 1 and chosen[1].name or nil)
             self:leave_select()
         end,
     })
@@ -333,6 +342,7 @@ end
 
 function NotesBrowser:show()
     self.selected = nil
+    self.store.deleted:purge()
     local browser = self
     self.menu = Menu:new{
         title = _("Notes"),
@@ -386,7 +396,7 @@ function NotesBrowser:explain(s)
                 text = Messages.delete_unreadable(s.name),
                 ok_text = _("Delete"),
                 ok_callback = function()
-                    NotesBrowser.delete_notes(self.store, self.settings, { s.id })
+                    NotesBrowser.delete_notes(self.store, { s.id })
                     self:reload()
                 end,
             })
@@ -562,7 +572,7 @@ end
 -- Delete button. ConfirmBox is modal, so it also shows above the canvas.
 function NotesBrowser.confirm_delete(name, on_delete)
     UIManager:show(ConfirmBox:new{
-        text = T(_("Delete the note \"%1\" from this device?\nThe hub keeps its copy."), name),
+        text = Messages.delete_question(T(_("Delete the note \"%1\" from this device?"), name), 1),
         ok_text = _("Delete"),
         ok_callback = on_delete,
     })
@@ -572,13 +582,13 @@ end
 function NotesBrowser:delete(item)
     if item.book then
         NotesBrowser.confirm_delete_book(self.store, item.name, item.note_id, item.book, function()
-            NotesBrowser.delete_book(self.store, self.settings, item.note_id, item.book)
+            NotesBrowser.delete_book(self.store, item.note_id, item.book)
             self:reload()
         end)
         return
     end
     NotesBrowser.confirm_delete(item.name, function()
-        NotesBrowser.delete_notes(self.store, self.settings, { item.note_id }, item.name)
+        NotesBrowser.delete_notes(self.store, { item.note_id }, item.name)
         self:reload()
     end)
 end
@@ -597,58 +607,39 @@ function NotesBrowser.confirm_delete_book(store, name, sheet, book, on_delete)
         return
     end
     local what = sheet
-        and T(_("Delete the whole note of \"%1\" from this device: its free sheet and %2?"), name, pages_phrase(pages))
-        or T(_("Delete the notes of \"%1\" from this device: %2?"), name, pages_phrase(pages))
+        and T(_("Delete the whole note of \"%1\" from this device: its free sheet and %2?"), name, Messages.pages_phrase(pages))
+        or T(_("Delete the notes of \"%1\" from this device: %2?"), name, Messages.pages_phrase(pages))
     UIManager:show(ConfirmBox:new{
-        text = what .. "\n" .. _("KOReader's highlights stay in the book. The hub keeps its copies."),
+        text = Messages.delete_question(what .. "\n" .. _("KOReader's highlights stay in the book."), 2),
         ok_text = _("Delete"),
         ok_callback = on_delete,
     })
 end
 
--- Deletes the whole note of a book: every page note of the book, of every
--- layout, then its own note `sheet` (nil when it has none). The one
--- place page notes are deleted. Stops at the first file that cannot be
--- deleted and says how far it got; what is left stays as it was. Returns
--- true when everything went.
-function NotesBrowser.delete_book(store, settings, sheet, book)
-    local ids = store:book_page_ids(book)
-    if sheet then
-        ids[#ids + 1] = sheet
-    end
-    return NotesBrowser.delete_notes(store, settings, ids, nil, true)
+-- Deletes the whole note of a book (line_ids): its own note `sheet`, nil
+-- when it has none, and its page notes.
+function NotesBrowser.delete_book(store, sheet, book)
+    NotesBrowser.delete_notes(store, line_ids(store, sheet, book))
 end
 
--- Deletes the notes `ids` from this device (the hub keeps its copies) and
--- forgets the last opened note when it is one of them, since a stale id
--- is wrong data. The canvas and the list both delete through here. The
+-- Moves the notes `ids` to Recently deleted (DeletedNotes:put); the hub
+-- keeps its copies. The canvas and the list both delete through here. The
 -- store writes its index once, at the next list(). A note still open in
--- the canvas closes first without saving, so nothing writes it back;
--- another page's note held by the column of pages is forgotten unsaved
--- (Canvas:note_deleted). Stops at the first note that cannot be deleted
--- and says so (`name`, or for a book's note how many of its files went);
--- the notes after it stay. Returns true when all went.
-function NotesBrowser.delete_notes(store, settings, ids, name, of_book)
-    local last = settings:get("last_note")
+-- the canvas closes first, and another page's note held by the column of
+-- pages is let go of, each saved: the ink is all there when the note is
+-- restored, and nothing writes it back (Canvas:note_deleted). Stops at the
+-- first note that cannot be deleted and says so (`name`, or without it how
+-- many went); the notes after it stay.
+function NotesBrowser.delete_notes(store, ids, name)
     local Canvas = package.loaded["kobodraw.canvas_widget"]
     local open = Canvas and Canvas.current()
-    for i = 1, #ids do
-        local id = ids[i]
-        if open then
-            open:note_deleted(id)
-        end
-        local ok, err = store:delete(id)
-        -- A note already gone (deleted while a question was open) counts
-        -- as deleted.
-        if not ok and store:exists(id) then
-            UIManager:show(InfoMessage:new{ text = Messages.not_deleted(i - 1, #ids, err, of_book and nil or name) })
-            return false
-        end
-        if id == last then
-            settings:set("last_note", nil)
-        end
+    for i = 1, open and #ids or 0 do
+        open:note_deleted(ids[i])
     end
-    return true
+    local done, err = store.deleted:put(ids)
+    if err then
+        UIManager:show(InfoMessage:new{ text = Messages.not_deleted(done, #ids, err, name) })
+    end
 end
 
 -- Folder for exported files: the export setting, else the KOReader home

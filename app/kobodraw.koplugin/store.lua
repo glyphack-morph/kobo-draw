@@ -15,9 +15,12 @@ luajit.
 
 A note file that cannot be loaded (cut short, damaged, saved by a newer
 Draw, or not readable at all) is never written over, renamed over or
-deleted here, except by delete() when the owner asks: list() returns it
-apart with its last known name and why it cannot be read, a new note
-never takes its id, and nothing saves a note that did not load.
+deleted here, except by delete(): list() returns it apart with its last
+known name and why it cannot be read, a new note never takes its id, and
+nothing saves a note that did not load.
+
+A deleted note moves to a second Store in a folder of this one
+(move, deleted_notes.lua); delete() is for good.
 ]]
 
 local Book = require("kobodraw.book")
@@ -63,6 +66,9 @@ function Store.new(opts)
         reserved = {},
         -- True once list() ran in this session (book_pages).
         listed = false,
+        -- The notes deleted here (deleted_notes.lua), which sets it; nil
+        -- for a store without a Recently deleted.
+        deleted = nil,
     }, Store)
     if self.make_dir then
         self.make_dir(self.dir)
@@ -543,7 +549,62 @@ function Store:apply_remote(id, msgs)
     return note
 end
 
--- Deletes a note and its pictures, with their stored copies, and the
+-- Moves note `id` with its pictures into the store `to`, whose folder is
+-- on the same disk, as it is: its file is not read, so one that does not
+-- load moves too. A note there already is never written over. The file
+-- goes first: it alone says where the note is, and after a power cut
+-- move_parts brings the rest to it. Each folder is synced before the next
+-- note, the one that got the file first, so its name is never in neither.
+-- Returns true, or false and an error.
+function Store:move(id, to)
+    if to:exists(id) then
+        return false, "note id taken"
+    end
+    self:_load_index()
+    to:_load_index()
+    if to.make_dir then
+        to.make_dir(to.dir)
+    end
+    local ok, err = os.rename(self:path(id), to:path(id))
+    if not ok then
+        return false, err
+    end
+    self:move_parts(id, to)
+    if ffi_util.fsyncDirectory then
+        pcall(ffi_util.fsyncDirectory, to.dir)
+        pcall(ffi_util.fsyncDirectory, self.dir)
+    end
+    -- What the index knew goes along: the name of a note that does not load
+    -- is known nowhere else.
+    to.summaries[id], self.summaries[id] = self.summaries[id], nil
+    to.index_dirty, self.index_dirty = true, true
+    return true
+end
+
+-- Moves what belongs to note `id` beside its file, its pictures and the old
+-- picture of its page, into the store `to`. A picture that is there
+-- already stays: the same file id is the same picture.
+function Store:move_parts(id, to)
+    local function move(from, target)
+        if file_size(target) then
+            os.remove(from)
+        else
+            os.rename(from, target)
+        end
+    end
+    move(self:old_page_picture(id), to:old_page_picture(id))
+    local from, target = self:files_dir(id), to:files_dir(id)
+    if os.rename(from, target) then
+        return
+    end
+    -- There is no such folder here, or one there with pictures in it.
+    for __, f in ipairs(self:folder_files(id)) do
+        move(from .. "/" .. f.name, target .. "/" .. f.name)
+    end
+    os.remove(from)
+end
+
+-- Deletes a note for good, with its pictures, their stored copies and the
 -- picture of its page.
 function Store:delete(id)
     os.remove(self:old_page_picture(id))
@@ -668,12 +729,17 @@ function Store:_summary(id)
     return s
 end
 
--- True when the note file `id` loads, as the notes list last found it:
--- the file is decoded again only when its size or modification time
--- changed since.
-function Store:loads(id)
+-- The summary of the note file `id` (as list() gives them), as the notes
+-- list last found it: the file is decoded again only when its size or
+-- modification time changed since. nil when it does not load.
+function Store:summary(id)
     self:_load_index()
-    return self:_summary(id) ~= nil
+    return (self:_summary(id))
+end
+
+-- True when the note file `id` loads (summary).
+function Store:loads(id)
+    return self:summary(id) ~= nil
 end
 
 -- Order of the lists: the latest updated first, then the larger id.
@@ -738,11 +804,13 @@ end
 Store.CREATE_TRIES = 100
 
 -- An id for a new note made at `now` that no file has, readable or not,
--- and no note made by new_page holds; nil when none was found.
+-- a deleted note's included, and no note made by new_page holds; nil when
+-- none was found.
 function Store:_free_id(now, random)
     for _ = 1, Store.CREATE_TRIES do
         local try = Ink.new_note_id(now, random)
-        if not self:exists(try) and not self.reserved[try] then
+        if not self:exists(try) and not self.reserved[try]
+                and not (self.deleted and self.deleted.trash:exists(try)) then
             return try
         end
     end
@@ -788,11 +856,12 @@ end
 -- the xpointer of where the page started in the text (Note:summary) } } }. The reader asks at
 -- every page turn, so only the first
 -- call of a session lists the notes folder (list(): notes changed, added
--- or removed while Draw did not watch); from then on save, merge_document
--- and delete keep the index right and this only walks it. Of two notes of
--- one page the one find_page gives (as Book.find_note: a note that loads
--- first, by the book's id, then by its file); a page note that does not
--- load counts as not empty.
+-- or removed while Draw did not watch); from then on save, merge_document,
+-- move and delete keep the index right and this only walks it. Of two notes
+-- of one page the one find_page gives: a note that loads first, then one
+-- that is not empty (a note put back after its page got an empty one for
+-- its highlights shows again), then by the book's id before its file, then
+-- the newest; a page note that does not load counts as not empty.
 function Store:page_notes(book)
     if not self.listed then
         self:list()
@@ -802,7 +871,7 @@ function Store:page_notes(book)
         local how = s.page and Book.match(s.book, book)
         if how then
             local bad = self.bad_files[id] ~= nil
-            local rank = how + (bad and 2 or 0)
+            local rank = how + (bad and 4 or s.empty and 2 or 0)
             local layout = s.layout or ""
             best[layout] = best[layout] or {}
             local b = best[layout][s.page]
@@ -1015,13 +1084,6 @@ function Autosaver:flush()
         self.last_save = self.now()
     end
     return ok, err
-end
-
--- Forgets unsaved changes and the save that waits for them, for a note
--- that is being deleted: no later flush writes it back.
-function Autosaver:discard()
-    self.unschedule(self.task)
-    self.dirty = false
 end
 
 -- Saves at once, the pen near or not, when the save is overdue (see

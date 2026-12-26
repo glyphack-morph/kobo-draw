@@ -336,7 +336,9 @@ function HighlightPages:strip(work, s)
 end
 
 -- Makes the copy in the note of page n equal to KOReader's highlights of
--- the page: the stored note, or a new one when the page has highlights.
+-- the page: the stored note, or a new one when the page has highlights and
+-- the book still has a note of the owner's (they may have been deleted
+-- since the pass began).
 -- A note that cannot be read is left as it is.
 function HighlightPages:page(work, n)
     local store, sig = self.store, work.sigs[n]
@@ -348,7 +350,7 @@ function HighlightPages:page(work, n)
             work.rec.pages[n] = sig
             return
         end
-    elseif sig then
+    elseif sig and store:has_book_notes(work.book) then
         note = store:new_page(os.time(), work.book, work.pages:page_block(n))
         if not note then
             return

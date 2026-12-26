@@ -602,7 +602,7 @@ T.case("deleting the whole note of the book deletes the notes of every layout an
     T.truthy(path, "the picture of page 3 of this layout")
     local all = store:book_page_ids(book)
     T.truthy(#all >= 2, "notes of two layouts")
-    T.truthy(require("kobodraw.notes_browser").delete_book(store, settings, nil, book))
+    require("kobodraw.notes_browser").delete_book(store, nil, book)
     T.eq(store:load(second_id), nil, "the note is gone")
     T.eq(io.open(path, "rb"), nil, "and its picture")
     T.eq(#store:book_page_ids(book), 0, "every page note of the book")

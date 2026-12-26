@@ -36,6 +36,7 @@ local BookUI = require("kobodraw.book_ui")
 local Canvas = require("kobodraw.canvas_widget")
 local Cards = require("kobodraw.cards")
 local CropScreen = require("kobodraw.crop_ui")
+local DeletedNotes = require("kobodraw.deleted_notes")
 local Discovery = require("kobodraw.discovery")
 local Excalidraw = require("kobodraw.excalidraw")
 local Help = require("kobodraw.help")
@@ -130,6 +131,18 @@ local function shared()
             PageOverlay.changed(note.book, note.page.n)
         end
     end
+    DeletedNotes.attach(store, {
+        settings = settings,
+        holds = PageNotes.holds,
+        -- A reader that shows the note of the page forgets it before the pen
+        -- can write into it, and paints the page without it. The canvas
+        -- tells the reader itself when it closes.
+        on_gone = function(s)
+            if s.page and PageOverlay.changed(s.book, s.page) and not Canvas.current() then
+                UIManager:setDirty("all", "ui")
+            end
+        end,
+    })
     local ssl, ssl_err = Tls.load_ssl()
     if not ssl then
         logger.warn("kobodraw: LuaSec cannot be loaded, the hub cannot be reached:", ssl_err)
@@ -1189,6 +1202,8 @@ function KoboDraw:show_browser(rotation)
     if open then
         rotation = open:close_for_list()
     end
+    -- The same for what the pen wrote on the page.
+    PageNotes.flush_ink(self)
     NotesBrowser.new{
         store = self.shared.store,
         settings = self.shared.settings,

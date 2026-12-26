@@ -675,6 +675,7 @@ function PageInk:save_held(h)
         local fresh = self.store:load(h.note.id, h.note.book)
         if fresh and fresh.page then
             PageInk.replay(fresh, h.ops)
+            fresh:touch(os.time())
             h.note = fresh
             h.saver.note = fresh
             overlay:release(h.n, h.layout)

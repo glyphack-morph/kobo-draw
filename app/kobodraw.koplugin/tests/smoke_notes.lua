@@ -2,7 +2,7 @@
 Smoke test of the notes list (notes_browser.lua) as main.lua shows it,
 over the stand-ins of tests/smoke_env.lua: select mode, select all and
 none, deleting several notes after one question, the last note setting,
-and that a toggle keeps the page. Only the top widget is ever pressed.
+that a toggle keeps the page, and Recently deleted (deleted_browser.lua). Only the top widget is ever pressed.
 Run on its own:
 
   luajit tests/smoke_notes.lua
@@ -37,8 +37,8 @@ plugin.sync_notes = function(_, opts)
 end
 
 -- Makes `n` notes named "Note 1" (oldest) to "Note n" (newest), after
--- deleting every note there is (also those that cannot be read), and
--- returns their ids, oldest first.
+-- deleting every note there is for good (also those that cannot be read
+-- and those in Recently deleted), and returns their ids, oldest first.
 -- Whatever a failed case left on the screen is closed first, so one
 -- failure does not fail the cases after it.
 local function make_notes(n)
@@ -52,6 +52,7 @@ local function make_notes(n)
             store:delete(s.id)
         end
     end
+    store.deleted:delete()
     local ids = {}
     for i = 1, n do
         local note = store:create(os.time() + i)
@@ -175,7 +176,8 @@ T.case("delete several: one question, exactly those notes go", function()
     Env.tap_item("Delete the selected notes (2)")
     local box = Env.top()
     T.eq(box.kind, "confirm", "a question on top")
-    T.eq(box.text, "Delete 2 notes from this device?\nThe hub keeps its copies.")
+    T.eq(box.text, "Delete 2 notes from this device?\n"
+        .. "The notes go to Recently deleted, where you can restore them for 30 days. The Mac keeps its copies.")
 
     -- Cancel keeps the selection and select mode.
     Env.press("Cancel")
@@ -188,7 +190,7 @@ T.case("delete several: one question, exactly those notes go", function()
     Env.press("Delete")
     T.eq(top_menu(), menu, "back in the list")
     T.eq(menu.shown_title, "Notes", "select mode left")
-    T.same(texts(), { "+ New note", "Sync notes now", "Delete notes", "Note 3", "Note 1" })
+    T.same(texts(), { "+ New note", "Sync notes now", "Delete notes", "Recently deleted (2)", "Note 3", "Note 1" })
     local left = ids_in_store()
     T.falsy(left[ids[4]], "Note 4 deleted")
     T.falsy(left[ids[2]], "Note 2 deleted")
@@ -203,7 +205,8 @@ T.case("one selected note: singular question", function()
     Env.tap_item("Delete notes")
     Env.tap_item(BOX .. "Note 1")
     Env.tap_item("Delete the selected notes (1)")
-    T.eq(Env.top().text, "Delete 1 note from this device?\nThe hub keeps its copy.")
+    T.eq(Env.top().text, "Delete 1 note from this device?\n"
+        .. "The note goes to Recently deleted, where you can restore it for 30 days. The Mac keeps its copy.")
     Env.press("Cancel")
     close_list()
     Env.check_errors()
@@ -230,7 +233,7 @@ T.case("deleting N notes writes the index once", function()
     T.eq(writes, 1, "index writes")
     T.eq(lists, 1, "list reloads")
     T.eq(#store:list(), 0)
-    T.same(texts(), { "+ New note", "Sync notes now" })
+    T.same(texts(), { "+ New note", "Sync notes now", "Recently deleted (5)" })
     close_list()
     Env.check_errors()
 end)
@@ -285,7 +288,7 @@ T.case("last_note is cleared when its note is deleted and kept otherwise", funct
     T.eq(Env.top().kind, "confirm")
     Env.press("Delete")
     T.eq(settings:get("last_note"), nil, "cleared by the single delete")
-    T.same(texts(), { "+ New note", "Sync notes now" })
+    T.same(texts(), { "+ New note", "Sync notes now", "Recently deleted (3)" })
     close_list()
     Env.check_errors()
 end)
@@ -571,7 +574,7 @@ T.case("a note that cannot be read stays in the list, marked, and says what is w
     Env.tap_item("Delete the selected notes (2)")
     Env.press_top("Delete")
     T.eq(file_of(ids[2]), "{ broken", "deleting the selected notes leaves it")
-    T.same(texts(), { "+ New note", "Sync notes now", "Delete notes", "Note 2" })
+    T.same(texts(), { "+ New note", "Sync notes now", "Delete notes", "Recently deleted (2)", "Note 2" })
     close_list()
     Env.check_errors()
 end)
@@ -594,7 +597,14 @@ T.case("a note that cannot be read is deleted only after two questions", functio
     Env.press_top("Delete")
     T.eq(file_of(ids[1]), nil, "deleted")
     T.eq(settings:get("last_note"), nil, "and forgotten as the last note")
-    T.same(texts(), { "+ New note", "Sync notes now", "Delete notes", "Note 2" })
+    T.same(texts(), { "+ New note", "Sync notes now", "Delete notes", "Recently deleted (1)", "Note 2" })
+    -- It keeps the name it had, and comes back as it was.
+    Env.tap_item("Recently deleted (1)")
+    T.same(texts(), { "Delete all for good", "Note 1" })
+    Env.tap_item("Note 1")
+    Env.press_top("Restore")
+    T.eq(file_of(ids[1]), "", "restored as it was")
+    T.same(texts(), { "+ New note", "Sync notes now", "Delete notes", "Note 1", "Note 2" })
     close_list()
     Env.check_errors()
 end)
@@ -857,6 +867,100 @@ T.case("page notes get no line of their own, their book one, and are never the l
     end
     Env.tick()
     settings:set("last_note", nil)
+    Env.check_errors()
+end)
+
+T.case("Recently deleted: restore one, delete one for good, delete all, one line for a book", function()
+    local ids = make_notes(3)
+    local book = { title = "Mechanics", authors = {}, file = "/b/m.pdf", id = "md5-m" }
+    for n = 1, 2 do
+        local page = assert(store:new_page(os.time() + 5 + n, book, { n = n, w = 600, h = 800 }))
+        page:put_remote({ id = "r", type = "rectangle", x = 1, y = 1, width = 9, height = 9, updated = 5 })
+        assert(store:save(page))
+    end
+    local list = open_list()
+    Env.tap_item("Delete notes")
+    Env.tap_item("Select all")
+    Env.tap_item("Delete the selected notes (4)")
+    T.truthy(Env.top().text:find("With them go the notes of 2 pages of their books", 1, true), Env.top().text)
+    Env.press_top("Delete")
+    T.same(texts(), { "+ New note", "Sync notes now", "Recently deleted (4)" })
+
+    Env.tap_item("Recently deleted (4)")
+    local menu = top_menu()
+    T.eq(menu.title, "Recently deleted")
+    local lines = {}
+    for _, item in ipairs(menu.item_table) do
+        lines[item.text] = item.mandatory or ""
+    end
+    T.same(lines, { ["Delete all for good"] = "", ["Note 1"] = "30 days left", ["Note 2"] = "30 days left",
+        ["Note 3"] = "30 days left", ["Mechanics, the notes of 2 pages"] = "30 days left" })
+    -- Restore.
+    Env.tap_item("Note 2")
+    T.eq(Env.top().kind, "buttons")
+    Env.press_top("Restore")
+    T.eq(top_menu(), menu, "the list stays")
+    T.eq(line("Note 2"), nil)
+    T.eq(#store:load(ids[2]).elements, 0)
+    Env.tap_item("Mechanics, the notes of 2 pages")
+    Env.press_top("Restore")
+    T.eq(select(2, store:book_page_ids(book)), 2, "both pages")
+    -- One for good, after a question.
+    Env.tap_item("Note 1")
+    Env.press_top("Delete for good")
+    T.eq(Env.top().text, "Delete \"Note 1\" for good?\nNothing on this device brings it back. Copies on the Mac stay as they are.")
+    Env.press_top("Cancel")
+    T.truthy(line("Note 1"), "kept after Cancel")
+    Env.tap_item("Note 1")
+    Env.press_top("Delete for good")
+    Env.press_top("Delete")
+    T.same(texts(), { "Delete all for good", "Note 3" })
+    T.falsy(store:exists(ids[1]) or store.deleted.trash:exists(ids[1]))
+    -- A restore that fails says so and keeps the note.
+    store.deleted.trash.save = function() return false, "disk full" end
+    Env.tap_item("Note 3")
+    Env.press_top("Restore")
+    store.deleted.trash.save = nil
+    T.eq(Env.top().text, "That did not work: disk full\nWhat is left is still in Recently deleted.")
+    Env.UIManager:close(Env.top())
+    Env.tick()
+    T.truthy(line("Note 3"))
+    -- The rest; the empty list closes and the notes list shows what is there.
+    Env.tap_item("Delete all for good")
+    Env.press_top("Delete")
+    T.eq(top_menu(), list, "back in the notes list")
+    local after = texts()
+    T.eq(#after, 5, "no line for Recently deleted")
+    T.truthy(line("Note 2") and line("Mechanics"))
+    close_list()
+    Env.check_errors()
+end)
+
+T.case("closing Recently deleted shows the notes list brought up to date, and it opens without what is too old", function()
+    make_notes(2)
+    local list = open_list()
+    Env.hold_item("Note 1")
+    Env.press_top("Delete")
+    Env.press_top("Delete")
+    Env.tap_item("Recently deleted (1)")
+    -- One more goes meanwhile.
+    store.deleted:put({ store:list()[1].id })
+    top_menu():onClose()
+    Env.tick()
+    T.eq(top_menu(), list)
+    T.same(texts(), { "+ New note", "Sync notes now", "Recently deleted (2)" })
+    close_list()
+    -- Opened a month later, the list lets them go for good. The notes made
+    -- here are a second or two ahead of the clock, so their days start when
+    -- the list opens a day later.
+    local clock = store.clock
+    for _, step in ipairs({ { 1, "Recently deleted (2)" }, { 32, "Sync notes now" } }) do
+        store.clock = function() return clock() + step[1] * 24 * 3600 * 1000 end
+        open_list()
+        T.eq(texts()[#texts()], step[2])
+        close_list()
+    end
+    store.clock = clock
     Env.check_errors()
 end)
 

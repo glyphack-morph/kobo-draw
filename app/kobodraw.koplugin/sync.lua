@@ -27,6 +27,7 @@ Dependencies are passed in (LuaSocket, LuaSec, clock, Wi-Fi check, store),
 so the client also runs under plain luajit for protocol tests.
 ]]
 
+local Book = require("kobodraw.book")
 local Discovery = require("kobodraw.discovery")
 local FileSync = require("kobodraw.file_sync")
 local PairedMacs = require("kobodraw.paired_macs")
@@ -70,7 +71,9 @@ SyncClient.RETRYABLE = { cert_changed = true, unknown_mac = true }
 -- on_remote(msg) is set by the open canvas and receives changes to its note
 -- that were made on the computer: add, update and delete lines, and a note
 -- line holding the hub's merged copy. Changes to notes that are not open
--- go to their files (Store:apply_remote).
+-- go to their files (Store:apply_remote). Notes deleted on the computer go
+-- to Recently deleted (store.deleted, deleted_notes.lua), but never one
+-- live_note gives.
 -- finder (a Discovery.Finder) optional: asks the network for hubs.
 -- on_address(host) optional: a hub address found on the network worked;
 -- the caller saves it. Called only while the pen is away.
@@ -96,6 +99,8 @@ function SyncClient.new(opts)
         -- the ids in the order they came (_store_changes).
         stored = {},
         stored_order = {},
+        -- The welcome whose deleted notes wait until the pen is away.
+        deleted_due = nil,
         -- Ids asked for their merged copy in this connection (ask_merged).
         asked = {},
         log = opts.log or function() end,
@@ -567,6 +572,9 @@ function SyncClient:waitEvent()
     if self.link and (self.state == "waiting" or self.state == "ready") then
         self:_read()
     end
+    if self.deleted_due and not self.busy() then
+        self:_apply_deleted_due()
+    end
     if #self.inbox > 0 and not self.busy() then
         self:_drain_inbox()
     end
@@ -805,6 +813,7 @@ function SyncClient:_drop()
     self.out = Tls.Outbox.new()
     self.resend = {}
     self.inbox = {}
+    self.deleted_due = nil
     self.hover_wanted = false
     self.hub_clips = false
     self.files:reset()
@@ -860,9 +869,24 @@ end
 local NOTE_CHANGES = { note = true, add = true, update = true, delete = true }
 
 -- Kinds of lines that wait while the pen is near: note changes, since
--- decoding and applying them can take a while, and background pictures,
--- since their download holds the screen.
-local HELD_WHILE_BUSY = { note = true, add = true, update = true, delete = true, background = true }
+-- decoding and applying them can take a while, what may say that a note
+-- was deleted (deleted_entries), and background pictures, since their
+-- download holds the screen.
+local HELD_WHILE_BUSY = { note = true, add = true, update = true, delete = true, deleted = true, ack = true,
+    background = true }
+
+-- The notes a line of the hub says were deleted on the Mac, as
+-- DeletedNotes:take wants them, or nil: those of a deleted line, or the one
+-- of an ack the hub found nothing new in, which stays deleted there.
+local function deleted_entries(msg)
+    if msg.t == "deleted" then
+        return msg.notes
+    end
+    if msg.t == "ack" and msg.deleted then
+        return { { id = msg.note, updated = msg.updated, at = msg.deleted } }
+    end
+    return nil
+end
 
 -- The kind of a line the hub wrote, read from its start without decoding.
 local function line_kind(line)
@@ -962,7 +986,19 @@ function SyncClient:_apply_line(line)
         self:_on_note_change(msg)
     elseif msg.t == "need_file" or msg.t == "file" then
         self.files:on_line(msg)
+    elseif deleted_entries(msg) and self.store and self.store.deleted then
+        -- A change made on the Mac before goes along.
+        self:_store_changes()
+        self.store.deleted:take(deleted_entries(msg), self.mac.fingerprint, self.live_note)
     end
+end
+
+-- Does what the welcome says of deleted notes (DeletedNotes:on_welcome).
+function SyncClient:_apply_deleted_due()
+    local msg = self.deleted_due
+    self.deleted_due = nil
+    self:_store_changes()
+    self.store.deleted:on_welcome(msg, self.mac.fingerprint, self.live_note)
 end
 
 -- The hub no longer knows the token of `mac`: forgets that pairing and
@@ -976,6 +1012,14 @@ function SyncClient:_on_denied(mac, reason)
 end
 
 function SyncClient:_on_welcome(msg)
+    if self.store and self.store.deleted then
+        self.deleted_due = msg
+        -- With the pen near it waits: the notes deleted there are no newer
+        -- than the hub's, so none of them is sent meanwhile.
+        if not self.busy() then
+            self:_apply_deleted_due()
+        end
+    end
     local locals = self.store and self.store:list() or {}
     local live = self.active_id and self.live_note(self.active_id)
     if live then
@@ -1333,10 +1377,12 @@ end
 
 -- Reads lines until the hub confirms the note `id`: an ack, or a note line
 -- with its merged copy when the hub holds changes the tablet's copy lacks.
--- Merged copies of any note are folded into store. Other lines are
--- skipped. clock is { now, deadline }. Returns "ack" or "merged", or nil
--- and a failure { kind, error } where kind is lost, bad_reply or denied.
-local function await_confirmation(link, id, store, clock)
+-- Merged copies of any note are folded into store, and take(entries) gets
+-- the notes deleted on the Mac (deleted_entries). Other lines are
+-- skipped. clock is { now, deadline }. Returns "ack", "merged" or
+-- "deleted" (the note stays deleted there), or nil and a failure { kind,
+-- error } where kind is lost, bad_reply or denied.
+local function await_confirmation(link, id, store, take, clock)
     while true do
         if clock.now() > clock.deadline then
             return nil, { kind = "lost", error = "no answer in time" }
@@ -1348,8 +1394,12 @@ local function await_confirmation(link, id, store, clock)
         if msg.t == "denied" then
             return nil, { kind = "denied", error = tostring(msg.reason) }
         end
+        local deleted = deleted_entries(msg)
+        if deleted then
+            take(deleted)
+        end
         if msg.t == "ack" and msg.note == id then
-            return "ack"
+            return deleted and "deleted" or "ack"
         end
         if msg.t == "note" then
             local nid = snapshot_id(msg)
@@ -1371,12 +1421,16 @@ end
 -- called once the welcome says how many notes go; limit optional, the
 -- seconds all the notes may take together: when they are over the rest is
 -- not sent and the kind is "time". Returns { ok = true,
--- mac, total, sent, merged, unreadable } or { ok = false, kind, error,
--- mac, total, sent } with the kinds of test_connection. merged counts
--- notes the hub answered with its merged copy, which is folded into the
--- tablet's note. Each note goes as it loads (Store:load), so a file that
--- broke after it was listed or checked is never sent; unreadable counts
--- those, which are left out of total like a note whose file is gone.
+-- mac, total, sent, merged, unreadable, deleted } or { ok = false, kind,
+-- error, mac, total, sent, deleted } with the kinds of test_connection.
+-- merged counts notes the hub answered with its merged copy, which is
+-- folded into the tablet's note. Each note goes as it loads (Store:load),
+-- so a file that broke after it was listed or checked is never sent;
+-- unreadable counts those, which are left out of total like a note whose
+-- file is gone. The notes deleted on the Mac go to Recently deleted before
+-- anything is sent (DeletedNotes:on_welcome); deleted counts them as the
+-- notes list does, a book as one, and total leaves out a note that was
+-- sent and stays deleted there.
 -- After the notes go the bytes of the pictures the hub lacks
 -- (push_pictures), those of the notes just sent and any older ones;
 -- `pictures` counts them, and the kind is "time" or "lost" when not all
@@ -1388,8 +1442,28 @@ function SyncClient.push_notes(opts)
         return mac
     end
     local store = opts.store
+    local result = { ok = true, mac = mac, sent = 0, merged = 0, unreadable = 0, deleted = 0 }
+    local gone = {}
+    local function count_gone(summaries)
+        for _, s in ipairs(summaries) do
+            gone[#gone + 1] = s
+        end
+        result.deleted = #Book.entries(gone, {})
+    end
+    local function take(entries)
+        if store.deleted then
+            count_gone(store.deleted:take(entries, mac.fingerprint))
+        end
+    end
+    local function fail(failure)
+        result.ok, result.kind, result.error = false, failure.kind, failure.error
+        return result
+    end
+    if store.deleted then
+        count_gone(store.deleted:on_welcome(welcome, mac.fingerprint))
+    end
     local ids = opts.ids or Protocol.notes_to_resend(store:list(), welcome.known, nil)
-    local result = { ok = true, mac = mac, total = #ids, sent = 0, merged = 0, unreadable = 0 }
+    result.total = #ids
     if opts.on_count then
         opts.on_count(#ids, mac)
     end
@@ -1400,7 +1474,7 @@ function SyncClient.push_notes(opts)
         local left = stop and stop - opts.now()
         if left and left <= 0 then
             link:close()
-            return { ok = false, kind = "time", mac = mac, total = result.total, sent = result.sent }
+            return fail({ kind = "time" })
         elseif left then
             link:settimeout(math.min(SyncClient.FETCH_TIMEOUT, left))
         end
@@ -1416,7 +1490,7 @@ function SyncClient.push_notes(opts)
             local ok, serr = link:send(line)
             local answer, failure
             if ok then
-                answer, failure = await_confirmation(link, id, store, clock)
+                answer, failure = await_confirmation(link, id, store, take, clock)
             else
                 failure = { kind = "lost", error = tostring(serr) }
             end
@@ -1425,15 +1499,18 @@ function SyncClient.push_notes(opts)
                 if failure.kind == "denied" then
                     opts.macs:remove(mac.fingerprint)
                 end
-                return { ok = false, kind = failure.kind, error = failure.error, mac = mac,
-                    total = result.total, sent = result.sent }
+                return fail(failure)
             end
-            result.sent = result.sent + 1
-            if answer == "merged" then
-                result.merged = result.merged + 1
+            if answer == "deleted" then
+                result.total = result.total - 1
+            else
+                result.sent = result.sent + 1
+                if answer == "merged" then
+                    result.merged = result.merged + 1
+                end
+                local page = note.page
+                shows_pictures = shows_pictures or page and page.picture ~= nil or note:file_ids()[1] ~= nil
             end
-            local page = note.page
-            shows_pictures = shows_pictures or page and page.picture ~= nil or note:file_ids()[1] ~= nil
         end
     end
     link:close()
@@ -1444,8 +1521,7 @@ function SyncClient.push_notes(opts)
             -- welcome of a new connection.
             local again, failed, now_welcome = open_session(opts)
             if not again then
-                failed.total, failed.sent = result.total, result.sent
-                return failed
+                return fail(failed)
             end
             again:close()
             need = now_welcome.need
@@ -1453,7 +1529,7 @@ function SyncClient.push_notes(opts)
         local failure
         result.pictures, failure = push_pictures(opts, mac, need, opts.ids, stop)
         if failure then
-            result.ok, result.kind, result.error = false, failure.kind, failure.error
+            return fail(failure)
         end
     end
     return result

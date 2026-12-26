@@ -1332,17 +1332,10 @@ function Canvas:onCloseWidget()
     -- The note keeps the view of the whole note.
     self:leave_card(false)
     self:deactivate()
-    -- A note deleted with the Delete button is neither saved nor
-    -- remembered as the last note. Leaving write in box mode above may
-    -- have changed it and asked for a save, which is dropped here.
-    if self.deleting then
-        self.autosaver:discard()
-    else
-        self:save_now()
-        local last = self:last_note_id()
-        if last then
-            self.settings:set("last_note", last)
-        end
+    self:save_now()
+    local last = self:last_note_id()
+    if last then
+        self.settings:set("last_note", last)
     end
     -- A page canvas puts the reader on the page it showed last.
     if self.pages then
@@ -4754,7 +4747,7 @@ end
 -- In a book canvas it deletes the whole note of the book, as Delete of
 -- the book in the notes list does: everything is saved first, so the
 -- question counts every page that has a note, and the canvas closes
--- (saving nothing new) before the files go.
+-- before the files go.
 function Canvas:confirm_delete_note()
     if not (self.on_notes and self:acts_on_list_note()) then
         return
@@ -4766,7 +4759,7 @@ function Canvas:confirm_delete_note()
     if not self:save_now() then
         return
     end
-    local store, settings, on_notes = self.store, self.settings, self.on_notes
+    local store, on_notes = self.store, self.on_notes
     local book = self.pages.book
     local sheet = store:find_book(book)
     local name = sheet and (store:load(sheet) or {}).name or Book.note_name(book)
@@ -4775,34 +4768,31 @@ function Canvas:confirm_delete_note()
             return
         end
         local rotation = self:close_for_list()
-        NotesBrowser.delete_book(store, settings, sheet, book)
+        NotesBrowser.delete_book(store, sheet, book)
         on_notes(rotation)
     end)
 end
 
--- Closes the canvas without saving the note, deletes it from the store
--- with its pictures and shows the notes list. The canvas closes first, so
--- its tasks, the pen hook and the sync client are let go of before the
--- file goes; with `deleting` set, onCloseWidget drops the unsaved changes
--- and the save that waits for them instead of writing the note back.
+-- Moves the note to Recently deleted and shows the notes list. It is saved
+-- first, since it can be restored (one that cannot be saved stays open,
+-- and the owner is told), and the canvas closes, so its tasks, the pen
+-- hook and the sync client are let go of before the file goes.
 function Canvas:delete_note()
-    if not self.active then
+    if not self.active or not self:save_now() then
         return
     end
-    local id, store, settings, on_notes = self.note.id, self.store, self.settings, self.on_notes
-    self.deleting = true
+    local id, store, on_notes = self.note.id, self.store, self.on_notes
     local rotation = self:close_for_list()
-    NotesBrowser.delete_notes(store, settings, { id })
+    NotesBrowser.delete_notes(store, { id })
     logger.info("kobodraw: deleted note", id)
     on_notes(rotation)
 end
 
 -- A note is being deleted from elsewhere (NotesBrowser.delete_notes):
--- the open one closes the canvas without saving; that of another page
--- in the column of pages is forgotten without saving.
+-- the open one closes the canvas; that of another page in the column of
+-- pages is let go of. Both are saved first.
 function Canvas:note_deleted(id)
     if id == self.note.id then
-        self.deleting = true
         UIManager:close(self)
     elseif self.column then
         self:drop_page_note(id)

@@ -86,6 +86,21 @@ T.case("sync now says which notes could not be read and did not go", function()
     T.falsy(none:find("already has", 1, true), none)
 end)
 
+T.case("sync now says how many notes went because they were deleted on the Mac", function()
+    local mac = { hub = "Office Mac" }
+    T.eq(Messages.sync_result({ ok = true, mac = mac, sent = 1, deleted = 3 }, WHERE),
+        "Sent 1 note to Office Mac at 10.0.0.2.\n3 notes deleted on the Mac are in Recently deleted.")
+    T.eq(Messages.sync_result({ ok = true, mac = mac, sent = 0, deleted = 1 }, WHERE),
+        "Office Mac at 10.0.0.2 already has every note from this tablet. Nothing was sent.\n"
+            .. "1 note deleted on the Mac is in Recently deleted.")
+    -- Send to Mac of the note that was deleted there.
+    T.eq(Messages.sync_result({ ok = true, mac = mac, sent = 0, deleted = 1 }, WHERE, "Groceries"),
+        "Nothing was sent to Office Mac at 10.0.0.2.\n1 note deleted on the Mac is in Recently deleted.")
+    has(Messages.sync_result({ ok = false, kind = "lost", error = "closed", total = 5, sent = 2, deleted = 1 }, WHERE),
+        "1 note deleted on the Mac")
+    T.falsy(Messages.sync_result({ ok = true, mac = mac, sent = 1, deleted = 0 }, WHERE):find("deleted", 1, true))
+end)
+
 T.case("a sync that finds no Mac asks where, naming the Mac expected", function()
     T.eq(Messages.sync_where(WHERE), "Home Mac at 10.0.0.2 does not answer. Sync with which Mac?")
     T.eq(Messages.sync_where({ host = "10.0.0.2" }), "Nothing answers at 10.0.0.2. Sync with which Mac?")
