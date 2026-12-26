@@ -351,8 +351,18 @@ class Viewer {
     if (handler) handler.call(this, m);
   }
 
+  // onNotes takes the list of notes. When the shown note is no longer in it,
+  // its drawing was deleted on the Mac: the page lets go of it, and shows it
+  // again when the hub sends it again.
   onNotes(m) {
     this.notes = m.notes || [];
+    const id = this.scene.id;
+    if (id && !this.notes.some((n) => n.id === id)) {
+      this.unsent.drop();
+      this.scene.load(null);
+      this.showEmpty(true);
+      this.renderLinks();
+    }
     this.renderPicker();
     this.renderTitle();
   }

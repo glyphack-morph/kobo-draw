@@ -93,6 +93,12 @@ type written struct {
 	// nil for a note's file and for a canvas written one way (by 0.14.0
 	// book.8 and before), whose drawing the hub never read back.
 	Book *bookRecord `json:"book,omitempty"`
+	// Named is the safe name of the note when the owner gave the file
+	// another name (see namer.given), "" otherwise.
+	Named string `json:"named,omitempty"`
+	// Gone is when the hub deleted the notes of the file, since the owner
+	// took it out of the export folder, 0 otherwise; see deletions.go.
+	Gone int64 `json:"gone,omitempty"`
 }
 
 // bookRecord is what the record of a book's canvas knows of its layout:
@@ -207,15 +213,21 @@ func (w *written) book() *bookRecord {
 // an element either holds and the other lacks or holds otherwise. Element
 // order does not count.
 func (w *written) behind(n *note.Note) bool {
-	if w.Els == nil || w.Meta != metaHash(n) || len(w.Els) != len(n.Elements) {
-		return true
+	return w.Meta != metaHash(n) || !w.shows(n)
+}
+
+// shows reports whether the file, as far as the hub knows it, holds the
+// elements of the note and no others.
+func (w *written) shows(n *note.Note) bool {
+	if w.Els == nil || len(w.Els) != len(n.Elements) {
+		return false
 	}
 	for _, el := range n.Elements {
 		if fp, ok := w.Els[el.ID]; !ok || fp != el.Fingerprint() {
-			return true
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // metaHash is a hash of what a note's export file shows besides its
@@ -264,7 +276,10 @@ func (e *exporter) loadState(dir string) error {
 		}
 		b, err := os.ReadFile(filepath.Join(dir, ent.Name()))
 		var w written
-		if err != nil || json.Unmarshal(b, &w) != nil || filepath.Dir(w.Path) != filepath.Clean(e.dir) {
+		if err != nil || json.Unmarshal(b, &w) != nil {
+			continue
+		}
+		if _, in := e.within(w.Path); !in {
 			continue
 		}
 		e.written[id] = &w
@@ -319,7 +334,7 @@ func (e *exporter) wrote(n *note.Note, path string, files []string, layout *note
 	w := &written{Path: path, Size: st.size, Mod: st.mod, Meta: metaHash(n), Els: fingerprints(n.Elements), Gen: 1, First: 1,
 		Files: fileList(files)}
 	if prev != nil {
-		w.Gen, w.First = prev.Gen+1, prev.First
+		w.Gen, w.First, w.Named = prev.Gen+1, prev.First, prev.Named
 	}
 	if layout != nil {
 		w.Book = prev.book().next(layout, w.Gen)
@@ -346,7 +361,7 @@ func (e *exporter) read(id, path string, st stamp, els []excalidraw.Element, met
 		if old.Meta != 0 {
 			w.Meta = old.Meta
 		}
-		w.Gen, w.First, w.Book = old.Gen, old.First, old.Book
+		w.Gen, w.First, w.Book, w.Named = old.Gen, old.First, old.Book, old.Named
 	} else {
 		old = nil
 	}
@@ -432,12 +447,13 @@ func (e *exporter) upToDate(n *note.Note, path string) bool {
 
 // fellBehind reports whether the note's export file, which held the
 // note's drawing when the hub last wrote or read it, lacks something the
-// note holds now: its export failed or was cut short.
+// note holds now, or is gone while the note is not: its export failed or
+// was cut short.
 func (e *exporter) fellBehind(n *note.Note) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	w := e.written[n.ID()]
-	return w != nil && w.Els != nil && w.behind(n)
+	return w != nil && w.Els != nil && (w.Gone != 0 || w.behind(n))
 }
 
 // stale reports whether the note holds something its export file does not.
@@ -687,7 +703,7 @@ func fileEdits(file, marked []excalidraw.Element, rec *written, n *note.Note) (u
 }
 
 // watchExports reads the export files the user changed, once per quiet
-// time.
+// time, and takes the ones deleted or put back (deletions.go).
 func (h *Hub) watchExports() {
 	defer h.wg.Done()
 	tick := time.NewTicker(h.cfg.Quiet)
@@ -701,6 +717,8 @@ func (h *Hub) watchExports() {
 		for _, c := range h.exporter.changed(false) {
 			h.readExport(c)
 		}
+		h.takeReturns()
+		h.takeDeletions()
 	}
 }
 

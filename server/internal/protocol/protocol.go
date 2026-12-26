@@ -53,10 +53,12 @@ type FileRef struct {
 // pictures the hub's notes show but whose bytes it lacks, so the tablet can
 // send them; it is left out when there are none.
 type Welcome struct {
-	Proto int       `json:"proto"`
-	Known []Known   `json:"known"`
-	Hover bool      `json:"hover"`
-	Need  []FileRef `json:"need,omitempty"`
+	Proto int     `json:"proto"`
+	Known []Known `json:"known"`
+	// Deleted lists the notes deleted on the Mac, which are in Known too.
+	Deleted []DeletedNote `json:"deleted,omitempty"`
+	Hover   bool          `json:"hover"`
+	Need    []FileRef     `json:"need,omitempty"`
 	// Files says the hub keeps pictures and answers get_file and
 	// put_file, so a tablet never sends those to an older hub.
 	Files bool `json:"files,omitempty"`
@@ -71,10 +73,27 @@ type Welcome struct {
 	Frames bool `json:"frames,omitempty"`
 }
 
-// Ack confirms that a note snapshot was stored.
+// DeletedNote is a note whose drawing the owner deleted on the Mac: the
+// updated time of the copy that was deleted, and when. A tablet whose copy
+// is not newer moves it to its Recently deleted.
+type DeletedNote struct {
+	ID      string `json:"id"`
+	Updated int64  `json:"updated"`
+	At      int64  `json:"at"`
+}
+
+// Deleted tells the tablets that notes were deleted on the Mac just now.
+type Deleted struct {
+	Notes []DeletedNote `json:"notes"`
+}
+
+// Ack confirms that a note snapshot was stored. With Deleted, the time the
+// note was deleted on the Mac, it was not: the snapshot draws nothing the
+// deleted copy did not, so the note stays deleted.
 type Ack struct {
 	Note    string `json:"note"`
 	Updated int64  `json:"updated"`
+	Deleted int64  `json:"deleted,omitempty"`
 }
 
 // Snapshot carries a full note. Its kind is "note".
@@ -432,6 +451,7 @@ type Unknown struct {
 func (Hello) Kind() string         { return "hello" }
 func (Welcome) Kind() string       { return "welcome" }
 func (Ack) Kind() string           { return "ack" }
+func (Deleted) Kind() string       { return "deleted" }
 func (Snapshot) Kind() string      { return "note" }
 func (Begin) Kind() string         { return "begin" }
 func (Pts) Kind() string           { return "pts" }
@@ -605,6 +625,7 @@ var decoders = byKind(
 	decoderOf[Hello](),
 	decoderOf[Welcome](),
 	decoderOf[Ack](),
+	decoderOf[Deleted](),
 	decoderOf[Snapshot](),
 	decoderOf[Begin](),
 	decoderOf[Pts](),

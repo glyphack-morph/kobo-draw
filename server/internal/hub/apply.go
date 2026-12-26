@@ -57,6 +57,10 @@ func (h *Hub) welcome() protocol.Welcome {
 	for _, s := range h.store.List() {
 		w.Known = append(w.Known, protocol.Known{ID: s.ID, Updated: s.Updated})
 	}
+	w.Deleted = deletedNotes(h.store.AllDeleted())
+	for _, d := range w.Deleted {
+		w.Known = append(w.Known, protocol.Known{ID: d.ID, Updated: d.Updated})
+	}
 	return w
 }
 
@@ -106,7 +110,10 @@ func (h *Hub) setHoverLocked(on bool) {
 // is not written at all. It returns the merged note when that holds
 // anything the tablet's copy did not, and an ack otherwise. Viewers get the
 // merged note unless the tablet's copy draws the same as the one the hub
-// held, since they already saw every live event that built that copy.
+// held, since they already saw every live event that built that copy. A
+// note deleted on the Mac comes back when the snapshot draws something the
+// deleted copy did not or the owner restored it on the tablet, and stays
+// deleted otherwise (see staysDeleted).
 func (h *Hub) applySnapshot(m protocol.Snapshot) (protocol.Message, error) {
 	if m.Note == nil {
 		return nil, fmt.Errorf("note message without a note")
@@ -116,7 +123,13 @@ func (h *Hub) applySnapshot(m protocol.Snapshot) (protocol.Message, error) {
 	}
 	snap := m.Note
 	id := snap.ID()
+	snap.Kobodraw.DeletedAt = 0
 	h.mu.Lock()
+	gone, deleted := h.store.Deleted(id)
+	if deleted && staysDeleted(gone, snap) {
+		h.mu.Unlock()
+		return protocol.Ack{Note: id, Updated: snap.Kobodraw.Updated, Deleted: gone.Kobodraw.DeletedAt}, nil
+	}
 	same, created := false, false
 	var res note.Merged
 	var merged *note.Note
@@ -125,7 +138,7 @@ func (h *Hub) applySnapshot(m protocol.Snapshot) (protocol.Message, error) {
 		return placeholder(id, snap.Name(), snap.Kobodraw.Created)
 	}
 	err := h.store.Modify(id, create, func(n *note.Note) error {
-		same = !created && n.SameDrawing(snap)
+		same = !created && !deleted && n.SameDrawing(snap)
 		var err error
 		if res, err = n.Merge(snap); err != nil {
 			return err
@@ -309,7 +322,8 @@ func after(ev protocol.NoteEvent, n *note.Note) protocol.NoteEvent {
 
 // applyEvent applies an incremental change. An event for a note the hub does
 // not hold creates an empty note named after its id with updated 0, so any
-// later snapshot from the tablet replaces it.
+// later snapshot from the tablet replaces it. A note deleted on the Mac
+// comes back when it is drawn on, not when it is only looked at.
 func (h *Hub) applyEvent(ev protocol.NoteEvent) error {
 	id := ev.NoteID()
 	if !excalidraw.ValidID(id) {
@@ -317,6 +331,13 @@ func (h *Hub) applyEvent(ev protocol.NoteEvent) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	_, deleted := h.store.Deleted(id)
+	switch ev.(type) {
+	case protocol.View, protocol.Rename:
+		if deleted {
+			return nil
+		}
+	}
 	created := false
 	stub := func() *note.Note {
 		created = true
@@ -333,15 +354,27 @@ func (h *Hub) applyEvent(ev protocol.NoteEvent) error {
 	if err != nil {
 		return err
 	}
-	h.broadcastNote(id, out)
+	if deleted {
+		h.showAgain(id)
+	} else {
+		h.broadcastNote(id, out)
+	}
 	h.saver.Touch(id)
-	if _, renamed := ev.(protocol.Rename); created || renamed {
+	if _, renamed := ev.(protocol.Rename); created || deleted || renamed {
 		h.broadcastAll(protocol.Notes{Notes: h.store.List()})
 	}
 	if h.active == "" && startsDrawing(ev) {
 		h.setActiveLocked(id)
 	}
 	return nil
+}
+
+// showAgain sends a deleted note that came back to its viewers, which let
+// go of it when it left the list of notes. The caller holds mu.
+func (h *Hub) showAgain(id string) {
+	if n, ok := h.store.Get(id); ok {
+		h.broadcastNote(id, protocol.Snapshot{Note: n})
+	}
 }
 
 // placeholder returns a new empty note whose updated time is 0.

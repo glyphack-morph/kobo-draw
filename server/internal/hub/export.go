@@ -65,10 +65,14 @@ func SafeName(name string) string {
 type namer struct {
 	byID  map[string]string
 	owner map[string]string
+	// given holds, by note id, the safe name of a note whose file the
+	// owner renamed on the Mac: the file keeps the owner's name, its base,
+	// until the note gets another name (see follow).
+	given map[string]string
 }
 
 func newNamer() *namer {
-	return &namer{byID: map[string]string{}, owner: map[string]string{}}
+	return &namer{byID: map[string]string{}, owner: map[string]string{}, given: map[string]string{}}
 }
 
 // Assign returns the file name base for the note and the base it had before,
@@ -77,9 +81,10 @@ func newNamer() *namer {
 func (nm *namer) Assign(id, name string) (base, previous string) {
 	safe := SafeName(name)
 	old, had := nm.byID[id]
-	if had && slices.Contains(variants(safe, id), old) {
+	if had && (nm.given[id] == safe || slices.Contains(variants(safe, id), old)) {
 		return old, ""
 	}
+	delete(nm.given, id)
 	base = safe
 	if nm.takenByOther(id, safe) {
 		base = withID(safe, id)
@@ -103,6 +108,14 @@ func (nm *namer) Drop(id string) {
 		delete(nm.owner, strings.ToLower(old))
 	}
 	delete(nm.byID, id)
+	delete(nm.given, id)
+}
+
+// Give makes base, the name the owner gave the file of the note called
+// safe, its file name base.
+func (nm *namer) Give(id, safe, base string) {
+	nm.Claim(id, base)
+	nm.given[id] = safe
 }
 
 // takenByOther reports whether another note holds base.
@@ -163,6 +176,9 @@ type exporter struct {
 	// seen holds the stamp a changed export file had at the last look,
 	// by note id, until it stays the same for one more look.
 	seen map[string]stamp
+	// missing counts the looks in a row an export file was not there, by
+	// note id; see deletions.go.
+	missing map[string]int
 	// stateDir keeps written on disk, one file per note, so it outlasts
 	// a restart. Empty keeps it in memory only.
 	stateDir string
@@ -201,7 +217,7 @@ func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error)
 		return nil, fmt.Errorf("create export dir: %w", err)
 	}
 	e := &exporter{dir: dir, obsidian: obsidian, dailyLink: true, files: files, names: newNamer(), written: map[string]*written{},
-		seen: map[string]stamp{}, warned: map[string]string{}, books: map[string]bool{},
+		seen: map[string]stamp{}, missing: map[string]int{}, warned: map[string]string{}, books: map[string]bool{},
 		ownNotes: map[string]string{}, behind: map[string]bool{}}
 	if obsidian {
 		e.pictures = loadManifest(filepath.Join(dir, picturesDir))
@@ -219,6 +235,7 @@ func (e *exporter) Reserve(notes []*note.Note) {
 	defer e.mu.Unlock()
 	books := map[string][]*note.Note{}
 	var order []string
+	e.giveNames()
 	for _, n := range notes {
 		id := bookFile(n)
 		switch {
@@ -381,6 +398,20 @@ func (e *exporter) path(base string) string {
 	return filepath.Join(e.dir, base+e.ext())
 }
 
+// within returns path as seen from the export folder; false when it is not
+// in there.
+func (e *exporter) within(path string) (string, bool) {
+	rel, err := filepath.Rel(e.dir, path)
+	return rel, err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// base is the opposite of path. It holds the folder of a file the owner
+// moved into one inside the export folder.
+func (e *exporter) base(path string) string {
+	rel, _ := e.within(path)
+	return strings.TrimSuffix(rel, e.ext())
+}
+
 // render returns the content of the export file: the note's own file
 // bytes, or the Obsidian file merged into prev, the note's file already
 // there (nil for a new one). A note with pictures gets them as data URLs, or
@@ -444,6 +475,7 @@ func (e *exporter) Export(n *note.Note) (string, error) {
 	if _, unread := e.unread(id); unread {
 		return "", errUnread
 	}
+	e.keepGiven(id)
 	before, had := e.names.byID[id]
 	want, previous := e.names.Assign(id, n.Name())
 	path, err := e.write(n, want, previous)
@@ -603,8 +635,10 @@ type look struct {
 	stamp stamp
 	// parsed is the note's Obsidian file, nil otherwise.
 	parsed *excalidraw.ObsidianFile
-	// why says why a file is not the note's.
-	why error
+	// why says why a file is not the note's; unsure that it may be, but
+	// cannot be read as one.
+	why    error
+	unsure bool
 }
 
 // unchanged returns errUnread when the file is not as the exporter saw
@@ -661,7 +695,7 @@ func (e *exporter) inspectAs(path, id string, obsidian bool) look {
 			l.why = errors.New("it is not a kobo-draw note file")
 			return l
 		} else if err != nil {
-			l.why = fmt.Errorf("it cannot be merged safely: %w", err)
+			l.why, l.unsure = fmt.Errorf("it cannot be merged safely: %w", err), true
 			return l
 		}
 		other = f.NoteID()
@@ -672,6 +706,8 @@ func (e *exporter) inspectAs(path, id string, obsidian bool) look {
 		if other == "" && ours {
 			other = id
 		}
+	} else {
+		l.unsure = true
 	}
 	switch {
 	case other == id || (other != "" && e.adopts(id, other, path)):

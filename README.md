@@ -219,6 +219,10 @@ Both use the default ports 8787 and 8788, so stop a hub that Hammerspoon started
 server/bin/fakedevice -find 255.255.255.255:8788
 ```
 
+## Delete drawings on the Mac
+
+Delete a drawing in the export folder, in Obsidian or Finder, or move it out of that folder, and the tablet moves the note to its Recently deleted, where you can restore it for 30 days. Deleting a book's drawing does so for all ink in that book; KOReader highlights stay. A note with ink the Mac has not seen yet is kept. See server/README.md for the details.
+
 ## On the Kobo
 
 1. Copy the plugin with mise run app:install and restart KOReader.

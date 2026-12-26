@@ -185,8 +185,8 @@ var linking = map[string]bool{".md": true, ".canvas": true, ".excalidraw": true}
 // dropLinked takes every file name out of pictures that a file of the
 // vault holds, as in [[NAME]] or a path, folders linked into the vault
 // included and hidden ones (the trash) left out. A clip's own copy of the
-// picture (clipPicture) is another file. The files of the export folder
-// named in known are not read. It fails when it cannot read all of the
+// picture (clipPicture) is another file. The files in known, paths in the
+// export folder, are not read. It fails when it cannot read all of the
 // vault.
 func (v *vault) dropLinked(ctx context.Context, pictures, known map[string]bool) error {
 	export, err := filepath.EvalSymlinks(v.from)
@@ -222,7 +222,10 @@ func (v *vault) dropLinked(ctx context.Context, pictures, known map[string]bool)
 			if info.IsDir() {
 				return walk(p)
 			}
-			if !linking[strings.ToLower(filepath.Ext(p))] || (filepath.Dir(p) == export && known[d.Name()]) {
+			if !linking[strings.ToLower(filepath.Ext(p))] {
+				return nil
+			}
+			if rel, err := filepath.Rel(export, p); err == nil && known[rel] {
 				return nil
 			}
 			b, err := os.ReadFile(p)

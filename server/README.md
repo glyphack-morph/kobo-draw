@@ -199,6 +199,18 @@ Where the hub finds a picture of an export file:
 - In a .excalidraw.md file: the line of its file id in the Embedded Files section, FILE-ID: [[link]] or [[link|alias]]. The link is found the way Obsidian finds it: a path starting with ./ or ../ from the file's folder; any other path from the vault root, then from the file's folder; a bare name in the export folder's kobodraw-files, then next to the file; then any file of the vault whose path ends with the link, ignoring case, the shortest path first (hidden folders left out). The vault root is the nearest folder at or above the export folder that holds a .obsidian folder, or the export folder when there is none. Only regular files inside the vault are read: never a symbolic link, nor a file reached through a linked folder outside it.
 - A URL or a LaTeX formula in Embedded Files is no file: the hub logs it and leaves the picture out.
 
+### Deleting a drawing on the Mac
+
+Delete a drawing's file, or move it out of the export folder, and the note goes from the tablet's notes list to its Recently deleted, where it can be restored for 30 days. For a book's file that goes for all ink in the book; its KOReader highlights stay. It needs a tablet and a hub after 0.22.0. The tablet hears of it at once when it is connected, else at its next connection. Up to 0.22.0 the note stayed, and its file was written again at the next change on the tablet.
+
+- Files deleted while the hub was off count too, at its next start.
+- A file renamed or moved into a folder inside the export folder is not deleted. The hub finds it by its id and goes on with it there, under your name, until the note gets another name on the tablet. The note keeps its name.
+- Ink is never thrown away for it. The hub keeps the deleted note in its data folder, marked as deleted. A note with ink the deleted file did not show, drawn while the tablet was away for one, comes back on both sides. So does one you go on drawing on, one you restore on the tablet, and one whose file you put back under the name it had.
+- The file must be missing for 5 looks in a row, a second apart, since some apps and sync tools replace a file by deleting it first. A file iCloud Drive keeps only in the cloud is not missing.
+- An export folder that is empty all at once may be a disk that is not there. So when no file the hub wrote is left in it, that counts as deleting them only in an Obsidian vault (a .obsidian folder at or above it). Elsewhere the last note keeps its place until you delete it on the tablet.
+- When a file in the folder names the note but cannot be read as its drawing, the note stays.
+- Deleting a note on the tablet does not delete it on the Mac.
+
 ## Obsidian
 
 Install the Excalidraw plugin in Obsidian. Then start the hub with an export folder inside your vault (-obsidian is on by default):
@@ -284,7 +296,7 @@ A file is left alone, and the note is written beside it as "Name (note id).excal
 
 The hub logs once for each file it leaves alone.
 
-When you rename a note on the tablet, the file under the new name takes over your text and properties from the old file, and the old file is removed. Renaming the file in Obsidian does not rename the note: the next export writes a new file under the tablet's name and the renamed file stays as you left it.
+When you rename a note on the tablet, the file under the new name takes over your text and properties from the old file, and the old file is removed. Renaming the file in Obsidian does not rename the note, but the file keeps your name (see Deleting a drawing on the Mac). Up to 0.22.0 the next export wrote a new file under the tablet's name beside it.
 
 ### Known limits
 
@@ -292,7 +304,7 @@ When you rename a note on the tablet, the file under the new name takes over you
 - Text edited only in the Text Elements section counts once the plugin saves the drawing, since the hub reads the Drawing section.
 - An app that saves an older copy of the file over one the hub just wrote loses nothing on the tablet (see Edits made on the Mac), but the drawing in that app goes back to its copy until the hub writes the file again, about a second later.
 - Deleting in excalidraw.com, or another app that keeps no deleted elements in the file, only the elements the hub wrote last and nothing else of that write: the deletion is not taken, since the file cannot show that the app had them. Delete them on the tablet, on the live page or in Obsidian.
-- Renaming or moving the file in Obsidian stops the hub from reading it, and the next change from the tablet writes a new file under the tablet's name (see What the hub keeps).
+- Moving the file out of the export folder, also within the vault, deletes the note on the tablet (see Deleting a drawing on the Mac). The moved file stays as it is, with its pictures.
 - The daily link is always [[YYYY-MM-DD]]. With another daily note format, turn it off with -no-daily-link and link the day yourself.
 - The book, author and link properties of a book's canvas are rewritten from the tablet on every export.
 
@@ -302,12 +314,10 @@ Pictures in a note (the Mac screen picture, for one) are written as image files 
 
 The hub lists the picture files it wrote in kobodraw-files/.kobodraw-files.json, with the size and SHA-256 of each. When it starts, and when you run kobodraw-hub clean, it deletes the ones nothing in the vault links any more: those of a drawing you deleted, or of a picture you erased.
 
-- Linked means that a .md, .canvas or .excalidraw file of the vault names the picture file. So the pictures of a drawing you moved or renamed stay, and so does one you embed in another note. The vault is the nearest folder at or above the export folder that holds a .obsidian folder, or the export folder itself. Folders linked into it count; hidden folders, such as Obsidian's .trash, do not.
+- Linked means that a .md, .canvas or .excalidraw file of the vault names the picture file. So the pictures of a drawing you moved elsewhere in the vault stay, and so does one you embed in another note. The vault is the nearest folder at or above the export folder that holds a .obsidian folder, or the export folder itself. Folders linked into it count; hidden folders, such as Obsidian's .trash, do not.
 - The vault is only read when a picture is left that no export file links. When some of it cannot be read, no picture is deleted, and the hub logs why.
 - Only a file in the list that still holds the bytes the hub wrote is deleted. A file you changed or put there yourself never is, and a file of the right name that the hub did not write is never written over. A picture file from before the list existed is taken into it once a note shows it again and the bytes match.
 - The hub keeps the pictures its notes show in its data folder. A drawing you put back from the trash gets its pictures back when the hub reads it, a few seconds later.
-
-Deleting a drawing's file on the Mac does not delete the note: it stays on the tablet and in the hub's data folder. The file is written again, with its pictures, when the note changes on the tablet. That goes for a book's file too; up to 0.21.0 every start of the hub wrote it again.
 
 A picture you paste into the drawing in Obsidian stays where Obsidian saves it (its attachments folder). The hub reads it from there (see Edits made on the Mac) and, when it writes the file again, keeps that picture's Embedded Files line as it is instead of copying the picture into kobodraw-files.
 
@@ -415,6 +425,8 @@ These are the choices the hub makes where the protocol leaves room.
 
 - Only a full note snapshot changes kobodraw.updated. Live events (begin, pts, end, add, update, delete, view, rename) do not. So after a reconnect the tablet sees its local note as newer and resends it.
 - An event for a note the hub does not have creates an empty note. Its name is the note id and its updated is 0, so any snapshot from the tablet replaces it.
+- A note deleted on the Mac stays in the data folder with kobodraw.deletedAt, the time in unix milliseconds. The hub sends tablets {"t":"deleted","notes":[{"id":"...","updated":...,"at":...}]}, updated being the kobodraw.updated of the deleted copy and at the deletedAt. Welcome carries the same list as "deleted", left out when empty; those notes are in "known" too, so an older tablet does not send them again. A tablet moves its copy to Recently deleted when its own updated is not later.
+- A snapshot of a deleted note that draws nothing the deleted copy did not leaves it deleted, and its ack carries "deleted" with the deletedAt. Any other snapshot brings the note back, and so does one with kobodraw.restored (unix milliseconds, set when the note is restored on the tablet) later than the deletedAt. begin, pts, end, add, update and delete bring it back too; view and rename do not.
 - When no note is active, the first begin or add makes its note the active one.
 - hello with a known token must be the first line on a tablet connection. A later hello is answered with welcome again.
 - Element fields the device sends beyond the ones it owns are kept, not replaced by defaults. Fields Excalidraw does not define for that element type are dropped. Element types other than freedraw, rectangle, ellipse, line, arrow, text and image are rejected. An image needs a fileId (letters, digits, dash and underscore, at most 128) and a positive width and height.

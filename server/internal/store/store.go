@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -72,41 +73,86 @@ func (s *Store) Dir() string {
 	return s.dir
 }
 
-// Get returns a deep copy of the note with the given id.
-func (s *Store) Get(id string) (*note.Note, bool) {
+// Get returns a deep copy of the note with the given id. A deleted note is
+// not there, as for Has and List.
+func (s *Store) Get(id string) (*note.Note, bool) { return s.get(id, false) }
+
+// Deleted is Get for a note that is deleted.
+func (s *Store) Deleted(id string) (*note.Note, bool) { return s.get(id, true) }
+
+func (s *Store) get(id string, deleted bool) (*note.Note, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n, ok := s.notes[id]
-	if !ok {
+	if !ok || isDeleted(n) != deleted {
 		return nil, false
 	}
 	return n.Clone(), true
 }
 
+func isDeleted(n *note.Note) bool { return n.Kobodraw.DeletedAt != 0 }
+
 // Has reports whether the store holds the note.
 func (s *Store) Has(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, ok := s.notes[id]
-	return ok
+	n, ok := s.notes[id]
+	return ok && !isDeleted(n)
+}
+
+// AllDeleted returns copies of the deleted notes, by id.
+func (s *Store) AllDeleted() []*note.Note {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*note.Note
+	for _, id := range slices.Sorted(maps.Keys(s.notes)) {
+		if n := s.notes[id]; isDeleted(n) {
+			out = append(out, n.Clone())
+		}
+	}
+	return out
+}
+
+// SetDeleted deletes the note at the time at, or brings it back with 0, and
+// saves it. A deleted note keeps its file and its content. It does nothing
+// and returns false when the note does not hold the elements of as any
+// more.
+func (s *Store) SetDeleted(as *note.Note, at int64) (bool, error) {
+	s.mu.Lock()
+	n, ok := s.notes[as.ID()]
+	if !ok || !n.SameElements(as) {
+		s.mu.Unlock()
+		return false, nil
+	}
+	n.Kobodraw.DeletedAt = at
+	s.unsaved[as.ID()] = true
+	s.mu.Unlock()
+	_, err := s.Save(as.ID())
+	return true, err
 }
 
 // Modify runs fn on the stored note under the store lock. When the note does not
-// exist and create is not nil, create makes it first. Changes stay in memory
-// until Save is called.
+// exist and create is not nil, create makes it first, and a deleted note
+// comes back. Changes stay in memory until Save is called.
 func (s *Store) Modify(id string, create func() *note.Note, fn func(n *note.Note) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n, ok := s.notes[id]
-	if !ok && create == nil {
+	if create == nil && (!ok || isDeleted(n)) {
 		return fmt.Errorf("note %q not found", id)
 	}
 	if !ok {
 		n = create()
 		s.notes[id] = n
 	}
+	deleted := n.Kobodraw.DeletedAt
+	n.Kobodraw.DeletedAt = 0
 	s.unsaved[id] = true
-	return fn(n)
+	err := fn(n)
+	if err != nil {
+		n.Kobodraw.DeletedAt = deleted
+	}
+	return err
 }
 
 // List returns summaries of all notes, newest updated first, then by id.
@@ -114,7 +160,9 @@ func (s *Store) List() []note.Summary {
 	s.mu.Lock()
 	out := make([]note.Summary, 0, len(s.notes))
 	for _, n := range s.notes {
-		out = append(out, n.Summary())
+		if !isDeleted(n) {
+			out = append(out, n.Summary())
+		}
 	}
 	s.mu.Unlock()
 	slices.SortFunc(out, func(a, b note.Summary) int {

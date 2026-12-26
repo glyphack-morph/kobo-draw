@@ -96,7 +96,10 @@ func TestDeletedDrawingLeavesNoPictures(t *testing.T) {
 	}
 
 	// Ink on the tablet writes a deleted drawing again, with its picture.
-	n, _ := h.store.Get("20261226-100001-aaaa")
+	n, ok := h.store.Deleted("20261226-100001-aaaa")
+	if !ok {
+		t.Fatal("the note of the deleted drawing is not deleted")
+	}
 	putAll(t, n, rectJSON("r1", 0, 100))
 	n.Kobodraw.Updated++
 	d = dialDevice(t, h)

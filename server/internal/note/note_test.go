@@ -342,13 +342,14 @@ func TestDecodeKoboWholeFloats(t *testing.T) {
 		`{"id":"s1","type":"rectangle","x":0,"y":0,"width":5,"height":5,"strokeColor":"#1e1e1e","strokeWidth":2,"updated":1794390000100.0}],` +
 		`"appState":{"name":"Kobo"},"files":{},` +
 		`"kobodraw":{"format":2.0,"id":"20261111-120000-ab12","created":1794390000.0,"updated":1794390001.0,"device":"kobo",` +
-		`"deleted":{"s4":1794390000123.0,"s5":1794390000200}}}`
+		`"restored":1794390000300.0,"deletedAt":1794390000400,"deleted":{"s4":1794390000123.0,"s5":1794390000200}}}`
 	n, err := note.Decode([]byte(doc))
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	m := n.Kobodraw
-	if m.Format != 2 || m.Created != 1794390000 || m.Updated != 1794390001 {
+	if m.Format != 2 || m.Created != 1794390000 || m.Updated != 1794390001 ||
+		m.Restored != 1794390000300 || m.DeletedAt != 1794390000400 {
 		t.Errorf("kobodraw block %+v", m)
 	}
 	if m.Deleted["s4"] != 1794390000123 || m.Deleted["s5"] != 1794390000200 || len(m.Deleted) != 2 {

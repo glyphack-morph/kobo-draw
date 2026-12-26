@@ -52,6 +52,13 @@ type Meta struct {
 	Deleted map[string]int64 `json:"deleted,omitempty"`
 	Book    *Book            `json:"book,omitempty"`
 	Page    *Page            `json:"page,omitempty"`
+	// DeletedAt says when the owner deleted the note's drawing on the Mac,
+	// in Unix milliseconds, 0 for a note that is there. Only the hub's
+	// store writes it. Restored says when the owner took the note back out
+	// of Recently deleted on the tablet: a time after DeletedAt brings it
+	// back to the Mac too.
+	DeletedAt int64 `json:"deletedAt,omitempty"`
+	Restored  int64 `json:"restored,omitempty"`
 }
 
 // UnmarshalJSON also reads whole numbers written with a zero fraction, like
@@ -60,14 +67,16 @@ type Meta struct {
 // book and the page are read leniently; see decodeBook and decodePage.
 func (m *Meta) UnmarshalJSON(b []byte) error {
 	var raw struct {
-		Format  json.Number            `json:"format"`
-		ID      string                 `json:"id"`
-		Created json.Number            `json:"created"`
-		Updated json.Number            `json:"updated"`
-		Device  string                 `json:"device"`
-		Deleted map[string]json.Number `json:"deleted"`
-		Book    json.RawMessage        `json:"book"`
-		Page    json.RawMessage        `json:"page"`
+		Format    json.Number            `json:"format"`
+		ID        string                 `json:"id"`
+		Created   json.Number            `json:"created"`
+		Updated   json.Number            `json:"updated"`
+		Device    string                 `json:"device"`
+		Deleted   map[string]json.Number `json:"deleted"`
+		Book      json.RawMessage        `json:"book"`
+		Page      json.RawMessage        `json:"page"`
+		DeletedAt json.Number            `json:"deletedAt"`
+		Restored  json.Number            `json:"restored"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
@@ -82,6 +91,12 @@ func (m *Meta) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	if out.Updated, err = wholeNumber("updated", raw.Updated); err != nil {
+		return err
+	}
+	if out.DeletedAt, err = wholeNumber("deletedAt", raw.DeletedAt); err != nil {
+		return err
+	}
+	if out.Restored, err = wholeNumber("restored", raw.Restored); err != nil {
 		return err
 	}
 	if raw.Deleted != nil {
@@ -114,7 +129,7 @@ func wholeNumber(field string, n json.Number) (int64, error) {
 // Equal reports whether two kobodraw blocks hold the same values.
 func (m Meta) Equal(o Meta) bool {
 	return m.Format == o.Format && m.ID == o.ID && m.Created == o.Created && m.Updated == o.Updated &&
-		m.Device == o.Device && maps.Equal(m.Deleted, o.Deleted) && equalBooks(m.Book, o.Book) &&
+		m.Device == o.Device && m.Restored == o.Restored && maps.Equal(m.Deleted, o.Deleted) && equalBooks(m.Book, o.Book) &&
 		(m.Page == nil) == (o.Page == nil) && (m.Page == nil || *m.Page == *o.Page)
 }
 
@@ -571,6 +586,7 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 	}
 	filesChanged := len(files) != len(n.Files)
 	updated := max(n.Kobodraw.Updated, snap.Kobodraw.Updated)
+	restored := max(n.Kobodraw.Restored, snap.Kobodraw.Restored)
 	if snap.Kobodraw.Updated >= n.Kobodraw.Updated {
 		head := snap.Clone()
 		head.Elements = nil
@@ -601,6 +617,7 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 	n.Elements = merged
 	n.Files = files
 	n.Kobodraw.Updated = updated
+	n.Kobodraw.Restored = restored
 	n.Kobodraw.Deleted = deleted
 	n.forgetOldDeleted(time.Now().UnixMilli())
 	changed := filesChanged || !sameStamps(before, merged) || !sameAppState(beforeApp, n.AppState) || !beforeMeta.Equal(n.Kobodraw)
@@ -658,6 +675,20 @@ func (n *Note) SameDrawing(snap *Note) bool {
 	}
 	for i := range n.Elements {
 		if !n.Elements[i].SameDrawing(snap.Elements[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// SameElements reports whether snap holds the elements of n, each drawn
+// the same, in any order.
+func (n *Note) SameElements(snap *Note) bool {
+	if len(n.Elements) != len(snap.Elements) {
+		return false
+	}
+	for _, el := range n.Elements {
+		if o, ok := snap.Element(el.ID); !ok || !el.SameDrawing(*o) {
 			return false
 		}
 	}

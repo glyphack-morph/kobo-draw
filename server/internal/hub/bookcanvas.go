@@ -558,6 +558,7 @@ func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
 		e.ownNotes[n.ID()] = id
 	}
 	c := r.canvas
+	e.keepGiven(id)
 	want, previous := e.names.Assign(id, r.name)
 	base, target, err := e.place(id, SafeName(r.name), want)
 	if err != nil {

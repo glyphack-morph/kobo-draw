@@ -1,0 +1,467 @@
+package hub
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"kobodraw/internal/note"
+	"kobodraw/internal/protocol"
+)
+
+// deletions is a hub that exports into the folder Kobo of an Obsidian
+// vault, with a tablet connected.
+type deletions struct {
+	*testHub
+	t     *testing.T
+	cfg   Config
+	vault string
+	d     *fakeDevice
+}
+
+func startDeletions(t *testing.T) *deletions {
+	t.Helper()
+	t.Parallel() // these tests mostly wait
+	vault := t.TempDir()
+	for _, dir := range []string{".obsidian", "Kobo", "Topics"} {
+		if err := os.Mkdir(filepath.Join(vault, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &deletions{t: t, vault: vault, cfg: Config{DataDir: t.TempDir(), ExportDir: filepath.Join(vault, "Kobo"), Obsidian: true}}
+	s.restart()
+	return s
+}
+
+// restart stops the hub, runs what the owner does meanwhile and starts it
+// again, with the tablet connected.
+func (s *deletions) restart(meanwhile ...func()) {
+	s.t.Helper()
+	if s.testHub != nil {
+		s.Close()
+	}
+	for _, f := range meanwhile {
+		f()
+	}
+	s.testHub = startHubWith(s.t, s.cfg)
+	s.d = dialDevice(s.t, s.testHub)
+}
+
+func (s *deletions) file(name string) string {
+	if !s.cfg.Obsidian {
+		return filepath.Join(s.cfg.ExportDir, name+".excalidraw")
+	}
+	return filepath.Join(s.cfg.ExportDir, name+".excalidraw.md")
+}
+
+// draw sends a note called name with the rectangles ids from the tablet and
+// waits for its file.
+func (s *deletions) draw(id, name string, ids ...string) *note.Note {
+	s.t.Helper()
+	n := note.New(id, name, 100)
+	for _, el := range ids {
+		putAll(s.t, n, rectJSON(el, 0, 100))
+	}
+	s.send(n)
+	s.written(name, ids...)
+	return n
+}
+
+// send sends the note as the tablet's changed copy and returns the answer.
+func (s *deletions) send(n *note.Note) protocol.Message {
+	s.t.Helper()
+	n.Kobodraw.Updated++
+	b, err := protocol.Encode(protocol.Snapshot{Note: n})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.d.send(string(b))
+	for {
+		switch m := s.d.read().(type) {
+		case protocol.Ack, protocol.Snapshot:
+			return m
+		}
+	}
+}
+
+// written waits until the file of the note called name holds the elements
+// and the hub has it on record.
+func (s *deletions) written(name string, ids ...string) {
+	s.t.Helper()
+	path := s.file(name)
+	waitFor(s.t, func() bool {
+		b, _ := os.ReadFile(path)
+		for _, id := range ids {
+			if !strings.Contains(string(b), `"`+id+`"`) {
+				return false
+			}
+		}
+		s.exporter.mu.Lock()
+		defer s.exporter.mu.Unlock()
+		for _, w := range s.exporter.written {
+			if w.Path == path && w.Gone == 0 {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func (s *deletions) move(from, to string) {
+	s.t.Helper()
+	os.MkdirAll(filepath.Dir(to), 0o755)
+	if err := os.Rename(from, to); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// told waits for the line that tells the tablet the notes ids were deleted.
+func (s *deletions) told(ids ...string) []protocol.DeletedNote {
+	s.t.Helper()
+	msgs := s.d.readUntil("deleted")
+	m := msgs[len(msgs)-1].(protocol.Deleted)
+	var got []string
+	for _, n := range m.Notes {
+		got = append(got, n.ID)
+	}
+	if slices.Sort(got); !slices.Equal(got, ids) {
+		s.t.Fatalf("the tablet was told %v were deleted, want %v", got, ids)
+	}
+	return m.Notes
+}
+
+// stays waits longer than the hub takes for a missing file to count as
+// deleted, and fails when the note was deleted since the tablet last read,
+// even when it came back.
+func (s *deletions) stays(id string) {
+	s.t.Helper()
+	time.Sleep((2*goneLooks + 2) * s.Hub.cfg.Quiet)
+	s.d.send(`{"t":"hello","proto":3,"device":"test","app":"test","token":"` + s.d.token + `"}`)
+	for {
+		switch m := s.d.read().(type) {
+		case protocol.Deleted:
+			s.t.Fatalf("deleted %+v", m.Notes)
+		case protocol.Welcome:
+			if !s.store.Has(id) {
+				s.t.Fatalf("the note %s is not there", id)
+			}
+			return
+		}
+	}
+}
+
+// TestDeletingTheFileDeletesTheNote: a file deleted, or moved out of the
+// export folder, takes its note off the tablet, once, also when the hub was
+// off, and only that note.
+func TestDeletingTheFileDeletesTheNote(t *testing.T) {
+	s := startDeletions(t)
+	s.draw("a1", "Removed", "r1")
+	s.draw("a2", "Moved", "r1")
+	s.draw("a3", "Later", "r1")
+	s.draw("a4", "Kept", "r1")
+
+	os.Remove(s.file("Removed"))
+	got := s.told("a1")
+	if got[0].Updated != 101 || time.Since(time.UnixMilli(got[0].At)).Abs() > time.Minute {
+		t.Errorf("told %+v", got[0])
+	}
+	s.move(s.file("Moved"), filepath.Join(s.vault, "Topics", "Moved.excalidraw.md"))
+	s.told("a2")
+	if l := s.store.List(); len(l) != 2 {
+		t.Errorf("the hub lists %v", l)
+	}
+
+	s.restart(func() { os.Remove(s.file("Later")) })
+	s.told("a3")
+	s.restart()
+	var known, deleted []string
+	for _, k := range s.d.welcome.Known {
+		known = append(known, k.ID)
+	}
+	for _, k := range s.d.welcome.Deleted {
+		deleted = append(deleted, k.ID)
+	}
+	slices.Sort(known)
+	if !slices.Equal(known, []string{"a1", "a2", "a3", "a4"}) || !slices.Equal(deleted, []string{"a1", "a2", "a3"}) {
+		t.Errorf("welcome knows %v and lists %v as deleted", known, deleted)
+	}
+	s.stays("a4")
+	if files, _ := filepath.Glob(s.file("*")); !slices.Equal(files, []string{s.file("Kept")}) {
+		t.Errorf("the export folder holds %v", files)
+	}
+}
+
+// TestDeletingABookFileDeletesItsNotes: the one file of a book stands for
+// every note of the book.
+func TestDeletingABookFileDeletesItsNotes(t *testing.T) {
+	s := startDeletions(t)
+	p2, p5 := pageInk("n2", 2, "r1"), pageInk("n5", 5, "r1")
+	s.send(p2)
+	s.send(p5)
+	s.draw("a1", "Other", "r1")
+	s.written("Classical Mechanics", "n2_r1", "n5_r1")
+	bin := filepath.Join(s.vault, "bin.md")
+	s.move(s.file("Classical Mechanics"), bin)
+	s.told("n2", "n5")
+	s.stays("a1")
+
+	// New ink on one page brings that page back, not the other.
+	putAll(t, p5, rectJSON("r2", 0, 100))
+	s.send(p5)
+	s.written("Classical Mechanics", "n5_r1", "n5_r2")
+	if s.store.Has("n2") || strings.Contains(readString(t, s.file("Classical Mechanics")), "n2_r1") {
+		t.Error("ink on page 5 brought page 2 back")
+	}
+
+	// The whole file put back brings the whole book back.
+	os.Remove(s.file("Classical Mechanics"))
+	s.told("n5")
+	s.move(bin, s.file("Classical Mechanics"))
+	waitFor(t, func() bool { return s.store.Has("n5") })
+}
+
+// TestDeletedNoteComesBack: a deleted note is there again when its file is
+// put back, when it is restored on the tablet and when the tablet has ink
+// the deleted copy lacked, with everything it held. Anything else the
+// tablet sends leaves it deleted, and the tablet is told so.
+func TestDeletedNoteComesBack(t *testing.T) {
+	s := startDeletions(t)
+	n := s.draw("a1", "Plan", "r1", "r2")
+	bin := filepath.Join(s.vault, "bin.md")
+	remove := func() protocol.DeletedNote {
+		t.Helper()
+		s.move(s.file("Plan"), bin)
+		return s.told("a1")[0]
+	}
+	back := func(ids ...string) {
+		t.Helper()
+		waitFor(t, func() bool { return s.store.Has("a1") })
+		s.written("Plan", ids...)
+		if got, _ := s.store.Get("a1"); !slices.Equal(elementIDs(got.Elements), ids) {
+			t.Fatalf("came back with %v, want %v", elementIDs(got.Elements), ids)
+		}
+	}
+
+	gone := remove()
+	s.d.send(`{"t":"view","note":"a1","scrollX":1,"scrollY":2,"zoom":1}`, `{"t":"rename","note":"a1","name":"Other"}`)
+	if a, ok := s.send(n).(protocol.Ack); !ok || a.Deleted != gone.At || s.store.Has("a1") {
+		t.Fatalf("a copy without new ink was answered with %+v", a)
+	}
+	less := n.Clone()
+	less.Elements = less.Elements[:1]
+	if a, ok := s.send(less).(protocol.Ack); !ok || a.Deleted != gone.At {
+		t.Fatalf("a copy with less ink was answered with %+v", a)
+	}
+
+	s.move(bin, s.file("Plan"))
+	back("r1", "r2")
+
+	gone = remove()
+	n.Kobodraw.Restored = gone.At + time.Hour.Milliseconds() // a tablet whose clock is ahead
+	if a, ok := s.send(n).(protocol.Ack); !ok || a.Deleted != 0 {
+		t.Fatalf("the restored note was answered with %+v", a)
+	}
+	back("r1", "r2")
+	// Deleted once more, the same restore does not count again.
+	if gone = remove(); gone.At <= n.Kobodraw.Restored {
+		t.Fatalf("deleted at %d, before it was restored at %d", gone.At, n.Kobodraw.Restored)
+	}
+	if a, ok := s.send(n).(protocol.Ack); !ok || a.Deleted != gone.At {
+		t.Fatalf("a copy restored before was answered with %+v", a)
+	}
+
+	putAll(t, n, rectJSON("r3", 0, 100))
+	if a, ok := s.send(n).(protocol.Ack); !ok || a.Deleted != 0 {
+		t.Fatalf("new ink was answered with %+v", a)
+	}
+	back("r1", "r2", "r3")
+
+	// Drawing on it live does too.
+	remove()
+	s.d.send(`{"t":"add","note":"a1","el":` + rectJSON("r4", 5, time.Now().UnixMilli()) + `}`)
+	back("r1", "r2", "r3", "r4")
+}
+
+// TestLivePageLosesAndGetsADeletedNote: the list without the note comes
+// first, then the whole note when it is back.
+func TestLivePageLosesAndGetsADeletedNote(t *testing.T) {
+	s := startDeletions(t)
+	n := s.draw("a1", "Plan", "r1")
+	v := dialViewer(t, s.testHub)
+	v.send(`{"t":"open","note":"a1"}`)
+	v.expect("note")
+	os.Remove(s.file("Plan"))
+	if l := v.expect("notes").(protocol.Notes); len(l.Notes) != 0 {
+		t.Fatalf("the page lists %v", l.Notes)
+	}
+	v.send(`{"t":"add","note":"a1","el":` + rectJSON("r2", 5, 100) + `}`)
+	n.Kobodraw.Restored = time.Now().Add(time.Hour).UnixMilli()
+	s.told("a1")
+	s.send(n)
+	if got := v.expect("note").(protocol.Snapshot).Note; !slices.Equal(elementIDs(got.Elements), []string{"r1"}) {
+		t.Fatalf("the page got %v", elementIDs(got.Elements))
+	}
+}
+
+// TestRenamedFileStaysTheNotes: a file renamed or moved inside the export
+// folder is still the note's: the hub writes and reads it there, under the
+// owner's name, until the note itself gets another name.
+func TestRenamedFileStaysTheNotes(t *testing.T) {
+	s := startDeletions(t)
+	n := s.draw("a1", "Plan", "r1")
+	page := pageInk("n5", 5, "r1")
+	s.send(page)
+	s.written("Classical Mechanics", "n5_r1")
+	s.move(s.file("Plan"), s.file("Work/My plan"))
+	s.move(s.file("Classical Mechanics"), s.file("Physics"))
+	s.stays("a1")
+	s.stays("n5")
+
+	for i, id := range []string{"r2", "r3"} {
+		putAll(t, n, rectJSON(id, 0, 100))
+		s.send(n)
+		s.written("Work/My plan", id)
+		putAll(t, page, rectJSON(id, 0, 100))
+		s.send(page)
+		s.written("Physics", "n5_"+id)
+		if exists(s.file("Plan")) || exists(s.file("Classical Mechanics")) {
+			t.Fatal("the file was written under the note's name too")
+		}
+		if i == 0 {
+			s.restart()
+		}
+	}
+
+	// Its own name again after a rename on the tablet, and a deletion of
+	// the renamed file is one.
+	n.AppState.Name = "Trip"
+	s.send(n)
+	s.written("Trip", "r1", "r2", "r3")
+	if exists(s.file("Work/My plan")) {
+		t.Error("the file under the old name is still there")
+	}
+	os.Remove(s.file("Physics"))
+	s.told("n5")
+}
+
+// TestMissingFileIsNotADeletion: cases in which the hub keeps the note.
+func TestMissingFileIsNotADeletion(t *testing.T) {
+	t.Run("replaced by an app", func(t *testing.T) {
+		s := startDeletions(t)
+		s.draw("a1", "Plan", "r1")
+		s.move(s.file("Plan"), filepath.Join(s.vault, "tmp"))
+		time.Sleep((goneLooks - 2) * s.Hub.cfg.Quiet)
+		if !s.store.Has("a1") {
+			t.Fatal("the note was deleted at once")
+		}
+		s.move(filepath.Join(s.vault, "tmp"), s.file("Plan"))
+		s.stays("a1")
+	})
+	t.Run("folder not mounted", func(t *testing.T) {
+		s := startDeletions(t)
+		s.draw("a1", "Plan", "r1")
+		s.draw("a2", "Other", "r1")
+		away := filepath.Join(t.TempDir(), "vault")
+		s.move(s.vault, away)
+		s.stays("a1")
+		os.MkdirAll(s.cfg.ExportDir, 0o755) // an empty stand-in
+		s.stays("a2")
+		os.RemoveAll(s.vault)
+		s.move(away, s.vault)
+		s.stays("a1")
+	})
+	t.Run("a file it cannot read as one", func(t *testing.T) {
+		s := startDeletions(t)
+		s.draw("a1", "Plan", "r1")
+		s.move(s.file("Plan"), s.file("Mine"))
+		writeString(t, s.file("Mine"), strings.Replace(readString(t, s.file("Mine")), "```json", "```jso", 1))
+		s.stays("a1")
+	})
+	t.Run("kept in iCloud only", func(t *testing.T) {
+		s := startDeletions(t)
+		s.draw("a1", "Plan", "r1")
+		s.move(s.file("Plan"), filepath.Join(s.cfg.ExportDir, ".Plan.excalidraw.md.icloud"))
+		s.stays("a1")
+	})
+	t.Run("drawn on meanwhile", func(t *testing.T) {
+		s := startDeletions(t)
+		s.draw("a1", "Plan", "r1")
+		os.Remove(s.file("Plan"))
+		// The hub writes the file only once the pen rests.
+		for i := range 2 * (goneLooks + 2) {
+			s.d.send(`{"t":"add","note":"a1","el":` + rectJSON(fmt.Sprintf("n%d", i), 5, time.Now().UnixMilli()) + `}`)
+			time.Sleep(s.Hub.cfg.Quiet / 2)
+		}
+		s.stays("a1")
+		s.written("Plan", "r1", "n0")
+	})
+	t.Run("changed while off", func(t *testing.T) {
+		s := startDeletions(t)
+		n := s.draw("a1", "Plan", "r1")
+		// The hub is off when the owner deletes the file, and its last
+		// change never got there.
+		s.restart(func() {
+			os.Remove(s.file("Plan"))
+			path := filepath.Join(s.cfg.DataDir, "notes", "a1.excalidraw")
+			putAll(t, n, rectJSON("r2", 0, 100))
+			b, err := n.Encode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeString(t, path, string(b))
+		})
+		s.written("Plan", "r1", "r2")
+		s.stays("a1")
+	})
+}
+
+// TestNameOfADeletedNoteIsFree: another note may take it, and the file of
+// the deleted note put back beside it changes neither.
+func TestNameOfADeletedNoteIsFree(t *testing.T) {
+	s := startDeletions(t)
+	s.draw("a1", "Plan", "r1")
+	bin := filepath.Join(s.vault, "bin.md")
+	s.move(s.file("Plan"), bin)
+	s.told("a1")
+	s.draw("a2", "Plan", "x1")
+	os.Remove(s.file("Plan"))
+	s.told("a2")
+	s.move(bin, s.file("Plan"))
+	waitFor(t, func() bool { return s.store.Has("a1") })
+	s.stays("a1")
+	if s.store.Has("a2") {
+		t.Error("the file of one note brought the other back")
+	}
+}
+
+// TestDeletingPlainFiles: the same in a folder of .excalidraw files that is
+// in no vault, except that the last file gone does not count: the folder
+// may as well be another one.
+func TestDeletingPlainFiles(t *testing.T) {
+	s := startDeletions(t)
+	s.cfg.Obsidian, s.cfg.ExportDir = false, t.TempDir()
+	s.restart()
+	s.draw("a1", "Plan", "r1")
+	s.draw("a2", "Other", "r1")
+	os.Remove(s.file("Plan"))
+	s.told("a1")
+
+	// Its name goes to another note, whose file an app then saves without
+	// the note's id.
+	s.draw("a3", "Plan", "x1")
+	file := readString(t, s.file("Plan"))
+	saveOnMac(t, s.file("Plan"), strings.Replace(file, `"kobodraw":{`, `"other":{`, 1))
+	s.stays("a3")
+	if s.store.Has("a1") {
+		t.Error("another note's file brought the deleted one back")
+	}
+
+	os.Remove(s.file("Plan"))
+	s.told("a3")
+	os.Remove(s.file("Other"))
+	s.stays("a2")
+}

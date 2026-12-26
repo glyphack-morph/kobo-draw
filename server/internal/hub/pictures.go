@@ -215,7 +215,9 @@ func (e *exporter) unlinked() (loose, known map[string]bool) {
 		if st, there := statFile(w.Path); !there || st != w.stamp() || w.Files == nil {
 			continue
 		}
-		known[filepath.Base(w.Path)] = true
+		if rel, in := e.within(w.Path); in {
+			known[rel] = true
+		}
 		for _, id := range w.Files {
 			linked[id] = true
 		}
@@ -282,9 +284,5 @@ func (e *exporter) deleted(id string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	w := e.written[id]
-	if w == nil {
-		return false
-	}
-	_, there := statFile(w.Path)
-	return !there
+	return w != nil && w.Gone == 0 && isMissing(w.Path)
 }
