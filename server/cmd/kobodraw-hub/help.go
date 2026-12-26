@@ -58,6 +58,12 @@ var commandHelps = []commandHelp{
 		flags: "Flags: -data selects the paired tablet list, and every hub option can be supplied to locate a running hub.",
 	},
 	{
+		name:  "clean",
+		usage: "kobodraw-hub clean [flags]",
+		short: "Delete the picture files in the export folder's kobodraw-files that nothing in the vault links any more, such as those of a drawing you deleted. Only pictures the hub wrote go. A running hub does it; every hub also does it when it starts.",
+		flags: "Flags: -data selects the local token folder, and every hub option can be supplied to locate the running hub.",
+	},
+	{
 		name:  "token",
 		usage: "kobodraw-hub token [-new] [flags]",
 		short: "Print the local key used by the hub, Hammerspoon and the live page. Use -new to replace it; connected live pages and overlays will disconnect and read the new key when they reconnect.",

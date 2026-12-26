@@ -23,6 +23,7 @@ Usage:
   kobodraw-hub pair [flags]
   kobodraw-hub tablets [flags]
   kobodraw-hub forget [flags] <name-or-id>
+  kobodraw-hub clean [flags]
   kobodraw-hub token [-new] [flags]
   kobodraw-hub reports [-last | -open] [flags]
   kobodraw-hub help [command | all | quickstart]
@@ -72,6 +73,12 @@ Usage: kobodraw-hub forget [flags] <name-or-id>
 Remove a paired tablet by its name or id. Use tablets first to see the ids. When the hub is running, its connection to the tablet closes; when it is stopped, the saved list is updated.
 
 Flags: -data selects the paired tablet list, and every hub option can be supplied to locate a running hub.
+
+Usage: kobodraw-hub clean [flags]
+
+Delete the picture files in the export folder's kobodraw-files that nothing in the vault links any more, such as those of a drawing you deleted. Only pictures the hub wrote go. A running hub does it; every hub also does it when it starts.
+
+Flags: -data selects the local token folder, and every hub option can be supplied to locate the running hub.
 
 Usage: kobodraw-hub token [-new] [flags]
 

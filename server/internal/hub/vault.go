@@ -1,7 +1,9 @@
 package hub
 
 import (
+	"bytes"
 	"cmp"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -78,7 +80,8 @@ func readRegular(path string, limit int64) ([]byte, error) {
 // holds a .obsidian folder, or the export folder itself when there is
 // none. Only regular files inside it are read.
 type vault struct {
-	root, real string
+	// from is the export folder.
+	from, root, real string
 	// names lists the files of the vault by lower case name, shortest
 	// path first; made when first needed.
 	names map[string][]string
@@ -100,7 +103,7 @@ func openVault(exportDir string) *vault {
 	if err != nil {
 		real = root
 	}
-	return &vault{root: root, real: real}
+	return &vault{from: dir, root: root, real: real}
 }
 
 // find returns the file a link names, the way Obsidian resolves it: a
@@ -173,4 +176,66 @@ func (v *vault) ending(rel string) []string {
 		}
 	}
 	return out
+}
+
+// linking are the files of a vault that can link a picture: notes and
+// drawings, Obsidian canvases, and plain drawings.
+var linking = map[string]bool{".md": true, ".canvas": true, ".excalidraw": true}
+
+// dropLinked takes every file name out of pictures that a file of the
+// vault holds, as in [[NAME]] or a path, folders linked into the vault
+// included and hidden ones (the trash) left out. A clip's own copy of the
+// picture (clipPicture) is another file. The files of the export folder
+// named in known are not read. It fails when it cannot read all of the
+// vault.
+func (v *vault) dropLinked(ctx context.Context, pictures, known map[string]bool) error {
+	export, err := filepath.EvalSymlinks(v.from)
+	if err != nil {
+		return err
+	}
+	walked := map[string]bool{}
+	var walk func(dir string) error
+	walk = func(dir string) error {
+		// The folder a link leads to, which WalkDir does not follow.
+		dir, err := filepath.EvalSymlinks(dir)
+		if err != nil || walked[dir] {
+			return err
+		}
+		walked[dir] = true
+		return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err = cmp.Or(err, ctx.Err()); err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if p != dir && strings.HasPrefix(d.Name(), ".") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			info, err := os.Stat(p)
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil // deleted meanwhile, or a link to nothing
+			}
+			if err != nil {
+				return err
+			}
+			if info.IsDir() {
+				return walk(p)
+			}
+			if !linking[strings.ToLower(filepath.Ext(p))] || (filepath.Dir(p) == export && known[d.Name()]) {
+				return nil
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			for name := range pictures {
+				if bytes.Count(b, []byte(name)) > bytes.Count(b, []byte(clipPicture+name)) {
+					delete(pictures, name)
+				}
+			}
+			return nil
+		})
+	}
+	return walk(v.root)
 }

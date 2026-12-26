@@ -180,6 +180,7 @@ func TestPictureAnExportLinksIsKept(t *testing.T) {
 
 	a.Elements = nil
 	export(t, ex, a)
+	clean(t, ex)
 	if !exists(picPath) {
 		t.Fatal("a picture another note's file links was deleted")
 	}
@@ -206,7 +207,7 @@ func TestPictureABehindExportLinksIsKept(t *testing.T) {
 	ex2, _ := newExporter(dir, true, files)
 	ex2.loadState(state)
 	ex2.Reserve([]*note.Note{a})
-	ex2.RemoveUnshownPictures()
+	clean(t, ex2)
 	if !exists(filepath.Join(dir, picturesDir, pic+".png")) {
 		t.Fatal("the start deleted a picture the note's file still links")
 	}
@@ -341,7 +342,7 @@ func TestPictureLinkedFromAnOldRecordIsKept(t *testing.T) {
 		ex, _ := newExporter(dir, true, files)
 		ex.loadState(state)
 		ex.Reserve([]*note.Note{a})
-		ex.RemoveUnshownPictures()
+		clean(t, ex)
 		return ex
 	}
 	export(t, start(), a)
@@ -363,6 +364,7 @@ func TestPictureLinkedFromAnOldRecordIsKept(t *testing.T) {
 		t.Fatal("the start deleted a picture a file whose record lists no pictures may link")
 	}
 	export(t, ex, a)
+	clean(t, ex)
 	if exists(picPath) {
 		t.Fatal("the picture stayed after the file that linked it was written without it")
 	}

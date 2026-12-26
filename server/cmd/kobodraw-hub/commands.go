@@ -369,6 +369,40 @@ func forgetCommand(args []string) error {
 	return nil
 }
 
+func cleanCommand(args []string) error { return cleanCommandTo(args, os.Stdout) }
+
+func cleanCommandTo(args []string, out io.Writer) error {
+	cfg, _, err := resolveCommand(args, "clean")
+	if err != nil {
+		return err
+	}
+	c, err := resolvedLocal(cfg).client()
+	if err != nil {
+		return err
+	}
+	code, body, err := c.do(http.MethodPost, "/api/clean", nil)
+	if errors.Is(err, errHubDown) {
+		return fmt.Errorf("%w; it cleans up when it starts", err)
+	}
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return errors.New(apiError(body))
+	}
+	var result struct {
+		Removed []string `json:"removed"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return err
+	}
+	for _, name := range result.Removed {
+		fmt.Fprintln(out, name)
+	}
+	fmt.Fprintf(out, "Pictures deleted: %d.\n", len(result.Removed))
+	return nil
+}
+
 func tokenCommand(args []string) error {
 	fresh := false
 	cfg, _, rest, err := resolveFor(args, "token", func(fs *flag.FlagSet) {

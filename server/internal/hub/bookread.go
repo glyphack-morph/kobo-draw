@@ -175,8 +175,9 @@ func (h *Hub) takeBookEdits(c fileChange) {
 	// Written again when a change of its notes waited for this read, or
 	// when the file shows another drawing; not otherwise, so a save by
 	// the plugin that changes nothing of it is not answered with a write,
-	// which the plugin, holding the file open, would load and save again.
-	if h.exporter.isBehind(c.id) || (!known && h.exporter.drawingOf(c.id, h.bookNotes(c.id)) != drawingHash(p.els)) {
+	// which the plugin, holding the file open, would load and save again. A
+	// file that came back (awaitReturn) is, for its pictures.
+	if h.exporter.isBehind(c.id) || rec.stamp() == (stamp{}) || (!known && h.exporter.drawingOf(c.id, h.bookNotes(c.id)) != drawingHash(p.els)) {
 		h.saver.Touch(c.id)
 	}
 }

@@ -147,7 +147,8 @@ func variants(safe, id string) []string {
 // written as image files into the picturesDir subfolder, named by their
 // file id, and linked from the Embedded Files section; Obsidian finds a
 // wikilink by its unique file name wherever the folder sits in the vault.
-// Picture files the hub wrote that no note shows any more are deleted.
+// Picture files the hub wrote that nothing links any more are deleted at
+// start (see CleanPictures).
 type exporter struct {
 	dir      string
 	obsidian bool
@@ -165,8 +166,6 @@ type exporter struct {
 	// stateDir keeps written on disk, one file per note, so it outlasts
 	// a restart. Empty keeps it in memory only.
 	stateDir string
-	// shown holds the file ids of the pictures each note shows.
-	shown map[string][]string
 	// pictures lists the picture files the hub wrote; Obsidian only.
 	pictures *pictureManifest
 	// warned holds what was last logged about each file the hub passed
@@ -202,7 +201,7 @@ func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error)
 		return nil, fmt.Errorf("create export dir: %w", err)
 	}
 	e := &exporter{dir: dir, obsidian: obsidian, dailyLink: true, files: files, names: newNamer(), written: map[string]*written{},
-		seen: map[string]stamp{}, shown: map[string][]string{}, warned: map[string]string{}, books: map[string]bool{},
+		seen: map[string]stamp{}, warned: map[string]string{}, books: map[string]bool{},
 		ownNotes: map[string]string{}, behind: map[string]bool{}}
 	if obsidian {
 		e.pictures = loadManifest(filepath.Join(dir, picturesDir))
@@ -211,9 +210,9 @@ func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error)
 }
 
 // Reserve assigns file names to existing notes, oldest first, so names stay
-// stable across restarts, and learns which pictures the notes show. The
-// notes of a book have no file of their own; the canvas of each book gets
-// its name after the other notes' (see bookcanvas.go).
+// stable across restarts. The notes of a book have no file of their own; the
+// canvas of each book gets its name after the other notes' (see
+// bookcanvas.go).
 func (e *exporter) Reserve(notes []*note.Note) {
 	oldestFirst(notes)
 	e.mu.Lock()
@@ -225,7 +224,6 @@ func (e *exporter) Reserve(notes []*note.Note) {
 		switch {
 		case id == "":
 			e.names.Assign(n.ID(), n.Name())
-			e.shown[n.ID()] = n.FileIDs()
 		case books[id] == nil:
 			order = append(order, id)
 			fallthrough
@@ -237,20 +235,6 @@ func (e *exporter) Reserve(notes []*note.Note) {
 		e.books[id] = true
 		e.names.Assign(id, bookName(books[id]))
 	}
-}
-
-// RemoveUnshownPictures deletes the hub's picture files that no note shows
-// (see cleanPictures). Obsidian only. The hub calls it at start once its
-// ports are open and the export files changed while it was off were read,
-// so a hub that cannot start deletes nothing, and a picture a changed file
-// shows is stored first.
-func (e *exporter) RemoveUnshownPictures() {
-	if !e.obsidian {
-		return
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.cleanPictures()
 }
 
 // oldestFirst sorts notes by creation time, then id: the order in which
@@ -481,7 +465,6 @@ func (e *exporter) write(n *note.Note, want, previous string) (string, error) {
 	e.names.Claim(id, base)
 	path := e.path(base)
 	if previous == "" && e.upToDate(n, path) {
-		e.shown[id] = n.FileIDs()
 		return path, errUpToDate
 	}
 	prev := target.parsed
@@ -511,10 +494,6 @@ func (e *exporter) write(n *note.Note, want, previous string) (string, error) {
 		return "", err
 	}
 	e.wrote(n, path, n.FileIDs(), nil)
-	if e.obsidian {
-		e.shown[id] = n.FileIDs()
-		e.cleanPictures()
-	}
 	if old == nil {
 		return path, nil
 	}

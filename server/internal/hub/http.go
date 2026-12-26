@@ -30,6 +30,7 @@ func (h *Hub) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/notes/{id}/background", h.deleteBackground)
 	mux.HandleFunc("GET /api/notes/{id}/files/{file}", h.getFile)
 	mux.HandleFunc("PUT /api/notes/{id}/files/{file}", h.putFile)
+	mux.HandleFunc("POST /api/clean", h.postClean)
 	mux.HandleFunc("GET /api/tablets", h.getTablets)
 	mux.HandleFunc("DELETE /api/tablets/{id}", h.deleteTablet)
 	mux.HandleFunc("GET /api/pair", h.getPair)
@@ -176,6 +177,21 @@ func (h *Hub) getFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", img.contentType)
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	w.Write(data)
+}
+
+// postClean deletes the pictures in the export folder nothing links any
+// more and answers with their file names (see CleanPictures).
+func (h *Hub) postClean(w http.ResponseWriter, r *http.Request) {
+	removed := []string{}
+	if h.exporter != nil {
+		names, err := h.exporter.CleanPictures(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		removed = append(removed, names...)
+	}
+	writeJSON(w, http.StatusOK, map[string][]string{"removed": removed})
 }
 
 func (h *Hub) getTablets(w http.ResponseWriter, r *http.Request) {

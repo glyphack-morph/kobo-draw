@@ -608,10 +608,6 @@ func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
 	// copies of what they deleted, as a note's does (see fileEdits).
 	c.Kobodraw.Deleted = bookDeleted(notes)
 	e.wrote(c, path, pictures, r.layout)
-	e.shown[id] = pictures
-	if e.obsidian {
-		e.cleanPictures()
-	}
 	// The file of the canvas's previous name goes when the hub wrote it
 	// and it did not change since.
 	if moved {

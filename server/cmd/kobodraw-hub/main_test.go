@@ -390,6 +390,10 @@ func TestStatusCommandWithAndWithoutHub(t *testing.T) {
 	if got, want := output.String(), h.ReadyText(); got != want {
 		t.Fatalf("status output does not match ready text:\ngot:\n%s\nwant:\n%s", got, want)
 	}
+	output.Reset()
+	if err := cleanCommandTo([]string{"-data", data, "-http", addr}, &output); err != nil || output.String() != "Pictures deleted: 0.\n" {
+		t.Fatalf("clean: %q %v", output.String(), err)
+	}
 	if err := h.Close(); err != nil {
 		t.Fatal(err)
 	}

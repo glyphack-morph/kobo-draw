@@ -58,6 +58,7 @@ var commands = map[string]func(args []string) error{
 	"pair":    pairCommand,
 	"tablets": tabletsCommand,
 	"forget":  forgetCommand,
+	"clean":   cleanCommand,
 	"token":   tokenCommand,
 	"status":  statusCommand,
 	"reports": reportsCommand,

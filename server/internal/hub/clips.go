@@ -30,6 +30,8 @@ const (
 	// so the exporter never lists or deletes them, also when clips go into
 	// the export folder itself.
 	clipPicturesDir = "clip-files"
+	// clipPicture starts the name of each of these image files.
+	clipPicture = "clip-"
 )
 
 // DefaultClipsDir is the folder clips go to when -clips is not given:
@@ -138,7 +140,7 @@ func (h *Hub) clipPictures(clip *note.Note) []excalidraw.EmbeddedFile {
 		if !ok {
 			continue
 		}
-		name := "clip-" + id + "." + ext
+		name := clipPicture + id + "." + ext
 		data, _, err := h.files.load(clip.ID(), id)
 		if err == nil {
 			err = writeClipPicture(filepath.Join(dir, name), data)

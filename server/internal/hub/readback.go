@@ -83,7 +83,7 @@ type written struct {
 	// note and the ones it deleted.
 	Copies map[string]map[uint64]int64 `json:"copies"`
 	// Files holds the file ids of the pictures the file shows, so the
-	// picture files it links are kept (see cleanPictures), also while the
+	// picture files it links are kept (see CleanPictures), also while the
 	// file is behind the note. Nil when the hub does not know what the
 	// file links: a record kept by 0.12.4, which had no list, or one of a
 	// file the hub could not read or has not read yet. Such a file may
@@ -776,6 +776,9 @@ func (h *Hub) takeEdits(c fileChange, keep bool) bool {
 	}
 	h.exporter.read(c.id, c.path, c.st, asHeld(els, n), meta, seen)
 	n, _ = h.store.Get(c.id)
+	if f.md != nil {
+		h.exporter.writePictures(n, f.md)
+	}
 	if h.exporter.stale(n) {
 		h.saver.Touch(c.id)
 	}

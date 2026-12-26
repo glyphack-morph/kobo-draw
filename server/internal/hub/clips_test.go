@@ -386,7 +386,7 @@ func TestObsidianClip(t *testing.T) {
 		}
 
 		// The note stops showing the picture: the exporter removes its
-		// own copy, never the clip's, also after a restart.
+		// own copy at the next start, never the clip's.
 		exported := filepath.Join(exportDir, picturesDir, pic+".png")
 		if !exists(exported) {
 			t.Fatal("the exporter did not write the picture")
@@ -394,15 +394,9 @@ func TestObsidianClip(t *testing.T) {
 		n.Delete([]string{"i1"})
 		n.Kobodraw.Updated = 200
 		d.sendNote(n)
-		deadline := time.Now().Add(3 * time.Second)
-		for exists(exported) && time.Now().Before(deadline) {
-			time.Sleep(50 * time.Millisecond)
-		}
-		if exists(exported) {
-			t.Fatal("the exporter kept a picture no note shows")
-		}
 		h.Close()
 		h = startHubWith(t, Config{DataDir: h.cfg.DataDir, ExportDir: exportDir, ClipsDir: dir, Obsidian: true})
+		waitFor(t, func() bool { return !exists(exported) })
 		if !exists(picPath) || !exists(filepath.Join(dir, m.Excalidraw)) || !exists(filepath.Join(dir, m.File)) {
 			t.Errorf("into the export folder %v: a file of the clip is gone", intoExport)
 		}

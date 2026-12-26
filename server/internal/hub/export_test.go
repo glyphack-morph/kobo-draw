@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -440,7 +441,17 @@ func pictureNote(id string, created int64, fileIDs ...string) *note.Note {
 	return n
 }
 
-func TestObsidianExportRemovesPicturesNoNoteShows(t *testing.T) {
+// clean deletes the pictures nothing links any more, as at start.
+func clean(t *testing.T, ex *exporter) []string {
+	t.Helper()
+	removed, err := ex.CleanPictures(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return removed
+}
+
+func TestCleanRemovesPicturesNothingLinks(t *testing.T) {
 	dir := t.TempDir()
 	files, _ := openFiles(t.TempDir())
 	png1, png2, png3 := testImage(t, "png", 1, 1), testImage(t, "png", 2, 1), testImage(t, "png", 3, 1)
@@ -470,8 +481,8 @@ func TestObsidianExportRemovesPicturesNoNoteShows(t *testing.T) {
 
 	a.Elements = nil
 	export(t, ex, a)
-	if _, err := os.Stat(filepath.Join(pics, id1+".png")); !os.IsNotExist(err) {
-		t.Error("a picture no note shows is still there")
+	if got := clean(t, ex); !slices.Equal(got, []string{id1 + ".png"}) || exists(filepath.Join(pics, id1+".png")) {
+		t.Errorf("removed %v, want only the picture no note shows", got)
 	}
 	if _, err := os.Stat(filepath.Join(pics, id2+".png")); err != nil {
 		t.Error("a picture another note shows was removed")
@@ -482,9 +493,10 @@ func TestObsidianExportRemovesPicturesNoNoteShows(t *testing.T) {
 
 	// A new run reads the list back and still knows the hub's files.
 	b.Elements = nil
+	export(t, ex, b)
 	ex2, _ := newExporter(dir, true, files)
 	ex2.Reserve([]*note.Note{a, b})
-	ex2.RemoveUnshownPictures()
+	clean(t, ex2)
 	if _, err := os.Stat(filepath.Join(pics, id2+".png")); !os.IsNotExist(err) {
 		t.Error("after a restart a picture no note shows is still there")
 	}
@@ -527,7 +539,7 @@ func startObsidian(t *testing.T, dir string, files *fileStore, notes []*note.Not
 		}
 	}
 	ex.ReplacePlainFiles(notes, take(t, ex, notes...))
-	ex.RemoveUnshownPictures()
+	clean(t, ex)
 	return ex
 }
 
@@ -775,10 +787,8 @@ func TestObsidianHubThatCannotStartKeepsPictures(t *testing.T) {
 	if err := h3.Start(); err != nil {
 		t.Fatal(err)
 	}
-	h3.Close()
-	if exists(pic) {
-		t.Error("a hub that started kept a picture file no note shows")
-	}
+	defer h3.Close()
+	waitFor(t, func() bool { return !exists(pic) })
 }
 
 // hasElement reports whether the hub's copy of the test note holds the

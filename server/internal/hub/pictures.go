@@ -2,18 +2,23 @@ package hub
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"kobodraw/internal/excalidraw"
+	"kobodraw/internal/note"
 	"kobodraw/internal/store"
 )
 
@@ -160,60 +165,126 @@ func (e *exporter) writePicture(noteID, id string) (string, error) {
 	return name, nil
 }
 
-// cleanPictures deletes the picture files the hub wrote that no note shows
-// any more and no export file the hub knows links, when their bytes are
-// still the ones the hub wrote. Files that changed are left and
-// forgotten. Only files in the list, inside the pictures folder, are
-// touched. While a note's file whose record does not list what it links
-// is there, it may link any picture, so none is deleted.
-func (e *exporter) cleanPictures() {
-	shown := map[string]bool{}
-	for _, ids := range e.shown {
-		for _, id := range ids {
-			shown[id] = true
-		}
+// CleanPictures deletes the picture files the hub wrote that nothing in
+// the vault links any more, and returns their names. That a note still
+// shows a picture does not keep its file: the owner may have deleted the
+// note's drawing. The hub has the bytes and writes the file again with the
+// drawing (writePicture), also when the drawing comes back from the trash
+// (see awaitReturn). Files whose bytes are not the ones the hub wrote are
+// left and forgotten. The hub calls it at start, once the files changed
+// while it was off were read, and for kobodraw-hub clean.
+func (e *exporter) CleanPictures(ctx context.Context) ([]string, error) {
+	if !e.obsidian {
+		return nil, nil
 	}
-	for _, w := range e.written {
-		if w.Files == nil {
-			if _, there := statFile(w.Path); there {
-				return
-			}
-		}
-		for _, id := range w.Files {
-			shown[id] = true
-		}
+	e.mu.Lock()
+	loose, known := e.unlinked()
+	e.mu.Unlock()
+	if len(loose) == 0 {
+		return nil, nil
 	}
-	for name, ent := range e.pictures.files {
-		id, _, _ := strings.Cut(name, ".")
-		if shown[id] {
-			continue
+	// Not under mu: a big vault takes a while to read.
+	if err := openVault(e.dir).dropLinked(ctx, loose, known); err != nil {
+		return nil, fmt.Errorf("kept every picture, since the vault cannot be read in full: %w", err)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	still, _ := e.unlinked()
+	var removed []string
+	for _, name := range slices.Sorted(maps.Keys(loose)) {
+		if still[name] && e.removePicture(name) {
+			removed = append(removed, name)
 		}
-		path := filepath.Join(e.pictures.dir, name)
-		info, err := os.Lstat(path)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-		case err != nil:
-			log.Printf("export: picture %s: %v", path, err)
-			continue
-		case !info.Mode().IsRegular() || info.Size() != ent.Size:
-			log.Printf("export: leaving %s: it changed since the hub wrote it", path)
-		default:
-			data, err := os.ReadFile(path)
-			if err != nil {
-				log.Printf("export: picture %s: %v", path, err)
-				continue
-			}
-			if sha256Hex(data) != ent.SHA256 {
-				log.Printf("export: leaving %s: it changed since the hub wrote it", path)
-				break
-			}
-			if err := os.Remove(path); err != nil {
-				log.Printf("export: remove picture %s: %v", path, err)
-				continue
-			}
-			log.Printf("export: removed %s, which no note shows any more", path)
-		}
-		e.pictures.drop(name)
 	}
 	e.pictures.save()
+	if len(removed) > 0 {
+		e.awaitReturn()
+		log.Printf("export: removed %d pictures nothing in the vault links any more: %s", len(removed), strings.Join(removed, ", "))
+	}
+	return removed, nil
+}
+
+// unlinked returns the picture files the hub wrote that no export file
+// links, as far as the hub knows without reading: known are the files that
+// are as it last wrote or read them and whose pictures it knows. The caller
+// holds mu.
+func (e *exporter) unlinked() (loose, known map[string]bool) {
+	linked := map[string]bool{}
+	known = map[string]bool{}
+	for _, w := range e.written {
+		if st, there := statFile(w.Path); !there || st != w.stamp() || w.Files == nil {
+			continue
+		}
+		known[filepath.Base(w.Path)] = true
+		for _, id := range w.Files {
+			linked[id] = true
+		}
+	}
+	loose = map[string]bool{}
+	for name := range e.pictures.files {
+		if id, _, _ := strings.Cut(name, "."); !linked[id] {
+			loose[name] = true
+		}
+	}
+	return loose, known
+}
+
+// removePicture deletes a picture file of the list and reports whether it
+// did. One that is gone or changed only leaves the list. The caller holds
+// mu.
+func (e *exporter) removePicture(name string) bool {
+	path := filepath.Join(e.pictures.dir, name)
+	data, err := readRegular(path, maxExportFile)
+	removed := false
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		log.Printf("export: picture %s: %v", path, err)
+		return false
+	case sha256Hex(data) != e.pictures.files[name].SHA256:
+		log.Printf("export: leaving %s: it changed since the hub wrote it", path)
+	default:
+		if err := os.Remove(path); err != nil {
+			log.Printf("export: remove picture %s: %v", path, err)
+			return false
+		}
+		removed = true
+	}
+	e.pictures.drop(name)
+	return removed
+}
+
+// awaitReturn makes the hub read an export file that is not there now when
+// it comes back, also unchanged, as from the trash: reading it writes the
+// pictures it links again. The caller holds mu.
+func (e *exporter) awaitReturn() {
+	for id, w := range e.written {
+		if _, there := statFile(w.Path); !there && w.stamp() != (stamp{}) {
+			gone := *w
+			gone.Size, gone.Mod = 0, 0
+			e.keep(id, &gone)
+		}
+	}
+}
+
+// writePictures writes the picture files that f, the note's file as read,
+// links in the pictures folder and that are not there.
+func (e *exporter) writePictures(n *note.Note, f *excalidraw.ObsidianFile) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.embedded(n, f)
+}
+
+// deleted reports whether the export file the hub knows for id is not
+// there: the owner deleted or moved it. It is written again when the note
+// or the book changes, not before.
+func (e *exporter) deleted(id string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	w := e.written[id]
+	if w == nil {
+		return false
+	}
+	_, there := statFile(w.Path)
+	return !there
 }

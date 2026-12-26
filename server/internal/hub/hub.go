@@ -323,12 +323,13 @@ func (h *Hub) Start() error {
 			return n, ok
 		})
 		h.exportMu.Unlock()
-		h.exporter.RemoveUnshownPictures()
 		for _, n := range h.allNotes() {
 			switch id := bookFile(n); {
 			case id != "":
 				// Rebuilt at every start; written only when it changed.
-				h.saver.Touch(id)
+				if !h.exporter.deleted(id) {
+					h.saver.Touch(id)
+				}
 			case h.exporter.fellBehind(n):
 				h.saver.Touch(n.ID())
 			}
@@ -340,8 +341,14 @@ func (h *Hub) Start() error {
 	go h.acceptTablets()
 	go h.watchFiles()
 	if h.exporter != nil {
-		h.wg.Add(1)
+		h.wg.Add(2)
 		go h.watchExports()
+		go func() {
+			defer h.wg.Done()
+			if _, err := h.exporter.CleanPictures(h.ctx); err != nil {
+				log.Printf("export: %v", err)
+			}
+		}()
 	}
 	for _, ln := range h.httpLns {
 		go func() {
