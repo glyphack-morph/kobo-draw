@@ -4,7 +4,7 @@ KoboDraw draws the pen strokes from the kobo-draw hub on top of your Mac screen.
 
 It asks `kobodraw-hub info -json` for the hub's WebSocket address and local token location, then connects as a viewer (protocol version 3). It shows the note the tablet is showing, and it draws strokes live while you write. It also opens pairing on the hub (Pair a tablet), shows the prompt when a tablet asks to pair, and holds two switches that decide whether the tablet may click on the Mac and ask for screen pictures. Notes arrive as Excalidraw documents and elements, so the overlay draws freedraw, rectangle, ellipse, line, arrow and text elements. Other element types are skipped.
 
-It is written in TypeScript and checked against the API of Hammerspoon 2.0.0-rc.5. It does not run in Hammerspoon 1; 0.20.0 was the last version with a Spoon for it. Switches, the frame and the panel's place that were saved in Hammerspoon 1 do not come along.
+It is written in TypeScript and checked against the API of Hammerspoon 2.0.0. It does not run in Hammerspoon 1; 0.20.0 was the last version with a Spoon for it. Switches, the frame and the panel's place that were saved in Hammerspoon 1 do not come along.
 
 ## Install
 

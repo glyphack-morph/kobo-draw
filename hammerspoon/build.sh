@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 
 typescript=7.0.2
 # The Hammerspoon 2 version whose API the Spoon is checked against.
-hammerspoon=2.0.0-rc.5
+hammerspoon=2.0.0
 
 types="types/hammerspoon-$hammerspoon.d.ts"
 if [ ! -s "$types" ]; then
