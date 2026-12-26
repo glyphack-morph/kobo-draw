@@ -389,27 +389,47 @@ func (e *exporter) retireOld(notes []*note.Note) {
 	shape := note.New("", "", 0)
 	shape.Kobodraw.Book = newestNote(notes).Kobodraw.Book
 	for id, w := range old {
-		e.retire(id, w, shape)
+		e.retire(id, w, shape, false)
 		e.mu.Lock()
 		e.forget(id)
 		e.mu.Unlock()
 	}
 }
 
-// retire removes or keeps the old canvas file of record w; see retireOld.
-// shape is a note of the book, whose links a new canvas file starts with.
-func (e *exporter) retire(id string, w *written, shape *note.Note) {
+// retirePage takes care of the export file the page note n has of its own.
+// Hubs before 0.23.1 wrote one when strokes on a new page came before the
+// page's note (see save). It goes as the files in retireOld do; the book's
+// file shows all of the note.
+func (e *exporter) retirePage(n *note.Note) {
+	id := n.ID()
+	e.mu.Lock()
+	w := e.written[id]
+	e.mu.Unlock()
+	if w == nil {
+		return
+	}
+	e.retire(id, w, note.New("", "", n.Kobodraw.Created), e.dailyLink)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.names.Drop(id)
+	e.forget(id)
+}
+
+// retire removes or keeps the old file of record w; see retireOld. shape is
+// a note with the links a new file of that kind starts with, daily whether
+// the link to the daily note is one of them.
+func (e *exporter) retire(id string, w *written, shape *note.Note, daily bool) {
 	st, ok := statFile(w.Path)
 	if !ok {
 		return
 	}
 	f, err := e.readBack(fileChange{id: id, path: w.Path, st: st})
 	if f == nil || err != nil {
-		log.Printf("export: kept %s, the book's canvas from before one file per book, as it is: %v", w.Path, cmp.Or(err, errUnread))
+		log.Printf("export: kept %s, an old file of a book, as it is: %v", w.Path, cmp.Or(err, errUnread))
 		return
 	}
 	els, _ := f.scene.DecodeElements()
-	if (st == w.stamp() || drawingHash(els) == w.Meta) && (f.md == nil || shape.HubText(f.md)) {
+	if (st == w.stamp() || drawingHash(els) == w.Meta) && (f.md == nil || shape.HubText(f.md, daily)) {
 		if err := os.Remove(w.Path); err != nil {
 			log.Printf("export: remove %s: %v", w.Path, err)
 			return
@@ -422,7 +442,7 @@ func (e *exporter) retire(id string, w *written, shape *note.Note) {
 		log.Printf("export: %v", err)
 		return
 	}
-	log.Printf("export: %s, the book's canvas from before one file per book, holds edits made on the Mac; kept it as %s", w.Path, to)
+	log.Printf("export: %s, an old file of a book, holds edits made on the Mac; kept it as %s", w.Path, to)
 }
 
 // handOver gives the canvas id the export file one of its book's own
@@ -684,11 +704,12 @@ func erasedFrom(prev *excalidraw.ObsidianFile, drawn []excalidraw.Element) []exc
 }
 
 // saveCanvas writes the book canvas id from the notes of the book the hub
-// holds, so it is always complete. An own note of the book that had an
-// export file of its own, read back (from hubs before one file per book),
-// has what the Mac changed there and the hub has not read yet taken in
-// first, by the rules of that file, and then the file goes to the canvas
-// (handOver). So no edit made there is lost. The caller holds exportMu.
+// holds, so it is always complete. A note of the book that had an export
+// file of its own, read back (from older hubs), has what the Mac changed
+// there and the hub has not read yet taken in first, by the rules of that
+// file. Then the file of an own note goes to the canvas (handOver) and that
+// of a page note goes (retirePage). So no edit made there is lost. The
+// caller holds exportMu.
 func (h *Hub) saveCanvas(id string) error {
 	var notes []*note.Note
 	for _, s := range h.store.List() {
@@ -699,15 +720,17 @@ func (h *Hub) saveCanvas(id string) error {
 		if !ok {
 			continue
 		}
-		if n.PageOf() == nil {
-			if c, unread := h.exporter.unreadFile(n.ID()); unread {
-				h.takeEdits(c, true)
-				if _, unread := h.exporter.unreadFile(n.ID()); unread {
-					return fmt.Errorf("export book canvas %s: %s is read first", id, c.path)
-				}
-				n, _ = h.store.Get(s.ID)
+		if c, unread := h.exporter.unreadFile(n.ID()); unread {
+			h.takeEdits(c, true)
+			if _, unread := h.exporter.unreadFile(n.ID()); unread {
+				return fmt.Errorf("export book canvas %s: %s is read first", id, c.path)
 			}
+			n, _ = h.store.Get(s.ID)
+		}
+		if n.PageOf() == nil {
 			h.exporter.handOver(id, n.ID())
+		} else {
+			h.exporter.retirePage(n)
 		}
 		notes = append(notes, n)
 	}

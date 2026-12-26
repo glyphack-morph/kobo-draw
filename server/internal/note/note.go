@@ -819,11 +819,11 @@ func (n *Note) obsidianLinks(loc *time.Location, daily bool) []string {
 // hubKeys are the properties obsidianProps can write.
 var hubKeys = []string{"book", "author", "link", "created", "updated", "source", excalidraw.IDKey}
 
-// HubText reports whether f, a file the hub wrote for the note without a
-// daily note link (a book canvas), holds no text of the owner's beside
+// HubText reports whether f, a file the hub wrote for the note, with a link
+// to the daily note or without (daily), holds no text of the owner's beside
 // its drawing; see excalidraw.ObsidianFile.HubText.
-func (n *Note) HubText(f *excalidraw.ObsidianFile) bool {
-	return f.HubText(hubKeys, n.obsidianLinks(nil, false))
+func (n *Note) HubText(f *excalidraw.ObsidianFile, daily bool) bool {
+	return f.HubText(hubKeys, n.obsidianLinks(time.Local, daily))
 }
 
 // obsidianProps returns the properties the hub owns, in the order a new

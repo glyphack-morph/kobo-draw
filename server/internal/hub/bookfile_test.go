@@ -15,6 +15,7 @@ import (
 
 	"kobodraw/internal/excalidraw"
 	"kobodraw/internal/note"
+	"kobodraw/internal/protocol"
 	"kobodraw/internal/store"
 )
 
@@ -451,5 +452,85 @@ func TestNoteThatGetsItsBook(t *testing.T) {
 	})
 	if m, _ := filepath.Glob(filepath.Join(exportDir, "*.md")); len(m) != 1 {
 		t.Errorf("files %v", m)
+	}
+}
+
+// TestStrokesBeforeTheirPageNote: strokes on a new page of a book come
+// before the page's note, which waits until the pen is away. They get no
+// file until the note is there, and then show in the book's one file.
+func TestStrokesBeforeTheirPageNote(t *testing.T) {
+	exportDir := t.TempDir()
+	h := startHubWith(t, Config{DataDir: t.TempDir(), ExportDir: exportDir, Obsidian: true, Quiet: 20 * time.Millisecond})
+	d := dialDevice(t, h)
+	n := pageNoteOf("20261226-115119-9zg9", 7, "r1")
+	n.Kobodraw.Updated = 10
+	r1, _ := n.Element("r1")
+	line, err := protocol.Encode(protocol.Add{Note: n.ID(), El: r1.Clone()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.send(string(line))
+	waitFor(t, func() bool {
+		return h.store.Has(n.ID()) && exists(filepath.Join(h.cfg.DataDir, "notes", n.ID()+".excalidraw"))
+	})
+	time.Sleep(200 * time.Millisecond)
+	if files := listDir(t, exportDir); len(files) != 0 {
+		t.Fatalf("strokes without their note got files: %v", files)
+	}
+	sendNote(t, d, n)
+	waitFor(t, func() bool { return len(listDir(t, exportDir)) > 0 })
+	time.Sleep(200 * time.Millisecond)
+	m, _ := filepath.Glob(filepath.Join(exportDir, "*.md"))
+	if len(m) != 1 || !strings.Contains(readString(t, m[0]), "kobodraw-id: "+bookFile(n)+"\n") {
+		t.Errorf("files %v", listDir(t, exportDir))
+	}
+}
+
+// TestPageNoteWithAFileOfItsOwn: the file an older hub wrote for strokes
+// that came before their page's note goes once the book's file shows the
+// note; one the owner wrote text in is kept under another name, and what
+// was changed in it reaches the note.
+func TestPageNoteWithAFileOfItsOwn(t *testing.T) {
+	for _, text := range []string{"", "my own text\n"} {
+		exportDir := t.TempDir()
+		h := startHubWith(t, Config{DataDir: t.TempDir(), ExportDir: exportDir, Obsidian: true, Quiet: 20 * time.Millisecond})
+		d := dialDevice(t, h)
+		n := pageNoteOf("20261226-115119-9zg9", 7, "r1", "r2")
+		n.Kobodraw.Created, n.Kobodraw.Updated = time.Now().Unix(), 20
+		old := note.New(n.ID(), n.ID(), n.Kobodraw.Created)
+		old.Kobodraw.Updated, old.Elements = 10, n.Elements
+		sendNote(t, d, old)
+		var stray string
+		waitFor(t, func() bool {
+			m, _ := filepath.Glob(filepath.Join(exportDir, "*.md"))
+			if len(m) == 1 {
+				stray = m[0]
+			}
+			return len(m) == 1
+		})
+		if text != "" {
+			s := readString(t, stray)
+			if err := os.WriteFile(stray, []byte(strings.Replace(s, "# Excalidraw Data", text+"\n# Excalidraw Data", 1)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sendNote(t, d, n)
+		waitFor(t, func() bool { return !exists(stray) })
+		var kept, books int
+		waitFor(t, func() bool {
+			kept, books = 0, 0
+			m, _ := filepath.Glob(filepath.Join(exportDir, "*.md"))
+			for _, p := range m {
+				if s := readString(t, p); strings.Contains(s, "kobodraw-id: "+bookFile(n)+"\n") {
+					books++
+				} else if text != "" && strings.Contains(s, text) && strings.Contains(p, "(Mac edits ") {
+					kept++
+				}
+			}
+			return books == 1 && len(m) == 1+min(len(text), 1) && kept == min(len(text), 1)
+		})
+		if got, ok := h.store.Get(n.ID()); !ok || len(got.Elements) != 2 {
+			t.Errorf("text %q: the note holds %v", text, got)
+		}
 	}
 }

@@ -565,6 +565,12 @@ func (h *Hub) save(id string) error {
 	if !ok || h.exporter == nil {
 		return nil
 	}
+	if n.Kobodraw.Updated == 0 {
+		// Only strokes came so far (placeholder). The note itself, which
+		// says its name and whether it belongs in a book's file, follows
+		// once the pen is away, and is exported then.
+		return nil
+	}
 	if id := bookFile(n); id != "" {
 		// A book's note shows in its book's canvas only, after the quiet
 		// time, so a burst of changes on many pages costs one write.
