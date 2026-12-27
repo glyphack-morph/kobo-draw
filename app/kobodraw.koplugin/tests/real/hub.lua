@@ -71,10 +71,12 @@ local function main(ui)
         end
         return table.concat(out, " ")
     end
-    local function wholes()
+    -- How many whole notes went since line `from` (default: ever). Sync
+    -- notes now sends on the same connection code, so its notes count too.
+    local function wholes(from)
         local n = 0
-        for _, l in ipairs(lines) do
-            if l[1] == "note" then n = n + 1 end
+        for i = from or 1, #lines do
+            if lines[i][1] == "note" then n = n + 1 end
         end
         return n
     end
@@ -176,6 +178,7 @@ local function main(ui)
         plugin:use_hub("127.0.0.1")
         local result = sync_now()
         T.eq(result.sent .. " sent, " .. result.merged .. " merged", "1 sent, 0 merged")
+        T.eq(wholes(), 1, "the new note went once")
         local note = store:load(id)
         same_on_hub(note)
 
@@ -185,22 +188,26 @@ local function main(ui)
         T.eq(on_hub(id).updated, note.updated, "the note's own time does not show the change")
         result = sync_now()
         T.eq(result.sent .. " sent, " .. result.merged .. " merged", "1 sent, 1 merged")
+        T.eq(wholes(), 2, "the note the Mac changed went once")
         note = store:load(id)
         T.eq(note.by_id[el.id].x, x, "the change is in the tablet's file")
         same_on_hub(note)
         local text
         result, text = sync_now()
         T.eq(result.sent, 0)
+        T.eq(wholes(), 2, "nothing went when both were the same")
         T.truthy(text:find("hold the same notes", 1, true), text)
     end)
 
-    local c
+    -- The first line sent after the note opened.
+    local c, opened
     T.case("a box deleted and put back with undo lies under the handwriting on the hub too", function()
+        opened = #lines + 1
         plugin:open_note(id)
         connected()
         c = Canvas.current()
         D.wait_real(0.5)
-        T.eq(wholes(), 0, "agreed on without sending the note")
+        T.eq(wholes(opened), 0, "agreed on without sending the note")
         c:on_button("rectangle")
         c.state.style.backgroundColor = "#ffc9c9"
         pen(0.3, 0.5, 0.7, 0.7)
@@ -231,7 +238,7 @@ local function main(ui)
             D.wait(25)
         end
         same_on_hub(c.note)
-        T.eq(wholes(), 0)
+        T.eq(wholes(opened), 0)
         T.truthy(sent(from):find("begin", 1, true), sent(from))
     end)
 
@@ -240,7 +247,7 @@ local function main(ui)
         local x = edit_file(id, el.id)
         wait_for("the change on the canvas", function() return c.note.by_id[el.id].x == x end)
         same_on_hub(c.note)
-        T.eq(wholes(), 0)
+        T.eq(wholes(opened), 0)
     end)
 
     T.case("undo puts back what was moved on the tablet, also after a change of the Mac's", function()
@@ -251,7 +258,7 @@ local function main(ui)
         wait_for("the change on the canvas", function() return c.note.by_id[a.id].x == x end)
         c:on_button("undo")
         same_on_hub(c.note)
-        T.eq(wholes(), 0)
+        T.eq(wholes(opened), 0)
     end)
 
     T.case("closed and connected again, the two find nothing to send", function()
@@ -264,6 +271,24 @@ local function main(ui)
         T.truthy(sync.agreed[id], "agreed on")
         close(Canvas.current())
         T.eq(sync_now().sent, 0)
+    end)
+
+    T.case("the sync before sleep brings a change of the Mac's when nothing changed on the tablet", function()
+        local note = store:load(id)
+        local el = note.elements[1]
+        local x = edit_file(id, el.id)
+        wait_for("the hub to read the file", function() return on_hub(id).by_id[el.id].x == x end)
+        local from = #lines + 1
+        -- What the sleep runs (KoboDraw:send_before_sleep), whatever the
+        -- setting says.
+        local result = plugin:send_quietly{ limit = 10 }
+        T.eq(tostring(result.ok) .. " " .. tostring(result.reason) .. " " .. result.sent, "true nil 1")
+        T.eq(wholes(from), 1, "the note went once")
+        note = store:load(id)
+        T.eq(note.by_id[el.id].x, x, "the change is in the tablet's file")
+        same_on_hub(note)
+        T.eq(sync.state, "off", "no connection stays open")
+        T.eq(plugin:send_quietly{ limit = 10 }.sent, 0, "and nothing goes the next time")
     end)
 
     T.case("nothing was logged as an error by the plugin", function()
