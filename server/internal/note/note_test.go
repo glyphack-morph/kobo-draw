@@ -181,7 +181,7 @@ func TestMergeFoundWordNeverBeatsAnEdit(t *testing.T) {
 	hub := note.New(noteID, "n", 100)
 	hub.Elements = []excalidraw.Element{box(t, "a", 40), box(t, "b", 20), box(t, "c", 20)}
 	hub.Elements[0].X = 9
-	hub.Delete([]string{"b"})
+	hub.Delete([]string{"b"}, 0)
 	tablet := note.New(noteID, "n", 100)
 	tablet.Elements = []excalidraw.Element{box(t, "a", 20), box(t, "b", 20), box(t, "c", 20)}
 	for i := range tablet.Elements {
