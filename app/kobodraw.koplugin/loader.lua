@@ -75,6 +75,7 @@ Loader.MODULES = {
     "picturebench",
     "picturebench_ui",
     "picture_viewer",
+    "placed_ink",
     "places",
     "protocol",
     "raster",
@@ -104,6 +105,7 @@ Loader.MODULES = {
     "update_ui",
     "updater",
     "verified_tls",
+    "word_anchor",
     "writebox",
 }
 

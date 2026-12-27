@@ -373,6 +373,8 @@ local Canvas = InputContainer:extend{
     rotation_before = nil,
     -- Called after the note was closed with the Close button or the back key.
     on_exit = nil,
+    -- Called when the canvas closed, after the note was saved (optional).
+    on_closed = nil,
     -- Opens KOReader's top menu, or nil when there is none.
     on_menu = nil,
     -- on_share(note, ids): shares the note, or the elements with the ids,
@@ -1360,6 +1362,9 @@ function Canvas:onCloseWidget()
     end
     if not self.keep_rotation then
         self:restore_rotation()
+    end
+    if self.on_closed then
+        self.on_closed()
     end
 end
 

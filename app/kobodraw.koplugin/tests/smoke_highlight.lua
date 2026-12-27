@@ -602,4 +602,102 @@ T.case("PDF, all pages on one canvas: the stroke is the page's it starts on; the
     plugin.shared.settings:set("page_notes", "page")
 end)
 
+T.case("the pen on the page as a highlighter: words get a KOReader highlight and no ink, the margin nothing, the eraser still erases ink", function()
+    own = nil
+    reader, plugin = open_book("epub")
+    Env.dismiss("buttons")
+    Env.UIManager:show(reader)
+    local settings, words = plugin.shared.settings, reader.document
+    local entry = plugin:book_menu_items()[4]
+    T.eq(entry.text, "Pen highlights on the page")
+    T.falsy(entry.enabled_func(), "only while the pen writes on the page")
+    settings:set("pen_on_page", true)
+    plugin:pen_settings_changed()
+    T.truthy(entry.enabled_func())
+    T.falsy(entry.checked_func(), "off from the start")
+    entry.callback()
+    T.truthy(entry.checked_func())
+    reader:handleEvent(require("ui/event"):new("GotoPage", 12))
+    local store, book = plugin.shared.store, plugin:open_book()
+    -- No note of the owner's, so highlights alone make no page notes.
+    for __, id in ipairs(store:book_page_ids(book)) do store:delete(id) end
+    local sheet = store:find_book(book)
+    if sheet then store:delete(sheet) end
+    local layout = FlowingPage.layout(words)
+    local function pen(points)
+        Env.pen_down(points[1], points[2])
+        for i = 3, #points, 2 do Env.pen_move(points[i], points[i + 1]) end
+        Env.pen_up(points[#points - 1], points[#points])
+        Env.tick()
+        Env.advance(3)
+        Env.tick()
+    end
+    local before = #made(reader)
+    settings:set("color", "#e03131")
+    -- Page 12, line 5 at y 126..138: word 1 at 20..68, word 2 from 78 on.
+    pen({ 30, 132, 200, 133, 400, 132 })
+    local list = made(reader)
+    T.eq(#list, before + 1, "one highlight")
+    local item = list[#list]
+    T.eq(item.pos0, "/p[12]/l[5]/w[1].0")
+    T.eq(item.pos1, "/p[12]/l[5]/w[2].1")
+    T.eq(item.color, "red", "in the pen's colour")
+    T.eq(store:book_pages(book, layout)[12], nil, "nothing in a note")
+    T.eq(next(PageOverlay.of(reader).held), nil, "and none held")
+    pen({ 30, 132, 200, 133, 400, 132 })
+    T.eq(#made(reader), before + 1, "the same words again: no second one")
+    local from = #Env.widgets + 1
+    pen({ 2, 300, 8, 340 })
+    T.eq(#made(reader), before + 1, "nothing in the margin")
+    T.eq(#Env.widgets_of("info", from), 1, "said once")
+    T.eq(Env.widgets_of("info", from)[1].text, Messages.no_text_to_highlight())
+    Env.dismiss("info")
+    -- The book is laid out again while the pen is down: said, nothing made.
+    from = #Env.widgets + 1
+    Env.pen_down(30, 180)
+    Env.pen_move(400, 180)
+    reader.rolling.rendering_state = 1
+    Env.pen_up(400, 180)
+    Env.tick()
+    T.eq(#Env.widgets_of("info", from), 1)
+    T.eq(Env.widgets_of("info", from)[1].text, Messages.highlight_relaid())
+    reader.rolling.rendering_state = nil
+    Env.dismiss("info")
+    Env.advance(3)
+    -- KOReader does not keep it: said.
+    local save = reader.highlight.saveHighlight
+    reader.highlight.saveHighlight = function() error("not kept") end
+    from = #Env.widgets + 1
+    pen({ 30, 180, 200, 180, 400, 180 })
+    reader.highlight.saveHighlight = save
+    T.eq(#Env.widgets_of("info", from), 1)
+    T.eq(Env.widgets_of("info", from)[1].text, Messages.highlight_not_kept())
+    T.eq(#made(reader), before + 1)
+    Env.dismiss("info")
+    -- Back to writing: ink, which the eraser end erases also in highlight mode.
+    T.truthy(plugin:onKoboDrawPagePen(), "the Dispatcher action")
+    Env.dismiss("info")
+    pen({ 200, 400, 300, 420 })
+    T.eq(#made(reader), before + 1)
+    local p = store:book_pages(book, layout)[12]
+    T.truthy(p and not p.empty, "a stroke in the note")
+    plugin:onKoboDrawPagePen()
+    Env.dismiss("info")
+    Env.pen_tool = 2
+    pen({ 200, 400, 300, 420 })
+    Env.pen_tool = 1
+    T.truthy(store:book_pages(book, layout)[12].empty, "erased")
+    -- A reader without highlights: the pen writes and the entry is not there.
+    local annotation = reader.annotation
+    reader.annotation = nil
+    T.eq(plugin:book_menu_items()[4], nil)
+    pen({ 200, 400, 300, 420 })
+    T.falsy(store:book_pages(book, layout)[12].empty, "written")
+    reader.annotation = annotation
+    settings:set("page_pen", "write")
+    settings:set("pen_on_page", false)
+    plugin:pen_settings_changed()
+    Env.check_errors()
+end)
+
 T.report()

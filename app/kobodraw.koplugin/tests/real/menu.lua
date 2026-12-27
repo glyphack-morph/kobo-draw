@@ -86,7 +86,7 @@ local function walk(ui, how)
     return draw_pages, draw_fit, draw_texts, book_texts
 end
 
-local GENERAL = { "New note", "Open last note", "Notes in this book", "Notes", "Sync notes now", "Pen writes on the page", "Settings", "Help", "Update" }
+local GENERAL = { "New note", "Open last note", "Notes in this book", "Notes", "Sync notes now", "Pen writes on the page", "Pen highlights on the page", "Settings", "Help", "Update" }
 
 local function main(ui)
     local plugin = ui and ui.kobodraw

@@ -9,7 +9,7 @@
 # scan, then taps on KOReader dialogs not painted yet (taps.lua) on the
 # EPUB and Alice.pdf, then the pages with highlights (highlight_pages.lua)
 # on both, then the pen writing on the page (page_ink.lua) on both, then
-# one note per book (book.lua) on both, then changes from the hub to a
+# that ink through a font change (reflow.lua) on the EPUB, ink on a footnote at the foot of a page (footnote.lua), then one note per book (book.lua) on both, then changes from the hub to a
 # book's notes (book_sync.lua) on both, then the Places list above a note
 # (places.lua) on Alice.pdf, then the sync with a real hub (hub.lua), built
 # from server/ with Go (from mise when mise is there).
@@ -57,7 +57,7 @@ end
 LUA
 }
 cp "$alice" "$out/Alice.pdf"
-rm -rf "$out/test.epub" "$out/test.sdr" "$out"/hl-* "$out"/hlp-* "$out"/taps-* "$out"/ink-* "$out"/book-* "$out"/book.*
+rm -rf "$out/test.epub" "$out/test.sdr" "$out"/hl-* "$out"/hlp-* "$out"/taps-* "$out"/ink-* "$out"/reflow* "$out"/book-* "$out"/book.*
 "$build/luajit" "$plugin/tests/real/make_epub.lua" "$out/test.epub" || exit 2
 # Copies for the Highlighter, which runs in a KOReader home of its own.
 cp "$out/test.epub" "$out/hl-book.epub"
@@ -74,6 +74,10 @@ cp "$alice" "$out/hlp-alice.pdf"
 "$build/luajit" "$plugin/tests/real/make_epub.lua" "$out/ink-book.epub" \
     '<dc:identifier>someapp:https://example.org/a?b=1&amp;c=2</dc:identifier><dc:identifier>urn:isbn:123</dc:identifier>' || exit 2
 cp "$alice" "$out/ink-alice.pdf"
+# And for that ink through a font change.
+cp "$out/test.epub" "$out/reflow.epub"
+# And with the footnote shown at the foot of its page.
+"$build/luajit" "$plugin/tests/real/make_epub.lua" "$out/reflow-foot.epub" "" "aside { -cr-hint: footnote-inpage; }" || exit 2
 # And for one note per book.
 cp "$out/test.epub" "$out/book.epub"
 cp "$alice" "$out/book-alice.pdf"
@@ -143,6 +147,10 @@ chain_taps() {
     reader page_ink.lua ink-alice.pdf ink-pdf "the pen writes on the page, Alice.pdf"
     export KOBODRAW_INK=epub
     reader page_ink.lua ink-book.epub ink-epub "the pen writes on the page, test.epub"
+    make_home "$out/home-reflow"
+    export KO_HOME="$out/home-reflow"
+    reader reflow.lua reflow.epub reflow "ink follows its words through a font change, test.epub"
+    reader footnote.lua reflow-foot.epub footnote "ink on a footnote at the foot of the page, test.epub"
 }
 # One note per book in a KOReader home of its own, on copies of the books.
 # Then changes from the hub in a home of its own, so no note of book.lua

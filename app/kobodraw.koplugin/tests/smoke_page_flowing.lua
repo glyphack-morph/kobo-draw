@@ -47,6 +47,7 @@ io.open(book_file, "wb"):close()
 local reader = PageReader.new_reader(Env, { file = book_file, page = 3, title = "Novel", epub = true })
 Env.ReaderUI.instance = reader
 local doc, cre = reader.document, reader.document._document
+doc.words_flow = true
 local view = reader.view
 view.view_modules = {}
 function view:registerViewModule(name, widget)
@@ -354,7 +355,7 @@ end)
 
 local second_id
 
-T.case("another layout: old ink not drawn, listed as such, a new note of the same page is its own", function()
+T.case("another layout: old ink not drawn where it was, listed as such, a new note of the same page is its own", function()
     doc.size = 16
     go_to(3)
     paint()
@@ -436,7 +437,7 @@ T.case("back to the old layout: its ink shows again, the other is listed as of a
     T.truthy(is_ink(screen, 520, 280), "the old ink again")
     T.truthy(not is_ink(screen, 520, 480), "not the other layout's")
     local __, texts = page_items()
-    T.same(texts, { "p. 3", "p. 3 (other layout)" })
+    T.same(texts, { "p. 2 (written in another layout)", "p. 3" }, "it has its place in the text since its canvas closed")
 end)
 
 -- The grey flag of notes written in another layout: under the right flag,
@@ -450,6 +451,14 @@ local function moved_flag()
 end
 
 T.case("another layout: an old note with an anchor shows a grey flag on the page that holds its text, never its ink", function()
+    -- A note from before Draw kept the words: its ink knows none.
+    local before = store:load(first_id)
+    for __, el in ipairs(before.elements) do
+        el.customData = nil
+    end
+    assert(store:save(before))
+    PageOverlay.changed(book, 3)
+    local asked = doc.text_calls + doc.box_calls
     doc.size = 16
     go_to(3)
     paint()
@@ -462,6 +471,7 @@ T.case("another layout: an old note with an anchor shows a grey flag on the page
     paint()
     paint()
     T.truthy(doc.anchor_calls - calls <= 1, "crengine asked at most once per anchor and layout, not per paint")
+    T.eq(doc.text_calls + doc.box_calls, asked, "and for no word")
     -- The page the anchor gives really starts the old page's text.
     local anchor = store:load(first_id).page.anchor
     T.eq(anchor.from, "/body/w[66]")
@@ -476,6 +486,234 @@ T.case("another layout: an old note with an anchor shows a grey flag on the page
     T.falsy(moved_flag(), "no flag while KOReader lays the book out")
     reader.rolling.rendering_state = nil
     doc.size = 12
+end)
+
+-- The box { x1, y1, x2, y2 } of the red pixels of the screen above the red
+-- block every page has at its bottom, or nil.
+local function red_box()
+    local x1, y1, x2, y2
+    for y = 0, 719 do
+        for x = 0, 599 do
+            local c = rgb(screen, x, y)
+            if c[1] > 0xA0 and c[2] < 0x80 and c[3] < 0x80 then
+                x1, y1 = math.min(x1 or x, x), y1 or y
+                x2, y2 = math.max(x2 or x, x), y
+            end
+        end
+    end
+    return x1 and { x1, y1, x2 + 1, y2 + 1 }
+end
+
+local function near(got, want, msg)
+    T.truthy(got, (msg or "") .. ": no ink")
+    for i = 1, 4 do
+        T.truthy(math.abs(got[i] - want[i]) <= 3,
+            string.format("%s: side %d at %s, want %s", msg or "", i, tostring(got[i]), tostring(want[i])))
+    end
+end
+
+local RED = "#e03131"
+
+-- A stored note of page n of the layout shown with red boxes, each { x1,
+-- y1, x2, y2 }, that know their words and the page its place.
+local function red_note(n, boxes)
+    local Ink, X = require("kobodraw.ink"), require("kobodraw.excalidraw")
+    local note = assert(store:new_page(os.time(), book, { n = n, w = 600, h = 800, of = 30, layout = FlowingPage.layout(doc) }))
+    local els = {}
+    for i, b in ipairs(boxes) do
+        els[i] = X.box("r" .. n .. "_" .. i, "rectangle", RED, 2, b[1], b[2], b[3], b[4], 1, 1)
+    end
+    note:apply(Ink.change({}, els))
+    assert(store:save(note))
+    PageNotes.Pages.new(plugin, book):fill_page(n)
+    return store:load(note.id)
+end
+
+T.case("another layout: ink shows at the word it was drawn at, on the page that holds it, asked for once; back in its own it is where it was", function()
+    doc.size = 12
+    -- Page 14 draws word 1 of a line at 20..76 and word 2 at 86..570, line
+    -- 8 at 198..210. The box is round the start of word 2.
+    local note = red_note(14, { { 80, 194, 200, 214 } })
+    go_to(14)
+    paint()
+    local there = red_box()
+    near(there, { 79, 193, 201, 215 }, "in its own layout")
+    -- The same word at size 16: page 25, line 7, at 130..570 and 222..238.
+    doc.size = 16
+    T.eq((FakeDocument.flowed(14, 16, 12, 16, 600, 800)), 25)
+    go_to(14)
+    paint()
+    T.eq(red_box(), nil, "not on the old page number")
+    for __, n in ipairs({ 24, 26 }) do
+        go_to(n)
+        paint()
+        T.eq(red_box(), nil, "nor on the pages next to the word's")
+    end
+    T.eq(cre.page, 1, "crengine is back where it was")
+    go_to(25)
+    local words, loads, load = doc.box_calls, 0, store.load
+    store.load = function(...)
+        loads = loads + 1
+        return load(...)
+    end
+    paint()
+    -- 6 left of the word's start and 114 right of it, by its new width.
+    local kx = 440 / 484
+    near(red_box(), { 130 - 6 * kx - 1, 222 - 4 * 16 / 12 - 1, 130 + 114 * kx + 1, 222 + 16 * 16 / 12 + 1 }, "at its word")
+    T.eq(doc.box_calls - words, 1, "one word looked up")
+    paint()
+    paint()
+    T.eq(doc.box_calls - words, 1, "and not again per paint")
+    T.eq(loads, 0, "its note was read for the page before")
+    store.load = load
+    -- Being laid out again: nothing.
+    reader.rolling.rendering_state = 1
+    paint()
+    T.eq(red_box(), nil)
+    reader.rolling.rendering_state = nil
+    -- A page note of this layout goes over it; the pen's page is its own.
+    T.eq(overlay.shown[25], nil, "it is no note of this page")
+    T.eq(store:book_pages(book, FlowingPage.layout(doc))[25], nil)
+    -- Changed from elsewhere while it shows: the hub moves it.
+    local got = store:load(note.id)
+    local X, Ink = require("kobodraw.excalidraw"), require("kobodraw.ink")
+    got:apply(Ink.change({ got.elements[1] }, { X.moved(got.elements[1], 100, 0, 5) }, true))
+    assert(store:save(got))
+    paint()
+    PageOverlay.changed(book, 14)
+    paint()
+    near(red_box(), { 130 + 94 * kx - 1, 222 - 4 * 16 / 12 - 1, 130 + 214 * kx + 1, 222 + 16 * 16 / 12 + 1 },
+        "moved: by its old word, as far as it was moved")
+    -- Back: exactly the page as it was, once.
+    got = store:load(note.id)
+    got:apply(Ink.change({ got.elements[1] }, { X.moved(got.elements[1], -100, 0, 6) }, true))
+    assert(store:save(got))
+    PageOverlay.changed(book, 14)
+    doc.size = 12
+    go_to(14)
+    paint()
+    T.same(red_box(), there, "where it was drawn")
+    store:delete(note.id)
+    Env.check_errors()
+end)
+
+T.case("another layout: margin ink keeps its distance from the edge, ink beside the page shows its flag, a page without words keeps its place", function()
+    doc.size = 12
+    local note = red_note(14, { { 4, 198, 14, 210 }, { 650, 300, 690, 340 } })
+    doc.size = 16
+    go_to(25)
+    paint()
+    -- Beside word 1 of its line, whose place in the book is a little
+    -- earlier: line 7 again.
+    near(red_box(), { 3, 221, 15, 239 }, "in the margin")
+    T.falsy(overlay.placed.entry.left)
+    -- The one beside the page goes with its own line, further on.
+    local at = FakeDocument.flowed(14, 24, 12, 16, 600, 800)
+    go_to(at)
+    paint()
+    T.truthy(overlay.placed.entry and overlay.placed.entry.right, "a flag at the right edge")
+    store:delete(note.id)
+    doc.size = 12
+    doc.no_words = true
+    note = red_note(14, { { 300, 200, 340, 240 } })
+    doc.no_words = nil
+    doc.size = 16
+    go_to(FlowingPage.anchor_page(doc, FlowingPage.layout(doc), note.page.anchor.from))
+    paint()
+    near(red_box(), { 299, 199, 341, 241 }, "on the page that holds the start of its own")
+    store:delete(note.id)
+    doc.size = 12
+    Env.check_errors()
+end)
+
+T.case("another layout: ink of two layouts on one page; one that cannot be read, a word crengine cannot give, a failure: the rest shows", function()
+    doc.size = 12
+    local one = red_note(14, { { 80, 194, 200, 214 } })
+    doc.size = 14
+    local at14, k14 = FakeDocument.flowed(14, 16, 12, 14, 600, 800)
+    local y14 = 30 + 28 * (math.floor((k14 + 1) / 2) - 1)
+    local two = red_note(at14, { { 300, y14 + 60, 340, y14 + 70 } })
+    doc.size = 16
+    go_to(25)
+    paint()
+    T.eq(#overlay.placed.list, 2)
+    local n2 = FakeDocument.flowed(at14, k14 + 4, 14, 16, 600, 800)
+    T.eq(n2, 25, "both on this page")
+    T.eq(#overlay.placed.entry.note.elements, 2)
+    -- Their place gone from the book.
+    local real = cre.getWordBoxesFromPositions
+    cre.getWordBoxesFromPositions = function() return {} end
+    PageOverlay.changed(book)
+    paint()
+    T.eq(red_box(), nil)
+    cre.getWordBoxesFromPositions = function() error("crengine") end
+    PageOverlay.changed(book)
+    paint()
+    T.falsy(overlay.failed, "the page notes still show")
+    T.eq(cre.page, 1, "crengine is back where it was")
+    cre.getWordBoxesFromPositions = real
+    -- One note is broken.
+    local load = store.load
+    store.load = function(self, id, ...)
+        if id == two.id then return nil, "broken", "invalid" end
+        return load(self, id, ...)
+    end
+    PageOverlay.changed(book)
+    paint()
+    T.eq(#overlay.placed.entry.note.elements, 1)
+    store.load = load
+    store:delete(one.id)
+    store:delete(two.id)
+    doc.size = 12
+end)
+
+T.case("all pages on one canvas: ink of another layout shows at its word, is no part of the page's note, and writes nothing", function()
+    settings:set("page_notes", "column")
+    doc.size = 12
+    local note = red_note(14, { { 80, 194, 200, 214 } })
+    doc.size = 16
+    local layout = FlowingPage.layout(doc)
+    go_to(25)
+    local files = #store:book_page_ids(book)
+    PageNotes.open(plugin, { asked = true, page = 25, whole = true })
+    Env.tick()
+    Env.advance(1)
+    local c = Canvas.current()
+    T.truthy(c.column)
+    local function red_at(x, y)
+        local p = rgb(c.canvas_bb, math.floor(x), math.floor(y))
+        return p[1] > 0xA0 and p[2] < 0x80 and p[3] < 0x80
+    end
+    -- The left side of the box, at 130 - 6 * 440 / 484, in the page at
+    -- the reader's scale.
+    local function shows()
+        for x = 121, 127 do
+            if red_at(x, 230) then return true end
+        end
+        return false
+    end
+    T.truthy(shows(), "the first page of the canvas")
+    T.eq(#c.note.elements, 0, "not in its note")
+    -- The old note of page 3 cannot follow (tell_unplaced).
+    Env.dismiss("info")
+    -- It comes and goes with its page.
+    key("RPgFwd")
+    key("RPgFwd")
+    Env.advance(1)
+    T.falsy(shows())
+    key("RPgBack")
+    key("RPgBack")
+    Env.advance(1)
+    T.truthy(shows(), "back")
+    close(c)
+    Env.advance(3)
+    T.eq(#store:book_page_ids(book), files, "no file written")
+    T.eq(store:book_pages(book, layout)[25], nil)
+    T.eq(#store:load(note.id).elements, 1)
+    store:delete(note.id)
+    settings:set("page_notes", "page")
+    doc.size = 12
+    Env.check_errors()
 end)
 
 T.case("an empty note of another layout (only highlights, or wiped) costs no lookup and shows no flag", function()
@@ -551,7 +789,15 @@ T.case("a note without an anchor and picture gets both when its layout shows aga
     T.eq(got.page.anchor and got.page.anchor.from, "/body/w[165]", "where page 6 starts")
     T.truthy(store:page_picture(got), "and its picture")
     T.eq(#got.elements, 1, "the ink as it was")
+    T.same({ got.elements[1].id, got.elements[1].x, got.elements[1].width }, { "r1", 0, 5 })
+    local WordAnchor = require("kobodraw.word_anchor")
+    T.eq(WordAnchor.of(got.elements[1]).from, "/s[12]/p[6]/l[1]/w[1].0", "its ink the word it lies at")
     T.truthy(require("util").arrayContains(sent, old.id), "sent to the hub")
+    local times = 0
+    for __, id in ipairs(sent) do
+        times = times + (id == old.id and 1 or 0)
+    end
+    T.eq(times, 1, "once, for all of it")
     plugin.shared.sync.send_saved = send_saved
     doc.size = 16
     go_to(10)
@@ -564,6 +810,84 @@ T.case("a note without an anchor and picture gets both when its layout shows aga
     T.truthy(found, "listed at the page that holds it now: " .. table.concat(texts, ", "))
     doc.size = 12
     store:delete(old.id)
+end)
+
+T.case("old ink gets its words when its layout shows: not in a note the canvas holds, moved ink anew, nothing written when nothing is lacking", function()
+    doc.size = 12
+    local WordAnchor = require("kobodraw.word_anchor")
+    local Ink, X = require("kobodraw.ink"), require("kobodraw.excalidraw")
+    local layout = FlowingPage.layout(doc)
+    local pages = PageNotes.Pages.new(plugin, book)
+    local note = assert(store:new_page(os.time(), book, { n = 14, w = 600, h = 800, of = 30, layout = layout }))
+    note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 2, 100, 200, 140, 215, 1, 1),
+        X.box("r2", "rectangle", "#1e1e1e", 2, 100, 300, 140, 315, 1, 1), X.box("r3", "rectangle", "#1e1e1e", 2, 100, 400, 140, 415, 1, 1) }))
+    assert(store:save(note))
+    go_to(14)
+    local c = open_page()
+    T.eq(c.note.id, note.id)
+    local held = c.note
+    pages:fill_page(14, { picture = false })
+    T.eq(WordAnchor.of(held.elements[1]), nil, "the canvas's note is left alone")
+    T.truthy(store:load(note.id).page.anchor, "its page block is filled in")
+    close(c)
+    local got = store:load(note.id)
+    T.eq(#got.elements, 3)
+    for i, line in ipairs({ 8, 12, 16 }) do
+        T.eq(got.elements[i].id, "r" .. i, "in their order")
+        T.eq(WordAnchor.of(got.elements[i]).from, "/s[12]/p[14]/l[" .. line .. "]/w[2].0")
+    end
+    T.falsy(got:can_undo(), "no undo step")
+    -- One moved on the Mac.
+    got:apply(Ink.change({ got.by_id.r1 }, { X.moved(got.by_id.r1, 0, 48, 5) }, true))
+    assert(store:save(got))
+    T.eq(store:book_pages(book, layout)[14].loose, 1)
+    pages:fill_page(14, { picture = false })
+    got = store:load(note.id)
+    T.eq(WordAnchor.of(got.by_id.r1).from, "/s[12]/p[14]/l[10]/w[2].0", "the word it lies at now")
+    -- An index from before: read once, not written.
+    pages:fill_page(14)
+    for __, s in pairs(store.summaries) do
+        if s.id == note.id then s.placed, s.loose = nil, nil end
+    end
+    local saves, save = 0, store.save
+    store.save = function(...) saves = saves + 1 return save(...) end
+    overlay.layout_told = nil
+    paint()
+    for __ = 1, 3 do
+        Env.advance(PageNotes.PICTURE_WAIT)
+        Env.tick()
+    end
+    store.save = save
+    T.eq(saves, 0, "needs nothing, is not written")
+    local p = store:book_pages(book, layout)[14]
+    T.same({ p.placed, p.loose }, { 3, 0 }, "but known now")
+    store:delete(note.id)
+end)
+
+T.case("a font size changed right after the canvas closed: the note has its anchor", function()
+    doc.size = 12
+    local layout = FlowingPage.layout(doc)
+    go_to(11)
+    local c = open_page()
+    Env.stroke({ 60, 250, 120, 280, 180, 250 })
+    local id = c.note.id
+    c:onClose()
+    doc.size = 16
+    local note = store:load(id)
+    T.eq(note.page.layout, layout)
+    T.eq(note.page.anchor and note.page.anchor.from, "/body/w[330]", "where page 11 started")
+    T.eq(note.page.picture, nil, "the picture waits")
+    for __ = 1, 3 do
+        Env.advance(PageNotes.PICTURE_WAIT)
+        Env.tick()
+    end
+    T.eq(store:load(id).page.picture, nil, "and is not made of another layout's page")
+    go_to(19)
+    paint()
+    local __, texts = page_items()
+    T.truthy(require("util").arrayContains(texts, "p. 19 (written in another layout)"), table.concat(texts, ", "))
+    doc.size = 12
+    store:delete(id)
 end)
 
 T.case("the canvas closed while the Mac was connected: the picture made after it goes there too, once", function()
@@ -607,6 +931,334 @@ T.case("deleting the whole note of the book deletes the notes of every layout an
     T.eq(io.open(path, "rb"), nil, "and its picture")
     T.eq(#store:book_page_ids(book), 0, "every page note of the book")
     doc.size = 12
+end)
+
+T.case("the book's line in the notes list: the page written on last where its ink is now; ink without a place on its own picture; while the book is laid out again, the sheet and why", function()
+    reader.kobodraw = plugin
+    settings:set("page_notes", "column")
+    doc.size = 12
+    local layout = FlowingPage.layout(doc)
+    local Ink, X = require("kobodraw.ink"), require("kobodraw.excalidraw")
+    local function page_note(n, at, anchor)
+        local note = assert(store:new_page(at, book, { n = n, w = 600, h = 800, of = 30, layout = layout, anchor = anchor }))
+        note:apply(Ink.change({}, { X.freedraw("n" .. n, "#1e1e1e", 2, { 300, 340, 380 }, { 300, 310, 300 }, { 0.5, 0.5, 0.5 }, 1, 1) }))
+        assert(store:save(note))
+        return note
+    end
+    local function from_list()
+        plugin:open_book_entry(book, store:find_book(book))
+        Env.tick()
+        Env.tick()
+        return Canvas.current()
+    end
+    local last = page_note(8, os.time() + 100, { from = "/body/w[231]" })
+    go_to(2)
+    local c = from_list()
+    T.eq(c and c.note.id, last.id, "its own page while its layout shows")
+    T.eq(c.view.x, 0, "the whole page on the screen")
+    close(c)
+    doc.size = 16
+    go_to(2)
+    c = from_list()
+    T.truthy(c and c.column)
+    T.eq(c:middle_page(), 14, "in another layout at the page its ink is on now (its own page starts on 13)")
+    T.eq(#c.column.held[14].placed.elements, 1, "and shows it")
+    T.eq(reader:getCurrentPage(), 14)
+    close(c)
+    -- One page at a time: the note itself, on its picture.
+    settings:set("page_notes", "page")
+    c = from_list()
+    T.eq(c and c.note.id, last.id)
+    T.eq(c.pages, nil)
+    Env.dismiss("info")
+    close(c)
+    settings:set("page_notes", "column")
+    -- Laid out again: the sheet alone, and why.
+    reader.rolling.rendering_state = 1
+    c = from_list()
+    T.truthy(c and not c.pages and not c.note.page, "the sheet alone")
+    T.truthy(has_text(Messages.book_pages_rendering()), "and why it is empty")
+    Env.dismiss("info")
+    close(c)
+    reader.rolling.rendering_state = nil
+    view.view_mode = "scroll"
+    c = from_list()
+    T.truthy(has_text(Messages.book_pages_mode()), "scroll mode")
+    Env.dismiss("info")
+    close(c)
+    view.view_mode = "page"
+    -- No place in the text known, or none for its ink: the note itself.
+    for __, id in ipairs(store:book_page_ids(book)) do
+        store:delete(id)
+    end
+    local lost = page_note(8, os.time() + 100)
+    c = from_list()
+    T.eq(c and c.note.id, lost.id, "the ink shows")
+    T.eq(c.pages, nil, "on the picture of its page, or white and why")
+    T.truthy(has_text(Messages.no_page_picture()))
+    Env.dismiss("info")
+    close(c)
+    store:delete(lost.id)
+    local own = store:find_book(book)
+    if own then store:delete(own) end
+    settings:set("page_notes", "page")
+    doc.size = 12
+    Env.check_errors()
+end)
+
+T.case("a font change with ink that knows no word says that it is kept; not as a book opens, not for ink that follows", function()
+    doc.size = 12
+    local note = red_note(14, { { 80, 194, 200, 214 } })
+    for __, id in ipairs(store:book_page_ids(book)) do
+        if id ~= note.id then store:delete(id) end
+    end
+    local old = red_note(9, { { 80, 194, 200, 214 } })
+    for __, el in ipairs(old.elements) do el.customData = nil end
+    assert(store:save(old))
+    local function shown(size)
+        local from = #Env.widgets_of("info") + 1
+        doc.size = size
+        paint()
+        Env.tick()
+        local all, told = Env.widgets_of("info"), false
+        for i = from, #all do
+            told = told or all[i].text == Messages.ink_not_placed(1)
+        end
+        Env.dismiss("info")
+        return told
+    end
+    plugin.shared.layouts_shown = nil
+    overlay.layout_told = nil
+    T.eq(shown(16), false, "the first layout of the session")
+    T.eq(shown(14), true, "one page cannot follow")
+    T.eq(shown(14), false, "once")
+    -- A reader made anew, as after partial rerendering.
+    overlay.layout_told = nil
+    T.eq(shown(14), false)
+    T.eq(shown(12), false, "its own layout")
+    Env.advance(3)
+    T.eq(shown(16), false, "and now it knows its word")
+    T.truthy(Messages.ink_not_placed(3):find("on 3 pages", 1, true))
+    store:delete(note.id)
+    store:delete(old.id)
+    doc.size = 12
+end)
+
+-- A stored note of page n of the layout shown, last changed at `at`
+-- (seconds), its elements without words and the page without its place.
+local function old_note(n, at, els)
+    local note = assert(store:new_page(at, book, { n = n, w = 600, h = 800, of = 30, layout = FlowingPage.layout(doc) }))
+    note:apply(require("kobodraw.ink").change({}, els))
+    assert(store:save(note))
+    return note
+end
+
+local function red(id, x1, y1, x2, y2, ms)
+    return require("kobodraw.excalidraw").box(id, "rectangle", RED, 2, x1, y1, x2, y2, 1, ms or 1)
+end
+
+local function wipe()
+    for __, id in ipairs(store:book_page_ids(book)) do store:delete(id) end
+    local own = store:find_book(book)
+    if own then store:delete(own) end
+    Env.dismiss("info")
+    doc.size = 12
+end
+
+-- Shows the book at `size` and gives how many messages about ink that
+-- cannot follow showed, and the last one's text.
+local function said(fn)
+    local from, count, text = #Env.widgets_of("info") + 1, 0, nil
+    fn()
+    Env.tick()
+    local all = Env.widgets_of("info")
+    for i = from, #all do
+        if all[i].text:find("cannot follow the text", 1, true) then
+            count, text = count + 1, all[i].text
+        end
+    end
+    Env.dismiss("info")
+    return count, text
+end
+
+local function change_font(size)
+    doc.size = size
+    paint()
+end
+
+T.case("old ink that got its words does not undo what the Mac changed meanwhile", function()
+    wipe()
+    local X, Ink = require("kobodraw.excalidraw"), require("kobodraw.ink")
+    local now = os.time() * 1000
+    local note = old_note(14, os.time() - 1000, { red("a", 100, 200, 140, 215, now - 900000), red("b", 100, 300, 140, 315, now - 900000) })
+    local mac = store:load(note.id)
+    mac:apply(Ink.change({ mac.by_id.a }, { X.moved(mac.by_id.a, 200, 0, now - 60000) }, true))
+    local t = mac:to_table()
+    t.elements, t.kobodraw.deleted = { mac.by_id.a }, { b = now - 60000 }
+    PageNotes.Pages.new(plugin, book):fill_page(14, { picture = false })
+    local got = store:load(note.id)
+    T.eq(select(2, require("kobodraw.word_anchor").counts(got)), 0, "both know their words")
+    got:merge_document(t)
+    T.eq(got.by_id.a.x, 300, "moved on the Mac")
+    T.eq(got.by_id.b, nil, "deleted on the Mac")
+    wipe()
+end)
+
+T.case("words found in the background send nothing and do not change which page was written on last", function()
+    wipe()
+    settings:set("page_notes", "column")
+    reader.kobodraw = plugin
+    local now = os.time()
+    local first = old_note(20, now - 50000, { red("o", 100, 200, 140, 215, (now - 50000) * 1000) })
+    local last = old_note(8, now - 100, { red("p", 100, 200, 140, 215, (now - 100) * 1000) })
+    go_to(2)
+    overlay.layout_told = nil
+    paint()
+    for __ = 1, 6 do Env.advance(1.1) Env.tick() end
+    local note = store:load(first.id)
+    T.truthy(note.page.anchor and note.page.picture, "filled in after the other")
+    T.truthy(note.updated > store:load(last.id).updated - 1, "a change of the note")
+    local function opened()
+        plugin:open_book_entry(book, store:find_book(book))
+        Env.tick()
+        Env.tick()
+        local c = Canvas.current()
+        local n = c:middle_page()
+        close(c)
+        return n
+    end
+    T.eq(opened(), 8)
+    -- Entries of an index from before it kept that time.
+    for __, s in pairs(store.summaries) do s.written = nil end
+    go_to(2)
+    T.eq(opened(), 8, "looked up")
+    -- Only the words lacking: saved, not a newer note, not sent.
+    note = store:load(first.id)
+    note.elements[1].customData = nil
+    assert(store:save(note))
+    local sync, sent = plugin.shared.sync, 0
+    local send = sync.send_saved
+    sync.send_saved = function() sent = sent + 1 end
+    PageNotes.Pages.new(plugin, book):fill_page(20)
+    sync.send_saved = send
+    T.eq(sent, 0)
+    T.eq(store:load(first.id).updated, note.updated)
+    T.truthy(require("kobodraw.word_anchor").of(store:load(first.id).elements[1]))
+    settings:set("page_notes", "page")
+    wipe()
+end)
+
+T.case("ink added to a note of another layout shows with ink it goes with, else the owner is told; so for ink from the Mac and pictures", function()
+    wipe()
+    plugin.shared.layouts_shown = nil
+    local X, Ink = require("kobodraw.excalidraw"), require("kobodraw.ink")
+    local note = red_note(14, { { 80, 194, 200, 214 } })
+    change_font(12)
+    T.eq((said(function() change_font(16) end)), 0, "all of it follows")
+    go_to(25)
+    paint()
+    T.eq(#overlay.placed.entry.note.elements, 1)
+    -- In the canvas on its picture: a stroke onto the box, then a far one.
+    local function write(points)
+        PageNotes.open_other(plugin, note.id, { whole = true })
+        Env.tick()
+        local c = Canvas.current()
+        Env.stroke(points)
+        Env.tick()
+        c:onClose()
+    end
+    T.eq((said(function() write({ 180, 204, 240, 230, 260, 204 }) end)), 0, "drawn onto the box")
+    paint()
+    T.eq(#overlay.placed.entry.note.elements, 2, "it shows with it")
+    local count, text = said(function() write({ 300, 500, 340, 520, 380, 500 }) end)
+    T.eq(count, 1, "told as the canvas closed")
+    T.eq(text, Messages.ink_not_placed(1))
+    T.eq((said(function() PageNotes.open_other(plugin, note.id, { whole = true }) Env.tick() Canvas.current():onClose() end)), 0,
+        "not again for the same")
+    T.eq((said(function() change_font(14) end)), 1, "and with the next layout")
+    -- The Mac adds to it, one element after the other: once.
+    local function hub(id, y)
+        local got = store:load(note.id)
+        got:apply(Ink.change({}, { red(id, 400, y, 420, y + 10) }))
+        assert(store:save(got))
+        store.on_hub_change(got)
+    end
+    T.eq((said(function() hub("m1", 600) hub("m2", 650) end)), 1, "from the Mac")
+    -- Back in its own layout every one of them gets its word.
+    change_font(12)
+    for __ = 1, 4 do Env.advance(1.1) Env.tick() end
+    T.eq(store:book_pages(book, FlowingPage.layout(doc))[14].unplaced, 0)
+    T.eq((said(function() change_font(16) end)), 0)
+    -- A picture beside ink that follows.
+    local got = store:load(note.id)
+    got:apply(Ink.change({}, { X.image("i1", "file", 200, 300, 100, 100, 1, 1) }))
+    assert(store:save(got))
+    T.eq((said(function() change_font(14) end)), 1, "a picture stays behind")
+    wipe()
+end)
+
+T.case("ink on something that is no word, as a note at the foot of the page, is told and not shown at a word far from it", function()
+    wipe()
+    local WordAnchor = require("kobodraw.word_anchor")
+    plugin.shared.layouts_shown, overlay.layout_told = nil, nil
+    change_font(12)
+    -- The text ends near 714; the block at the foot of the page is at
+    -- 740..780, from 460 on, and crengine gives a word of the last line there.
+    local note = red_note(14, { { 480, 745, 520, 775 }, { 80, 194, 200, 214 } })
+    T.eq(WordAnchor.of(note.elements[1]).none, true)
+    T.truthy(WordAnchor.of(note.elements[2]).from)
+    local p = store:book_pages(book, FlowingPage.layout(doc))[14]
+    T.same({ p.placed, p.loose, p.unplaced }, { 1, 0, 1 })
+    T.eq((said(function() change_font(16) end)), 1, "told")
+    local shown = 0
+    for n = 1, 30 do
+        go_to(n)
+        paint()
+        shown = shown + (overlay.placed.entry and #overlay.placed.entry.note.elements or 0)
+    end
+    T.eq(shown, 1, "only the ink at its word")
+    wipe()
+end)
+
+T.case("ink in the empty space after the text follows the last line, keeps its place across and stays on the page", function()
+    wipe()
+    local WordAnchor = require("kobodraw.word_anchor")
+    plugin.shared.layouts_shown = nil
+    -- A page whose text ends at 210, with nothing below it.
+    local text, draw = cre.getTextFromPositions, cre.drawCurrentPage
+    cre.getTextFromPositions = function(self, x0, y0, x1, y1, ...)
+        return text(self, x0, math.min(y0, 205), x1, math.min(y1, 205), ...)
+    end
+    cre.drawCurrentPage = function(self, bb, ...)
+        draw(self, bb, ...)
+        bb:paintRect(0, 211, 600, 589, Blitbuffer.COLOR_WHITE)
+    end
+    change_font(12)
+    local draws = #doc.draws
+    local note = red_note(15, { { 300, 400, 340, 420 }, { 300, 440, 340, 460 } })
+    cre.getTextFromPositions, cre.drawCurrentPage = text, draw
+    local a, b = WordAnchor.of(note.elements[1]), WordAnchor.of(note.elements[2])
+    T.truthy(a.from and a.side == "right", "a place at the last line")
+    T.eq(b.from, a.from)
+    T.truthy(#doc.draws - draws <= 2, "the page looked at once, besides its picture")
+    -- At size 16 its line is at 222: the ink keeps its height below it.
+    local PlacedInk = require("kobodraw.placed_ink")
+    doc.size = 16
+    local layout = FlowingPage.layout(doc)
+    local n = FlowingPage.anchor_page(doc, layout, a.from)
+    local list = PlacedInk.candidates(doc, layout, store:page_notes(book), n)
+    local got = PlacedInk.note(doc, layout, store, book, n, list, {})
+    T.eq(#got.elements, 2)
+    T.eq(got.elements[1].x, 300, "at the same place across the page")
+    T.near(got.elements[2].y - got.elements[1].y, 40 * 16 / 12, 0.1, "in one piece")
+    -- The line at the end of a page: both move up together.
+    local real = cre.getWordBoxesFromPositions
+    cre.getWordBoxesFromPositions = function() return { { x0 = 86, y0 = 700, x1 = 570, y1 = 716 } } end
+    got = PlacedInk.note(doc, layout, store, book, n, list, {})
+    cre.getWordBoxesFromPositions = real
+    T.near(got.elements[2].y - got.elements[1].y, 40 * 16 / 12, 0.1)
+    T.truthy(got.elements[2].y + got.elements[2].height <= 801 and got.elements[1].y > 600, "at the foot of the page")
+    wipe()
 end)
 
 Env.check_errors()

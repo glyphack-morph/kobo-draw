@@ -332,6 +332,56 @@ T.case("the notes list has one line per book; a book with page notes only gets o
     Env.check_errors()
 end)
 
+T.case("a book with ink on pages only: its line in the notes list opens the canvas at the page written on last, not an empty sheet", function()
+    local ink = { title = "Waves", authors = {}, file = Env.data_dir .. "/Waves.pdf", id = "md5-waves" }
+    io.open(ink.file, "wb"):close()
+    local r = PageReader.new_reader(Env, { file = ink.file, page = 2, title = "Waves", md5 = ink.id })
+    local p = KoboDraw:new{ ui = r }
+    r.kobodraw = p
+    Env.ReaderUI.instance = r
+    local function page_note(n, at)
+        local note = assert(store:new_page(at, p:open_book(), { n = n, w = 600, h = 840, of = 10 }))
+        note:apply(Ink.change({}, { stroke_el("w" .. n, 100, 100) }))
+        assert(store:save(note))
+        return note
+    end
+    local now = os.time()
+    page_note(7, now + 1)
+    local last = page_note(5, now + 2)
+    local function open_line()
+        p:show_browser()
+        Env.tick()
+        Env.tap_item("Waves")
+        Env.tick()
+        Env.tick()
+        return Canvas.current()
+    end
+    local c = open_line()
+    T.truthy(c and c.column, "the book canvas")
+    T.eq(c and c.note.id, last.id, "at the page written on last")
+    T.eq(r:getCurrentPage(), 5, "the reader went there")
+    local sx, sy = c.view:to_screen(140, 110)
+    T.truthy(sx > 0 and sx < 600 and sy > 0 and sy < 800, "the ink is on the screen")
+    T.truthy(PageReader.ink_at(c, math.floor(sx), math.floor(sy)), "and shows")
+    close(c)
+    T.eq(store:find_book(p:open_book()), nil, "no file for the sheet not shown")
+    -- Free sheet in Notes in this book is still the sheet.
+    p:book_notes_menu()[1].callback()
+    Env.tick()
+    c = Canvas.current()
+    T.eq(c and c.column.active, 0, "Free sheet opens the sheet")
+    -- A sheet with ink of its own comes first.
+    c.note:apply(Ink.change({}, { stroke_el("onsheet", 20, -200) }))
+    c.autosaver:mark_dirty()
+    close(c)
+    c = open_line()
+    T.eq(c and c.column.active, 0, "with ink on the sheet its line opens the sheet")
+    close(c)
+    NotesBrowser.delete_book(store, store:find_book(p:open_book()), p:open_book())
+    Env.ReaderUI.instance = reader
+    Env.check_errors()
+end)
+
 T.case("a book that is gone opens its sheet alone and says so", function()
     local gone = { title = "Lost", authors = {}, file = Env.data_dir .. "/Lost.pdf", id = "md5-lost" }
     local note = assert(store:create_book(os.time(), gone))
@@ -358,11 +408,12 @@ T.case("the gesture actions: the old book note action still opens the sheet, unl
     plugin:onDispatcherRegisterActions()
     Dispatcher.registerAction = real
     T.same(order, { "kobodraw_open", "kobodraw_book_note", "kobodraw_page_notes", "kobodraw_page_picture",
-        "kobodraw_page_ink" })
+        "kobodraw_page_ink", "kobodraw_page_pen" })
     T.eq(actions.kobodraw_page_notes.title, "Draw: draw on this page")
     T.truthy(actions.kobodraw_page_notes.reader, "offered in the Reader section")
     T.truthy(actions.kobodraw_page_picture.reader)
     T.truthy(actions.kobodraw_page_ink.reader)
+    T.truthy(actions.kobodraw_page_pen.reader)
     local old = actions.kobodraw_book_note
     -- KOReader's gesture manager lists an action only under a section it
     -- names (dispatcher.lua, Dispatcher:_addItem).

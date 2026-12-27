@@ -36,9 +36,12 @@ an anchor (where its page was in the text, book.lua) is placed on the
 page of the layout shown that holds the anchor's start (moved, through
 FlowingPage.anchor_page, which asks crengine once per anchor and layout,
 so a paint only looks it up). That page shows a grey flag under the
-right one for it, never its ink: the words moved, and old ink is never
-drawn over other text. Notes in this book lists it at that page. The
-first paint of each layout tells the plugin (opts.layout_shown) so the
+right one for it: the way to the note itself, the only place its ink can
+be changed. Notes in this book lists it at that page. The ink itself shows
+at the words it was drawn at, on the pages that hold them now
+(placed_ink.lua), under the page's own note. Ink that does not know its
+word (written before Draw kept them, its layout not shown since) is not
+painted: it would lie over other text. The first paint of each layout tells the plugin (opts.layout_shown) so the
 notes of that layout get their anchor and picture (PageNotes.fill_lacking).
 
 A page note's page lies at x 0..page.w, y 0..page.h in note units, so the
@@ -79,6 +82,7 @@ local Images = require("kobodraw.images")
 local Ink = require("kobodraw.ink")
 local PageBackdrop = require("kobodraw.page_backdrop")
 local PagePoint = require("kobodraw.page_point")
+local PlacedInk = require("kobodraw.placed_ink")
 local Renderer = require("kobodraw.render")
 
 local floor, max = math.floor, math.max
@@ -270,6 +274,12 @@ function PageOverlay.attach(opts)
         -- and layout they belong to: painted instead of the stored note
         -- while they hold strokes not saved yet (hold, release).
         held = {},
+        -- The ink of other layouts on the page last painted (placed_ink):
+        -- { page, layout, key (the notes it came from, PlacedInk.key),
+        -- list (their entries), entry (nil when none lies there) }, and
+        -- the notes loaded for it.
+        placed = nil,
+        placed_cache = {},
         failed = false,
     }, Overlay)
     ui.view:registerViewModule(PageOverlay.NAME, self)
@@ -293,6 +303,14 @@ function PageOverlay.changed(book, n)
                     showed = true
                 end
             end
+            -- A page of another layout: its ink may lie on any page.
+            for __, c in ipairs(o.placed and o.placed.list or {}) do
+                if n == nil or c.n == n then
+                    o.placed, o.placed_cache = nil, {}
+                    showed = true
+                    break
+                end
+            end
             -- A held note is the pen's until it is saved: it is marked, and
             -- page_ink.lua takes the stored note again before it saves.
             for __, entry in pairs(o.held) do
@@ -303,6 +321,17 @@ function PageOverlay.changed(book, n)
         end
     end
     return showed
+end
+
+-- Ends the hold of page n of `layout` of `book` in every open reader, once
+-- its note was saved without one (PageInk.retry).
+function PageOverlay.release_all(book, n, layout)
+    for o in pairs(attached) do
+        local shown = o:book_now()
+        if shown and Book.match(shown, book) then
+            o:release(n, layout)
+        end
+    end
 end
 
 function Overlay:book_now()
@@ -357,8 +386,9 @@ function Overlay:paint(bb, x, y)
                 keep[place.page] = entry
             end
             local others = moved[place.page] ~= nil
-            if entry or others then
-                self:paint_page(bb, place, entry, others)
+            local placed = layout and self:placed_entry(document, layout, book, notes, place.page)
+            if entry or others or placed then
+                self:paint_page(bb, place, entry, others, placed)
             end
         end
     end
@@ -368,6 +398,40 @@ function Overlay:paint(bb, x, y)
         end
     end
     self.shown = keep
+end
+
+-- The ink of other layouts that lies on `page` of the layout shown, as an
+-- entry { note, left, right }, or nil. Worked out at the first paint of a
+-- page and kept while that page shows and none of its notes changes. A
+-- failure is logged and the page shows without it.
+function Overlay:placed_entry(document, layout, book, notes, page)
+    -- Ink the pen wrote in another layout whose save failed so far.
+    local held = {}
+    for __, h in pairs(self.held) do
+        if h.layout and h.layout ~= layout and h.note then
+            held[#held + 1] = { id = h.id, n = h.n, layout = h.layout, note = h.note }
+        end
+    end
+    local list = PlacedInk.candidates(document, layout, notes, page, held)
+    local key = PlacedInk.key(list)
+    local p = self.placed
+    if p and p.page == page and p.layout == layout and p.key == key then
+        return p.entry
+    end
+    p = { page = page, layout = layout, key = key, list = list }
+    self.placed = p
+    local ok, note = pcall(PlacedInk.note, document, layout, self.store, book, page, list, self.placed_cache,
+        self.settings:get("debug_log"))
+    if not ok then
+        logger.warn("kobodraw: the ink of other layouts on page", page, "is not shown:", note)
+    elseif note then
+        local renderer = self.renderer
+        renderer:set_multipliers(self.settings:get("width_multiplier"), self.settings:get("pen_multiplier"))
+        note.measure_text = function(el) return renderer:measure_text(el) end
+        local left, right = PageOverlay.sides(note, note.page)
+        p.entry = { note = note, left = left, right = right }
+    end
+    return p.entry
 end
 
 -- What a page shows of the note `id`. A note that does not load (or is no
@@ -396,9 +460,10 @@ function Overlay:entry(id, note)
         images = Images.new(CanvasPictures.copy_options(store, id, screen:getWidth(), screen:getHeight())) }
 end
 
--- Paints at `place` the note `entry` (load; nil for none) with its flags,
--- and the flag of notes written in another layout when `others`.
-function Overlay:paint_page(bb, place, entry, others)
+-- Paints at `place` the ink of other layouts there (`placed`, placed_entry;
+-- nil for none), over it the note `entry` (load; nil for none), the flags of
+-- both, and the flag of notes written in another layout when `others`.
+function Overlay:paint_page(bb, place, entry, others, placed)
     local native = PageBackdrop.size(self.ui.document, place.page)
     entry = entry or {}
     local note = entry.note
@@ -408,6 +473,9 @@ function Overlay:paint_page(bb, place, entry, others)
         return
     end
     local r = self.renderer
+    if placed then
+        r:draw(bb, placed.note, PageOverlay.view(place, native.w, placed.note.page), x, y, w, h, Renderer.KEEP)
+    end
     if note then
         r.images = entry.images
         r:hide(entry.hidden)
@@ -420,11 +488,11 @@ function Overlay:paint_page(bb, place, entry, others)
     local mm = px_per_mm()
     local __, top = view:to_screen(0, 0)
     local color = r:color(PageOverlay.FLAG_COLOR)
-    if entry.left then
+    if entry.left or placed and placed.left then
         local fx, fy, fw, fh = PageOverlay.flag_rect("left", x, y, w, top, mm)
         r:fill(bb, fx, fy, fw, fh, color)
     end
-    if entry.right then
+    if entry.right or placed and placed.right then
         local fx, fy, fw, fh = PageOverlay.flag_rect("right", x, y, w, top, mm)
         r:fill(bb, fx, fy, fw, fh, color)
     end

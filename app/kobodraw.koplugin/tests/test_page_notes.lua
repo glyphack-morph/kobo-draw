@@ -155,7 +155,7 @@ T.case("new_page is not on disk until its first save, then it is found", functio
     T.truthy(other.id ~= held.id, "create skips a held id")
     assert(s:save(note))
     T.eq(s:find_page(BOOK, 41), note.id)
-    T.same(s:book_pages(BOOK), { [41] = { id = note.id, empty = true } })
+    T.same(s:book_pages(BOOK), { [41] = { id = note.id, empty = true, updated = note.updated } })
     T.eq(s:find_book(BOOK), nil, "a page note is not the book's note")
     os.execute('rm -rf "' .. dir .. '"')
 end)
@@ -187,8 +187,8 @@ T.case("book_pages follows saves, erasing and deletes without decoding notes", f
     assert(s:save(p7))
     local op = assert(s:new_page(1762700003, OTHER, PAGE, random))
     assert(s:save(op))
-    T.same(s:book_pages(BOOK), { [41] = { id = p41.id, empty = false }, [7] = { id = p7.id, empty = true } })
-    T.same(s:book_pages(OTHER), { [41] = { id = op.id, empty = true } })
+    T.same(s:book_pages(BOOK), { [41] = { id = p41.id, empty = false, updated = p41.updated, written = 1 }, [7] = { id = p7.id, empty = true, updated = p7.updated } })
+    T.same(s:book_pages(OTHER), { [41] = { id = op.id, empty = true, updated = op.updated } })
     T.eq(s:find_book(BOOK), book_note.id, "the book's note is still its own")
     -- After the first call no note is decoded and the folder is not listed.
     local loads, lists = 0, 0
@@ -202,7 +202,7 @@ T.case("book_pages follows saves, erasing and deletes without decoding notes", f
     -- The last element erased.
     p41:apply(Ink.change({ p41.elements[1] }, {}))
     assert(s:save(p41))
-    T.same(s:book_pages(BOOK)[41], { id = p41.id, empty = true })
+    T.same(s:book_pages(BOOK)[41], { id = p41.id, empty = true, updated = p41.updated })
     -- Deleted.
     s:delete(p7.id)
     T.eq(s:book_pages(BOOK)[7], nil)
@@ -215,7 +215,7 @@ T.case("book_pages follows saves, erasing and deletes without decoding notes", f
     local again = new_store(dir)
     local l2 = 0
     again.load = function(self, id) l2 = l2 + 1; return load(self, id) end
-    T.same(again:book_pages(BOOK), { [41] = { id = p41.id, empty = true } })
+    T.same(again:book_pages(BOOK), { [41] = { id = p41.id, empty = true, updated = p41.updated } })
     T.eq(l2, 0, "the index is enough")
     os.execute('rm -rf "' .. dir .. '"')
 end)
@@ -236,11 +236,11 @@ T.case("a flowing book has a note of each page of each layout; the picture goes 
     assert(s:save(b3))
     local fixed = assert(s:new_page(1762700003, BOOK, { n = 3, w = 600, h = 800 }, random))
     assert(s:save(fixed))
-    T.same(s:book_pages(BOOK, A), { [3] = { id = a3.id, empty = false } })
-    T.same(s:book_pages(BOOK, B), { [3] = { id = b3.id, empty = true } })
-    T.same(s:book_pages(BOOK), { [3] = { id = fixed.id, empty = true } }, "fixed pages have no layout")
+    T.same(s:book_pages(BOOK, A), { [3] = { id = a3.id, empty = false, updated = a3.updated, placed = 0, loose = 1, unplaced = 1, written = 1 } })
+    T.same(s:book_pages(BOOK, B), { [3] = { id = b3.id, empty = true, updated = b3.updated, placed = 0, loose = 0, unplaced = 0 } })
+    T.same(s:book_pages(BOOK), { [3] = { id = fixed.id, empty = true, updated = fixed.updated } }, "fixed pages have no layout")
     T.eq(s:find_page(BOOK, 3, B), b3.id)
-    T.same(new_store(dir):page_notes(BOOK)[A], { [3] = { id = a3.id, empty = false } }, "the index keeps the layout")
+    T.same(new_store(dir):page_notes(BOOK)[A], { [3] = { id = a3.id, empty = false, updated = a3.updated, placed = 0, loose = 1, unplaced = 1, written = 1 } }, "the index keeps the layout")
     write(s:old_page_picture(a3.id), "png")
     s:delete(a3.id)
     T.eq(io.open(s:old_page_picture(a3.id), "rb"), nil, "the picture is deleted with the note")
@@ -266,7 +266,7 @@ T.case("find_page with two books and notes that cannot be read", function()
     T.eq(s:find_page(BOOK, 9), p9.id)
     T.eq(s:find_page({ file = OTHER.file }, 41), theirs.id, "by file")
     T.eq(s:find_page(BOOK, 10), nil)
-    T.same(s:book_pages(BOOK)[41], { id = mine.id, empty = false }, "an unreadable page is not empty")
+    T.same(s:book_pages(BOOK)[41], { id = mine.id, empty = false, updated = mine.updated }, "an unreadable page is not empty")
     -- A page note that loads wins over one that does not.
     local good = Ink.new_note{ id = "20261101-000000-good", name = "copy", created = 1, updated = 1, clock = clock,
         book = BOOK, page = PAGE }
@@ -535,7 +535,7 @@ T.case("a page with only highlights counts as empty: listed empty, not counted a
     hl:apply_quiet(Ink.change({}, { rect }))
     T.truthy(hl:is_empty(), "nothing of the owner's")
     assert(s:save(hl))
-    T.same(s:book_pages(BOOK)[41], { id = hl.id, empty = true })
+    T.same(s:book_pages(BOOK)[41], { id = hl.id, empty = true, updated = hl.updated })
     local listed = s:list()
     T.eq(listed[1].empty, true, "list says it is empty")
     local ids, written = s:book_page_ids(BOOK)

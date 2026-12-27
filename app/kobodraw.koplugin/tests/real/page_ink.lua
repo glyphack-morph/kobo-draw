@@ -250,6 +250,51 @@ local function main(ui)
         end)
     end
 
+    T.case("the pen as a highlighter: a stroke over words makes a KOReader highlight on the page and nothing in the note", function()
+        if not PageNotes.ink_on(plugin) then
+            settings:set("pen_on_page", true)
+            plugin:pen_settings_changed()
+        end
+        ui:handleEvent(Event:new("GotoPage", START + 1))
+        wait(1)
+        settings:set("page_pen", "highlight")
+        local before, list = #ui.annotation.annotations, pages()
+        local had = list[START + 1] and #store:load(list[START + 1].id).elements or 0
+        local pl = place_of(START + 1)
+        local clean = D.grab()
+        -- Down the page until a stroke meets text.
+        local y
+        for i = 3, 12 do
+            y = math.floor(pl.y + math.min(pl.h, SH) * i / 16)
+            D.stroke_path(TOOL_PEN, 1, { { math.floor(pl.x + pl.w * 0.3), y }, { math.floor(pl.x + pl.w * 0.45), y },
+                { math.floor(pl.x + pl.w * 0.6), y } })
+            wait(4)
+            if #ui.annotation.annotations > before then break end
+        end
+        local item
+        for _, a in ipairs(ui.annotation.annotations) do
+            if a.drawer then item = a end
+        end
+        T.eq(#ui.annotation.annotations, before + 1, "no KOReader highlight")
+        note("highlighted:", item and item.text, item and item.color)
+        T.truthy(item and item.text and #item.text > 3)
+        list = pages()
+        local ink = 0
+        for _, el in ipairs(list[START + 1] and store:load(list[START + 1].id).elements or {}) do
+            if el.type == "freedraw" then ink = ink + 1 end
+        end
+        T.truthy(ink <= had, "the stroke went into the note")
+        UIManager:setDirty(ui, "full")
+        local now = D.grab()
+        T.truthy(D.differ(now, pl.x, y - 30, clean, pl.x, y - 30, math.min(pl.w, SW), 60) > 0.02, "it does not show")
+        shot("ink-highlight-" .. kind)
+        now:free()
+        clean:free()
+        settings:set("page_pen", "write")
+        ui:handleEvent(Event:new("GotoPage", START))
+        wait(1)
+    end)
+
     if kind == "epub" then
         T.case("scroll mode: said once, the pen is the reader's, nothing written", function()
             ui:handleEvent(Event:new("SetViewMode", "scroll"))

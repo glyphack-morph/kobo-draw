@@ -425,6 +425,32 @@ function Messages.page_notes_moved()
     return _("Notes written on this page with another layout of the book (font, margins or the like). They open on a picture of the page as it was.")
 end
 
+-- A book opened from the notes list (PageNotes.open_written) whose free
+-- sheet is empty while pages have ink that cannot show now: KOReader is
+-- laying the book out again; scroll mode or two pages side by side.
+function Messages.book_pages_rendering()
+    return _("The book is being laid out again after a change. The pages you wrote on show here once that is done, in a few seconds.")
+end
+
+function Messages.book_pages_mode()
+    return _("You wrote on pages of this book, and this is its empty free sheet. The pages cannot show here while the book is set to scroll or to two pages side by side. To change that: bottom menu, first tab, View Mode page, Two Columns off.")
+end
+
+-- The pen on the page switched by a gesture, to `mode` ("write" or
+-- "highlight").
+function Messages.page_pen(mode)
+    return mode == "highlight" and _("The pen highlights the words it goes over.") or _("The pen writes on the page.")
+end
+
+-- `n` pages of another layout hold something that has no place in the one
+-- shown: ink that does not know its word, or a picture
+-- (PageNotes.tell_unplaced, tell_gained).
+function Messages.ink_not_placed(n)
+    local first = n == 1 and _("Some of what is on 1 page was written or placed with another layout and cannot follow the text.")
+        or T(_("Some of what is on %1 pages was written or placed with another layout and cannot follow the text."), n)
+    return first .. " " .. _("It is kept: Draw > Notes in this book lists it, and it shows on the page again when the book has that layout again.")
+end
+
 -- Pen writes on the page, while the book shows no page the ink can go
 -- on (scroll mode, two pages side by side, laid out again, a PDF
 -- reflowed): said once, and the pen does what it does in KOReader.
@@ -434,7 +460,7 @@ end
 
 -- A stroke written on the page could not be saved into the page's note.
 function Messages.page_ink_not_saved(err)
-    return T(_("What you wrote on the page could not be saved yet: %1\nIt stays on the page and saving is tried again every few seconds while the book is open."), tostring(err))
+    return T(_("What you wrote on the page could not be saved yet: %1\nIt stays on the page and saving is tried again every few seconds until KOReader closes."), tostring(err))
 end
 
 -- A note of a page of a flowing book made with another layout, which has
@@ -446,6 +472,17 @@ end
 -- The Highlighter (canvas_highlight.lua): the stroke went over no text.
 function Messages.no_text_to_highlight()
     return _("No text under the stroke, so nothing was highlighted.")
+end
+
+-- The pen as a highlighter (PageInk:highlight): the book was laid out again
+-- while the pen was down, so the stroke lies on other words now.
+function Messages.highlight_relaid()
+    return _("The page was laid out again while you drew, so nothing was highlighted. Draw over the words again.")
+end
+
+-- KOReader took no highlight for the words under the stroke.
+function Messages.highlight_not_kept()
+    return _("KOReader could not add the highlight. Draw over the words again.")
 end
 
 -- Share by email.

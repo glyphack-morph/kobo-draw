@@ -40,6 +40,7 @@ local DeletedNotes = require("kobodraw.deleted_notes")
 local Discovery = require("kobodraw.discovery")
 local Excalidraw = require("kobodraw.excalidraw")
 local Help = require("kobodraw.help")
+local Highlights = require("kobodraw.highlights")
 local HighlightPages = require("kobodraw.highlight_pages")
 local ImageFiles = require("kobodraw.image_files")
 local Ink = require("kobodraw.ink")
@@ -129,6 +130,10 @@ local function shared()
     store.on_hub_change = function(note)
         if note.page then
             PageOverlay.changed(note.book, note.page.n)
+            local reader = PluginShare.kobodraw and PluginShare.kobodraw.reader
+            if reader then
+                PageNotes.tell_gained(reader, note.id, true)
+            end
         end
     end
     DeletedNotes.attach(store, {
@@ -222,6 +227,10 @@ function KoboDraw:init()
         self.highlight_pages = HighlightPages.new(self)
     end
     PageOverlay.attach(self:page_notes_opts())
+    -- The plugin's instance in the open reader, for changes from the hub.
+    if self.ui and self.ui.document then
+        self.shared.reader = self
+    end
     SleepSend.install(function(say) self:send_before_sleep(say) end)
 end
 
@@ -251,7 +260,10 @@ function KoboDraw:page_notes_opts()
     return { ui = self.ui, store = self.shared.store, settings = self.shared.settings,
         book = function() return self:open_book() end,
         open_other = function(id) PageNotes.open_other(self, id) end,
-        layout_shown = function(layout) PageNotes.fill_lacking(self, layout) end }
+        layout_shown = function(layout)
+            PageNotes.fill_lacking(self, layout)
+            PageNotes.tell_unplaced(self, layout)
+        end }
 end
 
 function KoboDraw:onDispatcherRegisterActions()
@@ -288,6 +300,12 @@ function KoboDraw:onDispatcherRegisterActions()
         category = "none",
         event = "KoboDrawPageInk",
         title = _("Draw: pen writes on the page on or off"),
+        reader = true,
+    })
+    Dispatcher:registerAction("kobodraw_page_pen", {
+        category = "none",
+        event = "KoboDrawPagePen",
+        title = _("Draw: pen writes or highlights on the page"),
         reader = true,
     })
 end
@@ -329,6 +347,9 @@ end
 -- The reader gives up the pen (what it wrote on the page is saved first).
 function KoboDraw:onCloseWidget()
     PageNotes.detach(self)
+    if self.shared.reader == self then
+        self.shared.reader = nil
+    end
 end
 
 -- The book closes: after the pen's ink is saved, the pages with
@@ -364,6 +385,22 @@ function KoboDraw:onKoboDrawPageInk()
         return false
     end
     self:toggle_page_ink()
+    return true
+end
+
+-- Turns the pen on the page into a highlighter or back (page_ink.lua): the
+-- Draw book menu entry and the Dispatcher action. Holds for the next stroke.
+function KoboDraw:toggle_page_pen()
+    local settings = self.shared.settings
+    settings:set("page_pen", settings:get("page_pen") == "highlight" and "write" or "highlight")
+end
+
+function KoboDraw:onKoboDrawPagePen()
+    if not (self:open_book() and Highlights.supported(self.ui)) then
+        return false
+    end
+    self:toggle_page_pen()
+    UIManager:show(InfoMessage:new{ text = Messages.page_pen(self.shared.settings:get("page_pen")), timeout = 2 })
     return true
 end
 
@@ -476,13 +513,14 @@ end
 -- Opens the note of the book in the reader: the book canvas at its free
 -- sheet, or the sheet alone where the book canvas cannot show
 -- (PageNotes.open_sheet), with the reader's place for the page stamp.
--- Closing it shows the reader again.
-function KoboDraw:open_book_note()
+-- Closing it shows the reader again. how (optional): from_list (from the
+-- notes list: at the page written on last when the sheet is empty).
+function KoboDraw:open_book_note(how)
     local book = self:open_book()
     if not book then
         return
     end
-    PageNotes.open_sheet(self, { stamp_ref = BookUI.here(self.ui, book) })
+    PageNotes.open_sheet(self, { stamp_ref = BookUI.here(self.ui, book), from_list = how and how.from_list })
 end
 
 -- Opens the note of the book in the reader alone, as an ordinary note,
@@ -527,6 +565,7 @@ end
 -- Opens the note of a book from the notes list or Open last note
 -- (`sheet`: the id of the book's own note, nil for a book with page notes
 -- only; `rotation` as for open_note): the book canvas at the free sheet,
+-- or at the page written on last when the sheet is empty,
 -- in the reader that shows the book, or once the book opened there (the
 -- reader's own instance of the plugin opens it then; this one may be the
 -- file manager's). When the book is no longer on the tablet the sheet
@@ -546,7 +585,7 @@ function KoboDraw:open_book_entry(book, sheet, rotation)
         UIManager:nextTick(function()
             local plugin = reader.kobodraw
             if plugin and plugin:open_book() then
-                plugin:open_book_note()
+                plugin:open_book_note({ from_list = true })
             end
         end)
     end, turn_back)
@@ -1082,7 +1121,8 @@ end
 -- PageBackdrop: the document page drawn under the ink, which the canvas
 -- frees when it closes), note (the note `id` already in memory, such as a
 -- page note not on disk yet: it is not loaded again), pages (the pages a
--- page canvas turns, page_notes.lua). The canvas keeps
+-- page canvas turns, page_notes.lua), on_closed (called when the canvas
+-- closed and saved). The canvas keeps
 -- opts as open_opts, so a speed test can open the note again the same way
 -- (test_opts).
 function KoboDraw:open_note(id, opts)
@@ -1129,6 +1169,7 @@ function KoboDraw:open_note(id, opts)
         settings = s.settings,
         rotation_before = opts.rotation,
         on_notes = function(rotation) self:show_browser(rotation) end,
+        on_closed = opts.on_closed,
         on_exit = not from_book and function() self:show_home() end or nil,
         on_menu = self:menu_opener(),
         on_share = function(shared_note, ids) self:share(shared_note, ids) end,
@@ -1433,6 +1474,7 @@ function KoboDraw:draw_menu()
         separator = true,
     })
     add(book_items[3])
+    add(book_items[4])
     add({
         text = _("Settings"),
         sub_item_table_func = function() return self:safe_menu(self.settings_menu) end,
@@ -1462,6 +1504,13 @@ function KoboDraw:book_menu_items()
             keep_menu_open = true,
             callback = function() self:toggle_page_ink() end,
         },
+        Highlights.supported(self.ui) and {
+            text = _("Pen highlights on the page"),
+            enabled_func = function() return self.shared.settings:get("pen_on_page") == true end,
+            checked_func = function() return self.shared.settings:get("page_pen") == "highlight" end,
+            keep_menu_open = true,
+            callback = function() self:toggle_page_pen() end,
+        } or nil,
     }
 end
 

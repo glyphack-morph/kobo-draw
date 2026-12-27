@@ -715,13 +715,15 @@ T.case("a flowing book: a saved page gets its picture and anchor; background wor
     T.eq(select(2, p.highlight_pages:ready()), "ink", "the pages with highlights wait")
     Env.advance(2.5)
     local id = store:book_pages(book, layout)[7].id
-    -- The reader shows the note as saved, before its picture and anchor.
-    T.eq(store:load(id).page.anchor, nil, "not filled in yet")
+    -- The reader shows the note as saved: its anchor came with the stroke,
+    -- its picture comes later.
+    T.truthy(store:load(id).page.anchor, "the anchor with the first save")
+    T.eq(store:load(id).page.picture, nil, "the picture not yet")
     r:paintTo(Screen.bb, 0, 0)
     Env.advance(PageNotes.PICTURE_WAIT + 1)
     local note = store:load(id)
     T.truthy(note.page.picture and store:has_file(id, note.page.picture), "the picture of its page")
-    T.truthy(note.page.anchor, "and its anchor")
+    T.truthy(note.page.anchor, "and its anchor still")
     T.eq(PageNotes.pen_busy(), nil)
     -- A stroke now goes into the note as filled in, not the copy the
     -- reader showed before.
@@ -755,6 +757,243 @@ T.case("a flowing book: a saved page gets its picture and anchor; background wor
     T.truthy(store:has_file(id, store:load(id).page.picture), "the picture once the pen let go")
     p:onCloseDocument()
     UIManager:close(r)
+end)
+
+T.case("a flowing book: the first stroke gives the note its anchor with the first save, also when the font size changes inside the save delay", function()
+    -- Page 9: the books of the fake reader are one book to the store.
+    local epub = Env.data_dir .. "/Letters.epub"
+    io.open(epub, "wb"):close()
+    local r = new_reader{ file = epub, page = 9, title = "Letters", epub = true }
+    Env.ReaderUI.instance = r
+    local p = KoboDraw:new{ ui = r }
+    UIManager:show(r)
+    p:onReaderReady()
+    local FlowingPage = require("kobodraw.flowing_page")
+    local doc = r.document
+    local old = FlowingPage.layout(doc)
+    local book = p:open_book()
+    T.truthy(draw({ 100, 300, 200, 300 }), "written")
+    lift(200, 300)
+    T.eq(store:book_pages(book, old)[9], nil, "not on disk yet")
+    -- The font size changes; the reader tells of the page it shows then.
+    doc.size = 16
+    p:onPageUpdate(9)
+    local listed = store:book_pages(book, old)[9]
+    T.truthy(listed, "on disk in the old layout")
+    local note = store:load(listed.id)
+    T.eq(#note.elements, 1)
+    T.eq(note.page.anchor and note.page.anchor.from, "/body/w[264]", "where page 9 started")
+    T.eq(note.page.anchor.chapter, "Chapter One")
+    T.falsy(doc.selected, "crengine keeps no selection")
+    local new = FlowingPage.layout(doc)
+    local moved = PageOverlay.moved(doc, new, store:page_notes(book))
+    T.eq(moved[15] and moved[15][1].id, listed.id, "placed on the page that holds its text now")
+    local found
+    for __, it in ipairs(PageOverlay.page_items(p:page_notes_opts())) do
+        found = found or it.text == "p. 15 (written in another layout)"
+    end
+    T.truthy(found, "and listed there")
+    -- Each note's anchor is of its own layout.
+    T.truthy(draw({ 100, 300, 200, 300 }), "written in the new layout")
+    lift(200, 300)
+    doc.size = 12
+    p:onPageUpdate(9)
+    note = store:load(store:book_pages(book, new)[9].id)
+    T.eq(note.page.anchor.from, "/body/w[144]", "where page 9 of the new layout starts")
+    p:onCloseDocument()
+    UIManager:close(r)
+end)
+
+T.case("a flowing book: a stroke carries the word it was drawn at as soon as it is in the note; a margin, an underline, a page without words", function()
+    -- Page 10: the books of the fake reader are one book to the store.
+    local epub = Env.data_dir .. "/Words.epub"
+    io.open(epub, "wb"):close()
+    local r = new_reader{ file = epub, page = 10, title = "Words", epub = true }
+    r.document.words_flow = true
+    Env.ReaderUI.instance = r
+    local p = KoboDraw:new{ ui = r }
+    UIManager:show(r)
+    p:onReaderReady()
+    local FlowingPage = require("kobodraw.flowing_page")
+    local WordAnchor = require("kobodraw.word_anchor")
+    local doc = r.document
+    local layout = FlowingPage.layout(doc)
+    local key = PageOverlay.held_key(layout, 10)
+    local n = 0
+    -- Draws and gives the anchor of the new stroke, before any save.
+    local function drawn(points)
+        T.truthy(draw(points), "written")
+        lift(points[#points - 1], points[#points])
+        n = n + 1
+        local els = PageOverlay.of(r).held[key].note.elements
+        T.eq(#els, n)
+        local a = WordAnchor.of(els[n])
+        T.truthy(a, "an anchor")
+        T.falsy(WordAnchor.stale(els[n], a))
+        return a, els[n]
+    end
+    -- Page 10 draws lines of two words, 20..60 and 70..570, 12 high every
+    -- 24 pixels from 30 on.
+    local a, el = drawn({ 25, 72, 66, 72, 66, 96, 25, 96, 25, 72 })
+    T.eq(store:book_pages(p:open_book(), layout)[10], nil, "nothing on disk yet")
+    T.eq(a.from, "/s[12]/p[10]/l[3]/w[1].0")
+    T.eq(a.to, "/s[12]/p[10]/l[3]/w[1].1")
+    T.same({ a.box[1], a.box[2], a.box[3], a.box[4] }, { 20, 78, 40, 12 }, "the word's box")
+    T.eq(a.side, nil)
+    T.eq(el.customData.kobodraw, true, "the mark of the plugin stays")
+    a = drawn({ 4, 300, 14, 312 })
+    T.eq(a.side, "left", "in the margin")
+    T.eq(a.from, "/s[12]/p[10]/l[12]/w[1].0", "beside its line")
+    -- The rest of that remark goes with it, though it reaches the next line.
+    a = drawn({ 4, 320, 14, 330 })
+    T.eq(a.side, "left")
+    T.eq(a.from, "/s[12]/p[10]/l[12]/w[1].0", "one word for one remark")
+    -- Line 5 is at 126..138, line 6 at 150..162.
+    a = drawn({ 100, 152, 200, 152, 300, 152 })
+    T.eq(a.from, "/s[12]/p[10]/l[5]/w[2].0", "a flat stroke at the top of a word underlines the one above")
+    a = drawn({ 100, 132, 200, 132, 300, 132 })
+    T.eq(a.from, "/s[12]/p[10]/l[5]/w[2].0", "through a word: that word")
+    doc.no_words = true
+    a = drawn({ 200, 500, 240, 540 })
+    T.eq(a.page, true, "a page that is a picture")
+    doc.no_words = nil
+    T.eq(doc._document.page, 1, "crengine is back where it was")
+    T.falsy(doc.selected, "and keeps no selection")
+    Env.advance(3)
+    local listed = store:book_pages(p:open_book(), layout)[10]
+    T.same({ listed.placed, listed.loose }, { 6, 0 })
+    -- crengine fails: the stroke is kept, without a word.
+    local cre, real = doc._document, doc._document.getTextFromPositions
+    cre.getTextFromPositions = function() error("no text") end
+    T.truthy(draw({ 200, 600, 240, 640 }), "written")
+    lift(240, 640)
+    local note = PageOverlay.of(r).held[key].note
+    T.eq(#note.elements, 7, "in the note")
+    T.eq(WordAnchor.of(note.elements[7]), nil)
+    note = nil
+    require("kobodraw.page_notes").flush_ink(p)
+    T.eq(store:book_pages(p:open_book(), layout)[10].loose, 1, "asked for again another time")
+    cre.getTextFromPositions = real
+    Env.advance(3)
+    note = store:load(listed.id)
+    T.eq(#note.elements, 7)
+    T.truthy(WordAnchor.of(note.elements[7]), "which is as its picture is made")
+    p:onCloseDocument()
+    UIManager:close(r)
+end)
+
+T.case("a flowing book: ink that could not be saved shows at its word after a font change, also in a reader made anew, and is saved once it can be", function()
+    local epub = Env.data_dir .. "/Unsaved.epub"
+    io.open(epub, "wb"):close()
+    local FlowingPage = require("kobodraw.flowing_page")
+    local function open()
+        local r = new_reader{ file = epub, page = 14, title = "Unsaved", epub = true }
+        r.document.words_flow = true
+        Env.ReaderUI.instance = r
+        local p = KoboDraw:new{ ui = r }
+        UIManager:show(r)
+        p:onReaderReady()
+        return r, p
+    end
+    local function shown(r)
+        local count = 0
+        for n = 1, 30 do
+            r:handleEvent(require("ui/event"):new("GotoPage", n))
+            r:paintTo(Screen.bb, 0, 0)
+            local placed = PageOverlay.of(r).placed
+            count = count + (placed and placed.entry and #placed.entry.note.elements or 0)
+        end
+        return count
+    end
+    local r, p = open()
+    local layout, book = FlowingPage.layout(r.document), p:open_book()
+    for __, id in ipairs(store:book_page_ids(book)) do store:delete(id) end
+    local save = store.save
+    store.save = function() return nil, "disk full" end
+    T.truthy(draw({ 100, 204, 200, 206 }), "written")
+    lift(200, 206)
+    Env.advance(3)
+    Env.dismiss("info")
+    r.document.size = 16
+    T.eq(shown(r), 1, "in the same reader")
+    -- KOReader laid the book out again and makes the reader anew.
+    p:onCloseDocument()
+    p:onCloseWidget()
+    UIManager:close(r)
+    local r2, p2 = open()
+    r2.document.size = 16
+    T.eq(shown(r2), 1, "in the new reader")
+    Env.dismiss("info")
+    -- The disk has room again.
+    store.save = save
+    p2:onCloseDocument()
+    local listed = store:book_pages(book, layout)[14]
+    T.truthy(listed, "saved as the book closed")
+    T.eq(#store:load(listed.id).elements, 1)
+    T.truthy(store:load(listed.id).page.anchor)
+    T.eq(next(p2.shared.unsaved), nil)
+    UIManager:close(r2)
+end)
+
+T.case("ink that could not be saved as the book closed is saved later, into the note as it is then, or by the next reader of the book", function()
+    local epub = Env.data_dir .. "/Later.epub"
+    io.open(epub, "wb"):close()
+    local FlowingPage = require("kobodraw.flowing_page")
+    local function open()
+        local r = new_reader{ file = epub, page = 14, title = "Later", epub = true }
+        Env.ReaderUI.instance = r
+        local p = KoboDraw:new{ ui = r }
+        UIManager:show(r)
+        p:onReaderReady()
+        return r, p
+    end
+    local r, p = open()
+    local layout, book = FlowingPage.layout(r.document), p:open_book()
+    for __, id in ipairs(store:book_page_ids(book)) do store:delete(id) end
+    local function ids()
+        local listed = store:book_pages(book, layout)[14]
+        return listed and #store:load(listed.id).elements or 0, listed and listed.id
+    end
+    T.truthy(draw({ 100, 204, 200, 206 }), "written")
+    lift(200, 206)
+    Env.advance(3)
+    T.eq((ids()), 1)
+    local save = store.save
+    local function fail() store.save = function() return nil, "disk full" end end
+    local function shut(reader, plugin)
+        plugin:onCloseDocument()
+        plugin:onCloseWidget()
+        UIManager:close(reader)
+        Env.dismiss("info")
+    end
+    fail()
+    draw({ 100, 304, 200, 306 })
+    lift(200, 306)
+    shut(r, p)
+    T.eq((ids()), 1)
+    T.truthy(PageNotes.holds(select(2, ids())), "a deletion on the Mac waits for it")
+    store.save = save
+    local other = store:load(select(2, ids()))
+    other:apply(Ink.change({}, { require("kobodraw.excalidraw").box("mac", "rectangle", "#1e1e1e", 2, 10, 10, 50, 50, 1, 1) }))
+    assert(store:save(other))
+    Env.advance(require("kobodraw.page_ink").RETRY + 1)
+    T.eq((ids()), 3, "with no book open")
+    T.falsy(PageNotes.holds(select(2, ids())))
+    -- Opened again while it still fails: painted, and saved by that reader.
+    r, p = open()
+    fail()
+    draw({ 100, 404, 200, 406 })
+    lift(200, 406)
+    shut(r, p)
+    r, p = open()
+    r:paintTo(Screen.bb, 0, 0)
+    local held = PageOverlay.of(r).held[PageOverlay.held_key(layout, 14)]
+    T.eq(held and #held.note.elements, 4, "still on the page")
+    store.save = save
+    Env.advance(4)
+    T.eq((ids()), 4)
+    T.eq(next(PageOverlay.of(r).held), nil)
+    shut(r, p)
 end)
 
 Env.check_errors()

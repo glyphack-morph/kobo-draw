@@ -184,7 +184,16 @@ raw document (base/cre.cpp):
   clearSelection(), over a text of numbered words that flows into pages
   of FakeDocument.words_per_page(size) words: page n starts at word
   (n - 1) * that, xpointer "/body/w[k]", text "w<k>" separated by spaces.
-  doc.selected is true while getTextFromXPointers left a selection.
+  doc.selected is true while getTextFromXPointers left a selection;
+- _document:getTextFromPositions(x0, y0, x1, y1) over the dark words the
+  page draws, the nearest word to a point as crengine gives it (also from
+  the margins and between two lines), getWordBoxesFromPositions, and
+  getPageMargins(). The words have xpointers of the page they are drawn on,
+  "/p[n]/l[i]/w[j].e", which name the same place in every layout. With
+  doc.words_flow the words flow as the text of the page anchors does: an
+  xpointer then also names the layout it was made in ("/s[size]" in
+  front), and in another layout it is the word that lies as far into the
+  book (FakeDocument.flowed), usually on another page.
 
 A page is white with lines of dark "words" `size` pixels high (the layout:
 a new size moves every line, as a new font size does), the first word of
@@ -221,18 +230,40 @@ function FakeDocument.words_per_page(size)
     return math.floor(4800 / (size * size))
 end
 
--- opts: pages (default 30), size (the layout, default 12).
+-- How many words a page of the layout `size` draws on a w by h screen.
+local function drawn_words(size, w, h)
+    return #FakeDocument.flowing_rects(1, size, w, h) - 1
+end
+
+-- The word k (from 1, in reading order) of page n in the layout `from`,
+-- in the layout `to`: its page and number there.
+function FakeDocument.flowed(n, k, from, to, w, h)
+    if from == to then
+        return n, k
+    end
+    local per_from, per_to = FakeDocument.words_per_page(from), FakeDocument.words_per_page(to)
+    local at = (n - 1) * per_from + (k - 1) * per_from / drawn_words(from, w, h)
+    local page = floor(at / per_to)
+    return page + 1, floor((at - page * per_to) / per_to * drawn_words(to, w, h) + 1e-9) + 1
+end
+
+-- opts: pages (default 30), size (the layout, default 12), words_flow.
 function FakeDocument.flowing(opts)
     opts = opts or {}
     local doc = {
         provider = "crengine", draws = {}, pages = opts.pages or 30, size = opts.size or 12,
         visible = 1, delayed = false, _nightmode_images = true, _smooth_scaling = false,
+        words_flow = opts.words_flow == true,
     }
+    function doc:getPageMargins() return { left = 20, right = 30, top = 30, bottom = 80 } end
     function doc:getPageCount() return self.pages end
     function doc:getDocumentRenderingHash() return 1000 + self.size end
     function doc:getVisiblePageCount() return self.visible end
     function doc:isRerenderingDelayed() return self.delayed end
     local cre = { page = 1 }
+    -- The document whose layout counts: the reader's copy of this one
+    -- when tests/page_reader.lua made one (cre.owner).
+    local function book() return cre.owner or doc end
     function cre:getCurrentPos() return self.page * 1000 end
     function cre:gotoPage(n) self.page = n end
     function cre:gotoPos(pos) self.page = math.floor(pos / 1000) end
@@ -242,7 +273,7 @@ function FakeDocument.flowing(opts)
     local function words()
         local list = {}
         local screen = require("device").screen
-        local rs = FakeDocument.flowing_rects(cre.page, doc.size, screen:getWidth(), screen:getHeight())
+        local rs = FakeDocument.flowing_rects(cre.page, book().size, screen:getWidth(), screen:getHeight())
         for k = 1, #rs - 1 do
             local r = rs[k]
             list[#list + 1] = { x0 = r[1], y0 = r[2], x1 = r[1] + r[3], y1 = r[2] + r[4],
@@ -250,23 +281,38 @@ function FakeDocument.flowing(opts)
         end
         return list
     end
+    -- The word nearest a point: of the line it is on, the space down to the
+    -- next line included, the nearest word. None on a page that is a
+    -- picture (doc.no_words).
     local function at(x, y)
-        for _, w in ipairs(words()) do
-            if x >= w.x0 and x < w.x1 and y >= w.y0 and y < w.y1 then
-                return w
+        local best, dx, line
+        for _, w in ipairs(book().no_words and {} or words()) do
+            local gx = max(w.x0 - x, x - w.x1 + 1, 0)
+            if not best or (w.i ~= line and w.y0 <= y) or (w.i == line and gx < dx) then
+                best, dx, line = w, gx, w.i
             end
         end
+        return best
     end
     local function xp(w, e)
-        return string.format("/p[%d]/l[%d]/w[%d].%d", cre.page, w.i, w.j, e)
+        return string.format("%s/p[%d]/l[%d]/w[%d].%d", book().words_flow and "/s[" .. book().size .. "]" or "",
+            cre.page, w.i, w.j, e)
     end
     local function parse(p)
-        local n, i, j, e = tostring(p):match("^/p%[(%d+)%]/l%[(%d+)%]/w%[(%d+)%]%.(%d)$")
-        return tonumber(n), tonumber(i), tonumber(j), tonumber(e)
+        local size, rest = tostring(p):match("^/s%[(%d+)%](/.*)$")
+        local n, i, j, e = (rest or tostring(p)):match("^/p%[(%d+)%]/l%[(%d+)%]/w%[(%d+)%]%.(%d)$")
+        n, i, j, e = tonumber(n), tonumber(i), tonumber(j), tonumber(e)
+        if n and size then
+            local screen = require("device").screen
+            local k
+            n, k = FakeDocument.flowed(n, 2 * i + j - 2, tonumber(size), book().size, screen:getWidth(), screen:getHeight())
+            i, j = math.floor((k + 1) / 2), (k + 1) % 2 + 1
+        end
+        return n, i, j, e
     end
     doc.text_calls = 0
     function cre:getTextFromPositions(x0, y0, x1, y1)
-        doc.text_calls = doc.text_calls + 1
+        book().text_calls = book().text_calls + 1
         local a, b = at(x0, y0), at(x1, y1)
         if not (a and b) then
             return nil
@@ -288,7 +334,7 @@ function FakeDocument.flowing(opts)
     function cre:getPosFromXPointer(p)
         local n, i, j = parse(p)
         local screen = require("device").screen
-        local r = FakeDocument.flowing_rects(n, doc.size, screen:getWidth(), screen:getHeight())[2 * i + j - 2]
+        local r = FakeDocument.flowing_rects(n, book().size, screen:getWidth(), screen:getHeight())[2 * i + j - 2]
         return n * 1000 + r[2], r[1], n * 1000 + r[2] + r[4]
     end
     -- CreDocument:getPageFromXPointer: the page an xpointer is on.
@@ -304,7 +350,9 @@ function FakeDocument.flowing(opts)
         local a, b = ((n1 * 1000 + i1) * 10 + j1) * 2 + e1, ((n2 * 1000 + i2) * 10 + j2) * 2 + e2
         return a == b and 0 or (a < b and 1 or -1)
     end
+    doc.box_calls = 0
     function cre:getWordBoxesFromPositions(p0, p1)
+        book().box_calls = book().box_calls + 1
         local n0, i0, j0 = parse(p0)
         local n1, i1, j1 = parse(p1)
         assert(n0 == cre.page and n1 == cre.page, "word boxes of another page than the one crengine is on")
@@ -327,14 +375,11 @@ function FakeDocument.flowing(opts)
         assert((bb:getType() == Blitbuffer.TYPE_BBRGB32) == (color == true), "color goes with a 32 bit buffer")
         doc.draws[#doc.draws + 1] = { page = n, w = w, h = h, color = color }
         bb:fill(Blitbuffer.COLOR_WHITE)
-        for _, r in ipairs(FakeDocument.flowing_rects(n, doc.size, w, h)) do
+        for _, r in ipairs(FakeDocument.flowing_rects(n, book().size, w, h)) do
             local c = r[5] == FakeDocument.RED and not color and FakeDocument.GREY or r[5]
             bb:paintRectRGB32(r[1], r[2], r[3], r[4], Blitbuffer.ColorRGB32(c[1], c[2], c[3], 0xFF))
         end
     end
-    -- The document whose layout counts: the reader's copy of this one
-    -- when tests/page_reader.lua made one (cre.owner).
-    local function book() return cre.owner or doc end
     local function word_of(p)
         return tonumber(tostring(p):match("^/body/w%[(%d+)%]$"))
     end
@@ -344,13 +389,16 @@ function FakeDocument.flowing(opts)
     end
     function cre:isXPointerInDocument(p)
         local k = word_of(p)
+        if not k and tostring(p):find("^/s%[") then
+            return parse(p) ~= nil
+        end
         return k ~= nil and k < book().pages * FakeDocument.words_per_page(12)
     end
     function cre:getPageFromXPointer(p)
         book().anchor_calls = book().anchor_calls + 1
         local k = word_of(p)
         if not k then
-            return 1
+            return parse(p) or 1
         end
         return math.min(book().pages, math.floor(k / FakeDocument.words_per_page(book().size)) + 1)
     end

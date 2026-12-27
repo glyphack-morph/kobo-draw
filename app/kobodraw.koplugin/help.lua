@@ -89,7 +89,11 @@ Notes beside a page, in Draw > Settings > Notes and books, picks how the book sh
 
 The note of a page you leave is saved; when that fails a message says so and the note stays open. A page you only looked at leaves nothing behind. Notes in this book lists the pages that have one.
 
-In books that flow their text (EPUB and the like) the pages depend on the font, its size, the margins and the like. A note belongs to the page as it was when you wrote it: change the font size and the text moves, so the old notes are no longer drawn over the page. Each note also keeps where its page is in the book and the page's text, so after a change it can still be found: the page that now holds the start of that text shows a small grey flag at its right edge, under the blue one, and Notes in this book lists the note at that page, marked "(written in another layout)". Draw on this page there first asks whether to open the page's own note or the old one. An old note opens over a picture of its page as it was; its ink is never drawn over the new text. Notes made before this version learn where their page is the next time the book shows them in their own layout. You can write a new note on the same page number. Set the font back and the old notes show over the text again.
+In books that flow their text (EPUB and the like) the pages depend on the font, its size, the margins and the like. Your ink remembers the word you drew it at. Change the font size and the text moves, and the ink moves with it: a circle round a word is round that word again, on whatever page it is now, and a remark in the margin stays beside its line. While KOReader lays the book out again, for a few seconds after the change, no ink shows; then it is back. Ink over several words goes by the word in its middle. Words you write in one go stay in one piece, line by line. Pictures do not move with the text, nor does ink on a footnote at the bottom of the page or on a picture; a message says so after you change the font. Set the font back and everything is exactly where you drew it.
+
+The note itself still belongs to the page as it was when you wrote it, and that is where you change or erase that ink. The page that now holds the start of the old page shows a small grey flag at its right edge, under the blue one, and Notes in this book lists the note at that page, marked "(written in another layout)". Draw on this page there first asks whether to open the page's own note or the old one, which opens over a picture of its page as it was. What you write on the page now goes into a note of its own. With One page at a time, notes do not show the ink that moved; the book does.
+
+Ink from before this version learns its words the next time the book shows it in its own layout: set the font back once and it follows from then on. Until then it cannot move with the text, and a message says so after you change the font. It is kept, and Notes in this book lists it. The same goes for what you or the Mac add to a page while the book shows another layout, unless it goes on with ink that is already there.
 
 With all pages on one canvas this is the note of the whole book: the free sheet (the book's own note, see Notes in this book) lies above page 1. Scroll up past page 1, press the back page button on page 1, or tap Sheet on the side bar (a sheet above a page with an arrow) to get there; tap Sheet again to go back to the page you came from. What you write above page 1 goes to the sheet. The sheet shows at the size it has when opened alone; it does not grow while the note is open, so ink you add below its end runs over page 1 until the next time you open the note. The highlighter makes nothing on the sheet, and the page buttons go from the sheet to page 1.
 
@@ -110,6 +114,10 @@ While it is on, the pen does not select text, follow links or open the menu: use
 
 In an EPUB in scroll mode, with two pages side by side, or while the book is laid out again after a change, and in a PDF shown reflowed, the pen cannot write on the page: it says so once and does what it does in KOReader.
 
+Pen highlights on the page, under it in the Draw menu of a book (or "Draw: pen writes or highlights on the page" on a tap or gesture), makes the pen a highlighter: draw over the words, from the first to the last, and when you lift the pen they get a KOReader highlight in the colour of the pen (red, blue or green; black and grey give yellow). No ink is written then. It stays on its words through every change of the font. Change or delete it as any highlight in KOReader, with a finger. The eraser end still erases ink. Tap the entry again to write.
+
+In an EPUB, what you write stays with the word you wrote it at when you change the font or the margins (see Draw on this page).
+
 What you write is saved a moment after you lift the pen, and at once when you turn the page, close the book, the tablet sleeps or a note opens. There is no undo, no colour choice and no toolbar here yet: the pen uses the colour and width set in Draw > Settings > Pen and tools.]],
     },
     {
@@ -120,7 +128,7 @@ A book has one note. It holds the pages of the book with what you wrote beside t
 In a book, Draw > Notes in this book lists what is in the note:
 - Free sheet, always first: opens the note at the free sheet. The first time, it makes the book's note.
 - The drawings of highlights and pictures, each with its chapter and page. Tap one to open it.
-- The pages with notes, in page order: the pages you wrote on, not the ones that only have highlights. Tap one to go to that page in the book. Pages written with another font or layout are listed at the page that now holds their text, marked "(written in another layout)"; those whose place is not known come last, marked "(other layout)". See Draw on this page.
+- The pages with notes, in page order: the pages you wrote on, not the ones that only have highlights. Tap one to go to that page in the book. Pages written with another font or layout show their ink at its words, and are listed at the page that now holds their text, marked "(written in another layout)"; those whose place is not known come last, marked "(other layout)". See Draw on this page.
 - When there is nothing yet, a line says how to start.
 - Picture of this page, last (see Picture of this page).
 
@@ -186,7 +194,7 @@ Test connection tells you right away whether the tablet can reach the hub. When 
         [[
 The notes list shows your notes, newest first. Tap a note to open it. Long press a note to rename, delete or export it, to send it to the Mac, or to share it by email (see Email). The first lines of the list are + New note, Sync notes now, Delete notes and, when there is something in it, Recently deleted.
 
-A book has one line, named after the book, also when only its pages have notes. Tap it to open the book at its note (the free sheet); when the book is not open, it opens first. When the book is no longer on the tablet, the free sheet opens alone and a message says so. Open last note opens a book's note the same way. Delete on a book's line deletes the whole note of the book: the free sheet and the notes of all its pages (see Notes in this book). Export, Send to Mac and Share by email on a book's line take the free sheet only. A line of a book whose pages alone have notes offers only Delete.
+A book has one line, named after the book, also when only its pages have notes. Tap it to open the book at its note: the free sheet, or the page you wrote on last when the free sheet is empty; when the book is not open, it opens first. When the book is no longer on the tablet, the free sheet opens alone and a message says so. Open last note opens a book's note the same way. Delete on a book's line deletes the whole note of the book: the free sheet and the notes of all its pages (see Notes in this book). Export, Send to Mac and Share by email on a book's line take the free sheet only. A line of a book whose pages alone have notes offers only Delete.
 
 Opened from a note (Notes or Delete on the side bar, or Draw > Notes in the menu over the note), the list is turned the way the note was, and the note you open from it opens that way too. Closing the list without opening a note turns the screen back to KOReader's own rotation.
 
