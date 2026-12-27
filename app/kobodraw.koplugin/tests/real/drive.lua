@@ -479,6 +479,52 @@ function D.check_overlay(ui, label, file, notes)
     return places
 end
 
+-- The button of a dialog with this text, the widget KOReader taps.
+function D.find_button(w, text)
+    if type(w) ~= "table" then return nil end
+    if w.text == text and w.onTapSelectButton then return w end
+    for _, child in ipairs(w) do
+        local found = D.find_button(child, text)
+        if found then return found end
+    end
+end
+
+-- Two words apart on one line in the middle of the screen, on `page` (a
+-- page note's page block) seen through `view`: the text from the one to the
+-- other, and the screen points { { x, y }, ... } of a "(" before the first,
+-- a ")" behind the last and a bar at each of the two places.
+function D.parentheses(ui, page, view)
+    local Highlights = require("kobodraw.highlights")
+    local SW, SH = Device.screen:getWidth(), Device.screen:getHeight()
+    for sy = SH * 0.4, SH * 0.8, 4 do
+        local x1, y = view:to_canvas(SW * 0.35, sy)
+        local x2 = view:to_canvas(SW * 0.6, sy)
+        local a = Highlights.find(ui, page, { x1 }, { y }, 1)
+        local b = Highlights.find(ui, page, { x2 }, { y }, 1)
+        local all = a and b and Highlights.find(ui, page, { x1, x2 }, { y, y }, 2)
+        -- A point in the gap behind a word gives the word with its space.
+        if all and #all.boxes == 1 and #a.boxes == 1 and not (a.text .. b.text):find("%s")
+                and #all.text > #a.text + #b.text + 2 then
+            local p, q = a.boxes[1], b.boxes[1]
+            local h = p[4] * 1.1
+            local function points(shape, x)
+                local out = {}
+                local flat = shape and T.paren(shape, x, p[2] + p[4] / 2, h)
+                    or { x, p[2], x, p[2] + p[4] / 2, x, p[2] + p[4] }
+                for i = 1, #flat, 2 do
+                    local px, py = view:to_screen(flat[i], flat[i + 1])
+                    out[#out + 1] = { math.floor(px + 0.5), math.floor(py + 0.5) }
+                end
+                return out
+            end
+            local l, r = p[1] - h * 0.1, q[1] + q[3] + h * 0.1
+            D.note(string.format("parentheses around %q, line %.1f high", all.text, p[4]))
+            return all.text, points("(", l), points(")", r), points(nil, l), points(nil, r)
+        end
+    end
+    error("no line of text for the parentheses")
+end
+
 -- Runs body, then cleanup even when body failed, so one failed case does
 -- not leave the reader in a mode the next cases do not expect.
 function D.guarded(body, cleanup)

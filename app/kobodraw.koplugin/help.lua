@@ -15,7 +15,7 @@ Your own notes: Draw > New note, or pick one under Draw > Notes.
 
 A book has one note. In a book, Draw > Draw on this page opens it at the page you are reading. Draw > Notes in this book lists what is in it.
 
-To draw about one passage: select the text and tap Draw note.]],
+To draw about one passage: select the text and tap Draw note, or tap a highlight you made before and choose Draw note there.]],
     },
     {
         "Getting around",
@@ -58,7 +58,7 @@ You can also change a note on the computer: the page the hub shows is a drawing 
 A picture larger than the screen, such as a whole Mac screen, stays in the note as it came: sync, export and email send it in full. For drawing, the tablet makes a copy of it the size of the screen once, a moment after the picture arrives or is first shown and only while the pen is away, and draws from that copy from then on, so the note opens, scrolls and zooms faster. Zoomed in further than that copy, or than the picture itself, a picture is drawn by making its pixels bigger: text in it looks blockier than the original, and at normal zoom it looks as before.
 
 The settings are under Settings in the Draw menu, in groups:
-- Pen and tools: pen and shape widths, eraser, default colour, width and text size, snapping shapes, the pen keys.
+- Pen and tools: pen and shape widths, eraser, default colour, width and text size, snapping shapes, parentheses that make a highlight, the pen keys.
 - Notes and books: page pattern, toolbar shown, bars on the right, pen writes on the page, pen swipe opens the canvas, notes beside a page, Draw buttons on pictures, export folder.
 - Screen: how live ink and the page are refreshed.
 - Mac: hub address, pairing, test connection, send notes before sleep, pen hover.
@@ -99,7 +99,7 @@ With all pages on one canvas this is the note of the whole book: the free sheet 
 
 In the note beside a page the page buttons move through the book, so there is a quick way back: the small open book under the two corner arrows. One tap, with the pen or a finger, does what Close does: the note is saved and you are back in the book, where the page buttons turn pages again, at the page in the middle of the screen (all pages on one canvas) or the last page shown (one page at a time). It stays at the same place when a bar opens, so with the side bar open its buttons start under it. The pen never draws under it.
 
-To highlight text, pick the highlighter on the top bar (a marker over a line) and draw over the words with the pen, from the first word to the last. When you lift the pen, the words from the one under the start of your stroke to the one under its end, in reading order, get a highlight. It is a real KOReader highlight: the book shows it, it is in the list of highlights and notes, and you can change or delete it there like one you made yourself. The colour follows the pen colour: red, blue or green give that highlight colour, black and grey give yellow. A stroke over no text (the margin, a picture, a scanned page without text) makes nothing and says so; the same words again make no second highlight. Undo takes the highlight away again, in the book too, and redo brings it back. A highlight belongs to the page where your stroke starts.
+To highlight text, pick the highlighter on the top bar (a marker over a line) and draw over the words with the pen, from the first word to the last. When you lift the pen, the words from the one under the start of your stroke to the one under its end, in reading order, get a highlight. It is a real KOReader highlight: the book shows it, it is in the list of highlights and notes, and you can change or delete it there like one you made yourself. The colour follows the pen colour: red, blue or green give that highlight colour, black and grey give yellow. A stroke over no text (the margin, a picture, a scanned page without text) makes nothing and says so; the same words again make no second highlight. Undo takes the highlight away again, in the book too, and redo brings it back. A highlight belongs to the page where your stroke starts. Parentheses written with the pen do the same, without changing tools (see Parentheses make a highlight).
 
 Every highlight of the page shows beside it, also the ones you made in the book by holding and dragging: a see-through band of colour over each line, under your ink, or a line under or through the words for KOReader's underline and strikeout styles. What you change in the book (the colour, the style, the start or end, a note you type on it) shows the next time you open the page here, and a highlight you delete in the book is gone then. To remove one here, pick Select, tap the highlight and choose Remove highlight in its menu (the button with three dots): it goes from the book too, and undo brings it back with its note. Show the text there shows the words and your note on them. The eraser and Clear pass over highlights. A page with highlights and no ink does not count as a page with notes, and Notes in this book does not list it, but it goes to the Mac (see Notes in this book). The highlighter and Remove highlight are only there beside a page as the book shows it now, not in other notes and not on a note of another layout, which shows its highlights as they were.]],
     },
@@ -114,7 +114,7 @@ While it is on, the pen does not select text, follow links or open the menu: use
 
 In an EPUB in scroll mode, with two pages side by side, or while the book is laid out again after a change, and in a PDF shown reflowed, the pen cannot write on the page: it says so once and does what it does in KOReader.
 
-Pen highlights on the page, under it in the Draw menu of a book (or "Draw: pen writes or highlights on the page" on a tap or gesture), makes the pen a highlighter: draw over the words, from the first to the last, and when you lift the pen they get a KOReader highlight in the colour of the pen (red, blue or green; black and grey give yellow). No ink is written then. It stays on its words through every change of the font. Change or delete it as any highlight in KOReader, with a finger. The eraser end still erases ink. Tap the entry again to write.
+Pen highlights on the page, under it in the Draw menu of a book (or "Draw: pen writes or highlights on the page" on a tap or gesture), makes the pen a highlighter: draw over the words, from the first to the last, and when you lift the pen they get a KOReader highlight in the colour of the pen (red, blue or green; black and grey give yellow). No ink is written then. It stays on its words through every change of the font. Change or delete it as any highlight in KOReader, with a finger. The eraser end still erases ink. Tap the entry again to write. While the pen writes, parentheses around the words highlight them too (see Parentheses make a highlight).
 
 In an EPUB, what you write stays with the word you wrote it at when you change the font or the margins (see Draw on this page).
 
@@ -146,6 +146,8 @@ A new book note starts with an empty page above the place where drawings for hig
         "Draw note on a highlight",
         [[
 Select text in the book (hold a word, then drag). The window over the selection has a Draw note button. It saves the text as a normal highlight, with the note "Drawing in Draw" so you can see it has one, and opens its drawing: the chapter and page and the quoted text stay at the top of the screen, and you draw in the space under it, which scrolls up and down with two fingers (it does not zoom). A very long quote is cut at about 40 percent of the screen; tap it to read it all. The pen does nothing on the quote. Close brings you back to the page.
+
+A highlight you made before gets a drawing too: tap it and choose Draw note, under KOReader's own buttons. A note you typed on the highlight stays as it is; tapping such a highlight shows that note first, and Highlight menu there leads to the buttons. When the highlight has a drawing already, Draw note opens it.
 
 To get back to a drawing: tap the highlight in the book and pick Open drawing (Highlight menu and Show note give KOReader's own choices). Draw note on the same text opens the same drawing. Or open Draw > Notes in this book, which lists them all.
 
@@ -302,6 +304,15 @@ The stylus has two keys. One pans while held, the other erases. If your pen eras
         "Snap shapes when the pen rests",
         [[
 On by default. Draw a line, rectangle, ellipse or diamond with the pen and keep the pen down and still at the end for about half a second: the stroke turns into that shape. Turn this off if strokes turn into shapes when you do not want them to. It applies to the next stroke.]],
+    },
+    {
+        "Parentheses make a highlight",
+        [[
+Write ( before the first word and ) after the last one with the pen, in either order: when you lift the pen from the second one, the words between them become a KOReader highlight and the two marks go. It works the same on the page of a book (while Pen writes on the page is on) and in the note beside the page, also with one mark written in each. The highlight has the colour the pen's ink gives with the highlighter: red, blue or green, and yellow for black and grey.
+
+Write each mark in one stroke, about as high as the line or up to twice that, clearly bent and close to its word. Both must be on the same page. One mark alone stays ink, and so do both when there are no words between them or the words have this highlight already. A bar, a slash or a bracket over several lines never counts. In the note beside the page, undo takes the highlight away and brings the two marks back. On the page of the book there is no undo: tap the highlight and delete it. On the free sheet, in a drawing and in your own notes parentheses are ordinary ink.
+
+Turn it off when you want to write parentheses around the text itself.]],
     },
     {
         "Pen reports no pressure",

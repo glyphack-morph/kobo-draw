@@ -2934,6 +2934,7 @@ function Canvas:finish_stroke()
         self:show_rect(self:box_rect(note:bbox(el)))
     end
     self:after_change()
+    self:highlight_parentheses(el)
 end
 
 -- Marks the note changed: autosave, its updated time on the hub and the

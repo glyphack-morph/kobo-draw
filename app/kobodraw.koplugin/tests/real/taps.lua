@@ -82,15 +82,6 @@ local function lines(ui)
 end
 
 -- The Button with this text inside widget w, or nil.
-local function find_button(w, text)
-    if type(w) ~= "table" then return nil end
-    if w.text == text and w.onTapSelectButton then return w end
-    for _, child in ipairs(w) do
-        local found = find_button(child, text)
-        if found then return found end
-    end
-end
-
 local function main(ui)
     local highlight = ui.highlight
     T.case("the plugin is loaded", function()
@@ -129,7 +120,7 @@ local function main(ui)
         wait(0.5)
         shot("taps-01-dialog")
         -- Painted now: its Highlight button takes a tap where it shows.
-        local button = find_button(dialog, "Highlight")
+        local button = D.find_button(dialog, "Highlight")
         T.truthy(button and button.dimen, "no Highlight button in the dialog")
         if button then
             local bx, by = button.dimen.x + button.dimen.w / 2, button.dimen.y + button.dimen.h / 2

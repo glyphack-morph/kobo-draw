@@ -269,7 +269,7 @@ local function main(ui)
                 { x = l.x0 + (l.x1 - l.x0) * 0.5, y = (l.y0 + l.y1) / 2, page = 3, zoom = st.zoom, rotation = 0 })
         end
         hl.selected_text = { text = sel.text, pos0 = sel.pos0, pos1 = sel.pos1, pboxes = sel.pboxes, sboxes = sel.sboxes }
-        plugin:draw_note_for_selection(hl, nil)
+        plugin:draw_note{ hl = hl }
         wait(2)
         local c = Canvas.current()
         T.truthy(c and c.column and c.card, "the card screen in the book canvas")
@@ -281,6 +281,65 @@ local function main(ui)
         T.eq(c.column.active, 0)
         T.eq(#Cards.list(c.note), 6, "the new card shows in the sheet at once")
         close(c)
+    end)
+
+    T.case(tag .. ": Draw note in KOReader's dialog of a tapped highlight: a card, the typed note stays, the same card again", function()
+        go(3)
+        local r = cur_ui()
+        local hl, list = r.highlight, r.annotation.annotations
+        local index
+        for i, a in ipairs(list) do
+            if a.kobodraw_drawing then index = i end
+        end
+        T.truthy(index, "the highlight of the case before")
+        local item = list[index]
+        -- As if made by hand: no drawing yet, a typed note.
+        local n = store:load(own)
+        local cards = #Cards.list(n)
+        local id = Cards.find_link(Cards.list(n), require("kobodraw.book_ui").item_link(r, item)).id
+        item.note, item.kobodraw_drawing = "typed in KOReader", nil
+        local function draw_note(file)
+            hl:showHighlightDialog(index)
+            wait(1)
+            local dialog = UIManager:getTopmostVisibleWidget()
+            T.eq(dialog.name, "edit_highlight_dialog")
+            T.truthy(D.find_button(dialog, "Note"), "KOReader's own button")
+            local b = D.find_button(dialog, "Draw note")
+            T.truthy(b and b.dimen, "no Draw note button on the screen")
+            if file then bshot(file) end
+            local x, y = b.dimen.x + b.dimen.w / 2, b.dimen.y + b.dimen.h / 2
+            contact(TOOL_FINGER, 0, x, y, x, y, 1)
+            wait(2)
+            local c = Canvas.current()
+            T.truthy(c and c.card, "the card screen")
+            local out, count = c.card.id, #Cards.list(c.note)
+            close(c)
+            return out, count
+        end
+        local got, count = draw_note("tapped-highlight")
+        T.eq(got, id, "the card it has")
+        T.eq(count, cards, "not doubled")
+        T.eq(item.note, "typed in KOReader")
+        T.eq(item.kobodraw_drawing, true)
+        T.eq(#list, #r.annotation.annotations)
+        -- Another highlight, without a card.
+        local one = require("util").tableDeepCopy(item)
+        one.kobodraw_drawing, one.datetime = nil, "2026-01-01 00:00:00"
+        if epub then
+            local m = r.document:getPageMargins()
+            local sel = r.document:getTextFromPositions({ x = m.left + 10, y = m.top + 260 }, { x = m.left + 200, y = m.top + 260 }, true)
+            one.pos0, one.pos1, one.page, one.text = sel.pos0, sel.pos1, sel.pos0, sel.text
+        else
+            one.pos0.y, one.pos1.y = one.pos0.y + 60, one.pos1.y + 60
+            for _, b in ipairs(one.pboxes) do b.y = b.y + 60 end
+        end
+        index = r.annotation:addItem(one)
+        got, count = draw_note()
+        T.truthy(got ~= id, "a card of its own")
+        T.eq(count, cards + 1)
+        T.eq(one.note, "typed in KOReader", "the typed note stays")
+        T.eq(one.kobodraw_drawing, true)
+        T.eq(draw_note(), got, "the same card again")
     end)
 
     T.case(tag .. ": the notes list has one line for the book; it opens the book canvas", function()

@@ -1122,7 +1122,15 @@ function Env.new_reader(o)
     local hl = { ui = reader, _highlight_buttons = {}, view = { highlight = {} } }
     function hl:addToHighlightDialog(idx, fn) self._highlight_buttons[idx] = fn end
     function hl:showHighlightNoteOrDialog(index) self.shown_note = index end
-    function hl:showHighlightDialog(index) self.shown_dialog = index end
+    -- KOReader's dialog of a tapped highlight, its first row cut short.
+    -- As ButtonDialog, reinit lays it out again from its buttons.
+    function hl:showHighlightDialog(index)
+        self.shown_dialog = index
+        local dialog = require("ui/widget/buttondialog"):new{ name = "edit_highlight_dialog", layout = {},
+            buttons = { { { text = "Style" }, { text = "Note" } }, { { text = "Extend" } } } }
+        function dialog:reinit() self.laid_out = #self.buttons end
+        Env.UIManager:show(dialog)
+    end
     function hl:clear() self.selected_text = nil self.hold_pos = nil self.cleared = (self.cleared or 0) + 1 end
     function hl:highlightFromHoldPos() end
     function hl:writePdfAnnotation(action, item, content) self.pdf_writes = (self.pdf_writes or 0) + 1 end

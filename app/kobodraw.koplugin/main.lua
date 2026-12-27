@@ -602,18 +602,33 @@ end
 
 -- Cards: drawings attached to highlights.
 
--- Adds "Draw note" to the dialog KOReader shows over selected text, and
--- offers the drawing when a highlight that has one is tapped.
+-- Adds "Draw note" to the dialog KOReader shows over selected text and to
+-- the one of a tapped highlight, and offers the drawing when a highlight
+-- that has one is tapped.
 function KoboDraw:hook_highlights(hl)
     hl:addToHighlightDialog("12_draw_note", function(this, index)
         return {
             text = _("Draw note"),
             enabled = this.selected_text ~= nil or this.hold_pos ~= nil,
             callback = function()
-                self:draw_note_for_selection(this, index)
+                self:draw_note{ hl = this, index = index }
             end,
         }
     end)
+    -- The dialog of a tapped highlight has no way in for a button: once
+    -- KOReader shows it, it is laid out again with one more row. When that
+    -- fails KOReader's own is shown again.
+    local show_dialog = hl.showHighlightDialog
+    hl.showHighlightDialog = function(this, index)
+        show_dialog(this, index)
+        local dialog = UIManager:getTopmostVisibleWidget()
+        local ok, err = pcall(self.add_draw_row, self, this, index, dialog)
+        if not ok then
+            logger.warn("kobodraw: cannot add Draw note to the dialog of a highlight:", err)
+            UIManager:close(dialog)
+            show_dialog(this, index)
+        end
+    end
     -- A tapped highlight goes through showHighlightNoteOrDialog. The
     -- instance gets its own version that offers the drawing first; any
     -- failure falls back to KOReader's own.
@@ -631,6 +646,24 @@ function KoboDraw:hook_highlights(hl)
         end
         return original(this, index)
     end
+end
+
+-- Puts Draw note under the first row (Note is in it) of KOReader's dialog
+-- of the highlight `index`. Any other widget stays as it is.
+function KoboDraw:add_draw_row(hl, index, dialog)
+    if not (dialog and dialog.name == "edit_highlight_dialog" and dialog.buttons and dialog.reinit) then
+        return
+    end
+    table.insert(dialog.buttons, 2, { {
+        text = _("Draw note"),
+        callback = function()
+            UIManager:close(dialog)
+            self:draw_note{ hl = hl, index = index }
+        end,
+    } })
+    -- The order of the buttons for the keys, made anew with them.
+    dialog.layout = nil
+    dialog:reinit()
 end
 
 -- The book note of the book in the reader and its cards; creates the note
@@ -695,70 +728,62 @@ function KoboDraw:offer_card(hl, index, original)
     return true
 end
 
--- "Draw note" on selected text: opens the drawing of that text, made
--- first when it has none. The text is saved as a normal highlight, with a
--- short note that says it has a drawing. `index` is the highlight the
--- selection belongs to, when KOReader passes one. The book note is read
--- from its file once here (the card screen reads it again).
-function KoboDraw:draw_note_for_selection(hl, index)
-    if hl.highlight_dialog then
-        UIManager:close(hl.highlight_dialog)
-        hl.highlight_dialog = nil
-    end
+-- Opens the drawing of what the owner picked in the book, made first when
+-- it has none: the one way in, whatever was picked. `what` is
+--   { hl, index }  the highlight `index`
+--   { hl }         the text selected in ReaderHighlight `hl`, which is saved
+--                  as a normal highlight, unless its words have a drawing
+--   { picture, ref, on_it, pic }  a picture, always a new drawing
+--                  (add_picture_card)
+-- A highlight gives the drawing its text as the header and is marked as
+-- having one (BookUI.mark_drawing). The book's note is read once here (the
+-- card screen reads it again), before a highlight is saved: none is made
+-- for a drawing that cannot be.
+function KoboDraw:draw_note(what)
+    local hl = what.hl
     local annotations = self.ui.annotation and self.ui.annotation.annotations or {}
-    local item = index and annotations[index]
-    local note, cards
-    if item then
-        hl:clear()
-    else
-        if hl.hold_pos and not hl.selected_text then
-            hl:highlightFromHoldPos()
+    local item = what.index and annotations[what.index]
+    local sel
+    if hl then
+        if hl.highlight_dialog then
+            UIManager:close(hl.highlight_dialog)
+            hl.highlight_dialog = nil
         end
-        local sel = hl.selected_text
-        if not (sel and sel.pos0 and sel.pos1) then
-            hl:clear()
-            return
-        end
-        local why
-        note, cards, why = self:book_cards(false)
-        if why then
-            -- The book's note cannot be read: no highlight is saved for a
-            -- card that cannot be made.
-            hl:clear()
-            tell(why)
-            return
-        end
-        local card = note and BookUI.card_for_selection(self.ui, cards, sel)
-        if card then
-            hl:clear()
-            self:open_card(note.id, card.id)
-            return
-        end
-        local saved = hl:saveHighlight(true)
-        hl:clear()
-        item = saved and annotations[saved]
         if not item then
-            return
+            if hl.hold_pos and not hl.selected_text then
+                hl:highlightFromHoldPos()
+            end
+            sel = hl.selected_text
+            if not (sel and sel.pos0 and sel.pos1) then
+                hl:clear()
+                return
+            end
         end
     end
-    local why
-    if not note then
-        note, cards, why = self:book_cards(true)
+    local note, cards, why = self:book_cards(true)
+    local card = note and sel and BookUI.card_for_selection(self.ui, cards, sel)
+    if note and sel and not card then
+        local saved = hl:saveHighlight(true)
+        item = saved and annotations[saved]
+    end
+    if hl then
+        hl:clear()
     end
     if not note then
         tell(why or _("The note of this book cannot be opened."))
         return
     end
-    local link = BookUI.item_link(self.ui, item)
-    local card = Cards.find_link(cards, link)
-    if not card then
-        card = self:add_card(note, cards, {
+    if item then
+        local link = BookUI.item_link(self.ui, item)
+        card = Cards.find_link(cards, link) or self:add_card(note, cards, {
             hl = link,
             ref = BookUI.item_ref(self.ui, self:open_book(), item),
             quote = item.text,
         })
+        BookUI.mark_drawing(self.ui, item)
+    elseif what.picture then
+        card = self:add_picture_card(note, cards, what)
     end
-    BookUI.mark_drawing(self.ui, item)
     if card then
         self:open_card(note.id, card.id)
     end
@@ -855,7 +880,7 @@ function KoboDraw:ask_picture_use(crop, shot, r, ref)
             tell(_("The picture could not be made."))
             return
         end
-        self:add_picture_card(data, ref, on_it)
+        self:draw_note{ picture = data, ref = ref, on_it = on_it }
     end
     dialog = ButtonDialog:new{
         title = _("Draw with this picture"),
@@ -880,45 +905,37 @@ function KoboDraw:ask_picture_use(crop, shot, r, ref)
     UIManager:show(dialog)
 end
 
--- Makes a card from PNG or JPEG bytes and opens it. With `on_it` the
--- header has only the label and the picture is a locked image at the top
--- of the drawing area; otherwise the picture is the header. `pic` is the
--- picture of the book it was made of, for a long press to find the card
--- again (cards.lua), or nil.
-function KoboDraw:add_picture_card(data, ref, on_it, pic)
-    local note, cards, why = self:book_cards(true)
-    if not note then
-        tell(why or _("The note of this book cannot be opened."))
-        return
-    end
-    local mime, ext_or_err, w, h = ImageFiles.check(data)
+-- Adds a card of a picture to a note. `what` (draw_note): picture, its PNG
+-- or JPEG bytes; on_it: the header has only the label and the picture is a
+-- locked image at the top of the drawing area, otherwise the picture is the
+-- header; ref, its place; pic, the picture of the book it was made of, for a
+-- long press to find the card again (cards.lua), or nil. Returns the card,
+-- or nil when the owner was told why not.
+function KoboDraw:add_picture_card(note, cards, what)
+    local mime, ext_or_err, w, h = ImageFiles.check(what.picture)
     if not mime then
         tell(T(_("The picture could not be made: %1"), tostring(ext_or_err)))
-        return
+        return nil
     end
     local store = self.shared.store
     local file_id = ImageFiles.new_id(Pairing.random_bytes)
-    local ok, err = store:write_file(note.id, file_id, data)
+    local ok, err = store:write_file(note.id, file_id, what.picture)
     if not ok then
         tell(T(_("The picture could not be saved: %1"), tostring(err)))
-        return
+        return nil
     end
     note.files[file_id] = ImageFiles.meta(file_id, mime, note.clock())
-    local card
-    if on_it then
-        card = self:add_card(note, cards, { ref = ref, pic = pic })
+    local card = self:add_card(note, cards, { ref = what.ref, pic = what.pic,
+        picture = not what.on_it and { file_id = file_id, w = w, h = h } or nil })
+    if what.on_it then
         local box = Cards.picture_box(card, w, h)
         note:apply(Ink.change(nil, {
             Excalidraw.image(note:next_id("image"), file_id, box.x, box.y, box.w, box.h,
                 note:next_seed(), note.clock()),
         }))
         store:save(note)
-    else
-        card = self:add_card(note, cards, { ref = ref, pic = pic, picture = { file_id = file_id, w = w, h = h } })
     end
-    if card then
-        self:open_card(note.id, card.id)
-    end
+    return card
 end
 
 -- Long press on a picture in a book.
@@ -1031,7 +1048,7 @@ function KoboDraw:draw_picture(viewer, pic, on_it)
             tell(_("The picture could not be made."))
             return
         end
-        self:add_picture_card(data, pic.ref, on_it, BookPictures.identity(pic))
+        self:draw_note{ picture = data, ref = pic.ref, on_it = on_it, pic = BookPictures.identity(pic) }
     end)
 end
 
@@ -2141,6 +2158,9 @@ local SETTINGS = {
                 self:choice_item(_("Pen key that pans"), "pan_button", {
                     { "btn331", _("Key 331 (BTN_STYLUS)") },
                     { "btn332", _("Key 332 (BTN_STYLUS2)") },
+                }),
+                self:toggle_item(_("Parentheses make a highlight"), "paren_highlights", {
+                    help = _("On the page of a book, in the reader or in the note beside it, write ( before the first word and ) after the last one: the words between them become a KOReader highlight and the two marks go. Off, they stay ink."),
                 }),
                 self:toggle_item(_("Pen reports no pressure"), "pen_no_pressure"),
             }

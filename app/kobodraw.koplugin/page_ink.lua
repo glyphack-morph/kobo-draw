@@ -64,6 +64,13 @@ nothing and says so, the same words again make no second one, and nothing
 goes into the note. KOReader draws the highlight and keeps it on its words
 in every layout. The eraser end still erases ink only.
 
+Parentheses make a highlight. With the setting paren_highlights on (the
+default) a stroke that is a "(" or ")" and finds its partner in the page's
+note makes the words between them a KOReader highlight, here as in the
+canvas (Highlights.parentheses decides, for both). Only once KOReader has
+it the two strokes leave the note, as an erasure (erased). Any other
+stroke costs one look at its shape.
+
 Its place in the text. The first stroke of a page of a flowing book also
 finds where that page is in the book's text (opts.page_anchor, about 2 ms
 here), while the layout it was written in still shows; the first save
@@ -670,7 +677,7 @@ function PageInk:commit()
             end
             left[#left + 1] = f
         elseif f.mode == "draw" then
-            self:add_stroke(h, f)
+            self:parentheses(h, f, self:add_stroke(h, f))
         else
             if f.mode == "highlight" then
                 self:highlight(h, f)
@@ -753,6 +760,32 @@ function PageInk:add_stroke(h, f)
         self.clean.color = true
     end
     self:changed(h)
+    return el
+end
+
+-- The stroke `el` that lifted (f) is in the note: when it closes a pair of
+-- parentheses around words, those are a KOReader highlight now and the two
+-- strokes go.
+function PageInk:parentheses(h, f, el)
+    if not (self.settings:get("paren_highlights") and Highlights.supported(self.ui))
+            or (h.layout and not self:in_layout(h)) then
+        return
+    end
+    local item, __, marks = Highlights.parentheses(self.ui, h.note, el)
+    if item then
+        h.note:apply(Ink.change(marks, {}))
+        self:erased(h, f.place, { marks[1].id, marks[2].id })
+        self:highlighted()
+    end
+end
+
+-- KOReader has a new highlight on the page: it shows with the clean
+-- refresh, and the notes of the book get their copy.
+function PageInk:highlighted()
+    self.clean.color = true
+    if self.plugin.highlight_pages then
+        self.plugin.highlight_pages:soon()
+    end
 end
 
 -- Makes the words a stroke went over a KOReader highlight. The page is
@@ -778,10 +811,7 @@ function PageInk:highlight(h, f)
         return
     end
     if Highlights.save(ui, found, Highlights.color_name(f.color)) then
-        c.color = true
-        if self.plugin.highlight_pages then
-            self.plugin.highlight_pages:soon()
-        end
+        self:highlighted()
     else
         logger.warn("kobodraw: KOReader did not keep the highlight of a stroke on page", h.n)
         UIManager:show(InfoMessage:new{ text = Messages.highlight_not_kept(), timeout = 4 })
@@ -818,14 +848,17 @@ function PageInk:erase(h, f)
         end
         px, py = cx, cy
     end
-    if #removed == 0 then
-        return
+    if #removed > 0 then
+        self:erased(h, f.place, removed)
     end
-    h.ops[#h.ops + 1] = { erase = removed }
-    -- The page where the strokes were is painted again with the clean
-    -- refresh.
+end
+
+-- The strokes with these ids left the held note: the next save takes them
+-- out of the stored one too, and the page where they were (`place`) is
+-- painted again with the clean refresh.
+function PageInk:erased(h, place, ids)
+    h.ops[#h.ops + 1] = { erase = ids }
     local c = self.clean
-    local place = f.place
     c.x, c.y, c.w, c.h = Geometry.rect_union(c.x, c.y, c.w, c.h, place.x, place.y, place.w, place.h)
     self:changed(h)
 end

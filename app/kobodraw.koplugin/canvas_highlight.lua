@@ -21,6 +21,11 @@ already have a highlight makes no second one. Otherwise KOReader saves the
 highlight and the note gets its rectangles as one change under all the
 ink (Highlights.place). From then on it is a highlight like any other.
 
+Parentheses written with the pen around words of a live page make the same
+highlight, as they do on the page in the reader (Highlights.parentheses
+decides, for both; the setting paren_highlights). The highlight coming and
+the two strokes going is one undo step, after the one of the stroke.
+
 A tap with Select on a highlight selects its whole group, locked, as any
 locked element (Tools:picture_at). Its menu has Remove highlight (live
 pages only) and Show the text, and no Unlock. The erasers, a resting pen
@@ -162,13 +167,35 @@ function CanvasHighlight.install(Canvas)
         if not item then
             return
         end
-        local els = Highlights.rectangles(note, Highlights.shapes(found.boxes, item.drawer), Highlights.data_of(item),
-            Highlights.fill(ui, item), note:now_ms())
-        self:sync_effects({ note:apply(Ink.change({}, els, false, Highlights.place(note))) })
-        self:after_change()
-        self:show_box(Highlights.box(note, els))
+        self:show_new_highlight(item, found, {})
         if self.debug_log then
-            logger.info("kobodraw: highlight made in", time.to_ms(time.since(t0)), "ms:", #els, "lines")
+            logger.info("kobodraw: highlight made in", time.to_ms(time.since(t0)), "ms:", #found.boxes, "lines")
+        end
+    end
+
+    -- Puts the rectangles of a highlight KOReader just saved (`item`, over
+    -- the words `found`) into the note and takes the strokes `marks` out, as
+    -- one undo step.
+    function Canvas:show_new_highlight(item, found, marks)
+        local note = self.note
+        local els = Highlights.rectangles(note, Highlights.shapes(found.boxes, item.drawer), Highlights.data_of(item),
+            Highlights.fill(self.pages.ui, item), note:now_ms())
+        local box = Geometry.box_union(Highlights.box(note, marks), Highlights.box(note, els))
+        self:sync_effects({ note:apply(Ink.change(marks, els, false, Highlights.place(note))) })
+        self:after_change()
+        self:show_box(box)
+    end
+
+    -- The pen stroke `el` is in the note: when it closes a pair of
+    -- parentheses around words of the page, those are a highlight now. In
+    -- write in box mode it is writing.
+    function Canvas:highlight_parentheses(el)
+        if self.writing or not (self.settings:get("paren_highlights") and self:can_highlight()) then
+            return
+        end
+        local item, found, marks = Highlights.parentheses(self.pages.ui, self.note, el)
+        if item then
+            self:show_new_highlight(item, found, marks)
         end
     end
 

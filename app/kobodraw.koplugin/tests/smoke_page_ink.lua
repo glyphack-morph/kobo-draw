@@ -997,5 +997,81 @@ T.case("ink that could not be saved as the book closed is saved later, into the 
 end)
 
 Env.check_errors()
+T.case("parentheses around words of the page: a KOReader highlight, and the two strokes leave the note", function()
+    local function run(kind, marks, h, text)
+        local file = Env.data_dir .. "/Parens." .. kind
+        io.open(file, "wb"):close()
+        local r = new_reader{ file = file, page = 3, title = "Parens " .. kind, epub = kind == "epub" }
+        r.annotation.annotations = {}
+        Env.ReaderUI.instance = r
+        local p = KoboDraw:new{ ui = r }
+        UIManager:show(r)
+        p:onReaderReady()
+        local layout = require("kobodraw.flowing_page").layout(r.document)
+        local function pen(pts)
+            draw(pts)
+            lift(pts[#pts - 1], pts[#pts])
+        end
+        local function mark(i)
+            pen(T.paren(marks[i][1], marks[i][2], marks[i][3], h))
+        end
+        local function ink()
+            Env.advance(3)
+            local listed = store:book_pages(p:open_book(), layout)[3]
+            local n = 0
+            for _, el in ipairs(listed and store:load(listed.id).elements or {}) do
+                if el.type == "freedraw" then n = n + 1 end
+            end
+            return n
+        end
+        local list = r.annotation.annotations
+        mark(1)
+        T.eq(#list, 0, kind .. ": one alone makes nothing")
+        T.eq(ink(), 1, kind .. ": and stays")
+        -- The first is saved by now: the second finds it in the stored note.
+        mark(2)
+        T.eq(#list, 1, kind .. ": a highlight")
+        T.eq(list[1].text, text)
+        T.eq(ink(), 0, kind .. ": both strokes left the note")
+        -- Both before the first save, the ) first; the words have it already.
+        mark(2)
+        mark(1)
+        T.eq(#list, 1, kind .. ": no second one")
+        T.eq(ink(), 2, kind .. ": the ink stays")
+        table.remove(list)
+        -- KOReader does not keep it: the ink stays.
+        local save = r.highlight.saveHighlight
+        r.highlight.saveHighlight = function() error("not kept") end
+        mark(1)
+        r.highlight.saveHighlight = save
+        T.eq(#list, 0)
+        T.eq(ink(), 3, kind .. ": not kept, so the ink stays")
+        settings:set("paren_highlights", false)
+        mark(1)
+        settings:set("paren_highlights", true)
+        T.eq(#list, 0, kind .. ": off")
+        T.eq(ink(), 4)
+        mark(2)
+        T.eq(#list, 1, kind .. ": on again")
+        T.eq(ink(), 3)
+        -- Two bars around words.
+        for _, m in ipairs(marks) do
+            pen({ m[2], m[3] - h / 2 + 24, m[2], m[3] + 24, m[2], m[3] + h / 2 + 24 })
+        end
+        T.eq(#list, 1, kind .. ": bars do nothing")
+        T.eq(ink(), 5)
+        p:onCloseDocument()
+        p:onCloseWidget()
+        UIManager:close(r)
+        Env.check_errors()
+    end
+    -- Page 3, line 7 at y 174..186, line 8 at 198..210: word 1 at 20..32,
+    -- word 2 at 42..570.
+    run("epub", { { "(", 14, 180 }, { ")", 37, 204 } }, 16, "p3l7w1 p3l7w2 p3l8w1")
+    -- Line 2 (page y 90..100), its words at 90..140 and 160..210, on the
+    -- screen at zoom 1.5 from (75, 20).
+    run("pdf", { { "(", 75 + 85 * 1.5, 20 + 95 * 1.5 }, { ")", 75 + 215 * 1.5, 20 + 95 * 1.5 } }, 20, "2.1 2.2")
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)

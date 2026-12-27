@@ -87,6 +87,17 @@ function T.keys(t)
     return out
 end
 
+-- The points { x, y, ... } of a handwritten "(" or ")" of height h, the
+-- middle of its box at (x, y).
+function T.paren(kind, x, y, h)
+    local out, side = {}, kind == "(" and -1 or 1
+    for i = 0, 10 do
+        out[#out + 1] = x + side * h * 0.2 * (math.sin(math.pi * i / 10) - 0.5)
+        out[#out + 1] = y + h * (i / 10 - 0.5)
+    end
+    return out
+end
+
 function T.report()
     io.write(string.format("\n%d passed, %d failed\n", T.passed, T.failed))
     for _, f in ipairs(T.failures) do

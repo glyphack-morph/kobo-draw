@@ -380,6 +380,64 @@ T.case("PDF: the words from the first point on a word to the last, in reading or
     found = Highlights.find(ui, page, { 200, 100 }, { 70, 130 }, 2)
     T.eq(found.text, "0.1 0.2 0.3 1.0")
     T.eq(#found.boxes, 2)
+    -- Between two parentheses. Words are 100 wide from x 40 on, one each
+    -- 140, lines 20 high from y 60 on, one each 60 (note units).
+    local X = require("kobodraw.excalidraw")
+    local note = { page = page, elements = {} }
+    local function mark(kind, x, y, h)
+        local pts, mxs, mys, ps = T.paren(kind, x, y, h or 26), {}, {}, {}
+        for i = 1, #pts, 2 do
+            mxs[#mxs + 1], mys[#mys + 1], ps[#ps + 1] = pts[i], pts[i + 1], 0.5
+        end
+        local el = X.freedraw("m" .. #note.elements, "#1e1e1e", 2, mxs, mys, ps, 1, 1000)
+        note.elements[#note.elements + 1] = el
+        return el
+    end
+    local saved
+    ui.annotation.annotations = {}
+    ui.highlight = { clear = function() end, saveHighlight = function(hl)
+        saved = hl.selected_text
+        ui.annotation.annotations[1] = { text = saved.text, pos0 = saved.pos0, pos1 = saved.pos1, drawer = "lighten" }
+        return 1
+    end }
+    local function pair(list)
+        note.elements, saved = {}, nil
+        local el
+        for _, m in ipairs(list) do el = mark(m[1], m[2], m[3], m[4]) end
+        local item, words, marks = Highlights.parentheses(ui, note, el)
+        ui.annotation.annotations = {}
+        return item and item.text, marks, words
+    end
+    local text, marks, words = pair{ { "(", 172, 70 }, { ")", 428, 70 } }
+    T.eq(text, "0.1 0.2")
+    T.eq(marks[1], note.elements[2], "the stroke that lifted")
+    T.eq(marks[2], note.elements[1], "and its partner")
+    T.same(words.boxes, { { 180, 60, 240, 20 } })
+    T.eq(pair{ { ")", 428, 70 }, { "(", 172, 70 } }, "0.1 0.2", "in either order")
+    T.eq(pair{ { "(", 185, 70 }, { ")", 415, 70 } }, "0.1 0.2", "over the edges of the words")
+    T.eq(pair{ { "(", 30, 70 }, { ")", 150, 130 } }, "0.0 0.1 0.2 0.3 1.0", "over lines, from the margin")
+    T.eq(pair{ { "(", 30, 70 }, { "(", 172, 130 }, { ")", 428, 130 } }, "1.1 1.2", "the nearest partner")
+    T.eq(pair{ { ")", 150, 70 }, { ")", 428, 70 }, { "(", 30, 70 } }, "0.0", "the nearest partner, the ( last")
+    for name, list in pairs({
+        ["alone"] = { { "(", 172, 70 } },
+        ["two of a kind"] = { { "(", 172, 70 }, { "(", 312, 70 } },
+        ["the wrong way round"] = { { ")", 172, 70 }, { "(", 312, 70 } },
+        ["no word between"] = { { "(", 168, 70 }, { ")", 174, 70 } },
+        ["too high"] = { { "(", 172, 70, 80 }, { ")", 428, 70 } },
+        ["between two lines"] = { { "(", 172, 100 }, { ")", 428, 100 } },
+        ["far below the text"] = { { "(", 172, 800 }, { ")", 428, 800 } },
+        ["in the far margins, facing away"] = { { ")", 20, 70 }, { "(", 580, 70 } },
+    }) do
+        T.eq(pair(list), nil, name)
+        T.eq(saved, nil, name .. ": nothing saved")
+    end
+    -- The words have this highlight already.
+    local a = Highlights.find(ui, page, { 230, 370 }, { 70, 70 }, 2)
+    ui.annotation.annotations = { { drawer = "lighten", pos0 = a.pos0, pos1 = a.pos1 } }
+    T.eq(pair{ { "(", 172, 70 }, { ")", 428, 70 } }, nil, "no second highlight")
+    -- KOReader fails: nothing, no error.
+    ui.highlight.saveHighlight = function() error("not kept") end
+    T.eq(pair{ { "(", 172, 70 }, { ")", 428, 70 } }, nil)
     -- Only margins.
     T.eq(Highlights.find(ui, page, { 5, 590 }, { 70, 70 }, 2), nil)
     -- A scan without a text layer.

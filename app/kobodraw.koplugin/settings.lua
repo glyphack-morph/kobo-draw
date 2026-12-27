@@ -59,6 +59,10 @@ Settings.DEFAULTS = {
     -- What the pen does there: "write", or "highlight" the words it goes
     -- over in KOReader (PageInk:highlight).
     page_pen = "write",
+    -- "(" and ")" written around words of a book page, there or in the
+    -- canvas beside it, make them a KOReader highlight
+    -- (Highlights.parentheses).
+    paren_highlights = true,
     -- Device pixels drawn per unit of strokeWidth at zoom 1 for shapes,
     -- lines and arrows; arrowheads grow by the same factor (arrowhead.lua).
     width_multiplier = 3,

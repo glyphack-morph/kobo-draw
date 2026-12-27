@@ -49,11 +49,18 @@ word shapes in a scan) for the words under the points, and
 getTextFromPositions with the two points in page units for the text and
 pboxes. A page without text (a margin, a picture, a scan without a text
 layer) gives nothing.
+
+Between two parentheses written on the page (parentheses; paren_marks.lua
+says what one is): from the first word right of the "(" to the last one
+left of the ")", with the same calls. The marks stand in a gap or in the
+margin, so the word is looked for along the line, from the mark towards
+the text (beside).
 ]]
 
 local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
 local Groups = require("kobodraw.groups")
+local ParenMarks = require("kobodraw.paren_marks")
 local codec = require("kobodraw.jsoncodec")
 
 local Highlights = {}
@@ -72,6 +79,8 @@ Highlights.LINE_MIN = 2
 -- grey, which gives yellow.
 Highlights.GREY_SPREAD = 48
 Highlights.DEFAULT_COLOR = "yellow"
+-- How far a parenthesis may stand from its word, in line heights.
+Highlights.BESIDE = 2
 -- KOReader's gray highlight: a fill darkens the page by a fifth, a line is
 -- dark grey.
 Highlights.GRAY_FILL = "#CCCCCC"
@@ -630,7 +639,7 @@ function Highlights.remove(ui, d)
     return true
 end
 
--- Finding the words under a stroke.
+-- Finding the words under a stroke, or between two parentheses.
 
 -- From both ends of the stroke's points (xs, ys, n of them), the first
 -- point for which on(i) gives a word: i, its word, and j, w for the last.
@@ -653,86 +662,116 @@ local function has_text(s)
     return type(s) == "string" and s:find("%S") ~= nil
 end
 
-local function flowing_words(cre, page, xs, ys, n)
-    local function on(i)
-        local x, y = xs[i], ys[i]
+-- How far v lies outside lo..hi.
+local function outside(v, lo, hi)
+    return math.max(lo - v, v - hi, 0)
+end
+
+--[[
+The text of a page as both searches ask for it, all in note units:
+  at(x, y)      the word nearest a point, { x0, y0, x1, y1 } and what
+                before() needs, or nil; the line nearest y counts first
+  before(a, b)  true when word a comes before word b in the text
+  span(x0, y0, x1, y1)  what find returns for the words from the one at the
+                first point to the one at the second
+]]
+local function flowing_text(cre, page)
+    local text = {}
+    function text.at(x, y)
         if x < 0 or y < 0 or x >= page.w or y >= page.h then
             return nil
         end
+        -- crengine gives a word of the line also from the margin, and in a
+        -- gap the word before it or the one after.
         local r = cre:getTextFromPositions(x, y, x, y, false, false)
         if not (r and r.pos0 and has_text(r.text)) then
             return nil
         end
-        -- crengine gives the nearest word on the line, also from the
-        -- margin: only a point on the word counts.
+        local best, dy, dx
         for _, w in ipairs(cre:getWordBoxesFromPositions(r.pos0, r.pos1, true) or {}) do
-            if x >= w.x0 and x <= w.x1 and y >= w.y0 and y <= w.y1 then
-                return r
+            local wy, wx = outside(y, w.y0, w.y1), outside(x, w.x0, w.x1)
+            if not best or wy < dy or (wy == dy and wx < dx) then
+                best, dy, dx = w, wy, wx
             end
         end
-        return nil
+        return best and { x0 = best.x0, y0 = best.y0, x1 = best.x1, y1 = best.y1, pos0 = r.pos0 } or nil
     end
-    local i, a, j, b = ends(n, on)
-    if not i then
-        return nil
+    function text.before(a, b)
+        return cre:compareXPointers(a.pos0, b.pos0) == 1
     end
-    if cre:compareXPointers(a.pos0, b.pos0) == -1 then
-        i, j = j, i
+    function text.span(x0, y0, x1, y1)
+        local r = cre:getTextFromPositions(x0, y0, x1, y1, false, false)
+        if not (r and r.pos0 and r.pos1 and has_text(r.text)) then
+            return nil
+        end
+        local boxes = {}
+        for _, w in ipairs(cre:getWordBoxesFromPositions(r.pos0, r.pos1, true) or {}) do
+            boxes[#boxes + 1] = { w.x0, w.y0, w.x1 - w.x0, w.y1 - w.y0 }
+        end
+        return { text = r.text, pos0 = r.pos0, pos1 = r.pos1, boxes = boxes }
     end
-    local r = cre:getTextFromPositions(xs[i], ys[i], xs[j], ys[j], false, false)
-    if not (r and r.pos0 and r.pos1 and has_text(r.text)) then
-        return nil
-    end
-    local boxes = {}
-    for _, w in ipairs(cre:getWordBoxesFromPositions(r.pos0, r.pos1, true) or {}) do
-        boxes[#boxes + 1] = { w.x0, w.y0, w.x1 - w.x0, w.y1 - w.y0 }
-    end
-    return { text = r.text, pos0 = r.pos0, pos1 = r.pos1, boxes = boxes }
+    return text
 end
 
-local function fixed_words(ui, page, xs, ys, n)
+local function fixed_text(ui, page)
     local doc = ui.document
     local lines = doc:getPageTextBoxes(page.n)
-    if type(lines) ~= "table" or #lines == 0 then
-        return nil
+    if type(lines) ~= "table" then
+        lines = {}
     end
-    local native = doc:getNativePageDimensions(page.n)
-    local k = native.w / page.w
-    -- The line and word index of the word under point i, as one number
-    -- in reading order.
-    local function on(i)
-        local x, y = xs[i] * k, ys[i] * k
+    local k = doc:getNativePageDimensions(page.n).w / page.w
+    local text = {}
+    function text.at(x, y)
+        x, y = x * k, y * k
+        local best, dy, dx, on, order
         for li, line in ipairs(lines) do
-            if line.y0 and y >= line.y0 and y <= line.y1 then
+            local ly = line.y0 and outside(y, line.y0, line.y1)
+            if ly and (not best or ly <= dy) then
                 for wi, w in ipairs(line) do
-                    if x >= w.x0 and x <= w.x1 and has_text(w.word) then
-                        return li * 100000 + wi
+                    local wx = outside(x, w.x0, w.x1)
+                    if has_text(w.word) and (not best or ly < dy or wx < dx) then
+                        -- order: the line and word index as one number.
+                        best, dy, dx, on, order = w, ly, wx, line, li * 100000 + wi
                     end
                 end
             end
         end
+        return best and { x0 = best.x0 / k, y0 = on.y0 / k, x1 = best.x1 / k, y1 = on.y1 / k, order = order } or nil
+    end
+    function text.before(a, b)
+        return a.order < b.order
+    end
+    function text.span(x0, y0, x1, y1)
+        local state = ui.view and ui.view.state or {}
+        local function at(x, y)
+            return { x = x * k, y = y * k, page = page.n, zoom = state.zoom, rotation = state.rotation }
+        end
+        local sel = doc:getTextFromPositions(at(x0, y0), at(x1, y1))
+        if not (sel and sel.pos0 and sel.pos1 and has_text(sel.text)) then
+            return nil
+        end
+        local boxes = {}
+        for _, p in ipairs(sel.pboxes or {}) do
+            boxes[#boxes + 1] = { p.x / k, p.y / k, p.w / k, p.h / k }
+        end
+        return { text = sel.text, pos0 = sel.pos0, pos1 = sel.pos1, pboxes = copy(sel.pboxes), boxes = boxes }
+    end
+    return text
+end
+
+-- What search(text) finds in the text of `page`; nil when crengine fails.
+local function in_text(ui, page, search)
+    if not ui.rolling then
+        return search(fixed_text(ui, page))
+    end
+    local ok, found = Highlights.with_page(ui.document, page.n, function(cre)
+        return search(flowing_text(cre, page))
+    end)
+    if not ok then
+        require("logger").warn("kobodraw: the words to highlight were not found:", found)
         return nil
     end
-    local i, a, j, b = ends(n, on)
-    if not i then
-        return nil
-    end
-    if b < a then
-        i, j = j, i
-    end
-    local state = ui.view and ui.view.state or {}
-    local function at(m)
-        return { x = xs[m] * k, y = ys[m] * k, page = page.n, zoom = state.zoom, rotation = state.rotation }
-    end
-    local sel = doc:getTextFromPositions(at(i), at(j))
-    if not (sel and sel.pos0 and sel.pos1 and has_text(sel.text)) then
-        return nil
-    end
-    local boxes = {}
-    for _, p in ipairs(sel.pboxes or {}) do
-        boxes[#boxes + 1] = { p.x / k, p.y / k, p.w / k, p.h / k }
-    end
-    return { text = sel.text, pos0 = sel.pos0, pos1 = sel.pos1, pboxes = copy(sel.pboxes), boxes = boxes }
+    return found
 end
 
 --[[
@@ -742,15 +781,117 @@ pages), boxes } with boxes the line boxes { x, y, w, h } in note units, or
 nil when no point of the stroke lies on a word.
 ]]
 function Highlights.find(ui, page, xs, ys, n)
-    if not ui.rolling then
-        return fixed_words(ui, page, xs, ys, n)
-    end
-    local ok, found = Highlights.with_page(ui.document, page.n, flowing_words, page, xs, ys, n)
-    if not ok then
-        require("logger").warn("kobodraw: no words under the highlighter:", found)
+    return in_text(ui, page, function(text)
+        -- crengine gives the nearest word: only a point on it counts.
+        local i, a, j, b = ends(n, function(m)
+            local x, y = xs[m], ys[m]
+            local w = text.at(x, y)
+            return w and outside(x, w.x0, w.x1) == 0 and outside(y, w.y0, w.y1) == 0 and w or nil
+        end)
+        if not i then
+            return nil
+        end
+        if text.before(b, a) then
+            i, j = j, i
+        end
+        return text.span(xs[i], ys[i], xs[j], ys[j])
+    end)
+end
+
+-- The word a parenthesis (ParenMarks.of) stands beside: the first of its
+-- line whose middle lies right of "(", or the last whose middle lies left
+-- of ")", so a mark that touches the edge of its word still takes it. nil
+-- when it is not as high as the line, not on one, or no such word lies
+-- within BESIDE line heights.
+local function beside(text, mark)
+    local w = text.at(mark.x, mark.y)
+    local h = w and w.y1 - w.y0
+    if not (w and h > 0 and ParenMarks.line_high(mark, h)) then
         return nil
     end
+    local way = mark.open and 1 or -1
+    -- The word nearest the mark can be the one on its other side: on from
+    -- there, in steps smaller than a letter and its space.
+    for i = 0, Highlights.BESIDE * 8 do
+        w = i == 0 and w or text.at(mark.x + way * i * h / 8, mark.y)
+        if w and ((w.x0 + w.x1) / 2 - mark.x) * way > 0 then
+            local near = outside(mark.x, w.x0, w.x1) <= Highlights.BESIDE * h
+            return near and outside(mark.y, w.y0, w.y1) <= h / 4 and w or nil
+        end
+    end
+    return nil
+end
+
+-- The words between the parenthesis `mark` and the nearest in reading
+-- order of `others`, all of the other kind: what find returns, with that
+-- one as `partner`. nil when no word lies between it and any of them.
+local function between(text, mark, others)
+    local word = beside(text, mark)
+    local first, last, partner
+    for _, other in ipairs(word and others or {}) do
+        local w = beside(text, other)
+        local a, b = word, w
+        if not mark.open then
+            a, b = w, word
+        end
+        if w and not text.before(b, a) and (not partner or text.before(first, a) or text.before(b, last)) then
+            first, last, partner = a, b, other
+        end
+    end
+    if not partner then
+        return nil
+    end
+    local found = text.span((first.x0 + first.x1) / 2, (first.y0 + first.y1) / 2,
+        (last.x0 + last.x1) / 2, (last.y0 + last.y1) / 2)
+    if found then
+        found.partner = partner
+    end
     return found
+end
+
+-- The words the stroke `el` of the note closes a pair of parentheses
+-- around, as between returns them, or nil.
+local function closed_pair(ui, note, el)
+    local mark = ParenMarks.of(el)
+    if not mark then
+        return nil
+    end
+    local others = {}
+    for _, e in ipairs(note.elements) do
+        local other = ParenMarks.of(e)
+        if other and other.open ~= mark.open then
+            others[#others + 1] = other
+        end
+    end
+    local found = others[1] and in_text(ui, note.page, function(text)
+        return between(text, mark, others)
+    end)
+    return found and found.boxes[1] and not Highlights.taken(ui, found.pos0, found.pos1) and found or nil
+end
+
+--[[
+The one place that decides whether the stroke `el`, which the pen just
+wrote into the page note `note`, closes a pair of parentheses, for the ink
+on the page in the reader (page_ink.lua) and in the canvas
+(canvas_highlight.lua). Its partner is the nearest one of the other kind
+among the strokes of the note, whenever and wherever that was written. The
+words between them are saved as a KOReader highlight in the pen's colour.
+Returns the annotation, the words (as find) and the two strokes, which the
+caller takes out of the note. nil, and all ink stays, when it is no
+parenthesis, has no partner or no words, when the words have this highlight
+already, and when anything fails.
+]]
+function Highlights.parentheses(ui, note, el)
+    local ok, found = pcall(closed_pair, ui, note, el)
+    if not ok then
+        require("logger").warn("kobodraw: no words between the parentheses:", found)
+        return nil
+    end
+    local item = found and Highlights.save(ui, found, Highlights.color_name(el.strokeColor))
+    if not item then
+        return nil
+    end
+    return item, found, { el, found.partner.el }
 end
 
 return Highlights

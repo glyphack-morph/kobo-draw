@@ -17,7 +17,8 @@ and a note changed in the reader show after the book is closed and
 opened; undo and redo; Select and Remove highlight on the hand-made one,
 and undo gives it back with its note; a highlight deleted in the reader
 is gone from the canvas; an old note file without the copy costs no
-highlight; a scan makes nothing and says so. On the PDF the column of
+highlight; a scan makes nothing and says so; parentheses written with the
+pen make a highlight and undo gives the strokes back. On the PDF the column of
 pages shows the highlights of the pages in view, and the cost is logged.
 Logs the time from the pen lifting to the highlight shown (word lookup,
 KOReader's save, the note's change and its render) and the word lookup
@@ -610,6 +611,52 @@ local function main(ui)
             T.falsy(store:exists(e and e.note and e.note.id or ""), "the next page writes no file")
         end)
     end
+
+    T.case(tag .. ": parentheses written with the pen: a KOReader highlight, one undo gives the strokes back", function()
+        c = open_canvas()
+        c:on_button("pen")
+        local text, open, shut, bar1, bar2 = D.parentheses(cur_ui(), c.note.page, c.view)
+        local function ink()
+            local n = 0
+            for _, el in ipairs(c.note.elements) do
+                if el.type == "freedraw" then n = n + 1 end
+            end
+            return n
+        end
+        local function write(path)
+            D.stroke_path(TOOL_PEN, 1, path)
+            wait(1)
+        end
+        local count, had = #highlights(), ink()
+        write(bar1)
+        write(bar2)
+        T.eq(#highlights(), count, "bars do nothing")
+        T.eq(ink(), had + 2)
+        write(open)
+        T.eq(#highlights(), count, "one alone does nothing")
+        T.eq(ink(), had + 3, "and stays")
+        shot("hl-" .. tag .. "-06-one-parenthesis")
+        write(shut)
+        shot("hl-" .. tag .. "-07-parentheses")
+        T.eq(#highlights(), count + 1, "no highlight")
+        T.eq(ink(), had + 2, "the two strokes are still there")
+        local function there()
+            for _, h in ipairs(highlights()) do
+                if h.text == text then return h end
+            end
+        end
+        T.truthy(there(), "not the words between them")
+        T.truthy(#rects(c.note, there()) >= 1, "it does not show")
+        c:on_button("undo")
+        wait(0.5)
+        T.eq(#highlights(), count, "undo leaves it in KOReader")
+        T.eq(ink(), had + 4, "undo gives both strokes back")
+        c:on_button("redo")
+        wait(0.5)
+        T.truthy(there(), "redo makes it again")
+        T.eq(ink(), had + 2)
+        close(c)
+    end)
 
     T.case("nothing was logged as an error by the plugin", function()
         local bad = D.plugin_errors()

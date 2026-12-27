@@ -10,7 +10,8 @@ repaint and after a page turn and back, where it belongs and nowhere
 else; a finger swipe still turns the page; a page turn during a stroke
 saves the stroke on its own page first. Then with the setting off (the
 Draw book menu entry) a pen swipe opens the page canvas as before, with
-the ink in it. On the EPUB, scroll mode leaves the pen to the reader.
+the ink in it. Parentheses around words make a highlight and leave the
+note; one alone and two bars stay ink. On the EPUB, scroll mode leaves the pen to the reader.
 The EPUB has a web link among its identifiers, which the page's note
 gets; the PDF has none and its note has no link.
 ]]
@@ -291,6 +292,55 @@ local function main(ui)
         now:free()
         clean:free()
         settings:set("page_pen", "write")
+        ui:handleEvent(Event:new("GotoPage", START))
+        wait(1)
+    end)
+
+    T.case("parentheses around words: a KOReader highlight, and the two strokes leave the note", function()
+        local n = START + 2
+        ui:handleEvent(Event:new("GotoPage", n))
+        wait(1)
+        D.clear_popups(ui)
+        local page = { n = n }
+        local size = FlowingPage.is(ui.document) and FlowingPage.size() or ui.document:getNativePageDimensions(n)
+        page.w, page.h = size.w, size.h
+        local text, open, shut, bar1, bar2 = D.parentheses(ui, page, PagePoint.view(place_of(n), size.w, page))
+        local function ink()
+            local listed, count = pages()[n], 0
+            for _, el in ipairs(listed and store:load(listed.id).elements or {}) do
+                if el.type == "freedraw" then count = count + 1 end
+            end
+            return count
+        end
+        local function write(path)
+            D.stroke_path(TOOL_PEN, 1, path)
+            wait(4)
+        end
+        local list = ui.annotation.annotations
+        local before = #list
+        write(bar1)
+        write(bar2)
+        T.eq(#list, before, "bars do nothing")
+        T.eq(ink(), 2)
+        write(shut)
+        T.eq(#list, before, "one alone does nothing")
+        T.eq(ink(), 3, "and stays")
+        shot("ink-paren-one-" .. kind)
+        write(open)
+        shot("ink-paren-" .. kind)
+        T.eq(#list, before + 1, "no highlight")
+        local made
+        for _, a in ipairs(list) do
+            if a.text == text then made = a end
+        end
+        T.truthy(made and made.drawer, "not the words between them: " .. tostring(list[#list].text))
+        T.eq(ink(), 2, "the two strokes are still in the note")
+        local now = D.grab()
+        UIManager:setDirty(ui, "full")
+        local fresh = D.grab()
+        T.eq(D.differ(now, 0, 0, fresh, 0, 0, SW, SH), 0, "the strokes left a ghost")
+        now:free()
+        fresh:free()
         ui:handleEvent(Event:new("GotoPage", START))
         wait(1)
     end)

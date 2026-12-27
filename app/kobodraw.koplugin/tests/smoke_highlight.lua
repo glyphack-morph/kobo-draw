@@ -17,8 +17,9 @@ looked at or only highlighted writes no file from the canvas; a moment
 after it closed the pages with highlights (highlight_pages.lua) write the
 note of a highlighted page and bring a written copy in step. A note of
 another layout shows its copy as it was, with no tool and no Remove. A
-reader without highlights gets no tool and the note keeps its copy. Run
-on its own:
+reader without highlights gets no tool and the note keeps its copy.
+Parentheses written with the pen around words make the same highlight, and
+undo brings the two strokes back. Run on its own:
 
   luajit tests/smoke_highlight.lua
 ]]
@@ -698,6 +699,108 @@ T.case("the pen on the page as a highlighter: words get a KOReader highlight and
     settings:set("pen_on_page", false)
     plugin:pen_settings_changed()
     Env.check_errors()
+end)
+
+-- Parentheses around words, on both kinds of book: marks { kind, x, y },
+-- in note units of page 3, and the words between them.
+local function parentheses(kind, marks, text, h)
+    T.case(kind .. ": parentheses in the canvas make a highlight, one undo brings the two strokes back, redo makes it again", function()
+        own = nil
+        reader, plugin = open_book(kind)
+        reader.annotation.annotations = {}
+        local settings = plugin.shared.settings
+        local store, book = plugin.shared.store, plugin:open_book()
+        for __, id in ipairs(store:book_page_ids(book)) do store:delete(id) end
+        local c = pen_swipe(reader)
+        c:on_button("pen")
+        local function write(m)
+            stroke(c, T.paren(m[1], m[2], m[3], h))
+        end
+        local function ink()
+            local n = 0
+            for _, el in ipairs(c.note.elements) do
+                if el.type == "freedraw" then n = n + 1 end
+            end
+            return n
+        end
+        settings:set("paren_highlights", false)
+        write(marks[1])
+        write(marks[2])
+        T.eq(#made(reader), 0, "nothing with the setting off")
+        T.eq(ink(), 2)
+        undo(c)
+        settings:set("paren_highlights", true)
+        T.eq(ink(), 1, "one alone is ink")
+        write(marks[2])
+        local list = made(reader)
+        T.eq(#list, 1, "a KOReader highlight")
+        T.eq(list[1].text, text)
+        T.eq(ink(), 0, "the two strokes went")
+        T.truthy(#rects(c.note, list[1]) >= 1, "and it shows")
+        undo(c)
+        T.eq(#made(reader), 0, "one undo removes it from KOReader")
+        T.eq(#rects(c.note), 0)
+        T.eq(ink(), 2, "and brings both strokes back")
+        redo(c)
+        T.eq(#made(reader), 1, "redo makes it again")
+        T.eq(made(reader)[1].text, text)
+        T.eq(ink(), 0)
+        -- The same words again: ink, no second highlight.
+        write(marks[2])
+        write(marks[1])
+        T.eq(#made(reader), 1)
+        T.eq(ink(), 2, "the ink stays")
+        -- Bars around words, and marks of the highlighter tool.
+        undo(c)
+        undo(c)
+        stroke(c, { marks[1][2], marks[1][3] - 10, marks[1][2], marks[1][3], marks[1][2], marks[1][3] + 10 })
+        stroke(c, { marks[2][2], marks[2][3] - 10, marks[2][2], marks[2][3], marks[2][2], marks[2][3] + 10 })
+        T.eq(#made(reader), 1, "bars do nothing")
+        T.eq(ink(), 2)
+        close(c)
+        -- An ordinary note: plain ink.
+        plugin:new_note()
+        Env.tick()
+        c = Canvas.current()
+        c:on_button("pen")
+        write(marks[1])
+        write(marks[2])
+        T.eq(#made(reader), 1, "nothing in an ordinary note")
+        T.eq(ink(), 2)
+        close(c)
+    end)
+end
+-- Page 3, line 7 at y 174..186 and line 8 at 198..210: word 1 at 20..32,
+-- word 2 at 42..570 (fake_document.lua).
+parentheses("epub", { { "(", 14, 180 }, { ")", 37, 204 } }, "p3l7w1 p3l7w2 p3l8w1", 16)
+do
+    local k = 600 / 300
+    -- Line 2 (y 90..100), its second and third word (90..140, 160..210).
+    parentheses("pdf", { { "(", 85 * k, 95 * k }, { ")", 215 * k, 95 * k } }, "2.1 2.2", 13 * k)
+end
+
+T.case("a ( written on the page in the reader and its ) in the canvas make one highlight", function()
+    own = nil
+    reader, plugin = open_book("epub")
+    reader.annotation.annotations = {}
+    Env.UIManager:show(reader)
+    local store, book = plugin.shared.store, plugin:open_book()
+    for __, id in ipairs(store:book_page_ids(book)) do store:delete(id) end
+    plugin.shared.settings:set("pen_on_page", true)
+    plugin:pen_settings_changed()
+    Env.stroke(T.paren("(", 14, 180, 16))
+    Env.tick()
+    Env.advance(3)
+    plugin.shared.settings:set("pen_on_page", false)
+    plugin:pen_settings_changed()
+    local c = pen_swipe(reader)
+    T.eq(#c.note.elements, 1, "the ( is in the canvas")
+    c:on_button("pen")
+    stroke(c, T.paren(")", 37, 204, 16))
+    T.eq(#made(reader), 1)
+    T.eq(made(reader)[1].text, "p3l7w1 p3l7w2 p3l8w1")
+    T.eq(#c.note.elements, #rects(c.note), "no ink left")
+    close(c)
 end)
 
 T.report()

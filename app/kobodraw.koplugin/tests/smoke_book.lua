@@ -787,6 +787,53 @@ T.case("in a PDF, Draw note on highlighted text selected again opens its card", 
     Env.check_errors()
 end)
 
+T.case("Draw note on a tapped highlight: in KOReader's dialog, keeps a typed note, opens its one card", function()
+    local hl, list = reader.highlight, reader.annotation.annotations
+    local index = #list + 1
+    list[index] = { pos0 = { x = 30, y = 500, page = 12 }, pos1 = { x = 90, y = 500, page = 12 }, page = 12, pageno = 12,
+        text = "highlighted before", note = "typed in KOReader", drawer = "lighten", datetime = "2026-12-09 10:00:00",
+        pboxes = { { x = 30, y = 495, w = 60, h = 12 } } }
+    local before = #Cards.list(assert(shared.store:load(card_note_id)))
+    local function draw_note()
+        hl:showHighlightDialog(index)
+        local dialog = Env.top()
+        T.eq(dialog.name, "edit_highlight_dialog")
+        T.eq(dialog.buttons[1][2].text, "Note", "KOReader's own rows stay")
+        T.eq(dialog.buttons[2][1].text, "Draw note")
+        T.eq(#dialog.buttons, 3)
+        T.eq(dialog.laid_out, 3, "laid out again with it")
+        T.eq(dialog.layout, nil)
+        Env.press_top("Draw note")
+        Env.advance(2)
+        local c = canvas()
+        T.truthy(c and c.card, "the card screen")
+        local id, n = c.card.id, #Cards.list(c.note)
+        c:on_button("close")
+        Env.tick()
+        T.truthy(Env.top() ~= dialog, "the dialog closed")
+        return id, n
+    end
+    local id, n = draw_note()
+    T.eq(n, before + 1, "a new card")
+    T.eq(list[index].note, "typed in KOReader", "the typed note stays")
+    T.truthy(BookUI.is_marked(list[index]), "marked as having a drawing")
+    T.eq(#list, index, "no second highlight")
+    local id2, n2 = draw_note()
+    T.eq(id2, id, "the same card")
+    T.eq(n2, n, "not doubled")
+    T.eq(list[index].note, "typed in KOReader")
+    -- The button cannot be added: KOReader's own dialog shows, once.
+    local add = plugin.add_draw_row
+    plugin.add_draw_row = function() error("changed") end
+    local open = #Env.UIManager._window_stack
+    hl:showHighlightDialog(index)
+    plugin.add_draw_row = add
+    T.eq(#Env.UIManager._window_stack, open + 1, "one dialog")
+    T.eq(#Env.top().buttons, 2)
+    Env.UIManager:close(Env.top())
+    Env.check_errors()
+end)
+
 T.case("Draw note reads the book note from its file once before the card screen does", function()
     local store = shared.store
     local loads = 0
