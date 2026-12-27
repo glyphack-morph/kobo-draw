@@ -853,7 +853,8 @@ end
 -- layout ("" for a book with fixed pages, whose notes have none) and page:
 -- { [layout] = { [n] = { id = note id, empty = true when it has no
 -- elements, picture = the file id of the picture of its page, anchor =
--- the xpointer of where the page started in the text (Note:summary) } } }. The reader asks at
+-- the xpointer of where the page started in the text (Note:summary),
+-- updated = when the note last changed } } }. The reader asks at
 -- every page turn, so only the first
 -- call of a session lists the notes folder (list(): notes changed, added
 -- or removed while Draw did not watch); from then on save, merge_document,
@@ -885,7 +886,7 @@ function Store:page_notes(book)
         out[layout] = {}
         for n, b in pairs(pages) do
             out[layout][n] = { id = b.s.id, empty = not b.bad and b.s.empty == true, picture = b.s.picture,
-                anchor = b.s.anchor }
+                anchor = b.s.anchor, updated = b.s.updated }
         end
     end
     return out

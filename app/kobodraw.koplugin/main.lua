@@ -477,13 +477,14 @@ end
 -- Opens the note of the book in the reader: the book canvas at its free
 -- sheet, or the sheet alone where the book canvas cannot show
 -- (PageNotes.open_sheet), with the reader's place for the page stamp.
--- Closing it shows the reader again.
-function KoboDraw:open_book_note()
+-- Closing it shows the reader again. how (optional): from_list (from the
+-- notes list: at the page written on last when the sheet is empty).
+function KoboDraw:open_book_note(how)
     local book = self:open_book()
     if not book then
         return
     end
-    PageNotes.open_sheet(self, { stamp_ref = BookUI.here(self.ui, book) })
+    PageNotes.open_sheet(self, { stamp_ref = BookUI.here(self.ui, book), from_list = how and how.from_list })
 end
 
 -- Opens the note of the book in the reader alone, as an ordinary note,
@@ -528,6 +529,7 @@ end
 -- Opens the note of a book from the notes list or Open last note
 -- (`sheet`: the id of the book's own note, nil for a book with page notes
 -- only; `rotation` as for open_note): the book canvas at the free sheet,
+-- or at the page written on last when the sheet is empty,
 -- in the reader that shows the book, or once the book opened there (the
 -- reader's own instance of the plugin opens it then; this one may be the
 -- file manager's). When the book is no longer on the tablet the sheet
@@ -547,7 +549,7 @@ function KoboDraw:open_book_entry(book, sheet, rotation)
         UIManager:nextTick(function()
             local plugin = reader.kobodraw
             if plugin and plugin:open_book() then
-                plugin:open_book_note()
+                plugin:open_book_note({ from_list = true })
             end
         end)
     end, turn_back)

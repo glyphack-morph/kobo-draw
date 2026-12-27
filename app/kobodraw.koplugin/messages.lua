@@ -418,6 +418,22 @@ function Messages.page_notes_moved()
     return _("Notes written on this page with another layout of the book (font, margins or the like). They open on a picture of the page as it was.")
 end
 
+-- A book opened from the notes list (PageNotes.open_written) whose free
+-- sheet is empty while pages have ink that cannot show now: KOReader is
+-- laying the book out again; scroll mode or two pages side by side; the
+-- pages were written in another layout and their place is not known.
+function Messages.book_pages_rendering()
+    return _("The book is being laid out again after a change. The pages you wrote on show here once that is done, in a few seconds.")
+end
+
+function Messages.book_pages_mode()
+    return _("You wrote on pages of this book, and this is its empty free sheet. The pages cannot show here while the book is set to scroll or to two pages side by side. To change that: bottom menu, first tab, View Mode page, Two Columns off.")
+end
+
+function Messages.book_ink_elsewhere()
+    return _("This book has ink on pages written with another layout. Draw > Notes in this book lists them.")
+end
+
 -- Pen writes on the page, while the book shows no page the ink can go
 -- on (scroll mode, two pages side by side, laid out again, a PDF
 -- reflowed): said once, and the pen does what it does in KOReader.

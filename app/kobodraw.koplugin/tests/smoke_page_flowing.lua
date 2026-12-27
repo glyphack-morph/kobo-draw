@@ -635,6 +635,77 @@ T.case("deleting the whole note of the book deletes the notes of every layout an
     doc.size = 12
 end)
 
+T.case("the book's line in the notes list: the page written on last where its text is now; while the book is laid out again, or without a place, the sheet and why", function()
+    reader.kobodraw = plugin
+    settings:set("page_notes", "column")
+    doc.size = 12
+    local layout = FlowingPage.layout(doc)
+    local Ink, X = require("kobodraw.ink"), require("kobodraw.excalidraw")
+    local function page_note(n, at, anchor)
+        local note = assert(store:new_page(at, book, { n = n, w = 600, h = 800, of = 30, layout = layout, anchor = anchor }))
+        note:apply(Ink.change({}, { X.freedraw("n" .. n, "#1e1e1e", 2, { 300, 340, 380 }, { 300, 310, 300 }, { 0.5, 0.5, 0.5 }, 1, 1) }))
+        assert(store:save(note))
+        return note
+    end
+    local function from_list()
+        plugin:open_book_entry(book, store:find_book(book))
+        Env.tick()
+        Env.tick()
+        return Canvas.current()
+    end
+    local last = page_note(8, os.time() + 100, { from = "/body/w[231]" })
+    go_to(2)
+    local c = from_list()
+    T.eq(c and c.note.id, last.id, "its own page while its layout shows")
+    T.eq(c.view.x, 0, "the whole page on the screen")
+    close(c)
+    doc.size = 16
+    go_to(2)
+    c = from_list()
+    T.truthy(c and c.column)
+    T.eq(c:middle_page(), 13, "in another layout at the page that holds its place now")
+    T.eq(reader:getCurrentPage(), 13)
+    close(c)
+    -- One page at a time: the note itself, on its picture.
+    settings:set("page_notes", "page")
+    c = from_list()
+    T.eq(c and c.note.id, last.id)
+    T.eq(c.pages, nil)
+    Env.dismiss("info")
+    close(c)
+    settings:set("page_notes", "column")
+    -- Laid out again: the sheet alone, and why.
+    reader.rolling.rendering_state = 1
+    c = from_list()
+    T.truthy(c and not c.pages and not c.note.page, "the sheet alone")
+    T.truthy(has_text(Messages.book_pages_rendering()), "and why it is empty")
+    Env.dismiss("info")
+    close(c)
+    reader.rolling.rendering_state = nil
+    view.view_mode = "scroll"
+    c = from_list()
+    T.truthy(has_text(Messages.book_pages_mode()), "scroll mode")
+    Env.dismiss("info")
+    close(c)
+    view.view_mode = "page"
+    -- No place in the text known: the sheet, and where the ink is.
+    for __, id in ipairs(store:book_page_ids(book)) do
+        store:delete(id)
+    end
+    local lost = page_note(8, os.time() + 100)
+    c = from_list()
+    T.eq(c and c.column and c.column.active, 0, "the sheet")
+    T.truthy(has_text(Messages.book_ink_elsewhere()))
+    Env.dismiss("info")
+    close(c)
+    store:delete(lost.id)
+    local own = store:find_book(book)
+    if own then store:delete(own) end
+    settings:set("page_notes", "page")
+    doc.size = 12
+    Env.check_errors()
+end)
+
 Env.check_errors()
 Env.done = true
 os.exit(T.report() and 0 or 1)

@@ -56,7 +56,10 @@ canvas as "Draw on this page", at the sheet (open_sheet). Where the column
 cannot show (one page at a time, a flowing book in scroll mode, two
 pages side by side or being laid out again) the sheet opens alone, as
 the ordinary note it is. Nothing is moved or rewritten: the book's note
-and its page notes stay the files they were.
+and its page notes stay the files they were. From the notes list a book
+whose sheet is empty opens at the page written on last instead
+(open_written), so ink on pages is never met with an empty sheet; where
+that page cannot show, a message says where the ink is.
 
 Which swipe was the pen's. KOReader passes every pen contact to a stylus
 callback just before its gesture detector sees it
@@ -116,6 +119,7 @@ local Messages = require("kobodraw.messages")
 local PageBackdrop = require("kobodraw.page_backdrop")
 local PageOverlay = require("kobodraw.page_overlay")
 local PageInk = require("kobodraw.page_ink")
+local PagePoint = require("kobodraw.page_point")
 local PenInput = require("kobodraw.pen_input")
 local Pairing = require("kobodraw.pairing")
 local Paper = require("kobodraw.paper")
@@ -183,11 +187,15 @@ function PageNotes.view_for(place, native_w, page, screen_w, side)
     return Geometry.Viewport.new(x, -place.oy / s, s)
 end
 
--- Of the pages the reader shows (PageOverlay.places), the one at screen
--- height y, else the nearest; nil when none shows.
-function PageNotes.place_at(places, y)
+-- Of the pages the reader shows (PageOverlay.places), page `n` when it is
+-- given and shows, else the one at screen height y, else the nearest; nil
+-- when none shows.
+function PageNotes.place_at(places, y, n)
     local best, gap
     for __, p in ipairs(places) do
+        if n and p.page == n then
+            return p
+        end
         local d = 0
         if y < p.y then
             d = p.y - y
@@ -884,7 +892,8 @@ end
 -- reader's place, for the page stamp of the sheet's first new element),
 -- side (where the canvas goes, "right" or "left": a pen swipe's; else
 -- PageNotes.side), y (open the page at this screen height instead, the
--- one a pen swipe started on).
+-- one a pen swipe started on), page (open this page, which the reader
+-- shows), whole (the page lies where the reader shows it, not slid aside).
 function PageNotes.open(plugin, how)
     how = how or {}
     local ui = plugin.ui
@@ -908,7 +917,7 @@ function PageNotes.open(plugin, how)
     end
     PageNotes.flush_ink(plugin)
     local screen = Device.screen
-    local place = PageNotes.place_at(PageOverlay.places(ui.view, 0, 0), how.y or screen:getHeight() / 2)
+    local place = PageNotes.place_at(PageOverlay.places(ui.view, 0, 0), how.y or screen:getHeight() / 2, how.page)
     if not place then
         return
     end
@@ -928,8 +937,9 @@ function PageNotes.open(plugin, how)
     pages.first = place.page
     pages.at_sheet = how.sheet
     local native_w = PageBackdrop.size(ui.document, place.page).w
-    note.view:set(PageNotes.view_for(place, native_w, note.page, screen:getWidth(),
-        how.side or PageNotes.side(plugin.shared.settings)))
+    note.view:set(how.whole and PagePoint.view(place, native_w, note.page)
+        or PageNotes.view_for(place, native_w, note.page, screen:getWidth(),
+            how.side or PageNotes.side(plugin.shared.settings)))
     plugin:open_note(note.id, { note = note, backdrop = pages:backdrop(note), pages = pages, from_book = true,
         card = how.card, stamp_ref = how.stamp_ref })
 end
@@ -1000,22 +1010,109 @@ end
 -- Opens the book's note in the reader's book: the book canvas at its free
 -- sheet where it can show (can_show_book), otherwise the sheet alone as
 -- the ordinary note it is (plugin:open_book_note_alone). how as for open.
--- The one place that decides how the book's note opens.
+-- from_list: opened from the notes list, which shows the pages written on
+-- when the sheet is empty (open_written). The one place that decides how
+-- the book's note opens.
 function PageNotes.open_sheet(plugin, how)
     how = how or {}
+    local why
+    if how.from_list then
+        local opened
+        opened, why = PageNotes.open_written(plugin)
+        if opened then
+            return
+        end
+    end
     if PageNotes.can_show_book(plugin) then
         PageNotes.open(plugin, { sheet = true, card = how.card, stamp_ref = how.stamp_ref })
     else
         plugin:open_book_note_alone(how)
     end
+    if why then
+        tell(why)
+    end
+end
+
+-- The page notes of `book` that hold ink, of every layout, the one written
+-- last first: { id, n, layout ("" for fixed pages), anchor, updated }.
+local function written_pages(store, book)
+    local out = {}
+    for layout, pages in pairs(store:page_notes(book)) do
+        for n, p in pairs(pages) do
+            if not p.empty then
+                out[#out + 1] = { id = p.id, n = n, layout = layout, anchor = p.anchor, updated = p.updated or 0 }
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.updated ~= b.updated then
+            return a.updated > b.updated
+        end
+        return a.id > b.id
+    end)
+    return out
+end
+
+-- The notes list opened the book in the reader: when its free sheet is
+-- empty and pages have ink, the canvas opens at the page written on last,
+-- the whole page on the screen, and the reader goes there first (KOReader's
+-- Back returns). Ink of another layout counts at the page that holds its
+-- place in the text now; with One page at a time, whose canvas does not
+-- show it there, its own note opens on the picture of its page. Returns
+-- true when it opened something, else false and, when there is ink the
+-- owner would not see, the text that says where it is.
+function PageNotes.open_written(plugin)
+    local ui, store = plugin.ui, plugin.shared.store
+    local book = plugin:open_book()
+    if not (book and ui.view) then
+        return false
+    end
+    PageNotes.flush_ink(plugin)
+    local own = store:find_book(book)
+    local sheet = own and store:summary(own)
+    if own and not (sheet and sheet.empty) then
+        return false
+    end
+    local list = written_pages(store, book)
+    if not list[1] then
+        return false
+    end
+    local document = ui.document
+    local unready = FlowingPage.is(document) and FlowingPage.unready(ui)
+    if unready then
+        return false, unready == "rendering" and Messages.book_pages_rendering() or Messages.book_pages_mode()
+    end
+    local layout = FlowingPage.layout(document)
+    local column = plugin.shared.settings:get("page_notes") == "column"
+    for __, e in ipairs(list) do
+        local at
+        if e.layout == (layout or "") then
+            at = e.n
+        elseif not column then
+            PageNotes.open_other(plugin, e.id, { whole = true })
+            return true
+        elseif e.anchor then
+            at = FlowingPage.anchor_page(document, layout, e.anchor)
+        end
+        if at then
+            if ui:getCurrentPage() ~= at then
+                BookUI.go_to({ page = at, file = document.file }, book)
+            end
+            UIManager:nextTick(function()
+                PageNotes.open(plugin, { asked = true, page = at, whole = true })
+            end)
+            return true
+        end
+    end
+    return false, Messages.book_ink_elsewhere()
 end
 
 -- Opens the note `id` of a page of a flowing book made with another
 -- layout (Notes in this book): on the picture of its page, or on white
 -- when it has none, and the owner is told why, placed as PageNotes.open
--- places a page. Its page is no page of the book as shown, so
--- the page keys do not turn it.
-function PageNotes.open_other(plugin, id)
+-- places a page, or with how.whole the whole page on the screen. Its page
+-- is no page of the book as shown, so the page keys do not turn it.
+function PageNotes.open_other(plugin, id, how)
     PageNotes.flush_ink(plugin)
     local store = plugin.shared.store
     local note, err, kind = store:load(id, plugin:open_book())
@@ -1028,8 +1125,9 @@ function PageNotes.open_other(plugin, id)
     if path then
         backdrop = PageBackdrop.new{ picture = path, w = note.page.w, h = note.page.h }
     end
-    note.view:set(PageNotes.view_for({ zoom = 1, oy = 0 }, note.page.w, note.page, Device.screen:getWidth(),
-        PageNotes.side(plugin.shared.settings)))
+    note.view:set(how and how.whole and Geometry.Viewport.new(0, 0, 1)
+        or PageNotes.view_for({ zoom = 1, oy = 0 }, note.page.w, note.page, Device.screen:getWidth(),
+            PageNotes.side(plugin.shared.settings)))
     plugin:open_note(id, { note = note, backdrop = backdrop, from_book = true })
     if not backdrop then
         tell(Messages.no_page_picture())
