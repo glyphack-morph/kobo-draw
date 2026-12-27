@@ -104,6 +104,7 @@ Loader.MODULES = {
     "update_ui",
     "updater",
     "verified_tls",
+    "word_anchor",
     "writebox",
 }
 

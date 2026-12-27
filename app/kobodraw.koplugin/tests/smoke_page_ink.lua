@@ -804,6 +804,84 @@ T.case("a flowing book: the first stroke gives the note its anchor with the firs
     UIManager:close(r)
 end)
 
+T.case("a flowing book: a stroke carries the word it was drawn at as soon as it is in the note; a margin, an underline, a page without words", function()
+    -- Page 10: the books of the fake reader are one book to the store.
+    local epub = Env.data_dir .. "/Words.epub"
+    io.open(epub, "wb"):close()
+    local r = new_reader{ file = epub, page = 10, title = "Words", epub = true }
+    r.document.words_flow = true
+    Env.ReaderUI.instance = r
+    local p = KoboDraw:new{ ui = r }
+    UIManager:show(r)
+    p:onReaderReady()
+    local FlowingPage = require("kobodraw.flowing_page")
+    local WordAnchor = require("kobodraw.word_anchor")
+    local doc = r.document
+    local layout = FlowingPage.layout(doc)
+    local key = PageOverlay.held_key(layout, 10)
+    local n = 0
+    -- Draws and gives the anchor of the new stroke, before any save.
+    local function drawn(points)
+        T.truthy(draw(points), "written")
+        lift(points[#points - 1], points[#points])
+        n = n + 1
+        local els = PageOverlay.of(r).held[key].note.elements
+        T.eq(#els, n)
+        local a = WordAnchor.of(els[n])
+        T.truthy(a, "an anchor")
+        T.falsy(WordAnchor.stale(els[n], a))
+        return a, els[n]
+    end
+    -- Page 10 draws lines of two words, 20..60 and 70..570, 12 high every
+    -- 24 pixels from 30 on.
+    local a, el = drawn({ 25, 72, 66, 72, 66, 96, 25, 96, 25, 72 })
+    T.eq(store:book_pages(p:open_book(), layout)[10], nil, "nothing on disk yet")
+    T.eq(a.from, "/s[12]/p[10]/l[3]/w[1].0")
+    T.eq(a.to, "/s[12]/p[10]/l[3]/w[1].1")
+    T.same({ a.box[1], a.box[2], a.box[3], a.box[4] }, { 20, 78, 40, 12 }, "the word's box")
+    T.eq(a.side, nil)
+    T.eq(el.customData.kobodraw, true, "the mark of the plugin stays")
+    a = drawn({ 4, 300, 14, 312 })
+    T.eq(a.side, "left", "in the margin")
+    T.eq(a.from, "/s[12]/p[10]/l[12]/w[1].0", "beside its line")
+    -- The rest of that remark goes with it, though it reaches the next line.
+    a = drawn({ 4, 320, 14, 330 })
+    T.eq(a.side, "left")
+    T.eq(a.from, "/s[12]/p[10]/l[12]/w[1].0", "one word for one remark")
+    -- Line 5 is at 126..138, line 6 at 150..162.
+    a = drawn({ 100, 152, 200, 152, 300, 152 })
+    T.eq(a.from, "/s[12]/p[10]/l[5]/w[2].0", "a flat stroke at the top of a word underlines the one above")
+    a = drawn({ 100, 132, 200, 132, 300, 132 })
+    T.eq(a.from, "/s[12]/p[10]/l[5]/w[2].0", "through a word: that word")
+    doc.no_words = true
+    a = drawn({ 200, 500, 240, 540 })
+    T.eq(a.page, true, "a page that is a picture")
+    doc.no_words = nil
+    T.eq(doc._document.page, 1, "crengine is back where it was")
+    T.falsy(doc.selected, "and keeps no selection")
+    Env.advance(3)
+    local listed = store:book_pages(p:open_book(), layout)[10]
+    T.same({ listed.placed, listed.loose }, { 6, 0 })
+    -- crengine fails: the stroke is kept, without a word.
+    local cre, real = doc._document, doc._document.getTextFromPositions
+    cre.getTextFromPositions = function() error("no text") end
+    T.truthy(draw({ 200, 600, 240, 640 }), "written")
+    lift(240, 640)
+    local note = PageOverlay.of(r).held[key].note
+    T.eq(#note.elements, 7, "in the note")
+    T.eq(WordAnchor.of(note.elements[7]), nil)
+    note = nil
+    require("kobodraw.page_notes").flush_ink(p)
+    T.eq(store:book_pages(p:open_book(), layout)[10].loose, 1, "asked for again another time")
+    cre.getTextFromPositions = real
+    Env.advance(3)
+    note = store:load(listed.id)
+    T.eq(#note.elements, 7)
+    T.truthy(WordAnchor.of(note.elements[7]), "which is as its picture is made")
+    p:onCloseDocument()
+    UIManager:close(r)
+end)
+
 Env.check_errors()
 Env.done = true
 os.exit(T.report() and 0 or 1)

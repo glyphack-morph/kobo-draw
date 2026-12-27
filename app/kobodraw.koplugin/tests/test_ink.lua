@@ -717,3 +717,21 @@ T.case("pictures: validated, locked against the eraser, placed below, files kept
         kobodraw = { id = "n" } })
     T.eq(fresh.files[other].mimeType, "image/jpeg")
 end)
+
+T.case("the summary of a page of a flowing book says what ink follows a word and where the page ends; other notes say neither", function()
+    local WordAnchor = require("kobodraw.word_anchor")
+    local note = Ink.new_note{ id = "n", name = "n", created = 1, updated = 1,
+        page = { n = 3, w = 600, h = 800, layout = "1012 30 600x800",
+            anchor = { from = "/body/p[1]", to = "/body/p[2]", text = "words" } } }
+    local s = note:summary()
+    T.same({ s.placed, s.loose, s.anchor, s.anchor_to }, { 0, 0, "/body/p[1]", "/body/p[2]" })
+    local a, b = X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 1), X.box("r2", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 1)
+    WordAnchor.fresh(a, WordAnchor.make(a, nil))
+    note:apply(Ink.change({}, { a, b }))
+    s = note:summary()
+    T.same({ s.placed, s.loose }, { 1, 1 })
+    note.page.layout, note.page.anchor = nil, nil
+    s = note:summary()
+    T.eq(s.placed, nil, "a page of a PDF")
+    T.eq(s.loose, nil)
+end)

@@ -721,3 +721,53 @@ T.case("a change to a stored note is written once; a note the tablet does not ha
     T.eq(s:read_raw("broken"), "{not json")
     os.execute('rm -rf "' .. dir .. '"')
 end)
+
+T.case("the index keeps what ink of a flowing page follows a word; an entry from before does not say, until the note was looked at", function()
+    local WordAnchor = require("kobodraw.word_anchor")
+    local book = { title = "Novel", authors = {}, id = "md5-novel", file = "/novel.epub" }
+    local layout = "1012 30 600x800"
+    local idir = dir .. "-follow"
+    local function new() return Store.new{ dir = idir, list_dir = list_dir, make_dir = make_dir, clock = function() return 1 end } end
+    local s = new()
+    local note = assert(s:new_page(1762700000, book, { n = 3, w = 600, h = 800, layout = layout,
+        anchor = { from = "/body/p[1]", to = "/body/p[2]" } }))
+    local a, b = X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 1), X.box("r2", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 1)
+    WordAnchor.fresh(a, WordAnchor.make(a, nil))
+    note:apply(Ink.change({}, { a, b }))
+    assert(s:save(note))
+    s:list()
+    local function listed(st)
+        local p = st:book_pages(book, layout)[3]
+        return { p.placed, p.loose, p.anchor, p.anchor_to }
+    end
+    T.same(listed(s), { 1, 1, "/body/p[1]", "/body/p[2]" })
+    T.same(listed(new()), { 1, 1, "/body/p[1]", "/body/p[2]" }, "from the index file")
+    -- An entry of an older Draw, and one with nonsense.
+    local path = idir .. "/" .. Store.INDEX
+    local function edit(fn)
+        local f = assert(io.open(path, "rb"))
+        local t = codec.decode(f:read("*a"))
+        f:close()
+        fn(t[note.id])
+        f = assert(io.open(path, "wb"))
+        f:write(codec.encode(t))
+        f:close()
+    end
+    edit(function(e) e.placed, e.loose, e.anchor_to = "1", -2, "p[2]" end)
+    T.same(listed(new()), { nil, nil, "/body/p[1]", nil }, "nonsense is not known")
+    edit(function(e) e.placed, e.loose, e.anchor_to = nil, nil, nil end)
+    s = new()
+    local loads, load = 0, s.load
+    s.load = function(...) loads = loads + 1 return load(...) end
+    local p = s:book_pages(book, layout)[3]
+    T.eq(p.placed, nil)
+    T.eq(p.loose, nil)
+    T.eq(loads, 0, "not read again for it")
+    s:refresh_summary(assert(s:load(note.id)))
+    T.same(listed(s), { 1, 1, "/body/p[1]", "/body/p[2]" }, "known once looked at")
+    loads = 0
+    s:list()
+    T.eq(loads, 0, "and still not read again")
+    T.same(listed(new()), { 1, 1, "/body/p[1]", "/body/p[2]" }, "also in the index file")
+    os.execute('rm -rf "' .. idir .. '"')
+end)

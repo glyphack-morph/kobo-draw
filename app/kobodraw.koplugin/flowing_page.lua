@@ -52,6 +52,17 @@ an xpointer crengine does not find in the book (isXPointerInDocument),
 gives nil. anchor_page() keeps what it found per document and layout, so
 the reader's paint asks crengine once per anchor and layout.
 
+Words. The ink on a page follows the word it was drawn at
+(word_anchor.lua). anchor_elements() finds the word of each element while
+its own layout shows, with the calls the Highlighter uses
+(highlights.lua): getTextFromPositions with one point gives the word
+nearest to it, also from the margins and beside the page, with its
+xpointers, and getWordBoxesFromPositions the word's boxes; word_boxes()
+gives those boxes in the layout shown. Both work on the page crengine is
+on, so they run inside on_page(), which goes there and back. With both
+draw arguments false getTextFromPositions leaves no selection to see; it
+is cleared all the same.
+
 While KOReader is still laying the book out again after a change (partial
 rerendering, on by default: the hash is a temporary one and the page
 numbers are not final until it reloads the book, readerrolling.lua
@@ -62,6 +73,9 @@ unready() says why and nothing of the page notes shows or opens.
 
 local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
+
+local Highlights = require("kobodraw.highlights")
+local WordAnchor = require("kobodraw.word_anchor")
 
 local FlowingPage = {}
 
@@ -164,6 +178,126 @@ function FlowingPage.anchor_page(document, layout, xp)
         cache.pages[xp] = page
     end
     return page or nil
+end
+
+-- Runs fn(cre, ...) with the raw document turned to page n, and turns it
+-- back whatever happens. Returns pcall's results.
+FlowingPage.on_page = Highlights.with_page
+
+-- The boxes { x, y, w, h } on the page crengine is on of the word from the
+-- xpointer `from` to `to`, one per line it is on; nil when crengine gives
+-- none.
+function FlowingPage.word_boxes(cre, from, to)
+    local out = {}
+    for _, b in ipairs(cre:getWordBoxesFromPositions(from, to, true) or {}) do
+        if b.x1 > b.x0 and b.y1 > b.y0 then
+            out[#out + 1] = { b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0 }
+        end
+    end
+    return out[1] and out or nil
+end
+
+-- The word nearest the point (x, y) of the page crengine is on: { from, to
+-- (its xpointers), boxes (word_boxes) }, or nil when there is none.
+function FlowingPage.word_at(cre, x, y)
+    local r = cre:getTextFromPositions(x, y, x, y, false, false)
+    if not (type(r) == "table" and r.pos0 and r.pos1 and type(r.text) == "string" and r.text:find("%S")) then
+        return nil
+    end
+    local boxes = FlowingPage.word_boxes(cre, r.pos0, r.pos1)
+    return boxes and { from = r.pos0, to = r.pos1, boxes = boxes } or nil
+end
+
+-- The text margins of a page, { left, right }.
+function FlowingPage.margins(document)
+    local ok, m = pcall(function() return document:getPageMargins() end)
+    m = ok and type(m) == "table" and m or {}
+    return { left = tonumber(m.left) or 0, right = tonumber(m.right) or 0 }
+end
+
+-- The squared distance from a point to a box { x, y, w, h }.
+local function distance(b, x, y)
+    local dx = math.max(b[1] - x, 0, x - b[1] - b[3])
+    local dy = math.max(b[2] - y, 0, y - b[2] - b[4])
+    return dx * dx + dy * dy
+end
+
+-- The word an element with the bounding box `box` goes by on `page`
+-- (WordAnchor.make), or nil when the page has none.
+local function word_for(cre, box, page, margins)
+    local x, y, side = WordAnchor.point(box, page, margins)
+    local word = FlowingPage.word_at(cre, x, y)
+    if not word then
+        return nil
+    end
+    local function nearest(w)
+        local best
+        for _, b in ipairs(w.boxes) do
+            if not best or distance(b, x, y) < distance(best, x, y) then
+                best = b
+            end
+        end
+        return best
+    end
+    local b = nearest(word)
+    if not side and WordAnchor.flat(box, b) then
+        local above = FlowingPage.word_at(cre, x, b[2] - b[4] / 2)
+        if above and nearest(above)[2] < b[2] then
+            word, b = above, nearest(above)
+        end
+    end
+    return { from = word.from, to = word.to, box = b, split = word.boxes[2] ~= nil, side = side }
+end
+
+local function anchors_of(cre, note, list, margins)
+    local out = {}
+    for _, e in ipairs(list) do
+        local el, prev = e.el, e.prev
+        local box = note:bbox(el)
+        local a = WordAnchor.make(el, word_for(cre, box, note.page, margins))
+        local prev_a = prev and (out[prev] or WordAnchor.of(prev))
+        if prev_a and (out[prev] or not WordAnchor.stale(prev, prev_a))
+                and WordAnchor.joins(el, box, a, prev, note:bbox(prev), prev_a) then
+            a = WordAnchor.make(el, prev_a)
+        end
+        out[el] = a
+    end
+    return out
+end
+
+-- The anchors (word_anchor.lua) of the elements of a page note of a
+-- flowing book whose layout is the one shown: of `new`, an element not in
+-- the note yet, or without it of every loose element of the note.
+-- { [element] = anchor }, empty when crengine cannot be asked or fails: the
+-- elements stay loose then and are asked for again another time.
+function FlowingPage.anchor_elements(document, note, new)
+    local cre = document._document
+    if not (cre and cre.getTextFromPositions and cre.getWordBoxesFromPositions) then
+        return {}
+    end
+    -- Each with the element before it in drawing order, which it may join.
+    local list = {}
+    if new then
+        list[1] = { el = new, prev = note.elements[#note.elements] }
+    else
+        for i, el in ipairs(note.elements) do
+            if WordAnchor.loose(el) then
+                list[#list + 1] = { el = el, prev = note.elements[i - 1] }
+            end
+        end
+    end
+    if not list[1] then
+        return {}
+    end
+    local ok, out = FlowingPage.on_page(document, note.page.n, anchors_of, note, list, FlowingPage.margins(document))
+    if cre.clearSelection then
+        pcall(cre.clearSelection, cre)
+    end
+    if not ok then
+        require("logger").warn("kobodraw: the words under the ink of page", note.page.n, "were not found:", out)
+        return {}
+    end
+    return out
 end
 
 -- Draws page n into bb, a buffer of the view's size, 32 bit for colour

@@ -18,6 +18,7 @@ local Groups = require("kobodraw.groups")
 local Highlights = require("kobodraw.highlights")
 local Protocol = require("kobodraw.protocol")
 local Spatial = require("kobodraw.spatial")
+local WordAnchor = require("kobodraw.word_anchor")
 local codec = require("kobodraw.jsoncodec")
 
 local Ink = {}
@@ -664,13 +665,20 @@ end
 -- layout its layout, picture the file id of the picture of its page and
 -- anchor the xpointer of where the page started in the text (from of
 -- Book.anchor, without the text, which the index need not hold; flowing
--- books only), empty as is_empty.
+-- books only) and anchor_to that of the next page's start, empty as
+-- is_empty, placed and loose how many elements follow a word of the text
+-- and how many still have to be tied to one (WordAnchor.counts; flowing
+-- books only).
 function Note:summary()
     local book = self.book and { id = self.book.id, file = self.book.file } or nil
     local page = self.page or {}
+    local placed, loose
+    if page.layout then
+        placed, loose = WordAnchor.counts(self)
+    end
     return { id = self.id, name = self.name, created = self.created, updated = self.updated, files = self:file_ids(),
         book = book, page = page.n, layout = page.layout, picture = page.picture, anchor = page.anchor and page.anchor.from,
-        empty = self:is_empty() }
+        anchor_to = page.anchor and page.anchor.to, placed = placed, loose = loose, empty = self:is_empty() }
 end
 
 -- True when the note holds nothing of the owner's: no element (also none

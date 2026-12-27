@@ -47,6 +47,7 @@ io.open(book_file, "wb"):close()
 local reader = PageReader.new_reader(Env, { file = book_file, page = 3, title = "Novel", epub = true })
 Env.ReaderUI.instance = reader
 local doc, cre = reader.document, reader.document._document
+doc.words_flow = true
 local view = reader.view
 view.view_modules = {}
 function view:registerViewModule(name, widget)
@@ -551,7 +552,15 @@ T.case("a note without an anchor and picture gets both when its layout shows aga
     T.eq(got.page.anchor and got.page.anchor.from, "/body/w[165]", "where page 6 starts")
     T.truthy(store:page_picture(got), "and its picture")
     T.eq(#got.elements, 1, "the ink as it was")
+    T.same({ got.elements[1].id, got.elements[1].x, got.elements[1].width }, { "r1", 0, 5 })
+    local WordAnchor = require("kobodraw.word_anchor")
+    T.eq(WordAnchor.of(got.elements[1]).from, "/s[12]/p[6]/l[1]/w[1].0", "its ink the word it lies at")
     T.truthy(require("util").arrayContains(sent, old.id), "sent to the hub")
+    local times = 0
+    for __, id in ipairs(sent) do
+        times = times + (id == old.id and 1 or 0)
+    end
+    T.eq(times, 1, "once, for all of it")
     plugin.shared.sync.send_saved = send_saved
     doc.size = 16
     go_to(10)
@@ -564,6 +573,58 @@ T.case("a note without an anchor and picture gets both when its layout shows aga
     T.truthy(found, "listed at the page that holds it now: " .. table.concat(texts, ", "))
     doc.size = 12
     store:delete(old.id)
+end)
+
+T.case("old ink gets its words when its layout shows: not in a note the canvas holds, moved ink anew, nothing written when nothing is lacking", function()
+    doc.size = 12
+    local WordAnchor = require("kobodraw.word_anchor")
+    local Ink, X = require("kobodraw.ink"), require("kobodraw.excalidraw")
+    local layout = FlowingPage.layout(doc)
+    local pages = PageNotes.Pages.new(plugin, book)
+    local note = assert(store:new_page(os.time(), book, { n = 14, w = 600, h = 800, of = 30, layout = layout }))
+    note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 2, 100, 200, 140, 215, 1, 1),
+        X.box("r2", "rectangle", "#1e1e1e", 2, 100, 300, 140, 315, 1, 1), X.box("r3", "rectangle", "#1e1e1e", 2, 100, 400, 140, 415, 1, 1) }))
+    assert(store:save(note))
+    go_to(14)
+    local c = open_page()
+    T.eq(c.note.id, note.id)
+    local held = c.note
+    pages:fill_page(14, { picture = false })
+    T.eq(WordAnchor.of(held.elements[1]), nil, "the canvas's note is left alone")
+    T.truthy(store:load(note.id).page.anchor, "its page block is filled in")
+    close(c)
+    local got = store:load(note.id)
+    T.eq(#got.elements, 3)
+    for i, line in ipairs({ 8, 12, 16 }) do
+        T.eq(got.elements[i].id, "r" .. i, "in their order")
+        T.eq(WordAnchor.of(got.elements[i]).from, "/s[12]/p[14]/l[" .. line .. "]/w[2].0")
+    end
+    T.falsy(got:can_undo(), "no undo step")
+    -- One moved on the Mac.
+    got:apply(Ink.change({ got.by_id.r1 }, { X.moved(got.by_id.r1, 0, 48, 5) }, true))
+    assert(store:save(got))
+    T.eq(store:book_pages(book, layout)[14].loose, 1)
+    pages:fill_page(14, { picture = false })
+    got = store:load(note.id)
+    T.eq(WordAnchor.of(got.by_id.r1).from, "/s[12]/p[14]/l[10]/w[2].0", "the word it lies at now")
+    -- An index from before: read once, not written.
+    pages:fill_page(14)
+    for __, s in pairs(store.summaries) do
+        if s.id == note.id then s.placed, s.loose = nil, nil end
+    end
+    local saves, save = 0, store.save
+    store.save = function(...) saves = saves + 1 return save(...) end
+    overlay.layout_told = nil
+    paint()
+    for __ = 1, 3 do
+        Env.advance(PageNotes.PICTURE_WAIT)
+        Env.tick()
+    end
+    store.save = save
+    T.eq(saves, 0, "needs nothing, is not written")
+    local p = store:book_pages(book, layout)[14]
+    T.same({ p.placed, p.loose }, { 3, 0 }, "but known now")
+    store:delete(note.id)
 end)
 
 T.case("a font size changed right after the canvas closed: the note has its anchor", function()

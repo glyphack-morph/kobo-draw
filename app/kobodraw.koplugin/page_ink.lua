@@ -59,7 +59,10 @@ Its place in the text. The first stroke of a page of a flowing book also
 finds where that page is in the book's text (opts.page_anchor, about 2 ms
 here), while the layout it was written in still shows; the first save
 writes it with the stroke. So a font size changed right after the pen
-lifted leaves no note without its place.
+lifted leaves no note without its place. Each stroke also gets the word it
+was drawn at (FlowingPage.anchor_elements), before it goes into the note,
+so the ink can be shown at that word in every layout (word_anchor.lua).
+With the debug_log setting on, the time both take is logged.
 
 Saving. Each held note is saved by a Store.Autosaver two seconds after
 its last change, never while the pen is near (it waits, as the canvas's
@@ -109,6 +112,7 @@ local Raster = require("kobodraw.raster")
 local Renderer = require("kobodraw.render")
 local Store = require("kobodraw.store")
 local Style = require("kobodraw.style")
+local WordAnchor = require("kobodraw.word_anchor")
 
 local ceil, max, min, sqrt = math.ceil, math.max, math.min, math.sqrt
 
@@ -590,25 +594,31 @@ function PageInk:in_layout(h)
     return h.layout ~= nil and not self:unready() and FlowingPage.layout(self.ui.document) == h.layout
 end
 
--- Finds where the page of `h` is in the book's text, once, for the first
--- save of a note that does not say so. Only while its layout shows.
-function PageInk:find_anchor(h)
-    if h.anchor or h.note.page.anchor or not self.page_anchor then
-        return
+-- Finds, while the layout of `h` shows, the word the new element `el` was
+-- drawn at, and where the page of `h` is in the book's text, once, for the
+-- first save of a note that does not say so. The stroke is kept whatever
+-- happens here.
+function PageInk:find_places(h, el)
+    local t0 = time.now()
+    local ok, err = pcall(function()
+        if not (h.anchor or h.note.page.anchor) and self.page_anchor then
+            h.anchor = self.page_anchor(h.n)
+        end
+        local a = FlowingPage.anchor_elements(self.ui.document, h.note, el)[el]
+        if a then
+            WordAnchor.fresh(el, a)
+        end
+    end)
+    if not ok then
+        logger.warn("kobodraw: the place of a stroke on page", h.n, "in the text was not found:", err)
     end
-    local ok, anchor = pcall(self.page_anchor, h.n)
-    if ok then
-        h.anchor = anchor
-    else
-        logger.warn("kobodraw: the place of page", h.n, "in the text was not found:", anchor)
+    if self.settings:get("debug_log") then
+        logger.info("kobodraw: finding the word of a stroke took ms", time.to_ms(time.now() - t0))
     end
 end
 
 function PageInk:add_stroke(h, f)
     local note = h.note
-    if self:in_layout(h) then
-        self:find_anchor(h)
-    end
     local view = self:page_view(h, f.place)
     local xs, ys, ps = {}, {}, {}
     for i = 1, #f.xs do
@@ -618,6 +628,9 @@ function PageInk:add_stroke(h, f)
     local el = Excalidraw.freedraw(note:next_id("freedraw"), f.color, f.width, xs, ys, ps,
         note:next_seed(), note:now_ms())
     Style.apply(el, Style.new(self.settings:get("style")))
+    if self:in_layout(h) then
+        self:find_places(h, el)
+    end
     note:apply(Ink.change({}, { el }))
     h.ops[#h.ops + 1] = { add = el }
     if f.color ~= Ink.BLACK then

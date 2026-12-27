@@ -277,7 +277,9 @@ end
 -- the picture of its page, once: unless its page block names a picture
 -- that is on disk, the one 0.14.0 book.10 and before kept beside the note
 -- is moved into its pictures folder, or else write(path) writes it there,
--- as the picture `id` (a new id, ImageFiles.new_id). The page block then
+-- as the picture `id` (a new id, ImageFiles.new_id). add.touch: the caller
+-- changed the note's elements (their words, word_anchor.lua), so it is
+-- saved also when the page block lacks nothing. The page block then
 -- names what it got and the note is saved with `now` as its updated
 -- time, a change like any other: the hub gets the note and asks for the
 -- picture's bytes. Nothing the page block has is replaced. Returns true
@@ -295,7 +297,7 @@ function Store:fill_page(note, add, now)
     if picture and (not Ink.valid_file_id(picture.id) or (page.picture and self:has_file(note.id, page.picture))) then
         picture = nil
     end
-    if not (anchor or picture) then
+    if not (anchor or picture or add.touch) then
         return false
     end
     local path, old, moved, failed
@@ -314,7 +316,7 @@ function Store:fill_page(note, add, now)
         end
         if not ok then
             picture, failed = nil, err
-            if not anchor then
+            if not (anchor or add.touch) then
                 return nil, failed
             end
         end
@@ -630,7 +632,15 @@ function Store:exists(id)
     return true
 end
 
--- Loads the summary index kept next to the notes, once.
+-- v when it is a whole number from 0, else nil.
+local function count(v)
+    return type(v) == "number" and v >= 0 and v < math.huge and v == math.floor(v) and v or nil
+end
+
+-- Loads the summary index kept next to the notes, once. A page note of a
+-- flowing book whose entry is from before ink was tied to words has no
+-- placed and no loose: unknown until its own layout shows again
+-- (page_notes.lua), so the update costs no reading of every note.
 function Store:_load_index()
     if self.summaries then
         return
@@ -663,6 +673,8 @@ function Store:_load_index()
                 s.picture = nil
             end
             s.anchor = Book.anchor({ from = s.anchor }) and s.anchor or nil
+            s.anchor_to = Book.anchor({ from = s.anchor_to }) and s.anchor_to or nil
+            s.placed, s.loose = count(s.placed), count(s.loose)
             if type(s.modified) ~= "number" then
                 s.modified = nil
             end
@@ -678,7 +690,7 @@ function Store:_save_index()
             files = codec.array(s.files or {}),
             book = s.book and codec.object({ id = s.book.id, file = s.book.file }) or nil,
             page = s.page, layout = s.layout, picture = s.picture, empty = s.empty,
-            anchor = s.anchor }
+            anchor = s.anchor, anchor_to = s.anchor_to, placed = s.placed, loose = s.loose }
     end
     if Store.write_atomic(self.dir .. "/" .. Store.INDEX, codec.encode(codec.object(t))) then
         self.index_dirty = false
@@ -727,6 +739,21 @@ function Store:_summary(id)
     self.summaries[id] = s
     self.index_dirty = true
     return s
+end
+
+-- Brings the index entry of a note just loaded up to date with what
+-- Note:summary says today, for a note that was looked at and needed no
+-- change: its file stays as it is.
+function Store:refresh_summary(note)
+    self:_load_index()
+    local old = self.summaries[note.id]
+    if not old then
+        return
+    end
+    local s = note:summary()
+    s.size, s.modified = old.size, old.modified
+    self.summaries[note.id] = s
+    self.index_dirty = true
 end
 
 -- The summary of the note file `id` (as list() gives them), as the notes
@@ -854,7 +881,8 @@ end
 -- { [layout] = { [n] = { id = note id, empty = true when it has no
 -- elements, picture = the file id of the picture of its page, anchor =
 -- the xpointer of where the page started in the text (Note:summary),
--- updated = when the note last changed } } }. The reader asks at
+-- updated = when the note last changed, anchor_to, placed and loose as in
+-- Note:summary (both counts nil: not known) } } }. The reader asks at
 -- every page turn, so only the first
 -- call of a session lists the notes folder (list(): notes changed, added
 -- or removed while Draw did not watch); from then on save, merge_document,
@@ -886,7 +914,8 @@ function Store:page_notes(book)
         out[layout] = {}
         for n, b in pairs(pages) do
             out[layout][n] = { id = b.s.id, empty = not b.bad and b.s.empty == true, picture = b.s.picture,
-                anchor = b.s.anchor, updated = b.s.updated }
+                anchor = b.s.anchor, updated = b.s.updated, anchor_to = b.s.anchor_to, placed = b.s.placed,
+                loose = b.s.loose }
         end
     end
     return out

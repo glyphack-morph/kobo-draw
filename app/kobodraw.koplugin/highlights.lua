@@ -41,8 +41,8 @@ Finding the words (find), once, when the pen lifts. From the first point
 of the stroke that lies on a word to the last one that does, in reading
 order. A flowing book (EPUB): crengine's own calls on the raw document
 (getTextFromPositions with two points, getWordBoxesFromPositions for the
-line boxes), on the canvas's page through gotoPage and back with gotoPos,
-as flowing_page.lua draws it, without the call cache of CreDocument; note
+line boxes), on the canvas's page (with_page, which goes there and
+back), without the call cache of CreDocument; note
 units are crengine's window pixels on that page. A book with fixed pages
 (PDF): the page's text layer (getPageTextBoxes, never the slow search for
 word shapes in a scan) for the words under the points, and
@@ -513,8 +513,10 @@ end
 
 -- Runs fn(cre, ...) with the raw document of a flowing book turned to page
 -- n, and turns it back whatever happens. Returns pcall's results.
-local function on_flowing_page(ui, n, fn, ...)
-    local cre = ui.document._document
+-- flowing_page.lua has it as FlowingPage.on_page; it is here so that this
+-- module needs nothing of KOReader's to load.
+function Highlights.with_page(document, n, fn, ...)
+    local cre = document._document
     local pos = cre:getCurrentPos()
     cre:gotoPage(n)
     local ok, out = pcall(fn, cre, ...)
@@ -523,7 +525,9 @@ local function on_flowing_page(ui, n, fn, ...)
 end
 
 local function flowing_page(ui, page)
-    local ok, out = on_flowing_page(ui, page.n, function(cre) return flowing_highlights(ui, cre, page) end)
+    local ok, out = Highlights.with_page(ui.document, page.n, function(cre)
+        return flowing_highlights(ui, cre, page)
+    end)
     if not ok then
         error(out, 0)
     end
@@ -741,7 +745,7 @@ function Highlights.find(ui, page, xs, ys, n)
     if not ui.rolling then
         return fixed_words(ui, page, xs, ys, n)
     end
-    local ok, found = on_flowing_page(ui, page.n, flowing_words, page, xs, ys, n)
+    local ok, found = Highlights.with_page(ui.document, page.n, flowing_words, page, xs, ys, n)
     if not ok then
         require("logger").warn("kobodraw: no words under the highlighter:", found)
         return nil

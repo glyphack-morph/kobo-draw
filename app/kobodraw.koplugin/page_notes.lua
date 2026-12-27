@@ -38,8 +38,10 @@ xpointers of the page's start and end, its text and its chapter
 (Pages:anchor_of, the one place that makes it), which hold in every
 layout. It is written while the layout surely still shows: with the first
 save of what the pen wrote on the page (page_ink.lua), and as the canvas
-closes, before the pictures, which wait (Pages:fill_anchors). A note made
-before gets it the first time its own layout
+closes, before the pictures, which wait (Pages:fill_anchors). Each
+element gets the word it lies at (word_anchor.lua) as the pen lifts from
+the page, or as the canvas closes, and one that was moved since gets a
+new one then. A note made before gets both the first time its own layout
 shows again (fill_lacking, from the reader's paint, one note per
 PICTURE_WAIT and never while a canvas is open). In another layout such a
 note is placed at the page that holds its start (PageOverlay.moved): the
@@ -115,6 +117,7 @@ local Canvas = require("kobodraw.canvas_widget")
 local FlowingPage = require("kobodraw.flowing_page")
 local Geometry = require("kobodraw.geometry")
 local ImageFiles = require("kobodraw.image_files")
+local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
 local PageBackdrop = require("kobodraw.page_backdrop")
 local PageOverlay = require("kobodraw.page_overlay")
@@ -124,6 +127,7 @@ local PenInput = require("kobodraw.pen_input")
 local Pairing = require("kobodraw.pairing")
 local Paper = require("kobodraw.paper")
 local SyncNow = require("kobodraw.sync_now")
+local WordAnchor = require("kobodraw.word_anchor")
 local util = require("util")
 local T = require("ffi/util").template
 
@@ -799,10 +803,20 @@ function Pages:anchor_of(n)
     return anchor
 end
 
+-- True when ink of the page note listed as `p` has no word of the text yet,
+-- or moved away from it, or the index cannot tell (Store:_load_index).
+local function lacks_words(p)
+    if p.loose == nil and p.placed == nil then
+        return not p.empty
+    end
+    return (p.loose or 0) > 0
+end
+
 -- Gives the notes of the pages in `todo` that have ink and no place in the
--- text theirs at once (fill_page without the picture), for at most
--- ANCHOR_BUDGET: a font size changed right after the canvas closed would
--- leave them without. What is left waits with the pictures.
+-- text, or ink without its word, theirs at once (fill_page without the
+-- picture), for at most ANCHOR_BUDGET: a font size changed right after the
+-- canvas closed would leave them without. What is left waits with the
+-- pictures.
 function Pages:fill_anchors(todo)
     local ui = self.ui
     if not ui.document or FlowingPage.unready(ui) or FlowingPage.layout(ui.document) ~= self.layout then
@@ -811,7 +825,7 @@ function Pages:fill_anchors(todo)
     local t0 = time.now()
     for __, n in ipairs(todo) do
         local p = self:listed(n)
-        if p and not p.empty and not p.anchor then
+        if p and not p.empty and (not p.anchor or lacks_words(p)) then
             self:fill_page(n, { picture = false })
             if time.to_s(time.now() - t0) >= PageNotes.ANCHOR_BUDGET then
                 return
@@ -820,11 +834,31 @@ function Pages:fill_anchors(todo)
     end
 end
 
+-- Gives the loose elements of a note just loaded, whose layout shows, the
+-- word each lies at (FlowingPage.anchor_elements), not as an undo step.
+-- True when it changed any.
+function Pages:anchor_words(note)
+    local anchors = FlowingPage.anchor_elements(self.ui.document, note)
+    if not next(anchors) then
+        return false
+    end
+    local old, new, at = {}, {}, {}
+    for i, el in ipairs(note.elements) do
+        if anchors[el] then
+            old[#old + 1], new[#new + 1], at[#at + 1] = el, WordAnchor.with(el, anchors[el], note:now_ms()), i
+        end
+    end
+    note:apply_quiet(Ink.change(old, new, true, at))
+    return true
+end
+
 -- Gives the note of page n, shown in its own layout, where its page is in
 -- the text (anchor_of) and the picture of its page, where it has none yet
--- (Store:fill_page). A note that lacks neither, by the store's index, is
--- not read. A picture that cannot be written is left out. opts (optional):
--- picture = false leaves the picture for later.
+-- (Store:fill_page), and each element the word it lies at, where it has
+-- none or was moved (anchor_words), all in one save. A note that lacks
+-- nothing, by the store's index, is not read. A picture that cannot be
+-- written is left out. opts (optional): picture = false leaves the picture
+-- for later.
 function Pages:fill_page(n, opts)
     local p = self:listed(n)
     if not p then
@@ -839,12 +873,23 @@ function Pages:fill_page(n, opts)
         add.picture = { id = ImageFiles.new_id(Pairing.random_bytes),
             write = function(path) return FlowingPage.write_picture(document, n, path) end }
     end
-    if not (add.anchor or add.picture) then
+    -- A note the open canvas holds keeps its undo history and gets its
+    -- words once the canvas closed.
+    local held = self:held(n)
+    local words = not held and lacks_words(p)
+    if not (add.anchor or add.picture or words) then
         return
     end
-    local note = self:held(n) or self.store:load(p.id, self.book)
+    local note = held or self.store:load(p.id, self.book)
     if not note then
         return
+    end
+    if words then
+        add.touch = self:anchor_words(note)
+        if not (add.touch or add.anchor or add.picture) then
+            self.store:refresh_summary(note)
+            return
+        end
     end
     local changed, err = self.store:fill_page(note, add, os.time())
     if changed then
@@ -858,9 +903,10 @@ function Pages:fill_page(n, opts)
 end
 
 -- The notes of the pages of the layout the reader shows that have no
--- anchor or no picture yet get them (Pages:fill_page), as after a canvas
--- closed: when the reader shows `layout` of the open book (page_overlay.lua
--- tells it once per layout and reader), and before notes are sent (`layout`
+-- anchor or no picture yet, or ink without its word, get them
+-- (Pages:fill_page), as after a canvas closed: when the reader shows
+-- `layout` of the open book (page_overlay.lua tells it once per layout and
+-- reader), and before notes are sent (`layout`
 -- nil: the one shown). A picture is missing when the book closed or the
 -- tablet went off before it was written, or while the canvas is open.
 function PageNotes.fill_lacking(plugin, layout)
@@ -873,7 +919,7 @@ function PageNotes.fill_lacking(plugin, layout)
     local pages = Pages.new(plugin, book)
     local todo = {}
     for n, p in pairs(pages.store:book_pages(book, layout)) do
-        if not p.anchor or pages:lacks_picture(p) then
+        if not p.anchor or lacks_words(p) or pages:lacks_picture(p) then
             todo[#todo + 1] = n
         end
     end
