@@ -17,14 +17,14 @@ local shared = plugin.shared
 shared.settings:set("hub_host", "127.0.0.1")
 Env.NetworkMgr.wifi = true
 
-local old_missing, old_send, old_push = SyncClient.missing, SyncClient.send_report, SyncClient.push_notes
+local old_missing, old_send, old_push = SyncClient.missing, SyncClient.send_report, SyncClient.sync
 SyncClient.missing = function() return nil end
 local kinds = {}
 SyncClient.send_report = function(opts)
     kinds[#kinds + 1] = opts.kind
     return { ok = true, mac = { hub = "Fake Mac" }, path = "/reports/" .. opts.kind .. ".txt" }
 end
-SyncClient.push_notes = function() return { ok = true, sent = 1, total = 1, mac = { hub = "Fake Mac" } } end
+SyncClient.sync = function() return { ok = true, sent = 1, total = 1, mac = { hub = "Fake Mac" } } end
 
 T.case("Send logs to the Mac menu entry sends a log and shows the Mac path", function()
     plugin:new_note()
@@ -66,6 +66,6 @@ T.case("Send logs to the Mac keeps the newest five logs on the tablet", function
     T.eq(logs, 5)
 end)
 
-SyncClient.missing, SyncClient.send_report, SyncClient.push_notes = old_missing, old_send, old_push
+SyncClient.missing, SyncClient.send_report, SyncClient.sync = old_missing, old_send, old_push
 Env.check_errors()
 os.exit(T.report() and 0 or 1)

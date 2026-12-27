@@ -132,6 +132,14 @@ function Fakes.socket(opts)
         mod.opened = mod.opened + 1
         return conn
     end
+    -- Seconds slept in all; a test with a clock moves it here.
+    mod.slept = 0
+    function mod.sleep(s)
+        mod.slept = mod.slept + s
+        if mod.on_sleep then
+            mod.on_sleep(s)
+        end
+    end
     function mod.select(__, w) return {}, { w[1], [w[1]] = true } end
     return mod, conn
 end
@@ -184,6 +192,93 @@ function Fakes.ssl(opts)
         return conn
     end
     return mod
+end
+
+-- Makes the fake connection `conn` answer as a hub does, each line in the
+-- order it came. hub (all optional): known, deleted, need, files, sums for the
+-- welcome, or welcome(n), the line for the nth hello; answer(id, msg), the
+-- text for a whole note, "" for none (default: an ack), and optionally the
+-- document the hub then holds (default: the one it got); mute (no answer to
+-- anything); on_line(msg), which sees every line first. A note that got an
+-- answer is known from then on, as the tablet has it. Returns hub, with the
+-- lines heard in `heard`, the ids of the whole notes in `notes`, how many
+-- hellos came in `hellos` and the pictures that came in `pictures`.
+function Fakes.hub(conn, hub)
+    hub = hub or {}
+    local codec = require("kobodraw.jsoncodec")
+    hub.known = hub.known or {}
+    hub.heard, hub.notes, hub.pictures, hub.hellos = {}, {}, {}, 0
+    local buf, skip = "", 0
+    -- A line as the hub writes it, its kind first.
+    function hub.line(kind, fields)
+        local rest = codec.encode(codec.object(fields)):sub(2)
+        return '{"t":"' .. kind .. '"' .. (rest == "}" and "" or ",") .. rest .. "\n"
+    end
+    local function know(doc)
+        local Ink = require("kobodraw.ink")
+        local meta, note = doc.kobodraw, Ink.note_from_table(doc)
+        for i = #hub.known, 1, -1 do
+            if hub.known[i].id == meta.id then
+                table.remove(hub.known, i)
+            end
+        end
+        hub.known[#hub.known + 1] = { id = meta.id, updated = meta.updated, sum = hub.sums and note:sum() or nil }
+    end
+    local function reply(msg)
+        if msg.t == "hello" then
+            hub.hellos = hub.hellos + 1
+            if hub.welcome then
+                return hub.welcome(hub.hellos)
+            end
+            return hub.line("welcome", { proto = 3, known = codec.array(hub.known), sums = hub.sums, files = hub.files,
+                deleted = hub.deleted and codec.array(hub.deleted), need = hub.need and codec.array(hub.need) })
+        elseif msg.t == "note" then
+            local id = msg.note.kobodraw.id
+            hub.notes[#hub.notes + 1] = id
+            local text, holds
+            if hub.answer then
+                text, holds = hub.answer(id, msg)
+            end
+            if text ~= "" then
+                know(holds or msg.note)
+            end
+            return text or hub.line("ack", { note = id, updated = msg.note.kobodraw.updated or 1 })
+        elseif msg.t == "put_file" then
+            skip = msg.size
+            hub.pictures[#hub.pictures + 1] = msg.note .. "/" .. msg.file
+            for i = #(hub.need or {}), 1, -1 do
+                if hub.need[i].note == msg.note and hub.need[i].file == msg.file then
+                    table.remove(hub.need, i)
+                end
+            end
+            return hub.line("file_stored", { note = msg.note, file = msg.file })
+        end
+    end
+    local send = conn.send
+    function conn:send(data, i)
+        local before = #self.sent
+        local a, b, c = send(self, data, i)
+        buf = buf .. self.sent:sub(before + 1)
+        while true do
+            local eaten = math.min(skip, #buf)
+            buf, skip = buf:sub(eaten + 1), skip - eaten
+            local nl = buf:find("\n", 1, true)
+            if skip > 0 or not nl then
+                return a, b, c
+            end
+            local msg = codec.decode(buf:sub(1, nl - 1))
+            buf = buf:sub(nl + 1)
+            hub.heard[#hub.heard + 1] = msg
+            if hub.on_line then
+                hub.on_line(msg)
+            end
+            local text = reply(msg)
+            if text and not hub.mute then
+                self.inbox = self.inbox .. text
+            end
+        end
+    end
+    return hub
 end
 
 -- Adds UDP to a socket module `mod` (a new one when nil): udp4() makes a

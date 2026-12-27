@@ -67,9 +67,28 @@ T.case("sync now says which Mac got how many notes", function()
     has(Messages.sync_result({ ok = true, mac = mac, total = 3, sent = 3, merged = 0 }, WHERE), "Sent 3 notes to Office Mac at 10.0.0.2.")
     has(Messages.sync_result({ ok = true, mac = mac, total = 1, sent = 1, merged = 0 }, WHERE), "Sent 1 note to Office Mac")
     has(Messages.sync_result({ ok = true, mac = mac, total = 0, sent = 0, merged = 0 }, WHERE), "hold the same notes")
-    has(Messages.sync_result({ ok = true, mac = mac, total = 1, sent = 1, merged = 0 }, WHERE, "Groceries"), "Sent \"Groceries\" to Office Mac")
+    has(Messages.sync_result({ ok = true, mac = mac, total = 1, sent = 1, merged = 0, ids_sent = true }, WHERE, "Groceries"), "Sent \"Groceries\" to Office Mac")
     has(Messages.sync_result({ ok = true, mac = mac, total = 4, sent = 4, merged = 2 }, WHERE), "2 of them came back with changes")
-    has(Messages.sync_result({ ok = true, mac = mac, total = 1, sent = 1, merged = 1 }, WHERE, "Groceries"), "It came back with changes")
+    has(Messages.sync_result({ ok = true, mac = mac, total = 1, sent = 1, merged = 1, ids_sent = true }, WHERE, "Groceries"), "It came back with changes")
+end)
+
+T.case("Send to Mac names its note only when it went, and says that others went along", function()
+    local mac = { hub = "Office Mac" }
+    has(Messages.sync_result({ ok = true, mac = mac, total = 3, sent = 3, merged = 0, ids_sent = true }, WHERE, "Groceries"),
+        "Sent \"Groceries\" to Office Mac at 10.0.0.2, and 2 more that differed.")
+    has(Messages.sync_result({ ok = true, mac = mac, total = 1, sent = 1, merged = 0, ids_sent = false }, WHERE, "Groceries"),
+        "Sent 1 note to Office Mac")
+end)
+
+T.case("with a hub from before sums nothing sent does not mean that both hold the same notes", function()
+    local result = { ok = true, mac = { hub = "Office Mac" }, total = 0, sent = 0, sums = false }
+    local text = Messages.sync_result(result, WHERE)
+    has(text, "No notes were sent to Office Mac at 10.0.0.2.")
+    has(text, "changes made on the Mac are not looked for")
+    has(text, "Restart hub")
+    T.falsy(text:find("the same notes", 1, true), text)
+    result.sums = true
+    has(Messages.sync_result(result, WHERE), "hold the same notes")
 end)
 
 T.case("sync now says which notes could not be read and did not go", function()

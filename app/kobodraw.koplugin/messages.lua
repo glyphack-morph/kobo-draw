@@ -236,7 +236,7 @@ local function merged_text(result)
 end
 
 -- How many notes did not go because their files broke after they were
--- listed (push_notes' unreadable), or "".
+-- listed (unreadable), or "".
 local function unreadable_text(result)
     local n = result.unreadable or 0
     if n == 1 then
@@ -249,7 +249,7 @@ local function unreadable_text(result)
 end
 
 -- How many notes went to Recently deleted because their files were
--- deleted on the Mac (push_notes' deleted), or "".
+-- deleted on the Mac (deleted), or "".
 local function deleted_text(result)
     local n = result.deleted or 0
     if n == 1 then
@@ -265,15 +265,23 @@ end
 local function sent_text(result, where, note_name)
     local name = mac_name(result, where)
     if result.ok then
-        if note_name and result.sent == 1 then
+        if note_name and result.ids_sent and result.sent == 1 then
             return T(_("Sent \"%1\" to %2 at %3."), note_name, name, where.host) .. merged_text(result)
         end
-        if note_name and (result.unreadable or 0) > 0 then
+        if note_name and result.ids_sent then
+            return T(_("Sent \"%1\" to %2 at %3, and %4 more that differed."), note_name, name, where.host,
+                result.sent - 1) .. merged_text(result) .. unreadable_text(result)
+        end
+        if note_name and result.sent == 0 and (result.unreadable or 0) > 0 then
             return T(_("\"%1\" cannot be read any more, so it was not sent. The notes list marks it."), note_name)
         end
         -- With note_name: the note itself was deleted on the Mac.
         if result.sent == 0 and ((result.unreadable or 0) > 0 or note_name and (result.deleted or 0) > 0) then
             return T(_("Nothing was sent to %1 at %2."), name, where.host) .. unreadable_text(result)
+        end
+        if result.sent == 0 and result.sums == false then
+            return T(_("No notes were sent to %1 at %2. The hub on this Mac is older than Draw on the tablet, so changes made on the Mac are not looked for. Update the hub: run the install line on the Mac again, then choose Restart hub in the KoboDraw panel."),
+                name, where.host)
         end
         if result.sent == 0 and (result.pictures or 0) > 0 then
             return T(_("The notes on %1 at %2 and on the tablet were the same, but the Mac lacked some pictures. Pictures sent: %3."), name, where.host,
@@ -305,9 +313,8 @@ local function sent_text(result, where, note_name)
 end
 
 -- The message for Sync notes now. `where` is { host, port, hub }; result
--- is what SyncClient.push_notes returned. note_name names the one note
--- that was sent from the notes list, or is nil when every note that
--- was not the same on both sides was sent.
+-- is what SyncClient:sync returned. note_name names the one note that was
+-- asked for from the notes list (ids_sent: it went), or is nil.
 function Messages.sync_result(result, where, note_name)
     return sent_text(result, where, note_name) .. deleted_text(result)
 end

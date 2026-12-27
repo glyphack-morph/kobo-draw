@@ -1045,6 +1045,7 @@ local function setup_modules(opts)
         tcp = function() return nil, "no network in the smoke harness" end,
         dns = { toip = function() return nil, "no network" end, getaddrinfo = function() return nil, "no network" end },
         gettime = function() return Env.clock end,
+        sleep = function(s) Env.clock = Env.clock + s end,
         select = function() return {}, {}, "timeout" end,
     })
     preload("ssl", nil)

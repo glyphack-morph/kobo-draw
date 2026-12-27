@@ -295,13 +295,14 @@ T.case("Sync notes now that finds no Mac asks where; another Mac gets the notes;
     Env.UIManager:close(Canvas.current())
     Env.tick()
     local pushes = {}
-    local real_push = SyncClient.push_notes
-    SyncClient.push_notes = function(o)
-        pushes[#pushes + 1] = o.host
-        if o.host == DESK then
-            return { ok = false, kind = "connect", error = "connection refused", sent = 0 }
+    local real_push = SyncClient.sync
+    SyncClient.sync = function(self, o)
+        pushes[#pushes + 1] = self.host
+        if self.host == DESK then
+            -- Through the real one: nobody listens there.
+            return real_push(self, o)
         end
-        if o.host == "10.9.9.9" then
+        if self.host == "10.9.9.9" then
             return { ok = false, kind = "lost", error = "closed", sent = 0 }
         end
         return { ok = true, sent = 1, total = 1, mac = { hub = "Laptop" } }
@@ -325,7 +326,7 @@ T.case("Sync notes now that finds no Mac asks where; another Mac gets the notes;
     T.truthy(Env.top().text and Env.top().text:find("stopped answering", 1, true), "the usual message")
     T.eq(#dialogs_titled("Nothing answers at 10.9.9.9. Sync with which Mac?"), 0)
     UIManager:close(Env.top())
-    SyncClient.push_notes = real_push
+    SyncClient.sync = real_push
     Env.check_errors()
 end)
 
@@ -340,23 +341,29 @@ end
 
 T.case("another plugin asks to send the notes: nothing is shown, and the answer says how it went", function()
     local c = fresh(true)
-    T.same(ask_to_send(), { ok = false, reason = "busy", sent = 0 }, "a note is open")
+    Env.pen_down(100, 200, 1000)
+    T.same(ask_to_send(), { ok = false, reason = "busy", sent = 0 }, "the pen is down")
+    Env.pen_up(100, 200)
+    T.same(ask_to_send(), { ok = false, reason = "busy", sent = 0 }, "the pen is near")
+    Env.advance(2)
+    T.same(ask_to_send(), { ok = false, reason = "no_answer", sent = 0 }, "an open note does not stop it")
+    T.eq(shared.sync.enabled, true, "whose connection goes on trying")
     UIManager:close(c)
     Env.tick()
     while Env.top() do UIManager:close(Env.top()) end
     -- Through the real sending: nobody listens at the address in use.
     T.same(ask_to_send(), { ok = false, reason = "no_answer", sent = 0 })
     local pushed
-    local real_push = SyncClient.push_notes
+    local real_push = SyncClient.sync
     local answer = { ok = true, sent = 2, total = 2, mac = { hub = "Desk Mac" } }
-    SyncClient.push_notes = function(o)
-        pushed = o
+    SyncClient.sync = function(self, o)
+        pushed, o.host = o, self.host
         return type(answer) == "function" and answer() or answer
     end
     T.same(ask_to_send(), { ok = true, sent = 2 })
     T.eq(pushed.host, DESK, "the Mac in use, with two paired")
     T.eq(pushed.ids, nil, "every note it lacks")
-    T.eq(pushed.timeout, 2)
+    T.eq(pushed.open_timeout, 2)
     T.eq(shared.sync.held, false)
     for kind, reason in pairs({ connect = "no_answer", denied = "not_paired", unknown_mac = "not_paired",
             cert_changed = "failed", lost = "failed" }) do
@@ -382,7 +389,7 @@ T.case("another plugin asks to send the notes: nothing is shown, and the answer 
     shared.macs:remove(OTHER)
     T.same(ask_to_send(), { ok = false, reason = "not_paired", sent = 0 }, "no Mac")
     T.eq(pushed, nil)
-    SyncClient.push_notes = real_push
+    SyncClient.sync = real_push
 end)
 
 Env.done = true
