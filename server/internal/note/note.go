@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"maps"
 	"math"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"time"
 
 	"kobodraw/internal/excalidraw"
@@ -126,6 +128,20 @@ func wholeNumber(field string, n json.Number) (int64, error) {
 	return int64(f), nil
 }
 
+// Time is a time in a line from the tablet, a whole number that may come
+// with a zero fraction like the times of Meta.
+type Time int64
+
+// UnmarshalJSON reads the time; null leaves it 0.
+func (t *Time) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	v, err := wholeNumber("time", json.Number(b))
+	*t = Time(v)
+	return err
+}
+
 // Equal reports whether two kobodraw blocks hold the same values.
 func (m Meta) Equal(o Meta) bool {
 	return m.Format == o.Format && m.ID == o.ID && m.Created == o.Created && m.Updated == o.Updated &&
@@ -142,10 +158,11 @@ func (n *Note) PageOf() *Page {
 	return n.Kobodraw.Page
 }
 
-// Merged says what Merge did. Diverged: the note now holds something the
-// document did not, so the note has to go back to the tablet. Changed: the
-// note is not what it was before, judged by its name, view and kobodraw
-// block and by the id and updated time of each element in order.
+// Merged says what Merge did. Diverged: the elements are not the ones of the
+// document, by id, updated time and order (what Sum is made from), so the
+// note has to go back to the tablet. Changed: the note is not what it was
+// before, judged by its name, view and kobodraw block and by the id and
+// updated time of each element in order.
 type Merged struct {
 	Diverged bool
 	Changed  bool
@@ -407,6 +424,21 @@ func (n *Note) Element(id string) (*excalidraw.Element, bool) {
 	return &n.Elements[i], true
 }
 
+// Sum is the note's fingerprint: how many elements it has, and the FNV-1a
+// hash of their ids and updated times in drawing order. The tablet computes
+// the same one (tests/sum_vectors.json), so two copies of a note with equal
+// sums need no exchange.
+func (n *Note) Sum() string {
+	h := fnv.New32a()
+	var line []byte
+	for i := range n.Elements {
+		line = append(append(line[:0], n.Elements[i].ID...), '\t')
+		line = append(strconv.AppendInt(line, n.Elements[i].Updated, 10), '\n')
+		h.Write(line)
+	}
+	return fmt.Sprintf("%d:%08x", len(n.Elements), h.Sum32())
+}
+
 // bump raises the element's version above both prev and its own, and picks
 // a new random versionNonce.
 func bump(el *excalidraw.Element, prev int64) {
@@ -415,9 +447,14 @@ func bump(el *excalidraw.Element, prev int64) {
 }
 
 // Put validates el and stores it, replacing an element with the same id in
-// place or appending it. The stored version is bumped. An id that was
+// place or putting it on top. The stored version is bumped. An id that was
 // deleted before comes back to life with an updated time after the deletion.
-func (n *Note) Put(el excalidraw.Element) error {
+func (n *Note) Put(el excalidraw.Element) error { return n.PutAbove(el, nil) }
+
+// PutAbove is Put with the place of a new element: directly above the
+// element with the id after, or at the bottom when that is "". With nil, or
+// an id the note does not hold, it goes on top.
+func (n *Note) PutAbove(el excalidraw.Element, after *string) error {
 	if err := el.Validate(); err != nil {
 		return err
 	}
@@ -431,7 +468,15 @@ func (n *Note) Put(el excalidraw.Element) error {
 		return nil
 	}
 	bump(&el, 0)
-	n.Elements = append(n.Elements, el)
+	pos := len(n.Elements)
+	if after != nil && *after == "" {
+		pos = 0
+	} else if after != nil {
+		if i := n.index(*after); i >= 0 {
+			pos = i + 1
+		}
+	}
+	n.Elements = slices.Insert(n.Elements, pos, el)
 	return nil
 }
 
@@ -459,26 +504,40 @@ func (n *Note) AppendPoints(id string, points []excalidraw.Point, pressures []fl
 	return nil
 }
 
-// End finishes a freedraw element and recomputes its size.
-func (n *Note) End(id string) error {
+// End finishes a freedraw element and recomputes its size. updated is when
+// it was finished, 0 when the tablet did not say.
+func (n *Note) End(id string, updated int64) error {
 	el, ok := n.Element(id)
 	if !ok {
 		return fmt.Errorf("end %q: %w", id, ErrUnknownElement)
 	}
 	el.Normalize()
+	el.Updated = max(el.Updated, updated)
 	bump(el, 0)
 	return nil
 }
 
+// Touch says the note was changed at updated, in unix seconds. The time
+// never goes back. A note with updated 0 keeps it: the hub made it for
+// lines that came before the note itself, which the tablet still has to
+// send whole.
+func (n *Note) Touch(updated int64) {
+	if n.Kobodraw.Updated != 0 {
+		n.Kobodraw.Updated = max(n.Kobodraw.Updated, updated)
+	}
+}
+
 // Delete removes the elements with the given ids and remembers each id as
-// deleted now, or right after the element's own updated time when that is
-// later. Ids the note does not hold are remembered too.
-func (n *Note) Delete(ids []string) {
+// deleted at the time at (now when it is 0), or right after the element's
+// own updated time when that is later. Ids the note does not hold are
+// remembered too.
+func (n *Note) Delete(ids []string, at int64) {
 	now := time.Now().UnixMilli()
+	at = cmp.Or(at, now)
 	drop := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		drop[id] = true
-		n.markDeleted(id, now)
+		n.markDeleted(id, at)
 	}
 	kept := n.Elements[:0]
 	for _, el := range n.Elements {
@@ -490,7 +549,7 @@ func (n *Note) Delete(ids []string) {
 	}
 	clear(n.Elements[len(kept):])
 	n.Elements = kept
-	n.forgetOldDeleted(now)
+	n.forgetOldDeleted(now, nil)
 }
 
 // markDeleted remembers id as deleted at the given time, keeping a later
@@ -502,11 +561,12 @@ func (n *Note) markDeleted(id string, at int64) {
 	n.Kobodraw.Deleted[id] = max(n.Kobodraw.Deleted[id], at)
 }
 
-// forgetOldDeleted drops deleted ids older than deletedLife.
-func (n *Note) forgetOldDeleted(now int64) {
+// forgetOldDeleted drops deleted ids older than deletedLife, except those in
+// keep.
+func (n *Note) forgetOldDeleted(now int64, keep map[string]bool) {
 	limit := now - deletedLife.Milliseconds()
 	for id, at := range n.Kobodraw.Deleted {
-		if at < limit {
+		if at < limit && !keep[id] {
 			delete(n.Kobodraw.Deleted, id)
 		}
 	}
@@ -517,15 +577,17 @@ func (n *Note) forgetOldDeleted(now int64) {
 
 // Merge folds a document from the tablet into the note, element by element.
 // The files map becomes the union of both: a picture's bytes never change,
-// and a tablet that does not know pictures sends an empty map.
-// Of two copies of an element the one with the later updated time stays,
-// with a version that never goes back (see keptVersion). An
-// element one side deleted at or after the other side's updated time stays
-// deleted. Elements keep the document's order, followed by the ones only the
-// note held. The name, view and kobodraw block come from the document unless
-// it is older than the note; an older document still gives a page note
-// without a picture of its page the one it names, and a note whose book
-// has no link the book's link.
+// and a tablet that does not know pictures sends an empty map. Of two copies
+// of an element the one with the later updated time stays, with a version
+// that never goes back (see keptVersion). An element one side deleted at or
+// after the other side's updated time stays deleted. Elements keep the
+// document's order, followed by the ones only the note held. The copies of
+// the book's highlights (IsHighlight) are the tablet's alone, which ignores
+// the hub's: the note ends with exactly the document's, whatever their
+// times. The name, view and kobodraw block come from the document unless it
+// is older than the note; an older document still gives a page note without
+// a picture of its page the one it names, and a note whose book has no link
+// the book's link.
 func (n *Note) Merge(snap *Note) (Merged, error) {
 	if snap.ID() != n.ID() {
 		return Merged{}, fmt.Errorf("snapshot id %q does not match note %q", snap.ID(), n.ID())
@@ -533,7 +595,6 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 	if err := snap.Validate(); err != nil {
 		return Merged{}, err
 	}
-	diverged := false
 	before, beforeApp, beforeMeta := n.Elements, n.AppState, n.Kobodraw
 	deleted := maps.Clone(snap.Kobodraw.Deleted)
 	if deleted == nil {
@@ -549,31 +610,33 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 	mine := make(map[string]excalidraw.Element, len(n.Elements))
 	for _, el := range n.Elements {
 		mine[el.ID] = el
+		if el.IsDeleted {
+			// The tablet never keeps an element marked deleted.
+			deleted[el.ID] = max(deleted[el.ID], el.Updated)
+		}
 	}
 	merged := make([]excalidraw.Element, 0, max(len(n.Elements), len(snap.Elements)))
 	seen := make(map[string]bool, len(snap.Elements))
 	for _, el := range snap.Elements {
 		seen[el.ID] = true
 		pick := el.Clone()
-		if own, ok := mine[el.ID]; ok && own.Updated > el.Updated {
-			pick, diverged = own, true
+		if own, ok := mine[el.ID]; ok && own.Updated > el.Updated && !IsHighlight(el) && !IsHighlight(own) {
+			pick = own
 		} else if ok {
 			pick.Version = keptVersion(own, pick)
 		}
-		if gone(pick) {
-			diverged = true
+		if gone(pick) && !IsHighlight(pick) {
 			continue
 		}
 		delete(deleted, pick.ID)
 		merged = append(merged, pick)
 	}
 	for _, el := range n.Elements {
-		if seen[el.ID] || gone(el) {
+		if seen[el.ID] || gone(el) || IsHighlight(el) {
 			continue
 		}
 		delete(deleted, el.ID)
 		merged = append(merged, el)
-		diverged = true
 	}
 	files := maps.Clone(n.Files)
 	for id, f := range snap.Files {
@@ -619,9 +682,11 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 	n.Kobodraw.Updated = updated
 	n.Kobodraw.Restored = restored
 	n.Kobodraw.Deleted = deleted
-	n.forgetOldDeleted(time.Now().UnixMilli())
+	// A deletion the document did not know goes back to the tablet however
+	// old it is, or the tablet would keep the element.
+	n.forgetOldDeleted(time.Now().UnixMilli(), seen)
 	changed := filesChanged || !sameStamps(before, merged) || !sameAppState(beforeApp, n.AppState) || !beforeMeta.Equal(n.Kobodraw)
-	return Merged{Diverged: diverged, Changed: changed}, nil
+	return Merged{Diverged: !sameStamps(snap.Elements, merged), Changed: changed}, nil
 }
 
 // keptVersion is the version the document's copy of an element takes over

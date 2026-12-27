@@ -200,8 +200,8 @@ func placeScreen(d *device, b protocol.Background) error {
 	el := d.imageElement(b.File, -d.note.AppState.ScrollX, -d.note.AppState.ScrollY,
 		float64(img.W)/zoom, float64(img.H)/zoom, "screen")
 	d.remember(b.File, img.Type)
-	d.note.Elements = append([]excalidraw.Element{el}, d.note.Elements...)
-	if err := d.snapshot(); err != nil {
+	bottom := ""
+	if err := d.send(protocol.Add{Note: d.note.ID(), El: el, After: &bottom}); err != nil {
 		return err
 	}
 	log.Printf("placed the screen picture as %s", el.ID)

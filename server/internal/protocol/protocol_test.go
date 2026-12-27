@@ -19,6 +19,7 @@ func TestParseKinds(t *testing.T) {
 		"delete":  `{"t":"delete","note":"n1","ids":["s1"]}`,
 		"view":    `{"t":"view","note":"n1","scrollX":1,"scrollY":2,"zoom":1.5}`,
 		"rename":  `{"t":"rename","note":"n1","name":"x"}`,
+		"touch":   `{"t":"touch","note":"n1","updated":1794390000.0}`,
 		"active":  `{"t":"active","note":"n1"}`,
 		"welcome": `{"t":"welcome","proto":3,"known":[]}`,
 		"ack":     `{"t":"ack","note":"n1","updated":5}`,

@@ -15,6 +15,7 @@ func (m Update) NoteID() string { return m.Note }
 func (m Delete) NoteID() string { return m.Note }
 func (m View) NoteID() string   { return m.Note }
 func (m Rename) NoteID() string { return m.Note }
+func (m Touch) NoteID() string  { return m.Note }
 func (m Snapshot) NoteID() string {
 	if m.Note == nil {
 		return ""
@@ -37,12 +38,13 @@ func (m Pts) ApplyTo(n *note.Note) error {
 
 // ApplyTo finishes the element and recomputes its size.
 func (m End) ApplyTo(n *note.Note) error {
-	return n.End(m.ID)
+	return n.End(m.ID, int64(m.Updated))
 }
 
-// ApplyTo stores the element, replacing one with the same id.
+// ApplyTo stores the element at its place, or in the place of one with the
+// same id.
 func (m Add) ApplyTo(n *note.Note) error {
-	return n.Put(m.El.Clone())
+	return n.PutAbove(m.El.Clone(), m.After)
 }
 
 // ApplyTo stores the element, adding it when it does not exist yet.
@@ -52,7 +54,7 @@ func (m Update) ApplyTo(n *note.Note) error {
 
 // ApplyTo removes the listed elements.
 func (m Delete) ApplyTo(n *note.Note) error {
-	n.Delete(m.IDs)
+	n.Delete(m.IDs, int64(m.At))
 	return nil
 }
 
@@ -64,6 +66,12 @@ func (m View) ApplyTo(n *note.Note) error {
 // ApplyTo renames the note.
 func (m Rename) ApplyTo(n *note.Note) error {
 	n.Rename(m.Name)
+	return nil
+}
+
+// ApplyTo raises the note's updated time.
+func (m Touch) ApplyTo(n *note.Note) error {
+	n.Touch(int64(m.Updated))
 	return nil
 }
 

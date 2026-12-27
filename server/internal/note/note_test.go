@@ -207,7 +207,7 @@ func TestMergeKeepsDeletedElementsDeleted(t *testing.T) {
 	now := time.Now().UnixMilli()
 	hub := note.New(noteID, "n", 100)
 	hub.Elements = []excalidraw.Element{box(t, "a", now+10), box(t, "b", now+10), box(t, "c", now+10)}
-	hub.Delete([]string{"c"})
+	hub.Delete([]string{"c"}, 0)
 	tablet := note.New(noteID, "n", 100)
 	tablet.Elements = []excalidraw.Element{box(t, "b", now+10), box(t, "c", now+10)}
 	tablet.Kobodraw.Deleted = map[string]int64{"a": now + 50, "b": now + 5}

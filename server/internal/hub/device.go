@@ -100,17 +100,18 @@ func (d *deviceConn) writeLoop() {
 	}
 }
 
-// addDevice queues welcome as d's first line and registers d, unless its
+// addDevice queues a welcome as d's first line and registers d, unless its
 // tablet was forgotten since its token was checked. Checking under mu means
 // a forget either sees d or d sees the forget, and no broadcast can reach d
 // before its welcome.
-func (h *Hub) addDevice(d *deviceConn, welcome protocol.Welcome) bool {
+func (h *Hub) addDevice(d *deviceConn) bool {
+	need := h.allMissingFiles()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.tablets.Has(d.tablet) {
 		return false
 	}
-	d.send(welcome)
+	d.send(h.welcome(need))
 	h.devices[d] = true
 	return true
 }
@@ -130,7 +131,7 @@ func (h *Hub) serveDevice(c *tabletConn, tab auth.Tablet) {
 	go d.writeLoop()
 	defer func() { <-d.written }()
 	defer d.close()
-	if !h.addDevice(d, h.welcome()) {
+	if !h.addDevice(d) {
 		d.revoke()
 		d.waitWritten()
 		return

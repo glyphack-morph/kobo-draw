@@ -12,7 +12,10 @@ type beginWire struct {
 	El   excalidraw.Owned `json:"el"`
 }
 
-type addWire beginWire
+type addWire struct {
+	beginWire
+	After *string `json:"after,omitempty"`
+}
 
 func (beginWire) Kind() string { return "begin" }
 func (addWire) Kind() string   { return "add" }
@@ -24,7 +27,7 @@ func wire(m protocol.Message) protocol.Message {
 	case protocol.Begin:
 		return beginWire{Note: v.Note, El: excalidraw.Owned{El: v.El}}
 	case protocol.Add:
-		return addWire{Note: v.Note, El: excalidraw.Owned{El: v.El}}
+		return addWire{beginWire{Note: v.Note, El: excalidraw.Owned{El: v.El}}, v.After}
 	}
 	return m
 }

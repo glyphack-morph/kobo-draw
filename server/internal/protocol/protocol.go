@@ -36,10 +36,12 @@ type Hello struct {
 	Token  string `json:"token,omitempty"`
 }
 
-// Known is a note id with its updated time, as listed in Welcome.
+// Known is a note id with its updated time and its fingerprint (note.Sum),
+// as listed in Welcome. A tablet whose copy has another sum sends it.
 type Known struct {
 	ID      string `json:"id"`
 	Updated int64  `json:"updated"`
+	Sum     string `json:"sum,omitempty"`
 }
 
 // FileRef names one picture of a note.
@@ -71,6 +73,9 @@ type Welcome struct {
 	// Frames says the hub keeps frames (the tablet's places), so a tablet
 	// does not make one that an older hub would refuse with the note.
 	Frames bool `json:"frames,omitempty"`
+	// Sums says Known carries sums and the hub takes touch, after and at,
+	// so a tablet sends a note whole only when the two copies differ.
+	Sums bool `json:"sums,omitempty"`
 }
 
 // DeletedNote is a note whose drawing the owner deleted on the Mac: the
@@ -118,17 +123,21 @@ type Pts struct {
 	Version   int64              `json:"version,omitempty"`
 }
 
-// End closes a stroke. Version is as in Pts.
+// End closes a stroke. Updated is the element's updated time from then on,
+// in unix milliseconds. Version is as in Pts.
 type End struct {
-	Note    string `json:"note"`
-	ID      string `json:"id"`
-	Version int64  `json:"version,omitempty"`
+	Note    string    `json:"note"`
+	ID      string    `json:"id"`
+	Updated note.Time `json:"updated,omitempty"`
+	Version int64     `json:"version,omitempty"`
 }
 
-// Add adds a complete element.
+// Add adds a complete element. After is the id of the element directly
+// below it in the drawing order, "" at the bottom, nil on top.
 type Add struct {
-	Note string             `json:"note"`
-	El   excalidraw.Element `json:"el"`
+	Note  string             `json:"note"`
+	El    excalidraw.Element `json:"el"`
+	After *string            `json:"after,omitempty"`
 }
 
 // Update replaces a complete element. Base, from a live page only, is the
@@ -140,11 +149,14 @@ type Update struct {
 	Base *int64             `json:"base,omitempty"`
 }
 
-// Delete removes elements. Base, from a live page only, holds the version
-// of the hub's copy of each element the page deleted.
+// Delete removes elements. At is when they were deleted, in unix
+// milliseconds, 0 when an older tablet does not say. Base, from a live page
+// only, holds the version of the hub's copy of each element the page
+// deleted.
 type Delete struct {
 	Note string           `json:"note"`
 	IDs  []string         `json:"ids"`
+	At   note.Time        `json:"at,omitempty"`
 	Base map[string]int64 `json:"base,omitempty"`
 }
 
@@ -160,6 +172,13 @@ type View struct {
 type Rename struct {
 	Note string `json:"note"`
 	Name string `json:"name"`
+}
+
+// Touch says the note was changed on the tablet at Updated, in unix
+// seconds: the kobodraw.updated the change lines do not carry.
+type Touch struct {
+	Note    string    `json:"note"`
+	Updated note.Time `json:"updated"`
 }
 
 // Active says which note the tablet shows. An empty Note encodes as null.
@@ -461,6 +480,7 @@ func (Update) Kind() string        { return "update" }
 func (Delete) Kind() string        { return "delete" }
 func (View) Kind() string          { return "view" }
 func (Rename) Kind() string        { return "rename" }
+func (Touch) Kind() string         { return "touch" }
 func (Active) Kind() string        { return "active" }
 func (Notes) Kind() string         { return "notes" }
 func (Follow) Kind() string        { return "follow" }
@@ -635,6 +655,7 @@ var decoders = byKind(
 	decoderOf[Delete](),
 	decoderOf[View](),
 	decoderOf[Rename](),
+	decoderOf[Touch](),
 	decoderOf[Active](),
 	decoderOf[Notes](),
 	decoderOf[Follow](),

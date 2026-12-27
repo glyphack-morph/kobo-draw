@@ -391,7 +391,7 @@ func TestObsidianClip(t *testing.T) {
 		if !exists(exported) {
 			t.Fatal("the exporter did not write the picture")
 		}
-		n.Delete([]string{"i1"})
+		n.Delete([]string{"i1"}, 0)
 		n.Kobodraw.Updated = 200
 		d.sendNote(n)
 		h.Close()
