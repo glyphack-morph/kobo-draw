@@ -340,13 +340,14 @@ The plugin never turns Wi-Fi on by itself. If Wi-Fi is off, notes save on the de
 
 How a sync works (sync.lua):
 
-- Agree: the hub's welcome lists each note with the time of its last change on the tablet and a fingerprint of its elements (Note:sum: how many, and a hash of their ids, times and order). The tablet compares them with its own (Protocol.notes_to_resend) and sends whole only the notes the hub lacks, has an older copy of or holds with other elements. The hub merges each and answers with its merged copy when that is not what the tablet sent. This runs once the pen is away. Sync notes now does the same comparison.
+- Agree: the hub's welcome lists each note with the time of its last change on the tablet and a fingerprint of its elements (Note:sum: how many, and a hash of their ids, times and order). The tablet compares them with its own (Protocol.notes_to_resend) and sends whole only the notes the hub lacks, has an older copy of or holds with other elements. The hub merges each and answers with its merged copy when that is not what the tablet sent. This runs once the pen is away.
+- One function for every sync (SyncClient:sync, a round): Sync notes now, Send to Mac, Send notes before sleep, the event for other plugins and the sending after a canvas closed run the same passes of the sync client an open note runs in KOReader's loop, to their end, while the screen waits. With a note open the round uses its connection, which stays; otherwise it opens one and closes it at the end. After whole notes it says hello once more: the hub answers in order, so that welcome comes after the answers to all of them, the comparison shows that both sides agree, and it lists the pictures the hub lacks, which go last. It compares at most 3 times, and ends with a failure when the connection breaks, a picture does not go, or nothing moves for 30 seconds.
 - Share: from then on only the changes travel, each with all that is needed to end with the same note: the place of an element that does not go on top, when something was deleted, the stroke's final time. No whole note goes on a timer. One goes only when it is new to the hub or changed in a way no single line tells (another page pattern, the copies of KOReader's highlights, ink written on a page in the reader).
 - Should a change get lost on the way, the fingerprints differ at the next connection and that note is exchanged once.
 - A Mac with an older hub gives no fingerprints: the notes are compared by their time, and the open notes always go at the welcome.
 - After an update from an older Draw the index has no fingerprints yet. The first connection reads the notes one at a time while the pen is away, and compares them after that.
 
-A note file that does not load is never sent (Store:loads, which decodes a file again only when its size or modification time changed).
+A note always goes as the tablet loads it, never as raw file bytes: one that does not load is never sent.
 
 ## Send notes to the Mac without opening them
 
@@ -354,29 +355,29 @@ The live connection only runs while a note is open. To send notes you finished e
 
 1. When the tablet is paired with more than one Mac, a list asks which one: each paired Mac by name with its last known address, the one in use first and marked "in use", then Find the Mac on this network and Type an address (see "Where to sync" below). The Mac you pick becomes the hub address in use, exactly as picking its address under Hub address does. With one paired Mac nothing is asked. Not being paired, or a KOReader without TLS, is said before anything else happens.
 2. If Wi-Fi is off, the tap turns it on, with the same waiting window and Cancel as Share by email: "Waiting for Wi-Fi to send notes to ..." stays while KOReader turns Wi-Fi on. Nothing can be drawn meanwhile, so the screen never starts waiting for the notes in the middle of a stroke. After Cancel nothing is sent. When KOReader is still busy with an earlier connection, or Wi-Fi does not come on, one message says no notes were sent (KOReader's own when it gave one).
-3. A message says "Connecting to" the Mac and its address, then "Sending N notes to" the Mac. The screen waits meanwhile: at most about 5 seconds for each step of opening the connection, and about 10 seconds for each note the hub must confirm.
-4. At the end a message says which Mac got how many notes, that both hold the same notes, or why it failed: not paired with the Mac at that address, the certificate changed, the Mac forgot this tablet, or the connection broke after some notes (tap again to send the rest). When notes left the list because their files were deleted on the Mac, it also says how many (see "Notes deleted on the Mac" below). When nothing answers at the address (no TCP connection, or it timed out) it asks where to sync instead (see "Where to sync").
+3. A message says "Connecting to" the Mac and its address, then "Sending N notes to" the Mac. The screen waits meanwhile: at most about 5 seconds for each step of opening the connection, then as long as the notes and pictures take; it gives up when nothing moves for 30 seconds.
+4. At the end a message says which Mac got how many notes, that both hold the same notes (with a hub from before fingerprints, which cannot say that: that nothing was sent and the hub needs an update), or why it failed: not paired with the Mac at that address, the certificate changed, the Mac forgot this tablet, or the connection broke after some notes (tap again to send the rest). When notes left the list because their files were deleted on the Mac, it also says how many (see "Notes deleted on the Mac" below). When nothing answers at the address (no TCP connection, or it timed out) it asks where to sync instead (see "Where to sync").
 
 ### Send notes before sleep
 
 With Send notes before sleep on (Draw > Settings > Mac, off by default), the tablet does what Sync notes now does each time it goes to sleep, by the power button, the cover or KOReader's timer. It uses the Mac in use, asks nothing, never turns Wi-Fi on and does not send saved reports. Ink on the page that is not saved yet, and pictures of pages not written yet, are written first. Powering off and restarting send nothing.
 
-- With Wi-Fi off, a note open (it sends over its own connection), the pen drawing, or no paired Mac, the tablet sleeps at once. So it does when no note changed since a sync in this KOReader session found that this Mac had every note; the first sleep after KOReader starts always asks the Mac.
+- With Wi-Fi off, no paired Mac, the pen drawing on the page, or the pen down or near an open note in the last second, the tablet sleeps at once. Otherwise it always asks the Mac, also when nothing changed on the tablet, so changes made on the Mac come along. With a note open it uses that note's connection.
 - When nothing answers at the address, the tablet sleeps about 2 seconds later. Each step of opening the connection (connect, TLS, hello and its answer) may take 2 seconds. A name as Hub address is looked up first, for as long as the system's lookup takes; an IP address avoids that.
-- The notes together get 10 seconds (SyncNow.SLEEP_LIMIT), newest first, each confirmed by the hub before the next. The rest goes at the next sleep.
+- The whole round, connecting and pictures included, gets 10 seconds (SyncNow.SLEEP_LIMIT), newest notes first. The rest goes at the next sleep.
 - A message ("Sending 2 notes to ...") shows only once the Mac answered and notes go. A failure is only logged; the notes wait for the next sync.
 - KOReader sleeps through its handler UIManager.event_handlers.Suspend. sleep_send.lua puts its own in front of it once and always calls the one it replaced, after a fault too, so it works together with other plugins that do the same. After a wait it lets KOReader read its input for 0.3 seconds, so a second press of the power button during the wait does not wake the tablet again.
 
 ### Send notes from another plugin
 
-Another KOReader plugin or a user patch can have all notes sent that the Mac lacks, for example at the end of its own sync, in the reader or in the file manager:
+Another KOReader plugin or a user patch can have the notes synced with the Mac, for example at the end of its own sync, in the reader or in the file manager:
 
 ```lua
 UIManager:broadcastEvent(Event:new("KoboDrawSendNotes", function(result) ... end))
 ```
 
 - It does what Sync notes now does with the Mac in use, but shows and asks nothing, never turns Wi-Fi on and does not send saved reports. Ink on the page that is not saved yet is saved first.
-- The callback runs once, before the broadcast returns, with `{ ok = true, sent = 2 }` or `{ ok = false, reason = ..., sent = 0 }`, where sent counts the notes the Mac confirmed. The reason is `not_paired`; `no_answer` (nothing answers at the address, there is no address, or Wi-Fi is off); `busy` (a note is open, which sends over its own connection, the pen is drawing, or pairing runs); or `failed`. Without Draw, or with a version before this event, the callback never runs.
+- The callback runs once, before the broadcast returns, with `{ ok = true, sent = 2 }` or `{ ok = false, reason = ..., sent = 0 }`, where sent counts the notes the Mac confirmed. The reason is `not_paired`; `no_answer` (nothing answers at the address, there is no address, or Wi-Fi is off); `busy` (the pen draws on the page, is down or near an open note, or pairing runs); or `failed`. Without Draw, or with a version before this event, the callback never runs.
 - The screen waits meanwhile: about 2 seconds when nothing answers, at most about 2 seconds for each step of opening the connection, then as long as the notes take, as with Sync notes now.
 
 ### Where to sync
@@ -392,7 +393,7 @@ Wi-Fi off is as before: the tap on the sync cell has KOReader turn Wi-Fi on, and
 
 Whatever is picked, nothing is lost: every note is saved on the tablet, and the Mac the next connection reaches gets every note that is not the same there (at the welcome of the live connection, or Sync notes now's list).
 
-It uses its own short connection with the same protection as the live one: the certificate must belong to a paired Mac before anything is sent, then the token of that Mac goes first. Sync notes now sends every note that is not the same on both sides: the Mac does not have it, has an older copy, or holds changes made there (see "How a sync works"). Send to Mac sends its note even when the Mac already has it. Each note goes as the tablet loads it, never as raw file bytes: a note whose file cannot be read, also one that broke after the list was shown, is not sent, and the final message says so (the notes list then marks it). After the notes go the pictures the Mac lacks, such as the pictures of the pages: the hub says which. If one does not get through, the next sync sends it. The hub confirms every note; when it holds changes made on the Mac that the tablet's copy lacks, it answers with the merged note, which replaces the tablet's copy, and the final message says so.
+It uses the connection of the open note, or one of its own with the same protection: the certificate must belong to a paired Mac before anything is sent, then the token of that Mac goes first. Sync notes now sends every note that is not the same on both sides: the Mac does not have it, has an older copy, or holds changes made there (see "How a sync works"). Send to Mac sends its note even when the Mac already has it, and the others that differ go along. Each note goes as the tablet loads it, never as raw file bytes: a note whose file cannot be read, also one that broke after the list was shown, is not sent, and the final message says so (the notes list then marks it). After the notes go the pictures the Mac lacks, such as the pictures of the pages: the hub says which. If one does not get through, the message says so and the next sync sends it. The hub confirms every note; when it holds changes made on the Mac that the tablet's copy lacks, it answers with the merged note, which replaces the tablet's copy, and the final message says so.
 
 ### Notes deleted on the Mac
 

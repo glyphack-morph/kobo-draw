@@ -582,12 +582,12 @@ T.case("Send to Mac never sends a note whose file broke after the notes list che
     -- The file is cut short once the list's check passed, right before
     -- the notes go.
     local SyncClient = require("kobodraw.sync")
-    local push = SyncClient.push_notes
-    SyncClient.push_notes = function(o)
+    local sync = SyncClient.sync
+    SyncClient.sync = function(self, o)
         local f = assert(io.open(store:path(id), "wb"))
         f:write(broken)
         f:close()
-        return push(o)
+        return sync(self, o)
     end
     local heard_from = #Hub.heard + 1
     plugin:show_browser()
@@ -595,14 +595,14 @@ T.case("Send to Mac never sends a note whose file broke after the notes list che
     Env.hold_item(name)
     Env.press_top("Send to Mac")
     pump(5)
-    SyncClient.push_notes = push
+    SyncClient.sync = sync
     local sent_hello = false
     for i = heard_from, #Hub.heard do
         local m = Hub.heard[i].msg
         sent_hello = sent_hello or m.t == "hello"
         T.falsy(m.t == "note" and type(m.note) == "table" and m.note.kobodraw.id == id, "the broken note did not go")
     end
-    T.truthy(sent_hello, "the short connection was made")
+    T.truthy(sent_hello, "the round went to the Mac")
     local text = Env.top() and Env.top().text or ""
     T.truthy(text:find("cannot be read any more", 1, true), text)
     while Env.top() do

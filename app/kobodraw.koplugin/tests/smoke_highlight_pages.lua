@@ -103,7 +103,7 @@ local function line_for(plugin, id, known)
     local store = plugin.shared.store
     for _, want in ipairs(Protocol.notes_to_resend(store:list(), known or {}, nil)) do
         if want == id then
-            return plugin.shared.sync:_raw_snapshot_line(id)
+            return store:encode(store:load(id))
         end
     end
     return nil

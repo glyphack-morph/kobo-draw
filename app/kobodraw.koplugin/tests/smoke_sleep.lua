@@ -2,7 +2,7 @@
 Smoke test of Send notes before sleep (sleep_send.lua and
 KoboDraw:send_before_sleep): the real main.lua with the stand-ins of
 tests/smoke_env.lua, a counting Suspend handler, and a fake hub behind the
-real sending (SyncClient.push_notes). Run on its own:
+real sync client. Run on its own:
 
   luajit tests/smoke_sleep.lua
 
@@ -28,7 +28,7 @@ local sleeps, at_sleep = 0, nil
 local tcp_mod, conn
 local function koreader_sleeps()
     sleeps = sleeps + 1
-    at_sleep = { sent = conn.sent, top = Env.top() }
+    at_sleep = { sent = conn.sent, top = Env.top(), clock = Env.clock }
 end
 handlers.Suspend = koreader_sleeps
 -- KOReader's button (device/kobo/device.lua, setEventHandlers).
@@ -47,10 +47,13 @@ tcp_mod, conn = Fakes.socket({ refuse = function()
     return refused
 end })
 socket.tcp, socket.select = tcp_mod.tcp, tcp_mod.select
+local hub = Fakes.hub(conn, { sums = true })
 
 local KoboDraw = dofile(Env.plugin_dir .. "/main.lua")
 local Canvas = require("kobodraw.canvas_widget")
-local SyncClient = require("kobodraw.sync")
+local Ink = require("kobodraw.ink")
+local X = require("kobodraw.excalidraw")
+local codec = require("kobodraw.jsoncodec")
 
 local first = KoboDraw:new{}
 local wrapped = handlers.Suspend
@@ -66,14 +69,6 @@ local function note(name)
     n.name = name
     assert(store:save(n))
     return n
-end
-
--- What the hub answers next: its welcome, then an ack for each note.
-local function hub_answers(...)
-    conn.sent, conn.inbox = "", '{"t":"welcome","proto":3,"known":[]}\n'
-    for _, n in ipairs({ ... }) do
-        conn.inbox = conn.inbox .. '{"t":"ack","note":"' .. n.id .. '","updated":1}\n'
-    end
 end
 
 -- One sleep. Returns how many connections it made. `turn`: it is expected
@@ -106,73 +101,177 @@ T.case("off, as from the start, sleep sends nothing", function()
     T.eq(go_to_sleep(), 0)
 end)
 
-T.case("on, the notes go first, then the device sleeps; with nothing new there is no connection", function()
+T.case("on, the notes go first, then the device sleeps; with nothing new it only compares", function()
     settings:set("send_before_sleep", true)
-    hub_answers(a)
     local widgets = #Env.widgets
     T.eq(go_to_sleep(), 1)
     T.truthy(at_sleep.sent:find(a.id, 1, true), "sent by the time it sleeps")
     T.eq(#Env.widgets, widgets + 1)
     T.eq(Env.widgets[#Env.widgets].text, "Sending 1 note to Test Mac...")
     T.eq(at_sleep.top, nil, "the message is gone when the sleep screen comes")
-    T.eq(go_to_sleep(), 0, "nothing new")
+    hub.notes = {}
+    T.eq(go_to_sleep(), 1, "it asks the Mac")
+    T.same(hub.notes, {}, "nothing new")
     T.eq(#Env.widgets, widgets + 1, "nothing shown")
-    -- A change is new again; so is a Mac paired again, whose hub may have
-    -- lost its notes.
+    T.eq(shared.sync.state, "off", "nothing stays connected")
     local b = note("B")
-    hub_answers(b, a)
     T.eq(go_to_sleep(), 1)
-    T.eq(go_to_sleep(), 0)
-    shared.macs:add(Fakes.pairing())
-    hub_answers(b, a)
+    T.same(hub.notes, { b.id })
+end)
+
+T.case("nothing changed on the tablet: a sleep brings an edit made on the Mac to the tablet", function()
+    hub.notes = {}
+    -- The hub's copy has one more element and the same time of its own.
+    local doc = store:load(a.id):to_table()
+    local mac = Ink.note_from_table(codec.decode(codec.encode(doc)))
+    mac:put_remote(X.box("mac1", "rectangle", "#1e1e1e", 2, 0, 0, 50, 50, 1, 1762700000000))
+    for _, k in ipairs(hub.known) do
+        if k.id == a.id then k.sum = mac:sum() end
+    end
+    hub.answer = function(id)
+        if id == a.id then
+            return hub.line("note", { note = mac:to_table() }), mac:to_table()
+        end
+    end
     T.eq(go_to_sleep(), 1)
+    hub.answer = nil
+    T.same(hub.notes, { a.id })
+    T.truthy(store:load(a.id).by_id.mac1, "on the tablet before it sleeps")
 end)
 
 T.case("a failed or cut short sending is tried again at the next sleep", function()
     local c = note("C")
-    conn.sent, conn.inbox = "", '{"t":"welcome","proto":3,"known":[]}\n'
+    hub.on_line = function(msg) if msg.t == "note" then conn.recv_error = "closed" end end
     T.eq(go_to_sleep(), 1, "the link broke")
+    conn.recv_error, hub.on_line = nil, nil
     refused = true
     T.eq(go_to_sleep(), 1, "nothing answers")
     refused = false
-    local push = SyncClient.push_notes
-    local limit
-    SyncClient.push_notes = function(o)
-        limit = o.limit
-        return { ok = false, kind = "time", sent = 1, total = 3 }
+    -- The hub takes the note and says nothing more.
+    for i, k in ipairs(hub.known) do
+        if k.id == c.id then table.remove(hub.known, i) break end
     end
-    go_to_sleep()
-    T.eq(limit, 10)
-    SyncClient.push_notes = push
-    hub_answers(c, a, a)
+    hub.on_line = function(msg) if msg.t == "note" then hub.mute = true end end
+    local from = Env.clock
+    go_to_sleep(true)
+    T.near(at_sleep.clock - from, 10.3, 0.2, "at most 10 seconds, and KOReader's turn")
+    hub.mute, hub.on_line, hub.notes = nil, nil, {}
+    for i, k in ipairs(hub.known) do
+        if k.id == c.id then table.remove(hub.known, i) break end
+    end
     T.eq(go_to_sleep(), 1)
+    T.same(hub.notes, { c.id })
 end)
 
-T.case("with Wi-Fi off, or a note open, there is no connection and no question", function()
+T.case("with Wi-Fi off there is no connection and no question", function()
     note("D")
     NetworkMgr.wifi = false
     local asked = NetworkMgr.runWhenConnected
     NetworkMgr.runWhenConnected = function() error("Wi-Fi asked for") end
     T.eq(go_to_sleep(), 0)
     NetworkMgr.wifi, NetworkMgr.runWhenConnected = true, asked
-    local push, pushed = SyncClient.push_notes, false
-    SyncClient.push_notes = function() pushed = true end
+end)
+
+-- The passes KOReader's loop gives the client while a note is open.
+local function pump(n)
+    for _ = 1, n do
+        for z in pairs(UIManager.zmq) do z:waitEvent() end
+        Env.advance(0.05)
+    end
+end
+
+T.case("with a note open a sleep syncs on its connection, and brings the Mac's changes into the note", function()
     plugin:new_note()
     Env.tick()
-    handlers.Suspend()
-    T.falsy(pushed, "the open note has its own connection")
-    SyncClient.push_notes = push
-    UIManager:close(Canvas.current())
+    local c = Canvas.current()
+    Env.stroke({ 100, 100, 150, 130, 200, 100 })
+    pump(20)
+    T.eq(shared.sync.state, "ready")
+    local id = c.note.id
+    local undo = c.note:can_undo()
+    -- Changed on the Mac, and the line that said so got lost.
+    local mac = Ink.note_from_table(codec.decode(codec.encode(c.note:to_table())))
+    mac:put_remote(X.box("mac2", "rectangle", "#1e1e1e", 2, 60, 200, 50, 50, 1, 1762700000000))
+    for _, k in ipairs(hub.known) do
+        if k.id == id then k.sum = mac:sum() end
+    end
+    hub.answer = function(one)
+        if one == id then
+            return hub.line("note", { note = mac:to_table() }), mac:to_table()
+        end
+    end
+    hub.notes = {}
+    -- The pen lifted just now: the screen must not wait under it.
+    c.pen.last_seen = Env.clock
+    T.eq(go_to_sleep(), 0)
+    T.same(hub.notes, {})
+    Env.advance(2)
+    local opened = tcp_mod.opened
+    T.eq(go_to_sleep(), 0, "no second connection")
+    hub.answer = nil
+    T.eq(tcp_mod.opened, opened)
+    T.truthy(hub.notes[1] == id, "the open note")
+    T.eq(shared.sync.state, "ready", "the note stays connected")
+    T.truthy(c.note.by_id.mac2, "in the open note")
+    T.eq(#c.note.elements, 2, "beside the stroke")
+    T.eq(c.note:can_undo(), undo, "no undo step")
+    Env.advance(3)
+    T.truthy(store:load(id).by_id.mac2, "saved")
+    UIManager:close(c)
     Env.tick()
     while Env.top() do UIManager:close(Env.top()) end
+    T.eq(shared.sync.state, "off")
+    T.eq(shared.sync.live_note(id), nil, "the closed canvas holds nothing any more")
+    -- The next sleep reads the notes from their files.
+    hub.notes = {}
+    T.eq(go_to_sleep(), 1)
+    T.eq(#hub.notes, 0)
+    Env.check_errors()
+end)
+
+T.case("Sync notes now, sleep and opening a note put the same lines on the wire for the same notes", function()
+    local ids = {}
+    for i, s in ipairs(store:list()) do ids[i] = s.id end
+    T.truthy(#ids >= 3)
+    -- What the hub hears when it holds nothing: the notes, and hellos.
+    local function wire(run)
+        for i = #hub.known, 1, -1 do hub.known[i] = nil end
+        hub.heard = {}
+        run()
+        local out = {}
+        for _, msg in ipairs(hub.heard) do
+            if msg.t == "note" then
+                out[#out + 1] = codec.encode(msg.note.elements) .. msg.note.kobodraw.id .. msg.note.kobodraw.updated
+            elseif msg.t ~= "hello" then
+                -- What an open note adds: that it is open, its view and the screen.
+                T.truthy(msg.t == "active" or msg.t == "view" or msg.t == "screen", msg.t)
+            end
+        end
+        return out
+    end
+    local sleep = wire(go_to_sleep)
+    T.eq(#sleep, #ids)
+    T.same(wire(function()
+        plugin:sync_notes()
+        Env.tick()
+        while Env.top() do UIManager:close(Env.top()) end
+    end), sleep, "Sync notes now")
+    T.same(wire(function()
+        plugin:open_note(store:list()[1].id)
+        Env.tick()
+        pump(20)
+        UIManager:close(Canvas.current())
+        Env.tick()
+        while Env.top() do UIManager:close(Env.top()) end
+    end), sleep, "opening a note")
 end)
 
 T.case("a fault in the sending, or before it, still sleeps once", function()
-    local push = SyncClient.push_notes
-    SyncClient.push_notes = function() error("a fault") end
+    local next_note = store.read_next
+    store.read_next = function() error("a fault") end
     go_to_sleep()
-    T.eq(shared.sync.held, false)
-    SyncClient.push_notes = push
+    store.read_next = next_note
+    T.eq(shared.sync.state, "off")
     local send = plugin.send_quietly
     plugin.send_quietly = function() error("another fault") end
     go_to_sleep()

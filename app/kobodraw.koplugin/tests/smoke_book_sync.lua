@@ -310,7 +310,18 @@ T.case("the active page new and unwritten: the canvas has no connection, nothing
     T.truthy(store:unwritten(c.note))
     T.falsy(c.sync, "no connection while the page has nothing")
     T.falsy(hub({ t = "update", note = p8.id, el = stroke_el("lost", 1, 1, 99) }))
+    -- Sync notes now may run all the same: what comes back for a page the
+    -- canvas holds goes into the copy in memory, or the canvas would write
+    -- over it. Once closed it goes into the file.
+    local held = c.column.held[8].note
+    T.eq(sync.live_note(p8.id), held)
+    sync:_apply_line(codec.encode({ t = "update", note = p8.id, el = stroke_el("synced", 1, 1, 99) }))
+    T.truthy(held.by_id.synced)
     close(c)
+    T.truthy(store:load(p8.id).by_id.synced, "saved")
+    T.eq(sync.live_note(p8.id), nil)
+    T.eq(sync.on_remote, nil)
+    T.eq(sync.files.on_file, nil)
 end)
 
 -- What the hub says when the book's file was deleted in Obsidian.

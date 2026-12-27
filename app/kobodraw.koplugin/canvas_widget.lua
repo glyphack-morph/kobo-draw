@@ -934,6 +934,7 @@ function Canvas:activate()
         UIManager:scheduleIn(DIAG_INTERVAL, self.diag_fn)
     end
     self:hold_power()
+    self:lend_notes(true)
     self:attach_sync()
 end
 
@@ -1029,6 +1030,25 @@ function Canvas:boost_cpu(on)
     end
 end
 
+-- Tells the shared sync client which notes are in memory here while the
+-- canvas is open, also while a page canvas has not attached it
+-- (sync_page_note): a sync may run then too (SyncClient:sync). Closed, notes
+-- are read from their files and changes go there.
+function Canvas:lend_notes(open)
+    local sync = self.page_sync or self.sync
+    if not sync then
+        return
+    end
+    sync.live_note = function(id) return open and self:live_note(id) or nil end
+    sync.busy = function() return open and self:pen_near() end
+    sync.on_remote = open and function(msg) self:on_remote(msg) end or nil
+    sync.files.on_file = open and function(note_id, file_id) self:on_picture_file(note_id, file_id) end or nil
+    sync.files.hold = open and function()
+        local g = self.gesture
+        return g ~= nil and (g.pan_start ~= nil or g.zoom_start ~= nil)
+    end or nil
+end
+
 -- Points the shared sync client at this canvas and starts it. With
 -- `later`, an unknown hub address is looked up once the pen is away
 -- (run_lookup) instead of now, since a name lookup blocks: for a page note
@@ -1039,16 +1059,8 @@ function Canvas:attach_sync(later)
         return
     end
     sync.on_status = function(status) self:on_sync_status(status) end
-    sync.live_note = function(id) return self:live_note(id) end
-    sync.busy = function() return self:pen_near() end
     sync.on_background = function(msg) self:on_background(msg) end
     sync.on_clip = function(msg) self:on_clip_saved(msg) end
-    sync.on_remote = function(msg) self:on_remote(msg) end
-    sync.files.on_file = function(note_id, file_id) self:on_picture_file(note_id, file_id) end
-    sync.files.hold = function()
-        local g = self.gesture
-        return g ~= nil and (g.pan_start ~= nil or g.zoom_start ~= nil)
-    end
     if later and not sync.ip then
         self:schedule_lookup(0)
     elseif not sync:resolve_host() then
@@ -1077,9 +1089,6 @@ function Canvas:detach_sync()
     end
     sync.on_background = nil
     sync.on_clip = nil
-    sync.on_remote = nil
-    sync.files.on_file = nil
-    sync.files.hold = nil
     sync.on_status = nil
     UIManager:removeZMQ(sync)
     -- One last non blocking pass to hand queued messages to the socket.
@@ -1110,6 +1119,7 @@ function Canvas:deactivate()
     UIManager:unschedule(self.buried_fn)
     self:end_hover()
     self:detach_sync()
+    self:lend_notes(false)
 end
 
 -- Keeps the display chip powered for a while after each update, so the

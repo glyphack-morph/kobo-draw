@@ -182,8 +182,7 @@ local function shared()
     -- progress: { session, dialog, dialog_open, host, port, fallback,
     -- discovered }. pair_search is true while pairing asks the network
     -- for a Mac. finder searches the network for hubs. home is the Draw
-    -- window shown after a note closed (show_home), while it shows. had_all
-    -- is what a Mac was last found to have in full (SyncNow:has_all).
+    -- window shown after a note closed (show_home), while it shows.
     s = { settings = settings, store = store, sync = sync, net = sync.net, macs = macs, pair_run = nil,
         pair_search = false, finder = finder }
     PluginShare.kobodraw = s
@@ -395,13 +394,14 @@ function KoboDraw:finish_pages(budget)
     PageNotes.fill_now(budget - time.to_s(time.now() - t0))
 end
 
--- Sends the notes the Mac lacks without a tap, and returns the result of
--- SyncNow:run_quiet; opts as there. What is not written yet of the open
--- book's page notes is written first (finish_pages). While a note is open or a stroke is drawn nothing is
--- done (busy): an open note goes over its own connection, and the screen
--- must not wait under the pen.
+-- Makes the notes the same on the tablet and the Mac without a tap, and
+-- returns the result of SyncNow:run_quiet; opts as there. What is not
+-- written yet of the open note and the open book's page notes is written
+-- first (finish_pages). While the pen draws on the page, or is down or near
+-- on an open note, nothing is done (busy): the screen must not wait under it.
 function KoboDraw:send_quietly(opts)
-    if Canvas.current() or PageNotes.stroke_down(self) then
+    local canvas = Canvas.current()
+    if canvas and canvas:pen_near() or PageNotes.stroke_down(self) then
         return { ok = false, reason = "busy", sent = 0 }
     end
     local ok, result = pcall(function()
@@ -414,7 +414,7 @@ function KoboDraw:send_quietly(opts)
     return result
 end
 
--- For other plugins and user patches: sends the notes the Mac lacks, on
+-- For other plugins and user patches: syncs the notes with the Mac, on
 -- UIManager:broadcastEvent(Event:new("KoboDrawSendNotes", callback)).
 -- callback(result) is called once, before the event returns, with the
 -- result of send_quietly, which shows nothing.
@@ -423,15 +423,14 @@ function KoboDraw:onKoboDrawSendNotes(callback)
     return true
 end
 
--- The device goes to sleep (sleep_send.lua): sends the notes the Mac
--- lacks when the setting says so. say(text) shows a message, used only
+-- The device goes to sleep (sleep_send.lua): syncs the notes with the Mac
+-- when the setting says so. say(text) shows a message, used only
 -- once notes really go.
 function KoboDraw:send_before_sleep(say)
     if not self.shared.settings:get("send_before_sleep") then
         return
     end
     self:send_quietly{
-        only_new = true,
         limit = SyncNow.SLEEP_LIMIT,
         on_count = function(total, mac)
             if total > 0 then

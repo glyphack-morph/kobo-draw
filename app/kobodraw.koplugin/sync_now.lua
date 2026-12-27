@@ -1,9 +1,9 @@
 --[[
 Sync notes now: makes the notes the same on the tablet and on a paired Mac
-without opening a note, on a short connection of its own
-(SyncClient.push_notes) with the same pinned certificate and token as the
-stroke connection. Each note that is not the same on both sides goes to
-the Mac and comes back with the Mac's changes, when it has any.
+while the screen waits, with a round of the sync client (SyncClient:sync),
+which an open note runs too when it connects. Each note that is not the
+same on both sides goes to the Mac and comes back with the Mac's changes,
+when it has any.
 
 With more than one paired Mac it first asks which one to send to, and the
 Mac picked becomes the hub address in use, as picking it under Hub address
@@ -14,7 +14,7 @@ the canvas does, under the same waiting dialog with Cancel as Share by
 email. The screen waits while the notes go, with a message that says to
 which Mac and how many.
 
-run_quiet is the same sending without a tap, before the device sleeps and
+run_quiet is the same round without a tap, before the device sleeps and
 for other plugins (KoboDraw:send_quietly in main.lua): it shows and asks
 nothing.
 ]]
@@ -24,7 +24,6 @@ local InfoMessage = require("ui/widget/infomessage")
 local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
-local time = require("ui/time")
 local T = require("ffi/util").template
 local _ = require("gettext")
 
@@ -37,7 +36,8 @@ local Reports = require("kobodraw.reports")
 local SyncNow = {}
 SyncNow.__index = SyncNow
 
--- Seconds each step of opening the connection may take.
+-- Seconds each step of opening the connection may take
+-- (SyncClient:sync's open_timeout).
 SyncNow.OPEN_TIMEOUT = 5
 -- The same for run_quiet, where nobody is told why the screen waits.
 SyncNow.QUIET_OPEN_TIMEOUT = 2
@@ -45,21 +45,17 @@ SyncNow.QUIET_OPEN_TIMEOUT = 2
 -- take before the notes are sent (prepare): after a tap, and for run_quiet.
 SyncNow.PREPARE = 10
 SyncNow.QUIET_PREPARE = 2
--- Seconds all the notes may take before the device sleeps. The newest go
--- first; the rest goes at the next sleep.
+-- Seconds a round may take before the device sleeps, connecting included.
+-- The newest notes go first; the rest goes at the next sleep.
 SyncNow.SLEEP_LIMIT = 10
 
--- The reason run_quiet gives for the kinds of SyncClient.push_notes; the
+-- The reason run_quiet gives for the kinds of SyncClient:sync; the
 -- others are "failed".
 local QUIET_REASONS = { not_paired = "not_paired", unknown_mac = "not_paired", denied = "not_paired",
     connect = "no_answer" }
 
 local function tell(text)
     UIManager:show(InfoMessage:new{ text = text, modal = true })
-end
-
-local function now_s()
-    return time.to_s(time.now())
 end
 
 -- opts: shared (the plugin's shared state: settings, store, sync, net,
@@ -221,14 +217,12 @@ function SyncNow:go(opts)
     end
 end
 
--- Sends every note that is not the same on both sides to the hub address
--- in use, without a dialog, message or question, and only when Wi-Fi is
+-- Makes the notes the same on both sides with the hub address in use,
+-- without a dialog, message or question, and only when Wi-Fi is
 -- connected already. Returns { ok = true, sent } or { ok = false,
 -- reason, sent } with the reason not_paired, no_answer (also without Wi-Fi
 -- or an address), busy (pairing) or failed. Unlike Sync notes now it sends
--- no saved reports. opts: limit and on_count as for
--- SyncClient.push_notes, only_new (true: no connection when nothing
--- changed since that Mac had every note).
+-- no saved reports. opts: limit and on_count as for SyncClient:sync.
 function SyncNow:run_quiet(opts)
     opts = opts or {}
     local s = self.shared
@@ -240,32 +234,11 @@ function SyncNow:run_quiet(opts)
     local where = not missing and NetworkMgr:isConnected() and self:target()
     if where then
         self.prepare(SyncNow.QUIET_PREPARE)
-    end
-    if where and opts.only_new and self:has_all(where) then
-        result = { ok = true }
-    elseif where then
-        result = self:push(where, SyncNow.QUIET_OPEN_TIMEOUT, nil, opts.on_count, opts.limit)
+        result = self:push(where, { open_timeout = SyncNow.QUIET_OPEN_TIMEOUT, on_count = opts.on_count,
+            limit = opts.limit })
     end
     return { ok = result.ok, sent = result.sent or 0,
         reason = not result.ok and (QUIET_REASONS[result.kind] or "failed") or nil }
-end
-
--- The notes of the tablet with the times that say which are newer, as one
--- string to compare.
-local function state_of(store)
-    local parts = {}
-    for __, note in ipairs(store:list()) do
-        parts[#parts + 1] = note.id .. " " .. tostring(note.updated)
-    end
-    return table.concat(parts, "\n")
-end
-
--- True when no note changed since the Mac at `where` had every one, as
--- the last push of all notes in this session found (push). False when
--- that is not known, as after KOReader starts.
-function SyncNow:has_all(where)
-    local all = self.shared.had_all
-    return all ~= nil and all.mac == self.shared.macs:at_host(where.host) and all.state == state_of(self.shared.store)
 end
 
 -- Shows a message in place of `info` (closing it when given) and paints
@@ -280,36 +253,17 @@ local function show_now(info, text)
     return info
 end
 
--- Opens the connection and sends the notes, the stroke connection held
--- closed meanwhile. timeout is for each step of opening; ids, on_count and
--- limit as for SyncClient.push_notes, whose result it returns.
-function SyncNow:push(where, timeout, ids, on_count, limit)
-    local s = self.shared
-    s.sync:hold()
-    local ok, result = pcall(SyncClient.push_notes, {
-        net = s.net,
-        host = where.host,
-        port = where.port,
-        macs = s.macs,
-        timeout = timeout,
-        store = s.store,
-        now = now_s,
-        ids = ids,
-        on_count = on_count,
-        limit = limit,
-    })
-    s.sync:release()
+-- Runs a round of the sync client with the Mac at `where` and returns its
+-- result; opts as for SyncClient:sync.
+function SyncNow:push(where, opts)
+    local sync = self.shared.sync
+    sync:set_address(where.host, where.port)
+    local ok, result = pcall(sync.sync, sync, opts)
     if not ok then
         logger.err("kobodraw: sync now failed:", result)
         result = { ok = false, kind = "lost", error = tostring(result), sent = 0 }
     end
     logger.info("kobodraw: sync now:", result.ok and "sent" or result.kind, result.sent, result.total, result.error)
-    if result.kind == "denied" then
-        s.sync:pairings_changed()
-    end
-    if result.ok and not ids then
-        s.had_all = { mac = result.mac, state = state_of(s.store) }
-    end
     return result
 end
 
@@ -318,11 +272,11 @@ function SyncNow:send(where, opts)
     local s = self.shared
     local info = show_now(nil, Messages.sync_connecting(where))
     self.prepare(SyncNow.PREPARE)
-    local result = self:push(where, SyncNow.OPEN_TIMEOUT, opts.ids, function(total, mac)
+    local result = self:push(where, { open_timeout = SyncNow.OPEN_TIMEOUT, ids = opts.ids, on_count = function(total, mac)
         if total > 0 then
             info = show_now(info, Messages.sync_sending(total, mac.hub))
         end
-    end)
+    end })
     UIManager:close(info)
     if result.kind == "connect" then
         -- Nobody answered: ask where to send instead. Nothing was sent, so
