@@ -33,10 +33,13 @@ closes (fill_now), and when the Mac was connected as the
 canvas closed, what was made after it goes there too (send_after). A note
 that has none opens on white and says why.
 
-Its place in the text. With the picture the page block gets an anchor
-(book.lua): the xpointers of the page's start and end, its text and its
-chapter (Pages:fill_page, the one place that writes it), which hold in
-every layout. A note made before gets it the first time its own layout
+Its place in the text. The page block gets an anchor (book.lua): the
+xpointers of the page's start and end, its text and its chapter
+(Pages:anchor_of, the one place that makes it), which hold in every
+layout. It is written while the layout surely still shows: with the first
+save of what the pen wrote on the page (page_ink.lua), and as the canvas
+closes, before the pictures, which wait (Pages:fill_anchors). A note made
+before gets it the first time its own layout
 shows again (fill_lacking, from the reader's paint, one note per
 PICTURE_WAIT and never while a canvas is open). In another layout such a
 note is placed at the page that holds its start (PageOverlay.moved): the
@@ -350,9 +353,13 @@ function PageNotes.attach(plugin)
                 pages.layout = layout
                 return pages:note(n, true)
             end,
+            page_anchor = FlowingPage.is(ui.document) and function(n)
+                return Pages.anchor_of({ ui = ui }, n)
+            end or nil,
             -- A note the pen wrote is on disk: as after the canvas closed
-            -- (Pages:closed), a flowing book's page gets its picture and
-            -- anchor, and the pages with highlights are brought up to date.
+            -- (Pages:closed), a flowing book's page gets its picture (and
+            -- its anchor, when the save had none), and the pages with
+            -- highlights are brought up to date.
             saved = function(n, layout)
                 local book = plugin:open_book()
                 if book and layout and layout == FlowingPage.layout(ui.document) then
@@ -636,9 +643,9 @@ end
 
 -- The canvas closed on page n: the reader goes there when the canvas
 -- turned to it, then hears that the page was left. Closed on the free
--- sheet (0), the reader stays where it is. The pictures of the pages left
--- are written after that, one at a time, and the pages with highlights
--- are brought up to date (highlight_pages.lua).
+-- sheet (0), the reader stays where it is. The pages left get their place
+-- in the text at once, their pictures after that, one at a time, and the
+-- pages with highlights are brought up to date (highlight_pages.lua).
 function Pages:closed(n)
     local ui = self.ui
     if n >= 1 and n ~= self.first and ui.document and ui:getCurrentPage() ~= n then
@@ -652,6 +659,7 @@ function Pages:closed(n)
             todo[#todo + 1] = m
         end
         table.sort(todo)
+        self:fill_anchors(todo)
         self:fill_pages(todo)
     end
     if self.plugin.highlight_pages then
@@ -660,6 +668,9 @@ function Pages:closed(n)
     PageNotes.send_after(self.plugin)
 end
 
+-- The longest the reader waits for the places in the text of the pages a
+-- canvas left, in seconds (fill_anchors).
+PageNotes.ANCHOR_BUDGET = 0.3
 -- How long after the canvas closed the first picture is written, and
 -- between two, in seconds: the reader shows first, and a tap or a key
 -- gets in between two. The same for the anchors of the notes of a layout
@@ -769,13 +780,44 @@ function Pages:lacks_picture(p)
     return not (p.picture and self.store:has_file(p.id, p.picture))
 end
 
+-- Where page n of the layout shown is in the text, with the page's text
+-- and chapter (FlowingPage.anchor); nil when crengine cannot say. The one
+-- place the anchor of a page block is made.
+function Pages:anchor_of(n)
+    local anchor = FlowingPage.anchor(self.ui.document, n)
+    if anchor then
+        anchor.chapter = BookUI.chapter(self.ui, anchor.from)
+    end
+    return anchor
+end
+
+-- Gives the notes of the pages in `todo` that have ink and no place in the
+-- text theirs at once (fill_page without the picture), for at most
+-- ANCHOR_BUDGET: a font size changed right after the canvas closed would
+-- leave them without. What is left waits with the pictures.
+function Pages:fill_anchors(todo)
+    local ui = self.ui
+    if not ui.document or FlowingPage.unready(ui) or FlowingPage.layout(ui.document) ~= self.layout then
+        return
+    end
+    local t0 = time.now()
+    for __, n in ipairs(todo) do
+        local p = self:listed(n)
+        if p and not p.empty and not p.anchor then
+            self:fill_page(n, { picture = false })
+            if time.to_s(time.now() - t0) >= PageNotes.ANCHOR_BUDGET then
+                return
+            end
+        end
+    end
+end
+
 -- Gives the note of page n, shown in its own layout, where its page is in
--- the text with the page's text and chapter (FlowingPage.anchor) and the
--- picture of its page, where it has none yet (Store:fill_page). A note
--- that lacks neither, by the store's index, is not read. The one place a
--- page block gets its anchor; a picture that cannot be written is left
--- out.
-function Pages:fill_page(n)
+-- the text (anchor_of) and the picture of its page, where it has none yet
+-- (Store:fill_page). A note that lacks neither, by the store's index, is
+-- not read. A picture that cannot be written is left out. opts (optional):
+-- picture = false leaves the picture for later.
+function Pages:fill_page(n, opts)
     local p = self:listed(n)
     if not p then
         return
@@ -783,12 +825,9 @@ function Pages:fill_page(n)
     local document = self.ui.document
     local add = {}
     if not p.anchor then
-        add.anchor = FlowingPage.anchor(document, n)
-        if add.anchor then
-            add.anchor.chapter = BookUI.chapter(self.ui, add.anchor.from)
-        end
+        add.anchor = self:anchor_of(n)
     end
-    if self:lacks_picture(p) then
+    if not (opts and opts.picture == false) and self:lacks_picture(p) then
         add.picture = { id = ImageFiles.new_id(Pairing.random_bytes),
             write = function(path) return FlowingPage.write_picture(document, n, path) end }
     end

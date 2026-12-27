@@ -715,13 +715,15 @@ T.case("a flowing book: a saved page gets its picture and anchor; background wor
     T.eq(select(2, p.highlight_pages:ready()), "ink", "the pages with highlights wait")
     Env.advance(2.5)
     local id = store:book_pages(book, layout)[7].id
-    -- The reader shows the note as saved, before its picture and anchor.
-    T.eq(store:load(id).page.anchor, nil, "not filled in yet")
+    -- The reader shows the note as saved: its anchor came with the stroke,
+    -- its picture comes later.
+    T.truthy(store:load(id).page.anchor, "the anchor with the first save")
+    T.eq(store:load(id).page.picture, nil, "the picture not yet")
     r:paintTo(Screen.bb, 0, 0)
     Env.advance(PageNotes.PICTURE_WAIT + 1)
     local note = store:load(id)
     T.truthy(note.page.picture and store:has_file(id, note.page.picture), "the picture of its page")
-    T.truthy(note.page.anchor, "and its anchor")
+    T.truthy(note.page.anchor, "and its anchor still")
     T.eq(PageNotes.pen_busy(), nil)
     -- A stroke now goes into the note as filled in, not the copy the
     -- reader showed before.
@@ -753,6 +755,51 @@ T.case("a flowing book: a saved page gets its picture and anchor; background wor
     T.truthy(note.page.anchor, "and the anchor")
     Env.advance(PageNotes.PICTURE_WAIT + 1)
     T.truthy(store:has_file(id, store:load(id).page.picture), "the picture once the pen let go")
+    p:onCloseDocument()
+    UIManager:close(r)
+end)
+
+T.case("a flowing book: the first stroke gives the note its anchor with the first save, also when the font size changes inside the save delay", function()
+    -- Page 9: the books of the fake reader are one book to the store.
+    local epub = Env.data_dir .. "/Letters.epub"
+    io.open(epub, "wb"):close()
+    local r = new_reader{ file = epub, page = 9, title = "Letters", epub = true }
+    Env.ReaderUI.instance = r
+    local p = KoboDraw:new{ ui = r }
+    UIManager:show(r)
+    p:onReaderReady()
+    local FlowingPage = require("kobodraw.flowing_page")
+    local doc = r.document
+    local old = FlowingPage.layout(doc)
+    local book = p:open_book()
+    T.truthy(draw({ 100, 300, 200, 300 }), "written")
+    lift(200, 300)
+    T.eq(store:book_pages(book, old)[9], nil, "not on disk yet")
+    -- The font size changes; the reader tells of the page it shows then.
+    doc.size = 16
+    p:onPageUpdate(9)
+    local listed = store:book_pages(book, old)[9]
+    T.truthy(listed, "on disk in the old layout")
+    local note = store:load(listed.id)
+    T.eq(#note.elements, 1)
+    T.eq(note.page.anchor and note.page.anchor.from, "/body/w[264]", "where page 9 started")
+    T.eq(note.page.anchor.chapter, "Chapter One")
+    T.falsy(doc.selected, "crengine keeps no selection")
+    local new = FlowingPage.layout(doc)
+    local moved = PageOverlay.moved(doc, new, store:page_notes(book))
+    T.eq(moved[15] and moved[15][1].id, listed.id, "placed on the page that holds its text now")
+    local found
+    for __, it in ipairs(PageOverlay.page_items(p:page_notes_opts())) do
+        found = found or it.text == "p. 15 (written in another layout)"
+    end
+    T.truthy(found, "and listed there")
+    -- Each note's anchor is of its own layout.
+    T.truthy(draw({ 100, 300, 200, 300 }), "written in the new layout")
+    lift(200, 300)
+    doc.size = 12
+    p:onPageUpdate(9)
+    note = store:load(store:book_pages(book, new)[9].id)
+    T.eq(note.page.anchor.from, "/body/w[144]", "where page 9 of the new layout starts")
     p:onCloseDocument()
     UIManager:close(r)
 end)

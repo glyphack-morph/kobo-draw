@@ -436,7 +436,7 @@ T.case("back to the old layout: its ink shows again, the other is listed as of a
     T.truthy(is_ink(screen, 520, 280), "the old ink again")
     T.truthy(not is_ink(screen, 520, 480), "not the other layout's")
     local __, texts = page_items()
-    T.same(texts, { "p. 3", "p. 3 (other layout)" })
+    T.same(texts, { "p. 2 (written in another layout)", "p. 3" }, "it has its place in the text since its canvas closed")
 end)
 
 -- The grey flag of notes written in another layout: under the right flag,
@@ -564,6 +564,32 @@ T.case("a note without an anchor and picture gets both when its layout shows aga
     T.truthy(found, "listed at the page that holds it now: " .. table.concat(texts, ", "))
     doc.size = 12
     store:delete(old.id)
+end)
+
+T.case("a font size changed right after the canvas closed: the note has its anchor", function()
+    doc.size = 12
+    local layout = FlowingPage.layout(doc)
+    go_to(11)
+    local c = open_page()
+    Env.stroke({ 60, 250, 120, 280, 180, 250 })
+    local id = c.note.id
+    c:onClose()
+    doc.size = 16
+    local note = store:load(id)
+    T.eq(note.page.layout, layout)
+    T.eq(note.page.anchor and note.page.anchor.from, "/body/w[330]", "where page 11 started")
+    T.eq(note.page.picture, nil, "the picture waits")
+    for __ = 1, 3 do
+        Env.advance(PageNotes.PICTURE_WAIT)
+        Env.tick()
+    end
+    T.eq(store:load(id).page.picture, nil, "and is not made of another layout's page")
+    go_to(19)
+    paint()
+    local __, texts = page_items()
+    T.truthy(require("util").arrayContains(texts, "p. 19 (written in another layout)"), table.concat(texts, ", "))
+    doc.size = 12
+    store:delete(id)
 end)
 
 T.case("the canvas closed while the Mac was connected: the picture made after it goes there too, once", function()

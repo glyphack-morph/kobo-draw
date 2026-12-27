@@ -55,12 +55,17 @@ for coloured ink), which wipes the live ink. The eraser end erases the
 strokes of the page's note it touched, as the canvas's stroke eraser
 does, when it lifts.
 
+Its place in the text. The first stroke of a page of a flowing book also
+finds where that page is in the book's text (opts.page_anchor, about 2 ms
+here), while the layout it was written in still shows; the first save
+writes it with the stroke. So a font size changed right after the pen
+lifted leaves no note without its place.
+
 Saving. Each held note is saved by a Store.Autosaver two seconds after
 its last change, never while the pen is near (it waits, as the canvas's
 does), then the hub hears of it (SyncClient:send_saved), the overlay
 lets go of it and the plugin is told (opts.saved: a flowing book's page
-gets its picture and anchor, the pages with highlights are brought up to
-date). Any write of the note from elsewhere (the hub, a picture or
+gets its picture, the pages with highlights are brought up to date). Any write of the note from elsewhere (the hub, a picture or
 anchor filled in, the pages with highlights) marks a held note stale
 (PageOverlay.changed); before saving, the stored note is read again and
 this pen's strokes and erasures not saved yet are put into it again.
@@ -88,6 +93,7 @@ local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local time = require("ui/time")
 
+local Book = require("kobodraw.book")
 local Canvas = require("kobodraw.canvas_widget")
 local Excalidraw = require("kobodraw.excalidraw")
 local FlowingPage = require("kobodraw.flowing_page")
@@ -131,6 +137,8 @@ opts:
   page_note(n, layout) the note of page n of that layout (nil for fixed
                pages), stored or new (nil and the owner is told when it
                cannot be read or made)
+  page_anchor(n) optional: where page n of the layout shown is in the
+               text of a flowing book (Pages:anchor_of)
   saved(n, layout) optional: called after the held note of page n of that
                layout was saved
 ]]
@@ -143,6 +151,7 @@ function PageInk.new(opts)
         settings = shared.settings,
         store = shared.store,
         page_note = opts.page_note,
+        page_anchor = opts.page_anchor,
         saved = opts.saved,
         -- The pen: down, its slot, its mode ("draw" or "erase"), the page
         -- it writes on, the screen points of the contact.
@@ -157,7 +166,8 @@ function PageInk.new(opts)
         -- Strokes and erasures that lifted and wait for the next tick.
         finished = {},
         -- The held notes by PageOverlay.held_key: { n, layout, key, note,
-        -- ops (what this pen did since the last save), saver }.
+        -- ops (what this pen did since the last save), saver, anchor
+        -- (the page's place in the text, for a note that has none) }.
         held = {},
         -- The screen rect of ink drawn since the last clean repaint, and
         -- whether coloured ink is in it.
@@ -573,8 +583,32 @@ function PageInk:page_view(h, place)
     return PagePoint.view(place, native_w, h.note.page)
 end
 
+-- True while the reader shows the layout of the flowing book the held note
+-- `h` belongs to, laid out: crengine can say then where its page and its
+-- words are.
+function PageInk:in_layout(h)
+    return h.layout ~= nil and not self:unready() and FlowingPage.layout(self.ui.document) == h.layout
+end
+
+-- Finds where the page of `h` is in the book's text, once, for the first
+-- save of a note that does not say so. Only while its layout shows.
+function PageInk:find_anchor(h)
+    if h.anchor or h.note.page.anchor or not self.page_anchor then
+        return
+    end
+    local ok, anchor = pcall(self.page_anchor, h.n)
+    if ok then
+        h.anchor = anchor
+    else
+        logger.warn("kobodraw: the place of page", h.n, "in the text was not found:", anchor)
+    end
+end
+
 function PageInk:add_stroke(h, f)
     local note = h.note
+    if self:in_layout(h) then
+        self:find_anchor(h)
+    end
     local view = self:page_view(h, f.place)
     local xs, ys, ps = {}, {}, {}
     for i = 1, #f.xs do
@@ -664,8 +698,9 @@ end
 -- Saves the held note `h` (its saver calls this): the stored note read
 -- again first when it changed on disk meanwhile (the hub, a picture or
 -- anchor filled in, the pages with highlights), with this pen's changes
--- put into it again. Then the hub hears of it, the overlay lets go and
--- the plugin is told (opts.saved).
+-- put into it again. A note without its place in the text gets the one
+-- its first stroke found. Then the hub hears of it, the overlay lets go
+-- and the plugin is told (opts.saved).
 function PageInk:save_held(h)
     if self.held[h.key] ~= h then
         return true
@@ -681,6 +716,9 @@ function PageInk:save_held(h)
             overlay:release(h.n, h.layout)
             overlay:hold(h.n, fresh, h.layout)
         end
+    end
+    if h.anchor and not h.note.page.anchor then
+        h.note.page.anchor = Book.anchor(h.anchor)
     end
     local ok, err = self.store:save(h.note)
     if not ok then
