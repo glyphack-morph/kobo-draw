@@ -19,6 +19,7 @@ local Highlights = require("kobodraw.highlights")
 local Protocol = require("kobodraw.protocol")
 local Spatial = require("kobodraw.spatial")
 local WordAnchor = require("kobodraw.word_anchor")
+local bit = require("bit")
 local codec = require("kobodraw.jsoncodec")
 
 local Ink = {}
@@ -406,6 +407,43 @@ local function updated_of(el)
     return tonumber(el.updated) or 0
 end
 
+local bxor, lshift, tobit = bit.bxor, bit.lshift, bit.tobit
+
+-- The 32 bit FNV-1a hash `h` with the bytes of `s` taken in. The prime is
+-- 2^24 + 2^8 + 147: multiplied with shifts, since the whole product is more
+-- than a double holds exactly.
+local function fnv(h, s)
+    for i = 1, #s do
+        h = bxor(h, s:byte(i))
+        h = tobit(h + lshift(h, 1) + lshift(h, 4) + lshift(h, 7) + lshift(h, 8) + lshift(h, 24))
+    end
+    return h
+end
+
+-- The fingerprint of the note's elements that the tablet and the hub
+-- compare: "<how many>:<8 hex digits>" of the id and the updated time of
+-- each, in the order the note is saved and sent in. Both sides compute the
+-- same (tests/sum_vectors.json); it holds nothing else of the note.
+-- Every save asks for it, so the hash after each element is kept
+-- (self.summed) and the elements the last time began with too, unchanged,
+-- are not hashed again: that would take a quarter of the time of a save.
+function Note:sum()
+    local h, list, kept = tobit(0x811c9dc5), self:document_elements(), true
+    local done = self.summed or { els = {}, updated = {}, hash = {} }
+    self.summed = done
+    for i = 1, #list do
+        local el = list[i]
+        local updated = type(el.updated) == "number" and el.updated or 0
+        kept = kept and done.els[i] == el and done.updated[i] == updated
+        if not kept then
+            done.els[i], done.updated[i] = el, updated
+            done.hash[i] = fnv(fnv(h, el.id), string.format("\t%.0f\n", updated))
+        end
+        h = done.hash[i]
+    end
+    return #list .. ":" .. bit.tohex(h)
+end
+
 -- True when the copy `a` of an element wins over the copy `b` with the same
 -- id: it was changed later, or at the same time and the tablet reads it
 -- (a_ok) while it cannot read `b` (b_ok false). On a full tie neither wins.
@@ -666,11 +704,12 @@ end
 -- anchor the xpointer of where the page started in the text (from of
 -- Book.anchor, without the text, which the index need not hold; flowing
 -- books only) and anchor_to that of the next page's start, empty as
--- is_empty, written when the owner last wrote or changed something in it
--- (the newest updated time of its elements, in milliseconds; nil without
--- any), and placed, loose and unplaced how many elements have a place in
--- other layouts, how many still have to be tied to a word and how many
--- things have no place there (WordAnchor.counts; flowing books only).
+-- is_empty, sum as Note:sum, written when the owner last wrote or changed
+-- something in it (the newest updated time of its elements, in
+-- milliseconds; nil without any), and placed, loose and unplaced how many
+-- elements have a place in other layouts, how many still have to be tied
+-- to a word and how many things have no place there (WordAnchor.counts;
+-- flowing books only).
 function Note:summary()
     local book = self.book and { id = self.book.id, file = self.book.file } or nil
     local page = self.page or {}
@@ -681,7 +720,7 @@ function Note:summary()
     return { id = self.id, name = self.name, created = self.created, updated = self.updated, files = self:file_ids(),
         book = book, page = page.n, layout = page.layout, picture = page.picture, anchor = page.anchor and page.anchor.from,
         anchor_to = page.anchor and page.anchor.to, placed = placed, loose = loose, unplaced = unplaced,
-        written = self:written(), empty = self:is_empty() }
+        written = self:written(), empty = self:is_empty(), sum = self:sum() }
 end
 
 -- When something of the owner's was last written or changed in the note, in
@@ -929,6 +968,30 @@ end
 
 -- History.
 
+-- The elements with the ids in the set `going` are about to go for good:
+-- the ones the tablet cannot read (unread) name the elements next to them
+-- without those, so they keep their place.
+local function leave_unread(self, going)
+    if #self.unread == 0 or next(going) == nil then
+        return
+    end
+    local prev, last
+    for _, el in ipairs(self:document_elements()) do
+        if not going[el.id] then
+            if last then
+                last.before = el.id
+            end
+            last = self.unread_by_id[el.id]
+            if last then
+                last.after, last.before = prev, nil
+            end
+            prev = el.id
+        end
+    end
+end
+
+-- Takes the element `id` out of the drawing order. Returns its place and
+-- the copy the note held, or nil.
 local function remove_element(self, id)
     local pos = self:index_of(id)
     if not pos then
@@ -940,7 +1003,7 @@ local function remove_element(self, id)
     if self.index then
         self.index:remove(el)
     end
-    return pos
+    return pos, el
 end
 
 -- Gives the element at `pos` a drawing order key between its neighbours'.
@@ -982,11 +1045,11 @@ local function insert_element(self, el, pos)
     return pos
 end
 
--- Remembers `el` as deleted now, or right after its own updated time when
--- that is later.
-function Note:mark_deleted(el)
-    local at = math.max(self.clock(), (tonumber(el.updated) or 0) + 1)
-    self.deleted[el.id] = math.max(self.deleted[el.id] or 0, at)
+-- Remembers `el` as deleted at `at` (unix milliseconds), or right after its
+-- own updated time when that is later. The hub does the same with the `at`
+-- of a delete line.
+function Note:mark_deleted(el, at)
+    self.deleted[el.id] = math.max(self.deleted[el.id] or 0, at, updated_of(el) + 1)
 end
 
 -- Forgets that `el` was deleted. Its updated time moves past the deletion,
@@ -1004,61 +1067,76 @@ end
 
 -- Records which elements went away and which came back.
 local function record_deleted(self, removed, added)
-    local back = {}
+    local back, at = {}, self.clock()
     for _, el in ipairs(added) do
         back[el.id] = true
         self:revive(el)
     end
     for _, el in ipairs(removed) do
         if not back[el.id] then
-            self:mark_deleted(el)
+            self:mark_deleted(el, at)
         end
     end
+end
+
+-- Removes the elements `going` one by one, from the last with step -1,
+-- before `coming` are put in. Returns the copies the note held, which a
+-- change from the hub may have changed or taken away since, and the place
+-- of each of `going` (nil for one that was gone).
+local function take_out(self, going, coming, step)
+    local gone = {}
+    for _, el in ipairs(going) do
+        gone[el.id] = true
+    end
+    for _, el in ipairs(coming) do
+        gone[el.id] = nil
+    end
+    leave_unread(self, gone)
+    local held, places = {}, {}
+    for i = step > 0 and 1 or #going, step > 0 and #going or 1, step do
+        places[i], held[#held + 1] = remove_element(self, going[i].id)
+    end
+    return held, places
 end
 
 -- Runs a change forward: removes `removed`, then inserts `added`. The first
 -- run records positions so undo and redo restore the exact order. With
--- change.replace set, added elements go where the first removed one was.
+-- change.replace set, added elements go where the first removed one was, and
+-- undo and redo swap them where they are by then: changes from the hub may
+-- have moved them along, and an update line keeps the hub's place. Returns
+-- the effect { removed, added }, removed as take_out.
 local function run_forward(self, change)
     local first_run = change.removed_pos == nil
     change.removed_pos = change.removed_pos or {}
-    for i, el in ipairs(change.removed) do
-        change.removed_pos[i] = remove_element(self, el.id) or change.removed_pos[i]
+    local held, places = take_out(self, change.removed, change.added, 1)
+    for i in ipairs(change.removed) do
+        change.removed_pos[i] = places[i] or change.removed_pos[i]
     end
     if first_run then
         change.added_pos = {}
-        if type(change.at) == "table" then
-            for i, el in ipairs(change.added) do
-                change.added_pos[i] = insert_element(self, el, change.at[i])
-            end
-        else
-            local base = #self.elements + 1
-            if change.at then
-                base = change.at
-            elseif change.replace and change.removed_pos[1] then
-                base = change.removed_pos[1]
-            end
-            for i, el in ipairs(change.added) do
-                change.added_pos[i] = insert_element(self, el, base + i - 1)
-            end
+        local base = not change.at and change.replace and change.removed_pos[1] or change.at or #self.elements + 1
+        local each = type(base) == "table"
+        for i, el in ipairs(change.added) do
+            -- A list without a place for this one puts it on top.
+            change.added_pos[i] = insert_element(self, el, not each and base + i - 1 or base[i])
         end
-        record_deleted(self, change.removed, change.added)
-        return
+    else
+        local base = change.replace and change.removed_pos[1]
+        for i, el in ipairs(change.added) do
+            insert_element(self, el, base and base + i - 1 or change.added_pos[i])
+        end
     end
-    for i, el in ipairs(change.added) do
-        insert_element(self, el, change.added_pos[i])
-    end
-    record_deleted(self, change.removed, change.added)
+    record_deleted(self, held, change.added)
+    return { removed = held, added = change.added }
 end
 
 local function run_backward(self, change)
-    for i = #change.added, 1, -1 do
-        remove_element(self, change.added[i].id)
-    end
+    local held, places = take_out(self, change.added, change.removed, -1)
     for i = #change.removed, 1, -1 do
-        insert_element(self, change.removed[i], change.removed_pos[i])
+        insert_element(self, change.removed[i], change.replace and places[1] or change.removed_pos[i])
     end
-    record_deleted(self, change.added, change.removed)
+    record_deleted(self, held, change.removed)
+    return { removed = held, added = change.removed }
 end
 
 local function push_limited(stack, entry)
@@ -1129,8 +1207,7 @@ function Note:undo()
     local effects = {}
     for i = #entry, 1, -1 do
         local change = entry[i]
-        run_backward(self, change)
-        effects[#effects + 1] = { removed = change.added, added = change.removed }
+        effects[#effects + 1] = run_backward(self, change)
     end
     push_limited(self.redo_stack, entry)
     return effects
@@ -1144,8 +1221,7 @@ function Note:redo()
     end
     local effects = {}
     for _, change in ipairs(entry) do
-        run_forward(self, change)
-        effects[#effects + 1] = { removed = change.removed, added = change.added }
+        effects[#effects + 1] = run_forward(self, change)
     end
     push_limited(self.undo_stack, entry)
     return effects
@@ -1222,11 +1298,13 @@ function Note:put_remote(el)
     return true
 end
 
--- Removes the elements the hub says were deleted and remembers their ids,
--- but never a copy of a KOReader highlight. Returns the removed elements the tablet showed, and true when anything
--- was removed (also an element it could not read).
-function Note:delete_remote(ids)
+-- Removes the elements the hub says were deleted at `at` (now when nil, as
+-- an older hub does not say) and remembers their ids, but never a copy of a
+-- KOReader highlight. Returns the removed elements the tablet showed, and
+-- true when anything was removed (also an element it could not read).
+function Note:delete_remote(ids, at)
     local removed, changed = {}, false
+    at = tonumber(at) or self.clock()
     for _, id in ipairs(type(ids) == "table" and ids or {}) do
         local el = self.by_id[id]
         local unread = self.unread_by_id[id]
@@ -1234,14 +1312,17 @@ function Note:delete_remote(ids)
             -- KOReader decides whether a highlight goes.
             el, unread = nil, nil
         end
+        if el or unread then
+            leave_unread(self, { [id] = true })
+        end
         if el then
             remove_element(self, id)
-            self:mark_deleted(el)
+            self:mark_deleted(el, at)
             removed[#removed + 1] = el
             changed = true
         elseif unread then
             drop_unread(self, id)
-            self:mark_deleted(unread.el)
+            self:mark_deleted(unread.el, at)
             changed = true
         end
     end
@@ -1273,7 +1354,7 @@ function Note:apply_remote(msg)
     local box, changed
     if msg.t == "delete" then
         local removed
-        removed, changed = self:delete_remote(msg.ids)
+        removed, changed = self:delete_remote(msg.ids, msg.at)
         for __, el in ipairs(removed) do
             box = Geometry.box_union(box, Ink.element_bbox(el, self.measure_text))
         end
@@ -1295,11 +1376,13 @@ end
 -- updated time, the readable one on a tie), and this note's copy when
 -- neither does. An element one side deleted at or after the other side's
 -- updated time stays deleted. Elements take the document's order,
--- followed by the ones only this note holds; elements the tablet cannot
--- read are kept apart (note.unread) by the same rules. The copies of
--- KOReader highlights stay the tablet's own (Note:highlight_copy): the
--- document's are left out and its deletions do not reach them. Returns
--- true when the elements changed.
+-- followed by the ones only this note holds, so that both sides then hold
+-- the same in the same order (Note:sum); elements the tablet cannot read
+-- are kept apart (note.unread) by the same rules. The copies of KOReader
+-- highlights stay the tablet's own (Note:highlight_copy), each in the place
+-- the document gives it, one it lacks under the ink: the document's
+-- are left out and its deletions do not reach them. Returns true when the
+-- elements changed.
 function Note:merge_document(t)
     local meta = type(t) == "table" and t.kobodraw
     if type(meta) ~= "table" or meta.id ~= self.id then
@@ -1328,51 +1411,58 @@ function Note:merge_document(t)
         return at ~= nil and at >= updated_of(el)
     end
     local before = self:document_elements()
-    local merged, unread, seen = {}, {}, {}
-    local function keep(el, ok, entry)
+    -- The merged elements in order, as { el, ok }, ok as in Ink.read_elements.
+    local merged, seen = {}, {}
+    local function keep(el, ok, pos)
         self.deleted[el.id] = nil
-        if ok then
-            merged[#merged + 1] = el
-        else
-            unread[#unread + 1] = entry
-        end
+        table.insert(merged, pos or #merged + 1, { el = el, ok = ok })
     end
     for _, item in ipairs(Ink.read_elements(t.elements)) do
         local id = item.el.id
-        if Highlights.is(item.el) or self:highlight_copy(id) then
-            -- The highlight copies are KOReader's: the tablet's own stay
-            -- as they are (below), the document's are left out.
-            id = nil
-        end
-        if id then
+        local old, entry = self.by_id[id], self.unread_by_id[id]
+        local own = old or (entry and entry.el)
+        if self:highlight_copy(id) then
             seen[id] = true
-            local old, entry = self.by_id[id], self.unread_by_id[id]
-            local own = old or (entry and entry.el)
+            keep(own, old ~= nil)
+        elseif not Highlights.is(item.el) then
+            seen[id] = true
             if own and not beats(item.el, item.ok, own, old ~= nil) then
                 if not gone(own) then
-                    keep(own, old ~= nil, entry)
+                    keep(own, old ~= nil)
                 end
             elseif not gone(item.el) then
                 if old and item.ok then
                     WordAnchor.carry(old, item.el)
                 end
-                keep(item.ok and Excalidraw.complete(item.el) or item.el, item.ok,
-                    { el = item.el, after = item.after, before = item.before })
+                keep(item.ok and Excalidraw.complete(item.el) or item.el, item.ok)
             end
         end
     end
-    for _, own in ipairs(self.elements) do
+    local under = 1
+    for _, own in ipairs(before) do
         if not seen[own.id] and not gone(own) then
-            keep(own, true)
+            local ok = self.by_id[own.id] ~= nil
+            if Highlights.is(own) then
+                while merged[under] and Highlights.is(merged[under].el) do
+                    under = under + 1
+                end
+                keep(own, ok, under)
+            else
+                keep(own, ok)
+            end
         end
     end
-    for _, entry in ipairs(self.unread) do
-        if not seen[entry.el.id] and not gone(entry.el) then
-            keep(entry.el, false, entry)
+    local elements, unread = {}, {}
+    for i, item in ipairs(merged) do
+        if item.ok then
+            elements[#elements + 1] = item.el
+        else
+            local prev, next_item = merged[i - 1], merged[i + 1]
+            unread[#unread + 1] = { el = item.el, after = prev and prev.el.id, before = next_item and next_item.el.id }
         end
     end
     local seq, seed = self.seq, self.seed_seq
-    self.elements, self.unread = merged, unread
+    self.elements, self.unread = elements, unread
     self:reindex()
     self.seq, self.seed_seq = math.max(seq, self.seq), math.max(seed, self.seed_seq)
     self.updated = math.max(self.updated, tonumber(meta.updated) or 0)
@@ -1450,27 +1540,57 @@ function Note:effects_box(effects)
     return box
 end
 
--- Protocol messages describing an effect: one delete for ids that went
--- away, then an add per new element and an update per replaced one.
-function Ink.change_messages(note_id, effect)
-    local msgs = {}
-    local added_ids = {}
-    for _, el in ipairs(effect.added) do
-        added_ids[el.id] = true
+-- Protocol messages that take the hub from the note before `effects` (in
+-- the order they happened, all of them applied) to the note now: one delete
+-- for the ids that went away, then the elements as they are now, bottom
+-- first: an update for one the note had, which keeps its place, and an add
+-- for a new one. Such an add names the element directly below it in
+-- `after` ("" at the bottom), so the hub puts it in the same place; an
+-- add without `after` goes on top. The delete carries `at`, when they were
+-- deleted (Note:mark_deleted).
+function Ink.change_messages(note, effects)
+    -- The touched ids in order, and whether the note had each before.
+    local ids, had = {}, {}
+    local function take(els, before)
+        for _, el in ipairs(els) do
+            if had[el.id] == nil then
+                ids[#ids + 1], had[el.id] = el.id, before
+            end
+        end
     end
-    local removed_ids = {}
-    local deleted = {}
-    for _, el in ipairs(effect.removed) do
-        removed_ids[el.id] = true
-        if not added_ids[el.id] then
-            deleted[#deleted + 1] = el.id
+    for _, effect in ipairs(effects) do
+        take(effect.removed, true)
+        take(effect.added, false)
+    end
+    local msgs, deleted, at, pos, now = {}, {}, math.huge, {}, {}
+    for _, id in ipairs(ids) do
+        local el = note.by_id[id]
+        if el then
+            now[#now + 1] = el
+            pos[el] = note:index_of(id)
+        elseif had[id] then
+            deleted[#deleted + 1] = id
+            at = math.min(at, note.deleted[id] or at)
         end
     end
     if #deleted > 0 then
-        msgs[#msgs + 1] = { t = "delete", note = note_id, ids = deleted }
+        msgs[1] = { t = "delete", note = note.id, ids = deleted, at = at < math.huge and at or nil }
     end
-    for _, el in ipairs(effect.added) do
-        msgs[#msgs + 1] = { t = removed_ids[el.id] and "update" or "add", note = note_id, el = el }
+    if #now == 0 then
+        return msgs
+    end
+    -- The hub's order also holds what the tablet cannot read.
+    local list = note:document_elements()
+    if list ~= note.elements then
+        for i, el in ipairs(list) do
+            pos[el] = pos[el] and i
+        end
+    end
+    table.sort(now, function(a, b) return pos[a] < pos[b] end)
+    for _, el in ipairs(now) do
+        local below = list[pos[el] - 1]
+        msgs[#msgs + 1] = had[el.id] and { t = "update", note = note.id, el = el }
+            or { t = "add", note = note.id, el = el, after = pos[el] < #list and (below and below.id or "") or nil }
     end
     return msgs
 end

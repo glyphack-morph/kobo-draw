@@ -18,7 +18,9 @@ need list and need_file lines), downloads of pictures a note shows whose
 bytes the tablet lacks (found at welcome, from file lines and from notes
 the hub sent). The queue runs from the sync client's main loop hook, one
 picture per pass and only while the pen is away and nothing else holds it
-off, since each transfer blocks. The files connection stays open while
+off, since each transfer blocks. In a round (SyncClient:sync) the screen
+waits anyway: the pictures go once the notes are agreed on, and a transfer
+that fails ends the round. The files connection stays open while
 work is queued and is closed once the queue is empty.
 
 Everything goes through the sync client (network, paired Macs, store,
@@ -128,11 +130,10 @@ function FileSync.document_files(doc)
     return out
 end
 
--- A new connection is ready: forget refusals, queue what the hub said it
--- lacks and fetch what the tablet lacks. `summaries` are the store's note
--- summaries, which list the file ids each note shows. `supported` is the
--- welcome's files flag.
-function FileSync:on_welcome(need, summaries, supported)
+-- A welcome came: forget refusals and queue what the hub said it lacks.
+-- `supported` is the welcome's files flag. What the tablet lacks is asked
+-- for when the notes are compared (SyncClient:_compare).
+function FileSync:on_welcome(need, supported)
     self.supported = supported == true
     self.refused = {}
     self.failures = 0
@@ -144,9 +145,6 @@ function FileSync:on_welcome(need, summaries, supported)
                 self:upload(ref.note, ref.file)
             end
         end
-    end
-    for _, s in ipairs(summaries or {}) do
-        self:want(s.id, s.files)
     end
 end
 
@@ -193,6 +191,13 @@ function FileSync:_refuse(item, why)
     self.refused[item.kind .. ":" .. key(item.note, item.file)] = true
 end
 
+-- Seconds a blocking step may take: no more than a round has left.
+function FileSync:_step_timeout()
+    local round = self.sync.round
+    return round and math.max(0.01, math.min(FileSync.STEP_TIMEOUT, round.stop - self.sync.now()))
+        or FileSync.STEP_TIMEOUT
+end
+
 -- Puts the item back first and waits before trying again.
 function FileSync:_retry_later(item, why, now)
     self.sync.log("sync: picture", item.kind, item.file, "of", item.note, "failed:", tostring(why))
@@ -202,6 +207,10 @@ function FileSync:_retry_later(item, why, now)
     self.failures = self.failures + 1
     local wait = FileSync.BACKOFF[math.min(self.failures, #FileSync.BACKOFF)]
     self.next_try = now + wait
+    local round = self.sync.round
+    if round then
+        self.sync:_end_round(self.sync.now() >= round.stop and "time" or "lost", why)
+    end
 end
 
 -- Opens the files connection. Returns true, or false and a failure
@@ -214,7 +223,7 @@ function FileSync:_open()
     if not sync.ip then
         return false, { kind = "connect", error = "no address" }
     end
-    local link, failure = Tls.open(sync.net, sync.ip, sync.port, sync.macs, FileSync.STEP_TIMEOUT)
+    local link, failure = Tls.open(sync.net, sync.ip, sync.port, sync.macs, self:_step_timeout())
     if not link then
         if failure.kind == "pin" then
             sync:_block(sync.unknown_certificate(sync.macs, sync.host))
@@ -257,7 +266,8 @@ end
 
 function FileSync:_get(item)
     local sync = self.sync
-    local clock = { now = sync.now, deadline = sync.now() + FileSync.TOTAL_TIMEOUT }
+    local clock = { now = sync.now, deadline = math.min(sync.now() + FileSync.TOTAL_TIMEOUT,
+        sync.round and sync.round.stop or math.huge) }
     local request = Protocol.get_file_line(item.note, item.file, self.mac.token)
     local image, failure = sync.read_image(self.link, request, clock)
     if not image then
@@ -273,22 +283,19 @@ function FileSync:_get(item)
     return true
 end
 
-function FileSync:_put(item)
-    return FileSync.put(self.link, self.mac.token, self.sync.store, item)
-end
-
--- Sends the bytes of the picture item.file of the note item.note on an
+-- Sends the bytes of the picture item.file of the note item.note on the
 -- open files connection and waits for the answer. Returns true, or nil and
 -- a failure { kind, error }.
-function FileSync.put(link, token, store, item)
-    local data, mime = store:read_file(item.note, item.file)
+function FileSync:_put(item)
+    local link = self.link
+    local data, mime = self.sync.store:read_file(item.note, item.file)
     if not data then
         return nil, { kind = "refused", error = "no bytes" }
     end
     if #data > FileSync.MAX_BYTES then
         return nil, { kind = "refused", error = "too large" }
     end
-    local head = Protocol.put_file_line(item.note, item.file, mime, #data, token)
+    local head = Protocol.put_file_line(item.note, item.file, mime, #data, self.mac.token)
     local ok, err = send_all(link, head .. data)
     if not ok then
         return nil, { kind = "lost", error = tostring(err) }
@@ -310,7 +317,8 @@ function FileSync.put(link, token, store, item)
 end
 
 -- Runs one queued transfer when it may: the stroke connection is ready,
--- the pen is away and nothing holds transfers off. Blocks while it runs.
+-- the pen is away and nothing holds transfers off, or in a round the notes
+-- are agreed on. Blocks while it runs.
 -- Returns true when a transfer ran.
 function FileSync:step(now)
     local sync = self.sync
@@ -322,12 +330,15 @@ function FileSync:step(now)
         self.queue, self.queued = {}, {}
         return false
     end
-    if sync.state ~= "ready" or sync.busy() or (self.hold and self.hold()) or now < self.next_try then
+    local round = sync.round
+    local wait = round and not round.agreed or not round and (sync.busy() or self.hold and self.hold())
+    if sync.state ~= "ready" or wait or now < self.next_try then
         return false
     end
     local item = self:_pop()
     local ok, failure = self:_open()
     if ok then
+        self.link:settimeout(self:_step_timeout())
         local run = item.kind == "get" and self._get or self._put
         local pok
         pok, ok, failure = pcall(run, self, item)
@@ -338,6 +349,9 @@ function FileSync:step(now)
     end
     if ok then
         self.failures = 0
+        if round and item.kind == "put" then
+            round.pictures = round.pictures + 1
+        end
     elseif failure.kind == "missing" or failure.kind == "refused" or failure.kind == "bad_reply" then
         self:_refuse(item, failure.error)
         -- The hub may have closed the connection after refusing an upload.

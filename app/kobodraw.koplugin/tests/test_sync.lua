@@ -4,6 +4,7 @@ local SyncClient = require("kobodraw.sync")
 local P = require("kobodraw.protocol")
 local Ink = require("kobodraw.ink")
 local codec = require("kobodraw.jsoncodec")
+local X = require("kobodraw.excalidraw")
 
 local fake_socket = Fakes.socket
 local TOKEN = Fakes.TOKEN
@@ -14,6 +15,11 @@ local function sent_lines(conn)
         out[#out + 1] = codec.decode(line)
     end
     return out
+end
+
+-- What a stroke starts with (Canvas:start_stroke).
+local function stroke(id, updated)
+    return X.freedraw(id, "#1e1e1e", 2, { 0 }, { 0 }, { 0.5 }, 1, updated)
 end
 
 -- A client on the fake socket, with a fake LuaSec and the fake hub's
@@ -41,7 +47,8 @@ end
 -- Store does.
 local function fake_store(summaries, raw)
     return {
-        list = function() local out = {} for i, s in ipairs(summaries) do out[i] = { id = s.id, updated = s.updated } end return out end,
+        list = function() local out = {} for i, s in ipairs(summaries) do out[i] = { id = s.id, updated = s.updated, sum = s.sum, files = s.files } end return out end,
+        read_next = function() return false end,
         read_raw = function(_, id) return raw[id] end,
         load = function(_, id)
             if not raw[id] then
@@ -133,20 +140,20 @@ T.case("stroke points stream in 50 ms batches and end", function()
     c:waitEvent()
     conn.sent = ""
     local buf = P.PointBuffer.new()
-    c:stroke_begin("n1", { id = "s1", color = "#1e1e1e", width = 2, seed = 1, updated = 5 }, buf)
+    c:stroke_begin("n1", stroke("s1", 5), buf)
     buf:push(10, 10, 0.5)
     c:waitEvent()
     for i = 1, 3 do buf:push(10 + i, 10, 0.5) end
     advance(0.01); c:waitEvent()
     advance(0.05); c:waitEvent()
     buf:push(20, 10, 0.5)
-    c:stroke_end()
+    c:stroke_end(77)
     c:waitEvent()
     local lines = sent_lines(conn)
     T.eq(lines[1].t, "begin"); T.eq(lines[1].el.id, "s1")
     T.eq(lines[2].t, "pts"); T.eq(#lines[2].points, 3)
     T.eq(lines[3].t, "pts"); T.same(lines[3].points[1], { 10, 0 })
-    T.eq(lines[4].t, "end")
+    T.eq(lines[4].t, "end"); T.eq(lines[4].updated, 77)
 end)
 
 T.case("partial writes keep their offset", function()
@@ -409,7 +416,7 @@ local function ready_client(live, store, busy)
     return c, conn, advance
 end
 
-T.case("the open note is sent after welcome even when the hub has the same time", function()
+T.case("a hub that gives no sums gets the open note after welcome even when it has the same time", function()
     local sock, conn = fake_socket()
     local live = Ink.new_note{ id = "live", name = "Live", created = 1, updated = 50 }
     local c, advance = new_client(sock, fake_store({ { id = "live", updated = 50 } }, {}), live)
@@ -472,52 +479,176 @@ T.case("changes from the hub to notes that are not open go to the store, one wri
     T.eq(table.concat(writes, ","), "shelved:note+update+delete,other:update")
 end)
 
-T.case("notes a book canvas shows without opening them are sent at welcome and when they come into view", function()
+-- A client connected with `live` open, to a hub whose welcome lists `known`,
+-- and the store's notes `summaries` with the texts `raw`. Third: runs
+-- passes and returns the lines the tablet sent since the last time, but
+-- for active, view and hello lines.
+local function agreed_client(live, known, summaries, raw)
     local sock, conn = fake_socket()
-    local raw = {
-        p4 = '{"type":"excalidraw","kobodraw":{"id":"p4"},"elements":[]}',
-        p5 = '{"type":"excalidraw","kobodraw":{"id":"p5"},"elements":[]}',
-    }
-    local live = Ink.new_note{ id = "live", name = "Live", created = 1, updated = 50 }
-    local c, advance = new_client(sock, fake_store({ { id = "live", updated = 50 }, { id = "p4", updated = 1 },
-        { id = "p5", updated = 1 } }, raw), live)
-    c.shown_notes = function() return { "p4" } end
+    local c, advance = new_client(sock, fake_store(summaries or {}, raw or {}), live)
     c:note_opened(live)
     c:start()
     c:waitEvent(); c:waitEvent()
-    conn.inbox = '{"t":"welcome","proto":2,"known":[{"id":"live","updated":50},{"id":"p4","updated":1},'
-        .. '{"id":"p5","updated":1}]}\n'
-    for _ = 1, 4 do advance(0.01); c:waitEvent() end
-    c:ask_merged("p5")
-    c:ask_merged("p5")
-    for _ = 1, 4 do advance(0.01); c:waitEvent() end
-    local sent = {}
-    for _, m in ipairs(sent_lines(conn)) do
-        if m.t == "note" then sent[#sent + 1] = m.note.kobodraw.id end
+    local function welcome(list)
+        conn.inbox = conn.inbox .. codec.encode(codec.object({ proto = 3, sums = true, known = codec.array(list) }))
+            :gsub("^{", '{"t":"welcome",') .. "\n"
     end
-    T.eq(table.concat(sent, ","), "live,p4,p5", "each once, the open note first")
-    -- Scrolled away and back in the same connection: nothing again.
-    local function notes_sent()
-        local out = {}
-        for _, m in ipairs(sent_lines(conn)) do
-            if m.t == "note" then out[#out + 1] = m.note.kobodraw.id end
+    welcome(known)
+    local seen = 0
+    local function sent(dt)
+        for _ = 1, 5 do advance(dt or 0.01); c:waitEvent() end
+        local out, all = {}, sent_lines(conn)
+        for i = seen + 1, #all do
+            local m = all[i]
+            if m.t ~= "active" and m.t ~= "view" and m.t ~= "hello" then out[#out + 1] = m end
         end
+        seen = #all
         return out
     end
-    local before = #notes_sent()
-    c:ask_merged("p5")
-    c:ask_merged("p4")
-    c:ask_merged("live")
-    for _ = 1, 4 do advance(0.01); c:waitEvent() end
-    T.eq(#notes_sent(), before, "a second ask in the same connection queues nothing")
-    -- A new welcome (the connection came back): asked once more.
-    conn.inbox = '{"t":"welcome","proto":2,"known":[{"id":"live","updated":50},{"id":"p4","updated":1},'
-        .. '{"id":"p5","updated":1}]}\n'
-    for _ = 1, 4 do advance(0.01); c:waitEvent() end
-    c:ask_merged("p5")
-    c:ask_merged("p5")
-    for _ = 1, 4 do advance(0.01); c:waitEvent() end
-    T.eq(table.concat(notes_sent(), ",", before + 1), "live,p4,p5", "once more each after the new welcome")
+    return c, conn, sent, welcome
+end
+
+local function kinds(lines)
+    local out = {}
+    for i, m in ipairs(lines) do
+        out[i] = m.t == "note" and "note " .. m.note.kobodraw.id or m.t
+    end
+    return table.concat(out, ",")
+end
+
+local function live_note()
+    local note = Ink.new_note{ id = "live", name = "Live", created = 1, updated = 50 }
+    note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 100) }))
+    note.updated = 50
+    return note
+end
+
+T.case("notes the hub holds the same are not sent, at the welcome or when they open", function()
+    local live = live_note()
+    local c, _, sent, welcome = agreed_client(live, { { id = "live", updated = 50, sum = live:sum() },
+        { id = "p4", updated = 1, sum = "0:811c9dc5" } }, { { id = "live", updated = 50, sum = "stale" },
+        { id = "p4", updated = 1, sum = "0:811c9dc5" } })
+    T.eq(kinds(sent()), "")
+    c:note_opened(Ink.new_note{ id = "p4", created = 1, updated = 1 })
+    c:note_opened(live)
+    T.eq(kinds(sent()), "")
+    -- No whole copy with time either, also after a change told by lines.
+    live:touch(60)
+    c:note_changed(live)
+    T.eq(kinds(sent(30)), "touch")
+    T.eq(kinds(sent(30)), "")
+    -- A new note goes whole once, before it is active.
+    local fresh = Ink.new_note{ id = "fresh", created = 1, updated = 70 }
+    c:note_opened(fresh)
+    T.eq(kinds(sent()), "note fresh")
+    c:note_opened(live)
+    c:note_opened(fresh)
+    T.eq(kinds(sent()), "")
+    -- Asked to connect while connected: hello again, and a fresh compare.
+    c:connect_now()
+    T.eq(kinds(sent()), "")
+    welcome({ { id = "live", updated = 60, sum = "1:00000000" }, { id = "p4", updated = 1, sum = "0:811c9dc5" } })
+    T.eq(kinds(sent()), "note live")
+end)
+
+T.case("connect_now while connected says hello again on the same connection", function()
+    local live = live_note()
+    local c, conn, sent = agreed_client(live, { { id = "live", updated = 50, sum = live:sum() } })
+    sent()
+    conn.sent = ""
+    c:connect_now()
+    c:waitEvent()
+    T.same(sent_lines(conn), { P.hello(TOKEN) })
+    T.falsy(conn.closed)
+end)
+
+T.case("a note the Mac changed goes at the welcome though its own time is the same", function()
+    local live = live_note()
+    local raw = { p4 = '{"type":"excalidraw","kobodraw":{"id":"p4"},"elements":[]}' }
+    local _, __, sent = agreed_client(live, { { id = "live", updated = 50, sum = "1:00000000" },
+        { id = "p4", updated = 1, sum = "2:00000000" }, { id = "p5", updated = 1, sum = "0:811c9dc5" } },
+        { { id = "live", updated = 50, sum = live:sum() }, { id = "p4", updated = 1, sum = "0:811c9dc5" },
+            { id = "p5", updated = 1, sum = "0:811c9dc5" } }, raw)
+    T.eq(kinds(sent()), "note live,note p4")
+end)
+
+T.case("the comparison waits for the pen and counts the changes that came before the welcome", function()
+    local live = live_note()
+    local c, conn, sent, welcome = agreed_client(live, { { id = "live", updated = 50, sum = live:sum() } })
+    c.on_remote = function(msg) live:apply_remote(msg) end
+    sent()
+    local near = true
+    c.busy = function() return near end
+    local mac = X.box("m1", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 200)
+    local after = live_note()
+    after:put_remote(mac)
+    conn.inbox = conn.inbox .. codec.encode(codec.object({ note = "live", el = mac })):gsub("^{", '{"t":"update",') .. "\n"
+    welcome({ { id = "live", updated = 50, sum = after:sum() } })
+    local list, listed = c.store.list, 0
+    c.store.list = function(...) listed = listed + 1 return list(...) end
+    T.eq(kinds(sent()), "")
+    T.eq(listed, 0, "no note is read while the pen is near")
+    near = false
+    T.eq(kinds(sent()), "", "the change is in before the comparison")
+    T.eq(listed, 1)
+    T.truthy(live.by_id.m1)
+end)
+
+T.case("notes the index lacks are read one in each pass before the comparison", function()
+    local live = live_note()
+    local c, conn, _, welcome = agreed_client(live, { { id = "live", updated = 50, sum = live:sum() } })
+    local left = 3
+    c.store.read_next = function()
+        if left == 0 then return false end
+        left = left - 1
+        return true
+    end
+    welcome({})
+    for want = 2, 0, -1 do
+        c:waitEvent()
+        T.eq(left, want)
+        T.falsy(conn.sent:find('"t":"note"', 1, true), "nothing goes before")
+    end
+    c:waitEvent(); c:waitEvent()
+    T.truthy(conn.sent:find('"t":"note"', 1, true))
+end)
+
+T.case("a change no line tells sends the note whole, once", function()
+    local live = live_note()
+    local raw = { p4 = '{"type":"excalidraw","kobodraw":{"id":"p4"},"elements":[]}' }
+    local c, _, sent = agreed_client(live, { { id = "live", updated = 50, sum = live:sum() },
+        { id = "p4", updated = 1, sum = "0:811c9dc5" } }, { { id = "p4", updated = 1, sum = "0:811c9dc5" } }, raw)
+    T.eq(kinds(sent()), "")
+    c:send_saved("p4")
+    c:send_saved("p4")
+    c:send_saved("live")
+    T.eq(kinds(sent()), "note p4,note live")
+    T.eq(kinds(sent()), "")
+    -- It opens before its turn: whole then, and not again.
+    c:send_saved("live")
+    c:note_opened(live)
+    T.eq(kinds(sent()), "note live")
+end)
+
+T.case("touch goes once for each new time, a rename as a line of its own", function()
+    local live = live_note()
+    local c, _, sent = agreed_client(live, { { id = "live", updated = 50, sum = live:sum() } })
+    sent()
+    live.updated = 60
+    c:note_changed(live)
+    c:note_changed(live)
+    local lines = sent()
+    T.same(lines, { { t = "touch", note = "live", updated = 60 } })
+    live.updated = 61
+    c:note_changed(live)
+    T.eq(kinds(sent()), "touch")
+    live.name, live.updated = "Other", 62
+    c:note_renamed(live)
+    T.same(sent(), { { t = "rename", note = "live", name = "Other" }, { t = "touch", note = "live", updated = 62 } })
+    -- One the hub is not known to hold goes whole, with its name.
+    local fresh = Ink.new_note{ id = "fresh", created = 1, updated = 70 }
+    c:note_changed(fresh)
+    T.eq(kinds(sent()), "")
 end)
 
 T.case("changes to a note that is not open wait while the pen is near", function()
@@ -540,19 +671,19 @@ T.case("a cancelled stroke is deleted on the hub only when the hub heard of it",
     local c, conn, advance = ready_client(live)
     local points = P.PointBuffer.new()
     points:push(1, 2, 0.5)
-    c:stroke_begin("live", { id = "s1", color = "#1e1e1e", width = 2, seed = 1, updated = 5 }, points)
+    c:stroke_begin("live", stroke("s1", 5), points)
     c:stroke_cancel()
     advance(0.1); c:waitEvent()
     local before = #sent_lines(conn)
-    c:stroke_begin("live", { id = "s2", color = "#1e1e1e", width = 2, seed = 2, updated = 6 }, points)
+    c:stroke_begin("live", stroke("s2", 6), points)
     advance(0.1); c:waitEvent()
     c:stroke_cancel()
     advance(0.1); c:waitEvent()
     local lines = sent_lines(conn)
     T.eq(#lines, before + 2)
     T.eq(lines[#lines - 1].t, "begin")
-    T.eq(lines[#lines].t, "delete"); T.eq(lines[#lines].ids[1], "s2")
-    c:stroke_end()
+    T.eq(lines[#lines].t, "delete"); T.eq(lines[#lines].ids[1], "s2"); T.eq(lines[#lines].at, 7)
+    c:stroke_end(9)
     advance(0.1); c:waitEvent()
     T.eq(#sent_lines(conn), before + 2)
 end)
@@ -990,17 +1121,17 @@ T.case("the settings test reports unknown certificates, a missing pairing and ot
     T.eq(test_with('{"t":"ack"}\n').kind, "bad_reply")
 end)
 
--- Sync notes now: notes sent on a short connection of their own.
+-- A round (SyncClient:sync): agreeing on every note while the screen waits.
 
 -- A store with notes { id, updated } whose files hold a minimal document.
 -- Merged copies from the hub are recorded in `merged`.
 local function push_store(notes)
     local raw = {}
     for _, n in ipairs(notes) do
-        raw[n.id] = '{"type":"excalidraw","kobodraw":{"id":"' .. n.id .. '"}}'
+        raw[n.id] = '{"type":"excalidraw","kobodraw":{"id":"' .. n.id .. '","updated":' .. n.updated .. '}}'
     end
     local store = fake_store(notes, raw)
-    store.merged = {}
+    store.merged, store.raw = {}, raw
     store.apply_remote = function(self, id)
         self.merged[#self.merged + 1] = id
         return true
@@ -1008,253 +1139,441 @@ local function push_store(notes)
     return store
 end
 
-local function ack(id)
-    return '{"t":"ack","note":"' .. id .. '","updated":1}\n'
+local function three_notes()
+    return push_store({ { id = "a", updated = 5 }, { id = "b", updated = 9 }, { id = "c", updated = 3 } })
 end
 
-local function push_with(reply, extra)
+-- A round with the fake hub `hub` (Fakes.hub), on a clock that only moves
+-- while the client sleeps. extra: ids, limit, open_timeout, live (the open
+-- note), store, macs, ssl, ssl_opts, socket, host; before(c, conn) runs
+-- first. Returns the result, the connection and { client, sock, hub, time,
+-- store, macs, counted }.
+local function round_with(hub, extra)
     extra = extra or {}
     local sock, conn = fake_socket(extra.socket)
-    conn.inbox = reply or ""
     local ssl = extra.ssl
     if ssl == nil then ssl = Fakes.ssl(extra.ssl_opts) end
-    local macs = extra.macs or Fakes.macs()
-    local store = extra.store or push_store({ { id = "a", updated = 5 }, { id = "b", updated = 9 }, { id = "c", updated = 3 } })
-    local counted
-    local t = 0
-    local result = SyncClient.push_notes{
-        net = { socket = sock, ssl = ssl or nil },
-        host = extra.host or Fakes.HOST,
-        port = 8788,
-        macs = macs,
-        timeout = 3,
-        store = store,
-        now = extra.now or function() t = t + 1 return t end,
-        ids = extra.ids,
-        limit = extra.limit,
-        on_count = function(n, mac) counted = { n = n, hub = mac.hub } end,
-    }
-    return result, conn, { macs = macs, store = store, counted = counted }
+    local got = { sock = sock, hub = Fakes.hub(conn, hub), store = extra.store or three_notes(),
+        macs = extra.macs or Fakes.macs() }
+    local c, advance = new_client(sock, got.store, extra.live, { ssl = ssl, macs = got.macs })
+    if extra.host then c:set_address(extra.host, 8788) end
+    sock.on_sleep = advance
+    got.client, c.hub = c, got.hub
+    if extra.before then extra.before(c, conn) end
+    local from = c.now()
+    local result = c:sync{ open_timeout = extra.open_timeout or 3, ids = extra.ids, limit = extra.limit,
+        on_count = function(n, mac) got.counted = { n = n, hub = mac.hub } end }
+    got.time = c.now() - from
+    return result, conn, got
 end
 
-T.case("sync now sends every note the hub lacks or has older, newest first, each confirmed", function()
-    local welcome = '{"t":"welcome","proto":3,"known":[{"id":"a","updated":5},{"id":"c","updated":1}]}\n'
-    local result, conn, got = push_with(welcome .. ack("b") .. ack("c"))
-    T.truthy(result.ok)
+-- The kinds of the lines the hub heard, a whole note with its id.
+local function heard(hub)
+    return kinds(hub.heard)
+end
+
+T.case("a round sends every note the hub lacks or has older, newest first, and leaves the client off", function()
+    local result, conn, got = round_with({ known = { { id = "a", updated = 5 }, { id = "c", updated = 1 } } })
+    T.truthy(result.ok, tostring(result.error))
     T.eq(result.total, 2)
     T.eq(result.sent, 2)
     T.eq(result.merged, 0)
     T.eq(result.mac.hub, "Test Mac")
     T.same(got.counted, { n = 2, hub = "Test Mac" })
-    local lines = sent_lines(conn)
-    T.eq(#lines, 3)
-    T.same(lines[1], P.hello(TOKEN))
-    T.eq(lines[2].t, "note")
-    T.eq(lines[2].note.kobodraw.id, "b")
-    T.eq(lines[3].note.kobodraw.id, "c")
+    -- The second hello asks whether both sides agree now.
+    T.eq(heard(got.hub), "hello,note b,note c,hello")
+    T.same(got.hub.heard[1], P.hello(TOKEN))
+    T.truthy(conn.closed)
+    T.eq(got.client.state, "off")
+    T.eq(got.client.enabled, false)
+    T.eq(got.client.round, nil)
+    T.eq(got.sock.opened, 1)
+end)
+
+T.case("a round with nothing to send says hello, sends no note and closes", function()
+    local result, conn, got = round_with({ known = { { id = "a", updated = 5 }, { id = "b", updated = 9 },
+        { id = "c", updated = 3 } } })
+    T.truthy(result.ok)
+    T.eq(result.total, 0)
+    T.eq(result.sent, 0)
+    T.same(got.counted, { n = 0, hub = "Test Mac" })
+    T.eq(heard(got.hub), "hello")
     T.truthy(conn.closed)
 end)
 
-T.case("with a limit the sending stops between two notes when the time is over, the newest sent", function()
-    local welcome = '{"t":"welcome","proto":3,"known":[]}\n'
-    -- The clock of push_with moves 1 second each time it is read.
-    local result, conn = push_with(welcome .. ack("b") .. ack("a") .. ack("c"), { limit = 4 })
+T.case("limit ends a round: the kind is time, and what was answered counts", function()
+    local hub = { answer = function(id) return id ~= "b" and "" or nil end }
+    hub.welcome = function(n)
+        return n == 1 and '{"t":"welcome","proto":3,"known":[]}\n' or ""
+    end
+    local result, conn, got = round_with(hub, { limit = 4 })
     T.falsy(result.ok)
     T.eq(result.kind, "time")
     T.eq(result.sent, 1)
     T.eq(result.total, 3)
-    local lines = sent_lines(conn)
-    T.eq(#lines, 2)
-    T.eq(lines[2].note.kobodraw.id, "b")
-    T.eq(conn.timeout, 3, "no wait longer than what was left")
+    T.eq(got.hub.notes[1], "b", "the newest first")
+    T.near(got.time, 4, 0.1)
     T.truthy(conn.closed)
 end)
 
-T.case("sync now with nothing to send says hello, sends no note and closes", function()
-    local welcome = '{"t":"welcome","proto":3,"known":[{"id":"a","updated":5},{"id":"b","updated":9},{"id":"c","updated":3}]}\n'
-    local result, conn = push_with(welcome)
-    T.truthy(result.ok)
-    T.eq(result.total, 0)
-    T.eq(result.sent, 0)
-    T.eq(#sent_lines(conn), 1)
-    T.truthy(conn.closed)
-end)
-
-T.case("sending one note sends it even when the hub already has it", function()
-    local welcome = '{"t":"welcome","proto":3,"known":[{"id":"a","updated":5}]}\n'
-    local result, conn = push_with(welcome .. ack("a"), { ids = { "a" } })
+T.case("ids go whole even when the hub has them, and only once", function()
+    local result, _, got = round_with({ sums = true, known = { { id = "a", updated = 5, sum = "0:811c9dc5" } } },
+        { ids = { "a" }, store = push_store({ { id = "a", updated = 5, sum = "0:811c9dc5" } }) })
     T.truthy(result.ok)
     T.eq(result.sent, 1)
-    local lines = sent_lines(conn)
-    T.eq(#lines, 2)
-    T.eq(lines[2].note.kobodraw.id, "a")
+    T.eq(result.ids_sent, true)
+    T.eq(result.sums, true)
+    T.eq(heard(got.hub), "hello,note a,hello")
+    -- The others that differ go along.
+    result, _, got = round_with({ known = { { id = "a", updated = 5 }, { id = "b", updated = 9 } } }, { ids = { "a" } })
+    T.eq(heard(got.hub), "hello,note c,note a,hello")
+    T.eq(result.sent, 2)
+    T.eq(result.ids_sent, true)
+    T.eq(result.sums, false)
 end)
 
-T.case("a merged copy from the hub confirms the note and goes into the store", function()
-    local welcome = '{"t":"welcome","proto":3,"known":[]}\n'
-    local merged = '{"t":"note","note":{"type":"excalidraw","kobodraw":{"id":"a"}}}\n'
-    local other = '{"t":"note","note":{"type":"excalidraw","kobodraw":{"id":"z"}}}\n'
-    local noise = '{"t":"hover_on","on":true}\n{"t":"update","note":"a","el":{}}\n'
-    local result, __, got = push_with(welcome .. noise .. other .. merged, { ids = { "a" } })
+T.case("a merged copy confirms the note and goes into the store, with those of other notes", function()
+    local result, _, got = round_with({ answer = function()
+        return '{"t":"hover_on","on":true}\n{"t":"update","note":"a","el":{}}\n'
+            .. '{"t":"note","note":{"type":"excalidraw","kobodraw":{"id":"z"}}}\n'
+            .. '{"t":"note","note":{"type":"excalidraw","kobodraw":{"id":"a"}}}\n'
+    end }, { store = push_store({ { id = "a", updated = 5 } }) })
     T.truthy(result.ok)
     T.eq(result.sent, 1)
     T.eq(result.merged, 1)
-    T.same(got.store.merged, { "z", "a" })
+    T.same(got.store.merged, { "a", "z" })
 end)
 
--- A store whose note "a" has the picture PIC of its page, and a fake hub
--- that answers each connection of a push in turn; `lost` breaks it at the
--- picture.
+-- A round with a store whose note "a" has the picture PIC of its page.
 local PIC = string.rep("ab", 20)
-local function push_picture(lost, extra)
+local function push_picture(hub, extra)
+    extra = extra or {}
     local png = Fakes.png(3, 2, "page")
-    local store = push_store({ { id = "a", updated = 5 } })
-    local load = store.load
-    store.load = function(self, id)
-        local note, err, kind = load(self, id)
-        if note then
-            note.page = { n = 1, w = 2, h = 3, layout = "l", picture = PIC }
-        end
-        return note, err, kind
-    end
-    store.has_file = function(_, id, file) return id == "a" and file == PIC end
-    store.read_file = function() return png, "image/png" end
-    local need = '"need":[{"note":"a","file":"' .. PIC .. '"},{"note":"z","file":"' .. PIC .. '"}],"files":true}\n'
-    local known = extra and extra.known or "[]"
-    local replies = '{"t":"welcome","proto":3,"known":' .. known .. "," .. (known == "[]" and '"files":true}\n' .. ack("a")
-        .. '{"t":"welcome","proto":3,"known":[],' or "") .. need
-        .. (lost and "" or '{"t":"file_stored","note":"a","file":"' .. PIC .. '"}\n')
-    local result, conn = push_with(replies, { store = store, limit = extra and extra.limit })
-    return result, conn, png
+    extra.store = push_store({ { id = "a", updated = 5 } })
+    extra.store.has_file = function(_, id, file) return id == "a" and file == PIC end
+    extra.store.read_file = function() return png, "image/png" end
+    hub.files, hub.need = true, { { note = "a", file = PIC }, { note = "z", file = PIC } }
+    local result, conn, got = round_with(hub, extra)
+    return result, conn, got, png
 end
 
-T.case("the picture of a page goes after its note, on the word of the hub about what it lacks", function()
-    local result, conn, png = push_picture()
+T.case("the pictures the hub lacks go in the round, after the notes, and are counted", function()
+    local result, conn, got, png = push_picture({})
     T.truthy(result.ok, tostring(result.error))
     T.eq(result.sent, 1)
     T.eq(result.pictures, 1, "the hub's other wish is not here")
-    local at = conn.sent:find('"put_file"', 1, true)
-    T.truthy(at and at > conn.sent:find('"note"', 1, true), "after the note")
+    T.eq(heard(got.hub), "hello,note a,hello,put_file")
     T.eq(conn.sent:sub(-#png), png, "its bytes")
     -- A note sent before without its picture: only the picture goes.
-    result = push_picture(false, { known = '[{"id":"a","updated":5}]' })
+    result = push_picture({ known = { { id = "a", updated = 5 } } })
     T.truthy(result.ok, tostring(result.error))
     T.eq(result.sent, 0)
     T.eq(result.pictures, 1)
 end)
 
-T.case("a picture that did not go makes the push fail, so it is tried again", function()
-    local result = push_picture(true)
+T.case("a picture that does not go ends the round, so it is tried again; it takes no more time than is left", function()
+    local result, conn, got = push_picture({}, { before = function(_, conn)
+        local send = conn.send
+        function conn:send(data, i)
+            if data:find('"put_file"', 1, true) then return nil, "closed", 0 end
+            return send(self, data, i)
+        end
+    end })
     T.falsy(result.ok)
     T.eq(result.kind, "lost")
     T.eq(result.sent, 1)
-    -- The clock of push_with moves 1 second each time it is read.
-    result = push_picture(false, { limit = 3 })
+    T.truthy(got.time < 1, "no wait for another try")
+    -- A picture whose sending takes all the time there is.
+    local timeouts = {}
+    result, conn = push_picture({}, { limit = 4, before = function(c, conn)
+        local send = conn.send
+        function conn:send(data, i)
+            if data:find('"put_file"', 1, true) then
+                timeouts[#timeouts + 1] = self.timeout
+                c.net.socket.sleep(self.timeout)
+                return nil, "timeout", 0
+            end
+            return send(self, data, i)
+        end
+    end })
     T.falsy(result.ok)
     T.eq(result.kind, "time")
+    T.eq(#timeouts, 1)
+    T.truthy(timeouts[1] <= 4 and timeouts[1] > 3, "no wait longer than what was left")
+    T.truthy(conn.closed)
 end)
 
 T.case("a note whose file is gone is skipped and not counted", function()
-    local welcome = '{"t":"welcome","proto":3,"known":[]}\n'
-    local result, conn = push_with(welcome .. ack("a"), { ids = { "gone", "a" } })
+    local result, _, got = round_with({}, { ids = { "gone", "a" }, store = push_store({ { id = "a", updated = 5 } }) })
     T.truthy(result.ok)
     T.eq(result.total, 1)
     T.eq(result.sent, 1)
-    T.eq(#sent_lines(conn), 2)
+    T.eq(result.unreadable, 0)
+    T.eq(result.ids_sent, false)
+    T.same(got.hub.notes, { "a" })
 end)
 
 T.case("a note whose file broke after the check is never sent, and the result counts it", function()
-    local welcome = '{"t":"welcome","proto":3,"known":[]}\n'
-    local store = push_store({ { id = "a", updated = 5 }, { id = "b", updated = 9 }, { id = "c", updated = 3 } })
-    -- Cut short after the notes list checked it.
-    store.read_raw = function(_, id)
-        return id == "b" and '{"type":"excalidraw","kobodraw":{"id":"b"},"elements":[{"id":"x"' or
-            '{"type":"excalidraw","kobodraw":{"id":"' .. id .. '"}}'
-    end
-    local raw_load = store.load
-    store.load = function(self, id)
-        if id == "b" then
-            return nil, "cut short", "json"
-        end
-        return raw_load(self, id)
-    end
-    local result, conn = push_with(welcome .. ack("a") .. ack("c"), { store = store, ids = { "a", "b", "c" } })
+    local store = three_notes()
+    -- Cut short after it was listed.
+    store.raw.b = '{"type":"excalidraw","kobodraw":{"id":"b"},"elements":[{"id":"x"'
+    local result, _, got = round_with({}, { store = store })
     T.truthy(result.ok)
     T.eq(result.sent, 2)
     T.eq(result.total, 2)
     T.eq(result.unreadable, 1)
-    local lines = sent_lines(conn)
-    T.eq(#lines, 3, "hello and two notes, every line whole JSON")
-    T.eq(lines[2].note.kobodraw.id, "a")
-    T.eq(lines[3].note.kobodraw.id, "c")
+    T.same(got.hub.notes, { "a", "c" })
 end)
 
-T.case("what goes is the note as loaded, not the bytes of its file", function()
-    local welcome = '{"t":"welcome","proto":3,"known":[]}\n'
+T.case("what goes is the note as loaded, not the bytes of its file: the hub refuses an element twice", function()
     local store = push_store({ { id = "a", updated = 5 } })
     local el = '{"id":"r1","type":"rectangle","x":0,"y":0,"width":5,"height":5,"updated":7}'
-    store.read_raw = function()
-        return '{"type":"excalidraw","kobodraw":{"id":"a"},"elements":[' .. el .. "," .. el .. "]}"
-    end
-    local raw = store.read_raw()
-    store.load = function()
-        return Ink.note_from_table(codec.decode(raw))
-    end
-    local result, conn = push_with(welcome .. ack("a"), { store = store, ids = { "a" } })
+    store.raw.a = '{"type":"excalidraw","kobodraw":{"id":"a","updated":5},"elements":[' .. el .. "," .. el .. "]}"
+    local result, _, got = round_with({}, { store = store })
     T.truthy(result.ok)
-    local lines = sent_lines(conn)
-    T.eq(#lines[2].note.elements, 1, "one element per id, as the tablet keeps the note")
+    T.eq(#got.hub.heard[2].note.elements, 1, "one element per id, as the tablet keeps the note")
 end)
 
-T.case("sync now uses the token of the Mac that answered", function()
-    local macs = Fakes.macs({ Fakes.pairing(), SECOND })
-    local result, conn = push_with('{"t":"welcome","proto":3,"known":[]}\n',
-        { macs = macs, host = "10.0.0.9", ids = {}, ssl_opts = { fingerprint = SECOND.fingerprint } })
+T.case("a round uses the token of the Mac that answered", function()
+    local result, _, got = round_with({}, { macs = Fakes.macs({ Fakes.pairing(), SECOND }), host = "10.0.0.9",
+        ssl_opts = { fingerprint = SECOND.fingerprint } })
     T.truthy(result.ok)
     T.eq(result.mac.hub, "Office Mac")
-    T.eq(sent_lines(conn)[1].token, SECOND.token)
-    T.eq(macs:at_host("10.0.0.9").hub, "Office Mac")
+    T.eq(got.hub.heard[1].token, SECOND.token)
+    T.eq(got.macs:at_host("10.0.0.9").hub, "Office Mac")
 end)
 
-T.case("a hub that stops answering mid way reports how many notes went", function()
-    local welcome = '{"t":"welcome","proto":3,"known":[]}\n'
-    local result, conn = push_with(welcome .. ack("b"))
+T.case("a connection that breaks mid way reports how many notes went", function()
+    local conn
+    local result, _, got = round_with({ on_line = function(msg)
+        if msg.t == "note" and msg.note.kobodraw.id == "a" then conn.recv_error = "closed" end
+    end }, { before = function(_, link) conn = link end })
     T.falsy(result.ok)
     T.eq(result.kind, "lost")
     T.eq(result.total, 3)
     T.eq(result.sent, 1)
     T.eq(result.mac.hub, "Test Mac")
     T.truthy(conn.closed)
+    T.eq(got.client.state, "off")
 end)
 
 T.case("a hub that only sends other lines runs out of time", function()
-    local welcome = '{"t":"welcome","proto":3,"known":[]}\n'
-    local noise = string.rep('{"t":"hover_on","on":true}\n', 200)
-    local t = 0
-    local result = push_with(welcome .. noise, { ids = { "a" }, now = function() t = t + 1 return t end })
+    local result, _, got = round_with({ welcome = function(n)
+        return n == 1 and '{"t":"welcome","proto":3,"known":[]}\n' or ""
+    end, answer = function() return "" end }, { before = function(c, conn)
+        local sleep = c.net.socket.on_sleep
+        c.net.socket.on_sleep = function(s)
+            sleep(s)
+            conn.inbox = conn.inbox .. '{"t":"hover_on","on":true}\n'
+        end
+    end })
     T.falsy(result.ok)
     T.eq(result.kind, "lost")
     T.eq(result.error, "no answer in time")
     T.eq(result.sent, 0)
+    T.near(got.time, SyncClient.FETCH_TOTAL, 1)
 end)
 
-T.case("a denied token while sending forgets that Mac", function()
-    local welcome = '{"t":"welcome","proto":3,"known":[]}\n'
-    local result, __, got = push_with(welcome .. '{"t":"denied","reason":"forgotten"}\n', { ids = { "a" } })
+T.case("a note the hub never answers does not hold the round: it is lost, the others count", function()
+    local result, _, got = round_with({ answer = function(id) return id == "b" and "" or nil end })
+    T.falsy(result.ok)
+    T.eq(result.kind, "lost")
+    T.eq(result.error, "the hub did not take 1 note")
+    T.eq(result.sent, 2)
+    T.eq(result.total, 3)
+    T.eq(got.hub.hellos, SyncClient.MAX_COMPARES)
+    T.truthy(got.time < 1)
+end)
+
+T.case("a denied token in a round forgets that Mac", function()
+    local result, _, got = round_with({ answer = function() return '{"t":"denied","reason":"forgotten"}\n' end })
     T.eq(result.kind, "denied")
     T.eq(got.macs:count(), 0)
+    T.eq(got.client.state, "off")
 end)
 
-T.case("sync now fails like the settings test before anything is sent", function()
-    local result, conn = push_with("", { ssl_opts = { fingerprint = string.rep("ef", 32) } })
+T.case("a round fails like the settings test before anything is sent", function()
+    local result, conn = round_with({}, { ssl_opts = { fingerprint = string.rep("ef", 32) } })
     T.eq(result.kind, "cert_changed")
     T.eq(conn.sent, "")
-    T.eq(push_with("", { host = "10.0.0.50", ssl_opts = { fingerprint = string.rep("ef", 32) } }).kind, "unknown_mac")
-    T.eq(push_with("", { macs = Fakes.macs({}) }).kind, "not_paired")
-    T.eq(push_with("", { ssl = false }).kind, "no_tls")
-    T.eq(push_with("", { socket = { refuse = true } }).kind, "connect")
-    T.eq(push_with("").kind, "lost")
-    T.eq(push_with('{"t":"denied","reason":"unknown_token"}\n').kind, "denied")
+    T.eq(round_with({}, { host = "10.0.0.50", ssl_opts = { fingerprint = string.rep("ef", 32) } }).kind, "unknown_mac")
+    T.eq(round_with({}, { macs = Fakes.macs({}) }).kind, "not_paired")
+    T.eq(round_with({}, { ssl = false }).kind, "no_tls")
+    T.eq(round_with({}, { ssl_opts = { handshake_error = "handshake failure" } }).kind, "tls")
+    T.eq(round_with({}, { host = "nowhere.lan" }).kind, "connect")
+    T.eq(round_with({ welcome = function() return '{"t":"denied","reason":"unknown_token"}\n' end }).kind, "denied")
+    local got
+    result, _, got = round_with({}, { socket = { refuse = true } })
+    T.eq(result.kind, "connect")
+    T.eq(got.sock.opened, 1, "one attempt")
+end)
+
+T.case("a stop the user may lift gets one more try in a round, another does not", function()
+    local ssl = Fakes.ssl({ fingerprint = string.rep("ef", 32) })
+    local result, _, got = round_with({}, { ssl = ssl })
+    T.eq(result.kind, "cert_changed")
+    T.eq(got.client:sync().kind, "cert_changed")
+    T.eq(got.sock.opened, 2, "tried again")
+    answer_with(ssl, Fakes.FINGERPRINT)
+    T.truthy(got.client:sync().ok)
+    got.client.block = "denied"
+    T.eq(got.client:sync().kind, "denied")
+    T.eq(got.sock.opened, 3)
+end)
+
+T.case("a Mac that does not answer costs about open_timeout, at each step", function()
+    -- Nothing listens and nothing refuses.
+    local result, conn, got = round_with({}, { open_timeout = 2, before = function(c)
+        c.net.socket.select = function() return {}, {} end
+    end })
+    T.eq(result.kind, "connect")
+    T.near(got.time, 2, 0.1)
+    T.eq(got.client.state, "off")
+    -- A TLS handshake that never ends; a hub that never answers hello.
+    result, _, got = round_with({}, { open_timeout = 2, ssl_opts = { stuck = true } })
+    T.eq(result.kind, "lost")
+    T.near(got.time, 2, 0.1)
+    result, conn, got = round_with({ mute = true }, { open_timeout = 2 })
+    T.eq(result.kind, "lost")
+    T.near(got.time, 2, 0.1)
+    T.truthy(conn.closed)
+    -- The same on the connection of an open note, whose Mac went away.
+    local live = live_note()
+    result, _, got = round_with({}, { open_timeout = 2, live = live, before = function(c, link)
+        c:note_opened(live)
+        c:start()
+        for _ = 1, 9 do c:waitEvent() end
+        T.eq(c.state, "ready")
+        link.send = function(_, data) return #data end
+    end })
+    T.eq(result.kind, "lost")
+    T.near(got.time, 2, 0.1)
+    T.eq(got.client.state, "offline", "an open note goes on trying")
+end)
+
+T.case("a round without network, or with a fault in it, leaves the client off", function()
+    local result, _, got = round_with({}, { before = function(c) c.is_online = function() return false end end })
+    T.eq(result.kind, "connect")
+    T.eq(got.sock.opened, 0)
+    local c = got.client
+    c.is_online = function() return true end
+    c.store.list = function() error("a fault", 0) end
+    local ok, err = pcall(c.sync, c)
+    T.falsy(ok)
+    T.eq(err, "a fault")
+    T.eq(c.state, "off")
+    T.eq(c.round, nil)
+end)
+
+T.case("a round with a note open uses its connection, hands it the Mac's changes and leaves it ready", function()
+    local live = live_note()
+    local store = push_store({ { id = "a", updated = 5, sum = "0:811c9dc5" } })
+    local got_remote = {}
+    local result, conn, got = round_with({ sums = true }, { live = live, store = store, before = function(c)
+        c.on_remote = function(msg) got_remote[#got_remote + 1] = msg.note.kobodraw.id end
+        c:note_opened(live)
+        c:start()
+        for _ = 1, 9 do c:waitEvent() end
+        T.eq(c.state, "ready")
+        T.truthy(c.agreed.live and c.agreed.a)
+        -- The Mac changes both; the hub answers with its merged copies.
+        local hub = c.hub
+        for _, k in ipairs(hub.known) do k.sum = "1:00000000" end
+        hub.heard, hub.notes = {}, {}
+        hub.answer = function(id)
+            return hub.line("note", { note = { type = "excalidraw", kobodraw = { id = id } } })
+        end
+    end })
+    T.truthy(result.ok, tostring(result.error))
+    T.eq(result.sent, 2)
+    T.eq(result.merged, 2)
+    T.same(got_remote, { "live" })
+    T.same(store.merged, { "a" })
+    T.eq(got.sock.opened, 1, "no second connection")
+    T.falsy(conn.closed)
+    T.eq(got.client.state, "ready")
+    T.eq(got.client.enabled, true)
+end)
+
+-- A round with a note open whose connection is dead by then: reading fails
+-- until a new connection is opened, or for good with `stays_dead`.
+local function round_on_dead_connection(stays_dead)
+    local live = live_note()
+    return round_with({ sums = true }, { live = live, store = push_store({}), before = function(c, conn)
+        c:note_opened(live)
+        c:start()
+        for _ = 1, 9 do c:waitEvent() end
+        T.eq(c.state, "ready")
+        conn.recv_error = "closed"
+        local sock = c.net.socket
+        local tcp = sock.tcp
+        sock.tcp = function()
+            if not stays_dead then conn.recv_error = nil end
+            return tcp()
+        end
+    end })
+end
+
+T.case("a round with a note open whose connection was dead opens a new one and agrees there", function()
+    local result, conn, got = round_on_dead_connection(false)
+    T.truthy(result.ok, tostring(result.kind) .. " " .. tostring(result.error))
+    T.eq(got.sock.opened, 2, "one new connection")
+    T.eq(got.hub.hellos, 2, "hello when the note opened and on the new connection")
+    T.eq(got.client.state, "ready")
+    T.eq(got.client.enabled, true)
+end)
+
+T.case("a round opens a new connection only once: when that breaks too the round is lost", function()
+    local result, conn, got = round_on_dead_connection(true)
+    T.falsy(result.ok)
+    T.eq(result.kind, "lost")
+    T.eq(got.sock.opened, 2)
+    T.eq(got.client.enabled, true, "the open note goes on trying by itself")
+end)
+
+T.case("a round leaves what send_after asks as it was, but with every note agreed on nothing is unsent", function()
+    local _, __, got = round_with({ mute = true }, { before = function(c) c.was_ready, c.unsent = true, true end })
+    T.eq(got.client.was_ready, true)
+    T.eq(got.client.unsent, true, "nothing went")
+    got.hub.mute = nil
+    T.truthy(got.client:sync().ok)
+    T.eq(got.client.was_ready, true)
+    T.eq(got.client.unsent, false)
+end)
+
+T.case("with a hub that gives no sums the open note goes once in a round", function()
+    local live = live_note()
+    local result, _, got = round_with({ known = { { id = "live", updated = 50 } } }, { live = live,
+        store = push_store({ { id = "live", updated = 50 } }), before = function(c)
+            c:note_opened(live)
+            c:start()
+        end })
+    T.truthy(result.ok)
+    T.same(got.hub.notes, { "live" })
+    T.eq(result.sent, 1)
+end)
+
+T.case("a whole note waits until the ones before it left the tablet", function()
+    local notes = {}
+    for i = 1, 6 do notes[i] = { id = "n" .. i, updated = i } end
+    local store = push_store(notes)
+    local pad = string.rep("x", 100 * 1024)
+    for i = 1, 6 do
+        store.raw["n" .. i] = '{"type":"excalidraw","kobodraw":{"id":"n' .. i .. '","updated":' .. i
+            .. '},"elements":[{"id":"t","type":"text","x":0,"y":0,"width":5,"height":5,"fontSize":20,"text":"' .. pad .. '"}]}'
+    end
+    local most = 0
+    local result, _, got = round_with({}, { store = store, socket = { send_limit = 8 * 1024 }, before = function(c)
+        local flush = c._flush
+        c._flush = function(self)
+            most = math.max(most, self.out.bytes)
+            return flush(self)
+        end
+    end })
+    T.truthy(result.ok, tostring(result.error))
+    T.eq(result.sent, 6)
+    T.truthy(most > #pad and most < 2.7 * #pad, "at most one note beyond the room: " .. most)
+    T.eq(#got.hub.notes, 6)
 end)
 
 -- Speed reports: plain text sent on a short connection of their own.

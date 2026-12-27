@@ -16,20 +16,19 @@ const (
 	defaultRate   = 100
 	batchInterval = 50 * time.Millisecond
 	batchMax      = 16
-	snapshotEvery = 10 * time.Second
 	deviceName    = "fakedevice"
 )
 
 // device is a simulated tablet. It keeps its own copy of the note, applies
-// every event it sends to that copy, and sends a full snapshot at most every
-// ten seconds while the note keeps changing.
+// every event it sends to that copy, and says with touch when the note was
+// changed. It sends the note whole only to open it, at the end, and when it
+// changed without a line of its own.
 type device struct {
-	t        *hubConn
-	note     *note.Note
-	nextID   int
-	seed     int64
-	lastSnap time.Time
-	strokes  int
+	t       *hubConn
+	note    *note.Note
+	nextID  int
+	seed    int64
+	strokes int
 	// rate is how many pen samples per second a stroke streams.
 	rate int
 	// book, when set, is sent in the kobodraw block of every snapshot.
@@ -81,16 +80,17 @@ func (d *device) snapshot() error {
 		d.note.Kobodraw.Book = d.book
 	}
 	d.note.Kobodraw.Updated = time.Now().Unix()
-	d.lastSnap = time.Now()
 	return d.t.PutNote(d.note.Clone())
 }
 
 // send applies note events to the local copy and sends them, with element
-// messages trimmed to the fields the device owns.
+// messages trimmed to the fields the device owns. A touch follows them once
+// no stroke is being drawn any more.
 func (d *device) send(msgs ...protocol.Message) error {
-	out := make([]protocol.Message, len(msgs))
-	for i, m := range msgs {
-		out[i] = wire(m)
+	var out []protocol.Message
+	changed := false
+	for _, m := range msgs {
+		out = append(out, wire(m))
 		ev, ok := m.(protocol.NoteEvent)
 		if !ok {
 			continue
@@ -98,18 +98,17 @@ func (d *device) send(msgs ...protocol.Message) error {
 		if err := d.note.Apply(ev); err != nil {
 			return fmt.Errorf("local apply %s: %w", m.Kind(), err)
 		}
+		switch m.(type) {
+		case protocol.Begin, protocol.Pts, protocol.View:
+		default:
+			changed = true
+		}
+	}
+	if changed {
 		d.note.Kobodraw.Updated = time.Now().Unix()
+		out = append(out, protocol.Touch{Note: d.note.ID(), Updated: note.Time(d.note.Kobodraw.Updated)})
 	}
 	return d.t.Send(out...)
-}
-
-// maybeSnapshot sends the safety net snapshot when ten seconds have passed.
-func (d *device) maybeSnapshot() error {
-	if time.Since(d.lastSnap) < snapshotEvery {
-		return nil
-	}
-	log.Printf("safety snapshot: %d elements", len(d.note.Elements))
-	return d.snapshot()
 }
 
 // stroke streams samples in real time at d.rate samples per second, sent in
@@ -136,10 +135,7 @@ func (d *device) stroke(id, color string, width float64, samples []sample) error
 		rest = rest[n:]
 	}
 	d.strokes++
-	if err := d.send(protocol.End{Note: d.note.ID(), ID: el.ID}); err != nil {
-		return err
-	}
-	return d.maybeSnapshot()
+	return d.send(protocol.End{Note: d.note.ID(), ID: el.ID, Updated: note.Time(time.Now().UnixMilli())})
 }
 
 // ptsMessage makes a pts message with samples relative to the element's x, y.

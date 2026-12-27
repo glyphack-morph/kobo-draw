@@ -15,7 +15,10 @@ import (
 func (h *Hub) handleDevice(m protocol.Message) (protocol.Message, error) {
 	switch m := m.(type) {
 	case protocol.Hello:
-		return h.welcome(), nil
+		need := h.allMissingFiles()
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.welcome(need), nil
 	case protocol.Snapshot:
 		return h.applySnapshot(m)
 	case protocol.Active:
@@ -49,17 +52,18 @@ func (h *Hub) handleDevice(m protocol.Message) (protocol.Message, error) {
 	return nil, nil
 }
 
-func (h *Hub) welcome() protocol.Welcome {
-	h.mu.Lock()
-	hover := h.hover
-	h.mu.Unlock()
-	w := protocol.Welcome{Proto: protocol.Proto, Known: []protocol.Known{}, Hover: hover, Need: h.allMissingFiles(), Files: true, Reports: true, Clips: true, Frames: true}
+// welcome lists every note the hub holds, with need, the pictures it lacks
+// (allMissingFiles). The caller holds mu, so no change made on the Mac falls
+// between the list and the lines that follow it.
+func (h *Hub) welcome(need []protocol.FileRef) protocol.Welcome {
+	w := protocol.Welcome{Proto: protocol.Proto, Known: []protocol.Known{}, Hover: h.hover, Need: need, Files: true, Reports: true, Clips: true, Frames: true, Sums: true}
+	sums := h.store.Sums()
 	for _, s := range h.store.List() {
-		w.Known = append(w.Known, protocol.Known{ID: s.ID, Updated: s.Updated})
+		w.Known = append(w.Known, protocol.Known{ID: s.ID, Updated: s.Updated, Sum: sums[s.ID]})
 	}
 	w.Deleted = deletedNotes(h.store.AllDeleted())
 	for _, d := range w.Deleted {
-		w.Known = append(w.Known, protocol.Known{ID: d.ID, Updated: d.Updated})
+		w.Known = append(w.Known, protocol.Known{ID: d.ID, Updated: d.Updated, Sum: sums[d.ID]})
 	}
 	return w
 }
@@ -107,11 +111,11 @@ func (h *Hub) setHoverLocked(on bool) {
 
 // applySnapshot merges a full note from the tablet into the stored one. A
 // note the merge changed is written to disk at once; one it left as it was
-// is not written at all. It returns the merged note when that holds
-// anything the tablet's copy did not, and an ack otherwise. Viewers get the
+// is not written at all. It returns the merged note when its elements are
+// not those of the tablet's copy, and an ack otherwise. Viewers get the
 // merged note unless the tablet's copy draws the same as the one the hub
-// held, since they already saw every live event that built that copy. A
-// note deleted on the Mac comes back when the snapshot draws something the
+// held, since they already saw every live event that built that copy. A note
+// deleted on the Mac comes back when the snapshot draws something the
 // deleted copy did not or the owner restored it on the tablet, and stays
 // deleted otherwise (see staysDeleted).
 func (h *Hub) applySnapshot(m protocol.Snapshot) (protocol.Message, error) {
@@ -261,7 +265,7 @@ func (v *viewer) saw(n *note.Note, ev protocol.NoteEvent) (protocol.NoteEvent, [
 		if len(ids) == 0 {
 			return nil, back
 		}
-		return protocol.Delete{Note: m.Note, IDs: ids}, back
+		return protocol.Delete{Note: m.Note, IDs: ids, At: m.At}, back
 	}
 	return ev, nil
 }
@@ -286,9 +290,9 @@ func (v *viewer) stored(n *note.Note, ev protocol.NoteEvent) {
 }
 
 // stamped returns the events the Mac may send: add and update, turned into
-// an update whose element has an updated time, and delete. Others give nil.
-// A picture's bytes are stored before its element comes, so an image is
-// saved.
+// an update whose element has an updated time, and delete with its time, so
+// the tablet remembers the deletion as the hub does. Others give nil. A
+// picture's bytes are stored before its element comes, so an image is saved.
 func stamped(ev protocol.NoteEvent) protocol.NoteEvent {
 	switch m := ev.(type) {
 	case protocol.Add:
@@ -302,6 +306,7 @@ func stamped(ev protocol.NoteEvent) protocol.NoteEvent {
 		}
 		return m
 	case protocol.Delete:
+		m.At = note.Time(time.Now().UnixMilli())
 		return m
 	}
 	return nil
@@ -323,7 +328,8 @@ func after(ev protocol.NoteEvent, n *note.Note) protocol.NoteEvent {
 // applyEvent applies an incremental change. An event for a note the hub does
 // not hold creates an empty note named after its id with updated 0, so any
 // later snapshot from the tablet replaces it. A note deleted on the Mac
-// comes back when it is drawn on, not when it is only looked at.
+// comes back when it is drawn on, not when it is only looked at. A touch
+// changes only a note the hub holds.
 func (h *Hub) applyEvent(ev protocol.NoteEvent) error {
 	id := ev.NoteID()
 	if !excalidraw.ValidID(id) {
@@ -335,6 +341,10 @@ func (h *Hub) applyEvent(ev protocol.NoteEvent) error {
 	switch ev.(type) {
 	case protocol.View, protocol.Rename:
 		if deleted {
+			return nil
+		}
+	case protocol.Touch:
+		if !h.store.Has(id) {
 			return nil
 		}
 	}

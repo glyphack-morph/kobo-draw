@@ -1,6 +1,7 @@
 local T = require("helper")
 local P = require("kobodraw.protocol")
 local codec = require("kobodraw.jsoncodec")
+local X = require("kobodraw.excalidraw")
 
 T.case("hello says proto 3 and carries the token", function()
     local token = string.rep("a1", 32)
@@ -70,7 +71,7 @@ T.case("point buffer reuses its arrays", function()
 end)
 
 local function header()
-    return { id = "s1", color = "#1e1e1e", width = 2, seed = 3, updated = 1762700500123 }
+    return X.freedraw("s1", "#1e1e1e", 2, { 0 }, { 0 }, { 0.5 }, 3, 1762700500123)
 end
 
 T.case("batcher sends begin at once, then waits for 50 ms or 16 points", function()
@@ -118,15 +119,58 @@ T.case("batcher finish on a stroke never polled sends begin and end", function()
     T.eq(msgs[2].t, "end")
 end)
 
-T.case("welcome decides which notes to resend, active first", function()
-    local locals = {
-        { id = "a", updated = 10 }, { id = "b", updated = 20 }, { id = "c", updated = 30 },
-        { id = "d", updated = 5 },
-    }
-    local known = { { id = "a", updated = 10 }, { id = "b", updated = 15 }, { id = "d", updated = 9 } }
-    T.same(P.notes_to_resend(locals, known, "b"), { "b", "c" })
-    T.same(P.notes_to_resend(locals, {}, "d"), { "d", "c", "b", "a" })
-    T.same(P.notes_to_resend(locals, known, nil), { "c", "b" })
+T.case("the comparison sends what the hub lacks, has an older copy of or holds otherwise, active first", function()
+    local function locals(live)
+        return {
+            { id = "same", updated = 10, sum = "1:a", live = live }, { id = "later", updated = 20, sum = "1:a" },
+            { id = "lacks", updated = 30, sum = "1:a" }, { id = "differs", updated = 5, sum = "1:a" },
+            { id = "earlier", updated = 5, sum = "1:a" },
+        }
+    end
+    local known = { { id = "same", updated = 10, sum = "1:a" }, { id = "later", updated = 15, sum = "1:a" },
+        { id = "differs", updated = 5, sum = "1:b" }, { id = "earlier", updated = 9, sum = "1:a" } }
+    local ids, same = P.notes_to_resend(locals(true), known, "later")
+    T.same(ids, { "later", "lacks", "differs" })
+    T.same(same, { same = true, earlier = true })
+    T.same((P.notes_to_resend(locals(), known, nil)), { "lacks", "later", "differs" })
+    T.eq(#P.notes_to_resend(locals(), {}, nil), 5)
+    -- A hub that gives no sums: by the updated time, and every live note.
+    for _, k in ipairs(known) do k.sum = nil end
+    ids, same = P.notes_to_resend(locals(true), known, "same")
+    T.same(ids, { "same", "lacks", "later" })
+    T.same(same, {}, "it cannot say that it holds the same")
+    T.same((P.notes_to_resend(locals(), known, nil)), { "lacks", "later" })
+end)
+
+T.case("the hub's stroke of begin, pts and end is the tablet's finished one", function()
+    local t = X.freedraw("s1", "#e03131", 4, { 0 }, { 0 }, { 0.5 }, 3, 100)
+    t.opacity = 40
+    t.groupIds = codec.array({ "g1" })
+    local src, b = P.PointBuffer.new(), P.StrokeBatcher.new()
+    b:start("n1", t, 0)
+    local el
+    local function take(m)
+        if not m then return end
+        if m.t == "begin" then
+            el = codec.decode(codec.encode(m.el))
+        elseif m.t == "pts" then
+            for i, p in ipairs(m.points) do
+                el.points[#el.points + 1], el.pressures[#el.pressures + 1] = p, m.pressures[i]
+            end
+        else
+            el.updated = m.updated
+        end
+    end
+    for i = 1, 40 do
+        src:push(10.004 + i * 1.2345, 7.555 - i * 0.7751, (i % 9) / 9 + 0.0004)
+        take(b:poll(i * 0.03, src))
+    end
+    local lx, ly, lp = src:lists()
+    for _, m in ipairs(b:finish(src, 250)) do take(m) end
+    local want = codec.decode(codec.encode(X.piece(t, "s1", lx, ly, lp, t.seed, 250)))
+    -- The hub computes the box of a stroke from its points.
+    el.width, el.height = want.width, want.height
+    T.same(el, want)
 end)
 
 T.case("throttle allows five a second", function()

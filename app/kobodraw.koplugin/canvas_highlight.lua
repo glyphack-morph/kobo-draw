@@ -64,8 +64,9 @@ function CanvasHighlight.install(Canvas)
     -- column comes into view): the copy of `note` (the open one by
     -- default) becomes KOReader's highlights of its page (`wanted`, from
     -- Highlights.on_page when nil). Not an undo step, and the note is
-    -- not marked changed: a page only looked at writes no file. Returns
-    -- the canvas box that changed, or nil.
+    -- not marked changed: a page only looked at writes no file. No line
+    -- tells the hub, so it gets a note it may hold whole. Returns the
+    -- canvas box that changed, or nil.
     function Canvas:show_highlights(note, wanted)
         note = note or self.note
         if not (note and note.page and self:book_live()) then
@@ -80,6 +81,9 @@ function CanvasHighlight.install(Canvas)
         local removed, added = Highlights.update(note, wanted, note:now_ms())
         if not (removed[1] or added[1]) then
             return nil
+        end
+        if self.sync and not self.store:unwritten(note) then
+            self.sync:send_saved(note.id)
         end
         local box = Highlights.box(note, removed)
         if self.debug_log then

@@ -45,7 +45,7 @@ shared.settings:set("hub_host", HOST)
 
 -- Each sending records whether a stroke was going on and what was on top.
 local pushes = {}
-SyncClient.push_notes = function(o)
+SyncClient.sync = function(_, o)
     local c = Canvas.current()
     pushes[#pushes + 1] = { ids = o.ids, pen_down = c and c.pen.down or false, top = Env.top() }
     return { ok = true, sent = 1, total = 1, mac = { hub = "Studio" } }

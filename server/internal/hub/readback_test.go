@@ -66,7 +66,7 @@ func TestFileEdits(t *testing.T) {
 	n := last.Clone()
 	putAll(t, n, rectJSON("a4", 40, 150), rectJSON("a5", 50, 300), rectJSON("a6", 60, 150),
 		rectJSON("a8", 80, 150), rectJSON("t9", 90, 150))
-	n.Delete([]string{"a7"})
+	n.Delete([]string{"a7"}, 0)
 	// The user changed a2, a5, a6, a7 and a8 the way the tablet did,
 	// deleted a3 and a4 and added f1.
 	var file []excalidraw.Element
@@ -178,7 +178,7 @@ func TestObsidianExportMapsTextIDsBack(t *testing.T) {
 	// A text the tablet deleted since still maps back, so its edits and
 	// its deletion meet the right element.
 	gone := n.Clone()
-	gone.Delete([]string{"t2"})
+	gone.Delete([]string{"t2"}, 0)
 	if noteIDs(gone, rec.els())[block] != "t2" {
 		t.Error("the block id of a deleted text does not map back")
 	}
@@ -521,7 +521,7 @@ func TestFileEditsTakeOnlyWhatTheFileSaw(t *testing.T) {
 	// The tablet deleted r3 with a clock behind the Mac's, so the
 	// deletion's time is older than the element's updated time in an
 	// app's copy. The older copy still does not bring it back.
-	n.Delete([]string{"r3"})
+	n.Delete([]string{"r3"}, 0)
 	n.Kobodraw.Deleted["r3"] = 50
 	export(t, ex, n)
 	if up, del := read(gen1, nil); up != nil || del != nil {
@@ -590,7 +590,7 @@ func TestErasedTextSavedBackStaysErased(t *testing.T) {
 	n := texts(t)
 	path := export(t, ex, n)
 	before := readString(t, path)
-	n.Delete([]string{"t2"})
+	n.Delete([]string{"t2"}, 0)
 	export(t, ex, n)
 
 	writeString(t, path, before)
@@ -656,7 +656,7 @@ func TestObsidianFileMarksWhatTheNoteErased(t *testing.T) {
 		}
 	}
 
-	n.Delete([]string{"t2", "t3"})
+	n.Delete([]string{"t2", "t3"}, 0)
 	export(t, ex, n)
 	if got, _ := markedIDs(t, path); !slices.Equal(got, want) {
 		t.Fatalf("marked %v, want %v", got, want)

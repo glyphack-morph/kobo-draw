@@ -280,8 +280,9 @@ end
 -- as the picture `id` (a new id, ImageFiles.new_id). add.words: the caller
 -- gave elements their words (word_anchor.lua), so the note is saved also
 -- when the page block lacks nothing; words alone are no change of the
--- note, which keeps its updated time then and takes them to the hub with
--- its next change. The page block then
+-- note, which keeps its updated time then: they reach the hub the next
+-- time the whole note goes there, and the hub has no use for them. The
+-- page block then
 -- names what it got and the note is saved with `now` as its updated
 -- time, a change like any other: the hub gets the note and asks for the
 -- picture's bytes. Nothing the page block has is replaced. Returns true
@@ -660,10 +661,11 @@ function Store:_load_index()
         if type(s) == "table" and type(id) == "string" then
             s.id = id
             -- An entry from before pictures has no files list, one from
-            -- before page notes no empty: such an entry keeps the last
+            -- before page notes no empty, one from before the sync compared
+            -- fingerprints no sum: such an entry keeps the last
             -- known name and book of a note that does not load, but the
             -- note is read again once (stale) to fill in what it lacks.
-            if type(s.files) ~= "table" or type(s.empty) ~= "boolean" then
+            if type(s.files) ~= "table" or type(s.empty) ~= "boolean" or type(s.sum) ~= "string" then
                 s.files = type(s.files) == "table" and s.files or {}
                 s.stale = true
             end
@@ -697,7 +699,7 @@ function Store:_save_index()
             book = s.book and codec.object({ id = s.book.id, file = s.book.file }) or nil,
             page = s.page, layout = s.layout, picture = s.picture, empty = s.empty,
             anchor = s.anchor, anchor_to = s.anchor_to, placed = s.placed, loose = s.loose,
-            unplaced = s.unplaced, written = s.written }
+            unplaced = s.unplaced, written = s.written, sum = s.sum }
     end
     if Store.write_atomic(self.dir .. "/" .. Store.INDEX, codec.encode(codec.object(t))) then
         self.index_dirty = false
@@ -776,6 +778,24 @@ function Store:loads(id)
     return self:summary(id) ~= nil
 end
 
+-- Reads one note file the index has no fresh entry for, so list() is quick
+-- after enough of these: an index from an older version lacks something of
+-- every note. Returns true when it read one, false when none is left.
+function Store:read_next()
+    self:_load_index()
+    for _, name in ipairs(self.list_dir(self.dir)) do
+        local id = name:match("^(.+)%.excalidraw$")
+        if id then
+            local s, bad = self.summaries[id], self.bad_files[id]
+            self:_summary(id)
+            if self.summaries[id] ~= s or self.bad_files[id] ~= bad then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 -- Order of the lists: the latest updated first, then the larger id.
 local function newest_first(a, b)
     if (a.updated or 0) ~= (b.updated or 0) then
@@ -784,11 +804,11 @@ local function newest_first(a, b)
     return a.id > b.id
 end
 
--- Summaries {id, name, created, updated, files, book, page, empty} of
+-- Summaries {id, name, created, updated, files, book, page, empty, sum} of
 -- every note that loads, newest first; files lists the file ids its
 -- pictures show, book is { id, file } for the note of a book or of one of
 -- its pages, page the page number of a page note, empty as
--- Note:is_empty. A note file is only decoded when the
+-- Note:is_empty, sum as Note:sum. A note file is only decoded when the
 -- index has no entry for it or its size or modification time changed, so
 -- listing many notes stays quick.
 -- Second: the note files that do not load, newest first, as { id, name,
@@ -806,7 +826,7 @@ function Store:list()
             local s, bad = self:_summary(id)
             if s then
                 out[#out + 1] = { id = id, name = s.name, created = s.created, updated = s.updated,
-                    files = s.files or {}, book = s.book, page = s.page, empty = s.empty == true }
+                    files = s.files or {}, book = s.book, page = s.page, empty = s.empty == true, sum = s.sum }
             elseif bad.kind ~= "missing" then
                 local old = self.summaries[id] or {}
                 broken[#broken + 1] = { id = id, name = old.name or id, updated = old.updated, book = old.book,

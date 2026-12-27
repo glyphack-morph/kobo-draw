@@ -188,7 +188,7 @@ local function main(ui)
             if id == n.id then sent = true end
         end
         T.truthy(sent, "the note goes to the hub at the next connection")
-        local line = plugin.shared.sync:_raw_snapshot_line(n.id)
+        local line = store:encode(store:load(n.id))
         T.truthy(line and line:find(Highlights.FIELD, 1, true), "the line carries the copy")
         note(string.format("%s: the note's line to the hub: %d bytes for %d rectangles", tag, #line, #rs))
     end)

@@ -126,11 +126,16 @@ class LiveScene {
     this.schedule();
   }
 
-  // put takes an element from the hub.
-  put(el) {
+  // put takes an element from the hub. A new one goes directly above the
+  // element after, to the bottom when after is "", and on top without after
+  // or when the page does not hold it.
+  put(el, after) {
     this.hubVersions.set(el.id, el.version);
     if (!this.els.has(el.id)) {
-      this.order.push(el.id);
+      const below = after ? this.order.indexOf(after) : -1;
+      if (after === "") this.order.unshift(el.id);
+      else if (below >= 0) this.order.splice(below + 1, 0, el.id);
+      else this.order.push(el.id);
       this.orderChanged = true;
     }
     this.els.set(el.id, el);
@@ -367,6 +372,13 @@ class Viewer {
     this.renderTitle();
   }
 
+  // onTouch takes the time a note was last changed on the tablet, which the
+  // list of notes shows when it opens.
+  onTouch(m) {
+    const n = this.notes.find((n) => n.id === m.note);
+    if (n) n.updated = Math.max(n.updated, m.updated);
+  }
+
   onActive(m) {
     this.active = m.note;
     if (!this.pinned && this.scene.id !== this.active) this.showEmpty(!this.active);
@@ -484,7 +496,7 @@ class Viewer {
       case "begin":
       case "add":
       case "update":
-        this.scene.put(m.el);
+        this.scene.put(m.el, m.after);
         this.loadFiles(m.note, [m.el]);
         return;
       case "pts":
@@ -633,6 +645,7 @@ class Viewer {
     };
     $("notes-button").onclick = (e) => {
       e.stopPropagation();
+      this.renderPicker();
       $("picker").classList.toggle("open");
     };
     document.addEventListener("click", () => $("picker").classList.remove("open"));
@@ -701,6 +714,7 @@ class Viewer {
 
 Viewer.prototype.handlers = {
   notes: Viewer.prototype.onNotes,
+  touch: Viewer.prototype.onTouch,
   active: Viewer.prototype.onActive,
   note: Viewer.prototype.onNote,
   begin: Viewer.prototype.onEvent,

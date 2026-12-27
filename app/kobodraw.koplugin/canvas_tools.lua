@@ -237,13 +237,17 @@ function Tools:remove_selected(doomed)
     self:check_background()
 end
 
--- Gives the note another page pattern and repaints the whole screen.
+-- Gives the note another page pattern and repaints the whole screen. No
+-- line tells the hub of a pattern, so it gets the note whole.
 function Tools:set_paper(kind)
     if not Paper.set(self.note, kind) then
         return
     end
     self.renderer.paper.kind = kind
-    self.autosaver:mark_dirty()
+    self:after_change()
+    if self.sync then
+        self.sync:send_saved(self.note.id)
+    end
     self:full_repaint("partial")
 end
 

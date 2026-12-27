@@ -615,8 +615,12 @@ T.case("an arrow from the free sheet onto page 1 is named in page 1's note, once
         Env.stroke({ 150, y1 - 60, 150, y1 + 40 }, { after = 0.1 })
         Env.stroke({ 250, y1 - 90, 260, y1 - 60 }, { after = 0.1 })
         T.eq(c.column.active, 0)
-        local els = c.note.elements
-        names = (names and names .. " " or "") .. c.note.id .. "_" .. els[#els - 1].id
+        -- The first of the two strokes; the page stamp may follow it.
+        local strokes = {}
+        for _, el in ipairs(c.note.elements) do
+            if el.type == "freedraw" then strokes[#strokes + 1] = el end
+        end
+        names = (names and names .. " " or "") .. c.note.id .. "_" .. strokes[#strokes - 1].id
         plugin:finish_pages(1)
         T.eq(store:load(assert(store:find_page(book, 1))).page.reached, names, "sent with the canvas open")
         close(c)

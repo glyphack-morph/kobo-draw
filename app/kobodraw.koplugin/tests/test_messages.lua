@@ -66,10 +66,29 @@ T.case("sync now says which Mac got how many notes", function()
     local mac = { hub = "Office Mac" }
     has(Messages.sync_result({ ok = true, mac = mac, total = 3, sent = 3, merged = 0 }, WHERE), "Sent 3 notes to Office Mac at 10.0.0.2.")
     has(Messages.sync_result({ ok = true, mac = mac, total = 1, sent = 1, merged = 0 }, WHERE), "Sent 1 note to Office Mac")
-    has(Messages.sync_result({ ok = true, mac = mac, total = 0, sent = 0, merged = 0 }, WHERE), "already has every note")
-    has(Messages.sync_result({ ok = true, mac = mac, total = 1, sent = 1, merged = 0 }, WHERE, "Groceries"), "Sent \"Groceries\" to Office Mac")
+    has(Messages.sync_result({ ok = true, mac = mac, total = 0, sent = 0, merged = 0 }, WHERE), "hold the same notes")
+    has(Messages.sync_result({ ok = true, mac = mac, total = 1, sent = 1, merged = 0, ids_sent = true }, WHERE, "Groceries"), "Sent \"Groceries\" to Office Mac")
     has(Messages.sync_result({ ok = true, mac = mac, total = 4, sent = 4, merged = 2 }, WHERE), "2 of them came back with changes")
-    has(Messages.sync_result({ ok = true, mac = mac, total = 1, sent = 1, merged = 1 }, WHERE, "Groceries"), "It came back with changes")
+    has(Messages.sync_result({ ok = true, mac = mac, total = 1, sent = 1, merged = 1, ids_sent = true }, WHERE, "Groceries"), "It came back with changes")
+end)
+
+T.case("Send to Mac names its note only when it went, and says that others went along", function()
+    local mac = { hub = "Office Mac" }
+    has(Messages.sync_result({ ok = true, mac = mac, total = 3, sent = 3, merged = 0, ids_sent = true }, WHERE, "Groceries"),
+        "Sent \"Groceries\" to Office Mac at 10.0.0.2, and 2 more that differed.")
+    has(Messages.sync_result({ ok = true, mac = mac, total = 1, sent = 1, merged = 0, ids_sent = false }, WHERE, "Groceries"),
+        "Sent 1 note to Office Mac")
+end)
+
+T.case("with a hub from before sums nothing sent does not mean that both hold the same notes", function()
+    local result = { ok = true, mac = { hub = "Office Mac" }, total = 0, sent = 0, sums = false }
+    local text = Messages.sync_result(result, WHERE)
+    has(text, "No notes were sent to Office Mac at 10.0.0.2.")
+    has(text, "changes made on the Mac are not looked for")
+    has(text, "Restart hub")
+    T.falsy(text:find("the same notes", 1, true), text)
+    result.sums = true
+    has(Messages.sync_result(result, WHERE), "hold the same notes")
 end)
 
 T.case("sync now says which notes could not be read and did not go", function()
@@ -77,13 +96,13 @@ T.case("sync now says which notes could not be read and did not go", function()
     local one = Messages.sync_result({ ok = true, mac = mac, total = 0, sent = 0, merged = 0, unreadable = 1 }, WHERE,
         "Groceries")
     has(one, "\"Groceries\" cannot be read any more")
-    T.falsy(one:find("already has", 1, true), one)
+    T.falsy(one:find("the same notes", 1, true), one)
     local some = Messages.sync_result({ ok = true, mac = mac, total = 3, sent = 3, merged = 0, unreadable = 2 }, WHERE)
     has(some, "Sent 3 notes to Office Mac")
     has(some, "2 notes cannot be read, so they were not sent")
     local none = Messages.sync_result({ ok = true, mac = mac, total = 0, sent = 0, merged = 0, unreadable = 1 }, WHERE)
     has(none, "1 note cannot be read, so it was not sent")
-    T.falsy(none:find("already has", 1, true), none)
+    T.falsy(none:find("the same notes", 1, true), none)
 end)
 
 T.case("sync now says how many notes went because they were deleted on the Mac", function()
@@ -91,7 +110,7 @@ T.case("sync now says how many notes went because they were deleted on the Mac",
     T.eq(Messages.sync_result({ ok = true, mac = mac, sent = 1, deleted = 3 }, WHERE),
         "Sent 1 note to Office Mac at 10.0.0.2.\n3 notes deleted on the Mac are in Recently deleted.")
     T.eq(Messages.sync_result({ ok = true, mac = mac, sent = 0, deleted = 1 }, WHERE),
-        "Office Mac at 10.0.0.2 already has every note from this tablet. Nothing was sent.\n"
+        "Office Mac at 10.0.0.2 and the tablet hold the same notes. There was nothing to send.\n"
             .. "1 note deleted on the Mac is in Recently deleted.")
     -- Send to Mac of the note that was deleted there.
     T.eq(Messages.sync_result({ ok = true, mac = mac, sent = 0, deleted = 1 }, WHERE, "Groceries"),

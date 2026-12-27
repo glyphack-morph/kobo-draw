@@ -293,11 +293,7 @@ function CanvasColumn.install(Canvas)
             end
         end
         for n in pairs(want) do
-            local e = self:page_entry(n, true)
-            col.held[n] = e
-            if self.sync and e.note and not self.store.reserved[e.note.id] then
-                self.sync:ask_merged(e.note.id)
-            end
+            col.held[n] = self:page_entry(n, true)
         end
         UIManager:unschedule(col.render_fn)
         UIManager:scheduleIn(0, col.render_fn)
@@ -369,19 +365,6 @@ function CanvasColumn.install(Canvas)
             end
         end
         return ok
-    end
-
-    -- The ids of the notes on disk the column shows without having opened
-    -- them: every held one but the active (SyncClient:ask_merged).
-    function Canvas:shown_notes()
-        local col, ids = self.column, {}
-        for n, e in pairs(col.held) do
-            if n ~= col.active and e.note and not self.store.reserved[e.note.id] then
-                ids[#ids + 1] = e.note.id
-            end
-        end
-        table.sort(ids)
-        return ids
     end
 
     -- The note of a held page with this id, or nil.

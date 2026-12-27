@@ -7,6 +7,28 @@ socket uses timeout 0, the TCP connect and the TLS handshake are polled, and
 partial writes keep their offset. Other code only appends messages to a Lua
 queue, so the stylus callback never touches the socket.
 
+The tablet and the hub first agree on every note, then share the changes.
+
+Agree (_compare), at every welcome: the hub lists each note with its
+updated time and the fingerprint of its elements (Note:sum), and
+Protocol.notes_to_resend says which are not the same on both sides. Those
+go whole; the hub merges each and answers with its merged copy when that
+is not what the tablet sent, and the tablet folds it in
+(Note:apply_remote).
+
+Share: from then on only lines with the changes go, each with all the hub
+needs to end with the same note: begin, pts and end for a stroke, add,
+update and delete (Ink.change_messages), rename, and touch for the note's
+updated time. No whole note goes on a timer. One goes only when the hub is
+not known to hold the note as it is (`agreed`): a new one, or one changed
+in a way no line tells (send_saved). Should a line ever be lost, the next
+welcome finds the difference.
+
+There is one way to agree, whoever asks. An open note does it in the main
+loop. Sync notes now, Send to Mac, the sending before sleep and the one for
+other plugins call sync(), a round: the same passes on the same connection,
+run to their end while the screen waits.
+
 The hub's certificate must belong to one of the paired Macs, and the first
 line carries the token that Mac gave at pairing. When that fails (an
 unknown certificate, or the hub denied the token) the client stops
@@ -45,6 +67,14 @@ local function view_message(note)
 end
 
 SyncClient.MAX_OUT = 16 * 1024 * 1024
+-- The next whole note is only added while no more bytes than this wait for
+-- the socket, so many notes never pile up in memory.
+SyncClient.WHOLE_ROOM = 64 * 1024
+-- A round compares the notes at most this often: a note that never comes
+-- out the same must not keep it going.
+SyncClient.MAX_COMPARES = 3
+-- Seconds a round sleeps after a pass in which nothing moved.
+SyncClient.PAUSE = 0.005
 SyncClient.ONLINE_CHECK_INTERVAL = 1
 -- Seconds each blocking step of a background fetch may take, and the whole
 -- image download.
@@ -64,8 +94,6 @@ SyncClient.RETRYABLE = { cert_changed = true, unknown_mac = true }
 -- note or nil, busy() true while the pen is down, on_status(status)
 -- optional, log optional.
 -- on_background(msg) is set by the open canvas and receives background lines.
--- shown_notes() is set by the open canvas: the ids of the notes on disk it
--- shows without having opened them (ask_merged), asked again at welcome.
 -- on_clip(msg) is set by the open canvas and receives the hub's answers to
 -- clip requests (clip_saved lines).
 -- on_remote(msg) is set by the open canvas and receives changes to its note
@@ -99,10 +127,14 @@ function SyncClient.new(opts)
         -- the ids in the order they came (_store_changes).
         stored = {},
         stored_order = {},
-        -- The welcome whose deleted notes wait until the pen is away.
-        deleted_due = nil,
-        -- Ids asked for their merged copy in this connection (ask_merged).
-        asked = {},
+        -- The welcome whose notes were not compared yet: that waits until
+        -- the pen is away (_compare).
+        welcome = nil,
+        -- By id, the notes the hub holds as the tablet does but for lines
+        -- on their way: found the same by the comparison or sent whole in
+        -- this connection. The value is the note's updated time last told
+        -- (note_changed), or true.
+        agreed = {},
         log = opts.log or function() end,
         host = nil,
         port = Protocol.DEFAULT_PORT,
@@ -135,12 +167,15 @@ function SyncClient.new(opts)
         stroke_source = nil,
         view_throttle = Protocol.Throttle.new(Protocol.VIEW_INTERVAL),
         resend = {},
+        -- What sync() keeps of the round under way, nil outside one:
+        -- notes, by id how far each is (due, out, ack, merged, deleted,
+        -- unreadable or gone); gone, the summaries of the notes deleted on
+        -- the Mac; failure { kind, error }, which ends it.
+        round = nil,
         active_id = nil,
         -- Set by stop and send_saved (PageNotes.send_after).
         was_ready = false,
         unsent = false,
-        snapshot_due = false,
-        last_snapshot = -math.huge,
         -- State and queued count last handed to on_status.
         reported_state = nil,
         reported_queued = nil,
@@ -256,6 +291,7 @@ function SyncClient:stop()
         self:_save_seen()
     end
     self.batcher:cancel()
+    self.active_id, self.screen = nil, nil
     self:_close_if_open("stopped")
     self:_set_state("off")
 end
@@ -292,12 +328,14 @@ function SyncClient:_reset_backoff()
     self.next_try = 0
 end
 
--- Retries right away, forgetting the backoff.
+-- Retries right away, forgetting the backoff. While connected it says hello
+-- again: the hub answers with a new welcome, and the notes are compared
+-- anew.
 function SyncClient:connect_now()
     self:_reset_backoff()
     self.online_checked = -math.huge
-    if self.state == "ready" and self.active_id then
-        self:_queue_resync()
+    if self.state == "ready" then
+        self:send(Protocol.hello(self.mac.token))
     end
 end
 
@@ -359,7 +397,7 @@ function SyncClient:_notify()
 end
 
 -- Queueing. Messages only queue while the hub is ready; otherwise the
--- welcome comparison after reconnecting sends whole notes instead.
+-- comparison after the next welcome finds what changed.
 
 function SyncClient:send(msg)
     if self.state ~= "ready" then
@@ -375,14 +413,6 @@ function SyncClient:send_raw(line)
     return self:send({ raw = line })
 end
 
--- Queues a snapshot of the open note now, for a change the single element
--- lines cannot tell the hub, such as an element placed below the others.
-function SyncClient:send_snapshot(note)
-    if self.state == "ready" then
-        self:_queue_snapshot(note)
-    end
-end
-
 function SyncClient:send_all(msgs)
     for _, m in ipairs(msgs) do
         self:send(m)
@@ -394,18 +424,14 @@ end
 -- hub's clip_saved answer carries, or nil when the hub is not ready. The
 -- hub applies lines in the order they come, so the changes queued before
 -- the request reach it first. The one thing that can still be missing is
--- the note itself after a reconnect, while its snapshot waits in the
--- resend list; it then goes out now, ahead of the request.
+-- the note itself after a reconnect, while it waits to be sent whole; it
+-- then goes out now, ahead of the request.
 function SyncClient:send_clip(note, ids)
     if self.state ~= "ready" then
         return nil
     end
-    for i, id in ipairs(self.resend) do
-        if id == note.id then
-            table.remove(self.resend, i)
-            self:_queue_snapshot(note)
-            break
-        end
+    if not self.agreed[note.id] then
+        self:_send_whole(note)
     end
     self.clip_req = self.clip_req + 1
     self:send({ t = "clip", note = note.id, req = self.clip_req, ids = codec.array(ids) })
@@ -413,20 +439,22 @@ function SyncClient:send_clip(note, ids)
 end
 
 -- Starts streaming a stroke whose samples are written into `source`, a
--- PointBuffer. Only stores references; nothing is sent here.
-function SyncClient:stroke_begin(note_id, header, source)
+-- PointBuffer; el as for StrokeBatcher:start. Only stores references;
+-- nothing is sent here.
+function SyncClient:stroke_begin(note_id, el, source)
     self.stroke_source = source
-    self.batcher:start(note_id, header, self.now())
+    self.batcher:start(note_id, el, self.now())
 end
 
--- Closes the stroke and queues its remaining points and end.
-function SyncClient:stroke_end()
+-- Closes the stroke, finished at `updated` (unix ms), and queues its
+-- remaining points and end.
+function SyncClient:stroke_end(updated)
     local source = self.stroke_source
     self.stroke_source = nil
     if not source then
         return
     end
-    self:send_all(self.batcher:finish(source))
+    self:send_all(self.batcher:finish(source, updated))
 end
 
 -- Drops the stroke being streamed. When the hub already heard of it, the
@@ -437,40 +465,30 @@ function SyncClient:stroke_cancel()
     self.stroke_source = nil
     batcher:cancel()
     if begun then
-        self:send({ t = "delete", note = batcher.note_id, ids = { batcher.header.id } })
+        self:send({ t = "delete", note = batcher.note_id, ids = { batcher.el.id }, at = batcher.el.updated + 1 })
     end
 end
 
--- The tablet now shows this note: send it in full and say it is active.
--- It counts as asked for its merged copy (ask_merged).
+-- The tablet now shows this note: says so, after the note itself when the
+-- hub is not known to hold it as it is. Before the comparison (_compare)
+-- that is not known yet, and it looks at this note too.
 function SyncClient:note_opened(note)
     self.active_id = note.id
-    self.asked[note.id] = true
     if self.state ~= "ready" then
         return
     end
-    self:_queue_snapshot(note)
+    if not (self.welcome or self.agreed[note.id]) then
+        self:_send_whole(note)
+    end
     self:send({ t = "active", note = note.id })
 end
 
--- The tablet shows the note `id` without having opened it (a passive page
--- or the sheet of a book canvas): its snapshot goes once the pen is away,
--- and the hub answers with its merged copy when it holds changes made on
--- the computer while the tablet was not connected, as for an opened note.
--- Once per note and connection: while connected the hub sends every
--- change as it is made, and the tablet takes it.
-function SyncClient:ask_merged(id)
-    if self.state == "ready" and not self.asked[id] then
-        self.asked[id] = true
-        self:_resend_once(id)
-    end
-end
-
--- The note `id` changed on disk outside a canvas (the picture of its
--- page): its file goes to the hub once the pen is away. Not connected,
--- the comparison at the next welcome sends it; `unsent` says there is one
--- since the client stopped.
+-- The note `id` changed in a way no line tells the hub, on disk outside a
+-- canvas (the picture of its page) or in memory: it goes to the hub whole
+-- once the pen is away. Not connected, the comparison at the next welcome
+-- sends it; `unsent` says there is one since the client stopped.
 function SyncClient:send_saved(id)
+    self.agreed[id] = nil
     if self.state == "ready" then
         self:_resend_once(id)
     else
@@ -487,9 +505,25 @@ function SyncClient:_resend_once(id)
     self.resend[#self.resend + 1] = id
 end
 
--- Asks for a safety net snapshot of the live note at most every SNAPSHOT_INTERVAL seconds.
-function SyncClient:note_changed()
-    self.snapshot_due = true
+-- The lines of a change to `note` are queued: tells the hub the note's new
+-- updated time, unless it knows it. A note not agreed on goes whole, with
+-- its time.
+function SyncClient:note_changed(note)
+    local told = self.agreed[note.id]
+    if told and told ~= note.updated then
+        self:send({ t = "touch", note = note.id, updated = note.updated })
+        self.agreed[note.id] = note.updated
+    end
+end
+
+-- `note` has a new name, saved already.
+function SyncClient:note_renamed(note)
+    if self.agreed[note.id] then
+        self:send({ t = "rename", note = note.id, name = note.name })
+        self:note_changed(note)
+    else
+        self:send_saved(note.id)
+    end
 end
 
 function SyncClient:send_view(note, final)
@@ -513,43 +547,17 @@ function SyncClient:set_screen(w, h)
     self:send(self.screen)
 end
 
--- A snapshot line for a note in memory.
-function SyncClient:_queue_snapshot(note)
+-- Queues a snapshot line of a note.
+function SyncClient:_send_whole(note)
     self.queue[#self.queue + 1] = { t = "note", note = note:to_table() }
-    self.last_snapshot = self.now()
-    self.snapshot_due = false
-end
-
--- A snapshot line of a note document's JSON text.
-local function note_line(json)
-    return '{"t":"note","note":' .. json:gsub("[\r\n]", " ") .. "}\n"
-end
-
--- A snapshot line for the note `id`, built from its file in `store`
--- without decoding it, when the store found the file a note that loads
--- and it did not change since (Store:loads). nil when there is no such
--- file or it does not load: a broken file never goes to the hub.
-local function raw_snapshot_line(store, id)
-    if not store or not store:loads(id) then
-        return nil
+    self.agreed[note.id] = note.updated
+    local round = self.round
+    if round then
+        round.hello_due = true
+        if round.notes[note.id] == "due" then
+            round.notes[note.id] = "out"
+        end
     end
-    local raw = store:read_raw(id)
-    if not raw or raw == "" then
-        return nil
-    end
-    return note_line(raw)
-end
-
--- A snapshot line built from the file on disk without decoding it.
-function SyncClient:_raw_snapshot_line(id)
-    return raw_snapshot_line(self.store, id)
-end
-
-function SyncClient:_queue_resync()
-    if not self.store then
-        return
-    end
-    self.resend = Protocol.notes_to_resend(self.store:list(), {}, self.active_id)
 end
 
 -- Main loop hook.
@@ -572,14 +580,14 @@ function SyncClient:waitEvent()
     if self.link and (self.state == "waiting" or self.state == "ready") then
         self:_read()
     end
-    if self.deleted_due and not self.busy() then
-        self:_apply_deleted_due()
-    end
     if #self.inbox > 0 and not self.busy() then
         self:_drain_inbox()
     end
     if #self.stored_order > 0 and not self.busy() then
         self:_store_changes()
+    end
+    if self.welcome and not self.busy() then
+        self:_compare()
     end
     if self.state == "ready" then
         self:_produce(now)
@@ -671,7 +679,8 @@ end
 -- Starts asking the network for the Mac, along with an attempt at the
 -- saved address, unless a search runs already. Nothing without a finder.
 function SyncClient:_maybe_find()
-    if not self.finder or self.finding then
+    -- The search needs the main loop, which a round holds.
+    if not self.finder or self.finding or self.round then
         return
     end
     local handle
@@ -731,20 +740,23 @@ function SyncClient:_poll_connect(now)
     if hint then
         -- Only a hint: whatever went wrong there, the saved address stays
         -- and nothing stops connecting.
-        self:_fail(now, "suggested address " .. hint.ip .. ": " .. connector.failure.kind .. ": "
-            .. connector.failure.error, connector.failure.kind == "connect")
+        self.log("sync: the suggested address", hint.ip, "failed")
+        self:_fail(now, connector.failure)
         return
     end
     if connector.failure.kind == "pin" then
         self:_block(SyncClient.unknown_certificate(self.macs, self.host))
         return
     end
-    self:_fail(now, connector.failure.kind .. ": " .. connector.failure.error, connector.failure.kind == "connect")
+    self:_fail(now, connector.failure)
 end
 
 function SyncClient:_on_connected()
     self.attempt = 0
     self.mac = self.link.match
+    if self.round then
+        self.round.mac = self.mac
+    end
     local hint = self.via_hint
     self.via_hint = nil
     self:_forget_find()
@@ -775,19 +787,22 @@ function SyncClient:_save_seen()
     self.macs:mark_seen(due.fingerprint, due.host)
 end
 
--- unreachable: nobody answered at the address (the TCP connect failed or
--- timed out); it counts only when no address the network suggested is
--- left to try.
-function SyncClient:_fail(now, err, unreachable)
-    self.log("sync: connect failed:", err)
+-- An attempt failed, with the Connector's failure { kind, error }. Of kind
+-- connect nobody answered at the address (the TCP connect failed or timed
+-- out): unreachable, but only when no address the network suggested is left
+-- to try.
+function SyncClient:_fail(now, failure)
+    self.log("sync: connect failed:", failure.kind, failure.error)
     self:_close_socket()
     self.attempt = self.attempt + 1
     self.next_try = now + Protocol.backoff(self.attempt)
     -- A hint that came while this attempt ran is tried at once.
     if self.hint then
         self.next_try = now
+    else
+        self:_end_round(failure.kind, failure.error)
     end
-    self.unreachable = unreachable == true and not self.hint
+    self.unreachable = failure.kind == "connect" and not self.hint
     self:_set_state("offline")
 end
 
@@ -813,7 +828,8 @@ function SyncClient:_drop()
     self.out = Tls.Outbox.new()
     self.resend = {}
     self.inbox = {}
-    self.deleted_due = nil
+    self.agreed = {}
+    self.welcome = nil
     self.hover_wanted = false
     self.hub_clips = false
     self.files:reset()
@@ -821,6 +837,18 @@ end
 
 function SyncClient:_disconnect(reason)
     self.log("sync: disconnected:", reason)
+    local round = self.round
+    if round and not round.fresh and not round.failure then
+        -- The connection was open before the round and may have been dead
+        -- for long (the Mac slept): the round opens a new one, once.
+        round.fresh, round.asked = true, true
+        self:_drop()
+        self:_reset_backoff()
+        self:_set_state("offline")
+        self:_maybe_connect(self.now())
+        return
+    end
+    self:_end_round("lost", reason)
     self:_drop()
     self.attempt = self.attempt + 1
     self.next_try = self.now() + Protocol.backoff(self.attempt)
@@ -833,6 +861,7 @@ end
 -- failures.
 function SyncClient:_block(reason)
     self.log("sync: stopped connecting:", reason)
+    self:_end_round(reason)
     self:_drop()
     self:_forget_find()
     self.block = reason
@@ -957,6 +986,7 @@ function SyncClient:_on_note_change(msg)
     end
     -- Fetch the bytes of pictures the change brought that the tablet lacks.
     if msg.t == "note" then
+        self:_note_answered(id, "merged")
         self.files:want(id, FileSync.document_files(msg.note))
     elseif type(msg.el) == "table" and msg.el.type == "image" then
         self.files:want(id, { msg.el.fileId })
@@ -967,6 +997,9 @@ function SyncClient:_apply_line(line)
     local msg = codec.decode(line)
     if type(msg) ~= "table" then
         return
+    end
+    if msg.t == "ack" then
+        self:_note_answered(msg.note, msg.deleted and "deleted" or "ack")
     end
     if msg.t == "welcome" then
         self:_on_welcome(msg)
@@ -989,16 +1022,50 @@ function SyncClient:_apply_line(line)
     elseif deleted_entries(msg) and self.store and self.store.deleted then
         -- A change made on the Mac before goes along.
         self:_store_changes()
-        self.store.deleted:take(deleted_entries(msg), self.mac.fingerprint, self.live_note)
+        self:_count_gone(self.store.deleted:take(deleted_entries(msg), self.mac.fingerprint, self.live_note))
     end
 end
 
--- Does what the welcome says of deleted notes (DeletedNotes:on_welcome).
-function SyncClient:_apply_deleted_due()
-    local msg = self.deleted_due
-    self.deleted_due = nil
+-- Compares the notes with those of the welcome: takes the notes deleted on
+-- the Mac away (DeletedNotes:on_welcome), then lists those to send whole.
+-- Runs once the pen is away and after the changes the hub sent before the
+-- welcome, which it counted. While the index lacks notes it reads one of
+-- them in each pass (Store:read_next), so the pen never waits for more. A
+-- note in memory is compared as it is there.
+function SyncClient:_compare()
+    local msg, store = self.welcome, self.store
+    if store and store:read_next() then
+        return
+    end
+    self.welcome = nil
     self:_store_changes()
-    self.store.deleted:on_welcome(msg, self.mac.fingerprint, self.live_note)
+    if store and store.deleted then
+        self:_count_gone(store.deleted:on_welcome(msg, self.mac.fingerprint, self.live_note))
+    end
+    local locals = store and store:list() or {}
+    local active = self.active_id and self.live_note(self.active_id)
+    -- A new note may not be on disk yet.
+    local listed = not active
+    for _, s in ipairs(locals) do
+        listed = listed or s.id == active.id
+    end
+    if not listed then
+        locals[#locals + 1] = { id = active.id }
+    end
+    for i, s in ipairs(locals) do
+        local live = self.live_note(s.id)
+        if live then
+            s = live:summary()
+            -- One the hub answered in this round is agreed on, also with
+            -- a hub that gives no sums.
+            s.live, locals[i] = not self:_was_answered(s.id), s
+        end
+        self.files:want(s.id, s.files)
+    end
+    self.resend, self.agreed = Protocol.notes_to_resend(locals, msg.known, self.active_id)
+    if self.round then
+        self:_round_compared(self.round)
+    end
 end
 
 -- The hub no longer knows the token of `mac`: forgets that pairing and
@@ -1012,59 +1079,26 @@ function SyncClient:_on_denied(mac, reason)
 end
 
 function SyncClient:_on_welcome(msg)
-    if self.store and self.store.deleted then
-        self.deleted_due = msg
-        -- With the pen near it waits: the notes deleted there are no newer
-        -- than the hub's, so none of them is sent meanwhile.
-        if not self.busy() then
-            self:_apply_deleted_due()
-        end
-    end
-    local locals = self.store and self.store:list() or {}
-    local live = self.active_id and self.live_note(self.active_id)
-    if live then
-        local found = false
-        for _, s in ipairs(locals) do
-            if s.id == live.id then
-                s.updated = math.max(s.updated or 0, live.updated)
-                found = true
-            end
-        end
-        if not found then
-            locals[#locals + 1] = live:summary()
-        end
-    end
-    self.resend = Protocol.notes_to_resend(locals, msg.known, self.active_id)
-    -- The open note always goes to the hub, which answers with its merged
-    -- copy when it holds changes made on the computer.
-    if live and self.resend[1] ~= live.id then
-        table.insert(self.resend, 1, live.id)
-    end
-    -- A new connection: what the tablet shows is asked for once more.
-    self.asked = {}
-    if live then
-        self.asked[live.id] = true
-    end
-    for _, id in ipairs(self.shown_notes and self.shown_notes() or {}) do
-        self.asked[id] = true
-        self:_resend_once(id)
-    end
+    self.welcome = msg
+    self.agreed = {}
     self.hover_wanted = msg.hover == true
     self.hub_clips = msg.clips == true
     self.macs:set_frames(self.mac.fingerprint, msg.frames == true)
-    self:_set_state("ready")
-    self.files:on_welcome(msg.need, locals, msg.files)
-    if live then
-        self.files:want(live.id, live:file_ids())
+    local round = self.round
+    if round then
+        round.asked, round.sums, round.answers = false, msg.sums == true, round.answers + 1
     end
+    self:_set_state("ready")
+    self.files:on_welcome(msg.need, msg.files)
     if self.screen then
-        self.queue[#self.queue + 1] = self.screen
+        self:send(self.screen)
     end
     if self.active_id then
-        self.queue[#self.queue + 1] = { t = "active", note = self.active_id }
-    end
-    if live then
-        self.queue[#self.queue + 1] = view_message(live)
+        self:send({ t = "active", note = self.active_id })
+        local live = self.live_note(self.active_id)
+        if live then
+            self:send(view_message(live))
+        end
     end
 end
 
@@ -1093,7 +1127,8 @@ function SyncClient:_encode_queue()
     end
 end
 
--- Adds due stroke batches and, while the pen is away, note snapshots.
+-- Adds due stroke batches and, while the pen is away and the socket keeps
+-- up, the next note to send whole.
 function SyncClient:_produce(now)
     local source = self.stroke_source
     if source then
@@ -1102,31 +1137,29 @@ function SyncClient:_produce(now)
             self.queue[#self.queue + 1] = msg
         end
     end
-    if not self.busy() then
-        self:_produce_snapshots(now)
+    if self.out.bytes <= SyncClient.WHOLE_ROOM and not self.busy() then
+        self:_send_next_whole()
     end
 end
 
-function SyncClient:_produce_snapshots(now)
+-- Sends the next note of the resend list whole: from memory when it is
+-- there, else as it loads from its file, never the bytes of the file: one
+-- that does not load stays here, and the hub refuses a note with an element
+-- twice, which loading mends. One that went meanwhile (note_opened,
+-- send_clip) is skipped.
+function SyncClient:_send_next_whole()
     local id = table.remove(self.resend, 1)
-    if id then
-        local live = self.live_note(id)
-        if live then
-            self:_queue_snapshot(live)
-        else
-            self:_encode_queue()
-            local line = self:_raw_snapshot_line(id)
-            if line then
-                self.out:push(line)
-            end
-        end
+    if not id or self.agreed[id] then
         return
     end
-    if self.snapshot_due and now - self.last_snapshot >= Protocol.SNAPSHOT_INTERVAL then
-        local live = self.active_id and self.live_note(self.active_id)
-        if live then
-            self:_queue_snapshot(live)
-        end
+    local note, kind, __ = self.live_note(id), nil, nil
+    if not note then
+        note, __, kind = self.store:load(id)
+    end
+    if note then
+        self:_send_whole(note)
+    elseif self.round then
+        self.round.notes[id] = kind == "missing" and "gone" or "unreadable"
     end
 end
 
@@ -1139,6 +1172,213 @@ function SyncClient:_flush()
     if err then
         self:_disconnect("send: " .. tostring(err))
     end
+end
+
+-- A round: agreeing on every note while the screen waits.
+
+-- Ends the round, if one runs, with its first failure.
+function SyncClient:_end_round(kind, err)
+    local round = self.round
+    if round and not round.failure then
+        round.failure = { kind = kind, error = err }
+    end
+end
+
+-- The hub answered for a note of the round that went whole: how is ack,
+-- merged or deleted (it stays deleted there).
+function SyncClient:_note_answered(id, how)
+    local round = self.round
+    if round and round.notes[id] == "out" then
+        round.notes[id], round.answers = how, round.answers + 1
+    end
+end
+
+function SyncClient:_was_answered(id)
+    local how = self.round and self.round.notes[id]
+    return how == "ack" or how == "merged"
+end
+
+-- Notes (their summaries) went to Recently deleted.
+function SyncClient:_count_gone(summaries)
+    for _, s in ipairs(self.round and summaries or {}) do
+        self.round.gone[#self.round.gone + 1] = s
+    end
+end
+
+-- The notes were compared: adds those asked for by id, and says how many go
+-- the first time. What the last comparison still finds is left to the next
+-- sync.
+function SyncClient:_round_compared(round)
+    round.compares = round.compares + 1
+    for _, id in ipairs(round.ids) do
+        self.agreed[id] = nil
+        self:_resend_once(id)
+    end
+    round.ids = {}
+    -- One an earlier welcome listed may be the same by now.
+    for id, how in pairs(round.notes) do
+        if how == "due" then
+            round.notes[id] = nil
+        end
+    end
+    for _, id in ipairs(self.resend) do
+        round.notes[id] = round.notes[id] or "due"
+    end
+    if round.compares == 1 and round.on_count then
+        round.on_count(#self.resend, self.mac)
+    elseif round.compares >= SyncClient.MAX_COMPARES then
+        self.resend = {}
+    end
+end
+
+-- True when the round failed or both sides agree: the last welcome was
+-- compared, nothing is left to send or to write, and the pictures are done.
+-- The hub handles the lines of a connection in order, so after whole notes
+-- the round says hello once more: that welcome comes after the answers to
+-- all of them, and says which pictures the hub lacks now. Only then the
+-- pictures go (FileSync:step).
+function SyncClient:_round_over()
+    local round = self.round
+    if round.failure then
+        return true
+    end
+    if round.asked or self.welcome or self.resend[1] or self.queue[1] or self.out.bytes > 0 or self.inbox[1]
+            or self.stored_order[1] then
+        return false
+    end
+    if round.hello_due then
+        round.hello_due, round.asked = false, true
+        self:connect_now()
+        return false
+    end
+    round.agreed = true
+    return self.files:pending() == 0
+end
+
+-- Runs the passes of the round. open_timeout bounds the time without any
+-- progress before the first welcome, FETCH_TOTAL that after it.
+function SyncClient:_run_round(open_timeout)
+    local round = self.round
+    self:retry()
+    if self.block then
+        return self:_end_round(self.block)
+    end
+    if not self:resolve_host() then
+        return self:_end_round("connect", "host not found")
+    end
+    round.mac = self.mac
+    local before, since
+    while not self:_round_over() do
+        if self.now() >= round.stop then
+            return self:_end_round("time")
+        end
+        self:waitEvent()
+        if self.state == "offline" and not self.hint then
+            -- No attempt was made: the network is down.
+            self:_end_round("connect", "no network")
+        end
+        local now, connector = self.now(), self.connector
+        -- What changes when the round gets on. Other lines of the hub, such as
+        -- changes being made on the Mac, do not count: they may never end.
+        round.longest = math.max(round.longest, #self.reader.buf)
+        local seen = table.concat({ self.state, connector and connector.stage or "", self.out.bytes, round.answers,
+            round.longest, self.files:pending() }, " ")
+        if seen ~= before or self.welcome and not self.busy() then
+            before, since = seen, now
+        elseif now - since >= (round.sums == nil and open_timeout or SyncClient.FETCH_TOTAL) then
+            local kind, err = connector and connector.stage == "connect" and "connect" or "lost", "no answer in time"
+            self:_end_round(kind, err)
+            if connector then
+                self:_fail(now, { kind = kind, error = err })
+            else
+                self:_disconnect(err)
+            end
+        else
+            self.net.socket.sleep(SyncClient.PAUSE)
+        end
+    end
+end
+
+-- What sync returns, from its round.
+function SyncClient:_round_result(round, ids)
+    local n = { due = 0, out = 0, ack = 0, merged = 0, deleted = 0, unreadable = 0, gone = 0 }
+    for _, how in pairs(round.notes) do
+        n[how] = n[how] + 1
+    end
+    local left = n.due + n.out
+    local failure = round.failure
+    if not failure and left > 0 then
+        failure = { kind = "lost", error = "the hub did not take " .. left .. (left == 1 and " note" or " notes") }
+    end
+    local ids_sent = ids ~= nil
+    for _, id in ipairs(ids or {}) do
+        ids_sent = ids_sent and self:_was_answered(id)
+    end
+    return { ok = not failure, kind = failure and failure.kind, error = failure and failure.error, mac = round.mac,
+        total = left + n.ack + n.merged, sent = n.ack + n.merged, merged = n.merged, unreadable = n.unreadable,
+        deleted = #Book.entries(round.gone, {}), pictures = round.pictures, ids_sent = ids_sent, sums = round.sums }
+end
+
+-- Agrees with the hub on every note and returns once that is done or
+-- failed: the passes of waitEvent, run here while the screen waits. With a
+-- note open it uses the client's connection, which stays; otherwise it opens
+-- one and closes it at the end. One attempt, no retries. While the pen is
+-- near the notes wait for it, as ever.
+-- opts, all optional: open_timeout, the seconds without any progress before
+-- the first welcome (connecting, the TLS handshake and the answer to hello
+-- each); limit, the seconds for the whole round; ids, the notes that go
+-- whole though they are the same; on_count(total, mac), called once the
+-- notes are compared, with how many go.
+-- Returns { ok = true, mac, total, sent, merged, unreadable, deleted,
+-- pictures, ids_sent, sums }, or the same with ok = false, kind and error.
+-- mac is the paired Mac that answered. sent counts the notes the hub
+-- answered, merged those that came back with changes made on the Mac, total
+-- also those that did not go. unreadable counts notes whose files broke
+-- after they were listed, and deleted the ones deleted on the Mac, as the
+-- notes list does (a book as one); total has neither. pictures counts the
+-- pictures that went. ids_sent: every note of ids was answered. sums: the
+-- hub compares fingerprints; one that does not cannot say that it holds
+-- changes made on the Mac. kind is not_paired, no_tls, connect (nobody
+-- answered), tls, cert_changed, unknown_mac, denied, lost (the connection
+-- broke, a picture did not go, or the hub does not answer) or time (limit).
+function SyncClient:sync(opts)
+    opts = opts or {}
+    local round = { notes = {}, gone = {}, pictures = 0, compares = 0, answers = 0, longest = 0,
+        on_count = opts.on_count, stop = self.now() + (opts.limit or math.huge),
+        -- asked: a hello has no welcome yet. hello_due: a whole note went
+        -- since the last hello. agreed: only pictures are left. answers
+        -- counts welcomes and answered notes, longest is the most of an
+        -- unfinished line that came. fresh: the connection is not one that
+        -- was ready before the round (_disconnect).
+        asked = true, hello_due = false, agreed = false, fresh = self.state ~= "ready" }
+    local was_on = self.enabled
+    self.round = round
+    -- What waited to go whole (send_saved) goes after the comparison, with
+    -- the notes asked for.
+    local ids = self.resend
+    for _, id in ipairs(opts.ids or {}) do
+        ids[#ids + 1] = id
+    end
+    round.ids, self.resend = ids, {}
+    if not was_on then
+        -- The Mac may have another address by now.
+        self.ip = nil
+        self:start()
+    end
+    local ok, result = pcall(function()
+        self:_run_round(opts.open_timeout or Tls.TIMEOUT)
+        return self:_round_result(round, opts.ids)
+    end)
+    self.round = nil
+    if not was_on then
+        local was_ready, unsent = self.was_ready, self.unsent
+        self:stop()
+        self.was_ready, self.unsent = was_ready, unsent and not (ok and result.ok)
+    end
+    if not ok then
+        error(result, 0)
+    end
+    return result
 end
 
 -- Short blocking connections.
@@ -1316,223 +1556,6 @@ function SyncClient.test_connection(opts)
     end
     link:close()
     return { ok = true, notes = type(welcome.known) == "table" and #welcome.known or 0, proto = welcome.proto, mac = mac }
-end
-
--- The id of the note in a note line from the hub, or nil.
-local function snapshot_id(msg)
-    local doc = msg.note
-    local id = type(doc) == "table" and type(doc.kobodraw) == "table" and doc.kobodraw.id
-    return type(id) == "string" and id or nil
-end
-
--- Sends the bytes of the pictures the hub lacks, `need` being the need list
--- of its welcome: those the store holds, and with `ids` only those of
--- these notes. They go on a files connection of their own (file_sync.lua).
--- stop: when to stop, in opts.now's seconds, or nil. A picture the hub
--- refuses is skipped. Returns how many went, and a failure { kind, error }
--- when the rest could not be sent.
-local function push_pictures(opts, mac, need, ids, stop)
-    local wanted
-    if ids then
-        wanted = {}
-        for _, id in ipairs(ids) do
-            wanted[id] = true
-        end
-    end
-    local todo = {}
-    for _, ref in ipairs(type(need) == "table" and need or {}) do
-        if type(ref) == "table" and type(ref.note) == "string" and type(ref.file) == "string"
-                and (not wanted or wanted[ref.note]) and opts.store:has_file(ref.note, ref.file) then
-            todo[#todo + 1] = ref
-        end
-    end
-    if not todo[1] then
-        return 0
-    end
-    local link, failure = Tls.open(opts.net, opts.host, tonumber(opts.port) or Protocol.DEFAULT_PORT, opts.macs,
-        opts.timeout or 3)
-    if not link then
-        return 0, { kind = "lost", error = failure.error or failure.kind }
-    end
-    local sent = 0
-    for _, ref in ipairs(todo) do
-        local left = stop and stop - opts.now() or math.huge
-        if left <= 0 then
-            failure = { kind = "time" }
-            break
-        end
-        link:settimeout(math.min(FileSync.STEP_TIMEOUT, left))
-        local ok
-        ok, failure = FileSync.put(link, mac.token, opts.store, ref)
-        if ok then
-            sent = sent + 1
-        elseif failure.kind ~= "refused" then
-            break
-        end
-        failure = nil
-    end
-    link:close()
-    return sent, failure
-end
-
--- Reads lines until the hub confirms the note `id`: an ack, or a note line
--- with its merged copy when the hub holds changes the tablet's copy lacks.
--- Merged copies of any note are folded into store, and take(entries) gets
--- the notes deleted on the Mac (deleted_entries). Other lines are
--- skipped. clock is { now, deadline }. Returns "ack", "merged" or
--- "deleted" (the note stays deleted there), or nil and a failure { kind,
--- error } where kind is lost, bad_reply or denied.
-local function await_confirmation(link, id, store, take, clock)
-    while true do
-        if clock.now() > clock.deadline then
-            return nil, { kind = "lost", error = "no answer in time" }
-        end
-        local msg, failure = read_message(link)
-        if not msg then
-            return nil, failure
-        end
-        if msg.t == "denied" then
-            return nil, { kind = "denied", error = tostring(msg.reason) }
-        end
-        local deleted = deleted_entries(msg)
-        if deleted then
-            take(deleted)
-        end
-        if msg.t == "ack" and msg.note == id then
-            return deleted and "deleted" or "ack"
-        end
-        if msg.t == "note" then
-            local nid = snapshot_id(msg)
-            if nid and store then
-                store:apply_remote(nid, { msg })
-            end
-            if nid == id then
-                return "merged"
-            end
-        end
-    end
-end
-
--- Sends notes to a paired Mac on a short blocking connection of its own,
--- one at a time, each confirmed by the hub before the next goes. opts:
--- net, host, port, macs, timeout (for opening) as for test_connection;
--- store; now() seconds; ids, the notes to send, or nil for every note the
--- hub lacks or holds an older copy of; on_count(total, mac) optional,
--- called once the welcome says how many notes go; limit optional, the
--- seconds all the notes may take together: when they are over the rest is
--- not sent and the kind is "time". Returns { ok = true,
--- mac, total, sent, merged, unreadable, deleted } or { ok = false, kind,
--- error, mac, total, sent, deleted } with the kinds of test_connection.
--- merged counts notes the hub answered with its merged copy, which is
--- folded into the tablet's note. Each note goes as it loads (Store:load),
--- so a file that broke after it was listed or checked is never sent;
--- unreadable counts those, which are left out of total like a note whose
--- file is gone. The notes deleted on the Mac go to Recently deleted before
--- anything is sent (DeletedNotes:on_welcome); deleted counts them as the
--- notes list does, a book as one, and total leaves out a note that was
--- sent and stays deleted there.
--- After the notes go the bytes of the pictures the hub lacks
--- (push_pictures), those of the notes just sent and any older ones;
--- `pictures` counts them, and the kind is "time" or "lost" when not all
--- went, so the caller tries again.
--- A denied token is removed from macs.
-function SyncClient.push_notes(opts)
-    local link, mac, welcome = open_session(opts)
-    if not link then
-        return mac
-    end
-    local store = opts.store
-    local result = { ok = true, mac = mac, sent = 0, merged = 0, unreadable = 0, deleted = 0 }
-    local gone = {}
-    local function count_gone(summaries)
-        for _, s in ipairs(summaries) do
-            gone[#gone + 1] = s
-        end
-        result.deleted = #Book.entries(gone, {})
-    end
-    local function take(entries)
-        if store.deleted then
-            count_gone(store.deleted:take(entries, mac.fingerprint))
-        end
-    end
-    local function fail(failure)
-        result.ok, result.kind, result.error = false, failure.kind, failure.error
-        return result
-    end
-    if store.deleted then
-        count_gone(store.deleted:on_welcome(welcome, mac.fingerprint))
-    end
-    local ids = opts.ids or Protocol.notes_to_resend(store:list(), welcome.known, nil)
-    result.total = #ids
-    if opts.on_count then
-        opts.on_count(#ids, mac)
-    end
-    link:settimeout(SyncClient.FETCH_TIMEOUT)
-    local stop = opts.limit and opts.now() + opts.limit
-    local shows_pictures = false
-    for _, id in ipairs(ids) do
-        local left = stop and stop - opts.now()
-        if left and left <= 0 then
-            link:close()
-            return fail({ kind = "time" })
-        elseif left then
-            link:settimeout(math.min(SyncClient.FETCH_TIMEOUT, left))
-        end
-        local note, __, kind = store:load(id)
-        local line = note and note_line(store:encode(note))
-        if not line then
-            result.total = result.total - 1
-            if kind ~= "missing" then
-                result.unreadable = result.unreadable + 1
-            end
-        else
-            local clock = { now = opts.now, deadline = math.min(stop or math.huge, opts.now() + SyncClient.FETCH_TOTAL) }
-            local ok, serr = link:send(line)
-            local answer, failure
-            if ok then
-                answer, failure = await_confirmation(link, id, store, take, clock)
-            else
-                failure = { kind = "lost", error = tostring(serr) }
-            end
-            if not answer then
-                link:close()
-                if failure.kind == "denied" then
-                    opts.macs:remove(mac.fingerprint)
-                end
-                return fail(failure)
-            end
-            if answer == "deleted" then
-                result.total = result.total - 1
-            else
-                result.sent = result.sent + 1
-                if answer == "merged" then
-                    result.merged = result.merged + 1
-                end
-                local page = note.page
-                shows_pictures = shows_pictures or page and page.picture ~= nil or note:file_ids()[1] ~= nil
-            end
-        end
-    end
-    link:close()
-    if welcome.files == true then
-        local need = welcome.need
-        if shows_pictures then
-            -- The hub says what it lacks of the notes just sent in the
-            -- welcome of a new connection.
-            local again, failed, now_welcome = open_session(opts)
-            if not again then
-                return fail(failed)
-            end
-            again:close()
-            need = now_welcome.need
-        end
-        local failure
-        result.pictures, failure = push_pictures(opts, mac, need, opts.ids, stop)
-        if failure then
-            return fail(failure)
-        end
-    end
-    return result
 end
 
 -- Largest report text the hub takes, in bytes.

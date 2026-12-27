@@ -60,13 +60,12 @@ local function new_canvas()
             if files[note_id .. "/" .. file_id] then return "/p", "png" end
         end,
     }
-    local sent, raw, snapshots = {}, {}, 0
+    local sent, raw = {}, {}
     local sync = {
         is_ready = function() return true end,
         blocked_reason = function() return nil end,
         send = function(_, msg) sent[#sent + 1] = msg return true end,
         send_raw = function(_, line) raw[#raw + 1] = line return true end,
-        send_snapshot = function() snapshots = snapshots + 1 end,
         send_all = function(_, msgs) for _, m in ipairs(msgs) do sent[#sent + 1] = m end end,
         files = { download = function() end },
         fetch_background = function() return nil, { kind = "missing" } end,
@@ -80,10 +79,7 @@ local function new_canvas()
         autosaver = { mark_dirty = function() end },
     }, Canvas)
     function c:sync_effects(effects)
-        for _, e in ipairs(effects) do
-            self.sync:send_all(Ink.change_messages(self.note.id, e))
-        end
-        self:sync_picture_order(effects)
+        self.sync:send_all(Ink.change_messages(self.note, effects))
     end
     function c:after_change() end
     function c:check_selection() end
@@ -91,7 +87,6 @@ local function new_canvas()
     function c:show_canvas() end
     function c:pen_near() return false end
     c.files, c.sent, c.raw = files, sent, raw
-    c.snapshots = function() return snapshots end
     return c
 end
 
@@ -108,7 +103,7 @@ T.case("a picture from bytes goes on top, centred and fitted, and can be undone"
     T.truthy(c.files["n1/" .. el.fileId])
     T.eq(c.note.files[el.fileId].mimeType, "image/png")
     T.eq(c.sent[#c.sent].t, "add")
-    T.eq(c.snapshots(), 0)
+    T.eq(c.sent[#c.sent].after, nil, "on top")
     c.note:undo()
     T.eq(#c.note.elements, 1)
     T.eq(c:add_image("not a picture"), nil)
@@ -195,7 +190,8 @@ T.case("the screen picture goes below everything and replaces the earlier one", 
     T.eq(pic.y, 50)
     T.eq(pic.width, 500)
     T.eq(pic.height, 300)
-    T.eq(c.snapshots(), 1)
+    T.eq(c.sent[#c.sent].t, "add")
+    T.eq(c.sent[#c.sent].after, "", "the hub puts it at the bottom too")
     T.truthy(c.raw[1]:find('"rev":1794390000123}\n', 1, true), c.raw[1])
     local taken = require("kobodraw.jsoncodec").decode(c.raw[1])
     T.eq(taken.t, "background")

@@ -180,7 +180,10 @@ local function main(ui)
         -- the free sheet, as the book's note always had).
         local saved = store:load(own)
         T.eq(#saved.elements, before + 2, "the stroke and its page stamp in the book's note")
-        T.truthy(require("kobodraw.book").ref_of(saved.elements[#saved.elements - 1]), "a page stamp")
+        -- The stamp lies above its stroke, on the hub too: the hub holds
+        -- the stroke from the moment the pen goes down.
+        T.truthy(require("kobodraw.book").ref_of(saved.elements[#saved.elements]), "a page stamp")
+        T.eq(saved.elements[#saved.elements - 1].type, "freedraw", "its stroke under it")
         local p1 = store:find_page(book, 1, require("kobodraw.flowing_page").layout(ui.document))
         T.truthy(p1, "page 1's note")
         T.eq(#store:load(p1).elements, 1, "one stroke in page 1's note")

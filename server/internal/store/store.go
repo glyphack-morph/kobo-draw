@@ -174,6 +174,18 @@ func (s *Store) List() []note.Summary {
 	return out
 }
 
+// Sums returns the fingerprint (note.Sum) of every note by id, the deleted
+// ones included.
+func (s *Store) Sums() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]string, len(s.notes))
+	for id, n := range s.notes {
+		out[id] = n.Sum()
+	}
+	return out
+}
+
 // Save returns the note's current state as the bytes of its file. It writes
 // them to disk atomically when the note was modified since the last write.
 // Saves run one at a time, so the file ends up with the newest copy.

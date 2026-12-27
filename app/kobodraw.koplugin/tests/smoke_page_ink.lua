@@ -621,11 +621,11 @@ T.case("notes sent before sleep or for another plugin: ink not saved yet is save
     p:onReaderReady()
     local SyncClient = require("kobodraw.sync")
     local shared = p.shared
-    local net, push, wifi = shared.net, SyncClient.push_notes, Env.NetworkMgr.wifi
+    local net, push, wifi = shared.net, SyncClient.sync, Env.NetworkMgr.wifi
     shared.net = { socket = net.socket, ssl = {} }
     shared.macs:add{ fingerprint = string.rep("ab", 32), token = "t", hub = "Studio", host = "192.168.1.20" }
     Env.NetworkMgr.wifi = true
-    SyncClient.push_notes = function()
+    SyncClient.sync = function()
         local page = store:book_pages(p:open_book())[3]
         on_disk = page and #store:load(page.id).elements
         return { ok = true, sent = 1, total = 1, mac = { hub = "Studio" } }
@@ -651,7 +651,7 @@ T.case("notes sent before sleep or for another plugin: ink not saved yet is save
     handlers.Suspend()
     T.eq(slept_with, 2, "saved and sent before the device sleeps")
     shared.settings:set("send_before_sleep", false)
-    SyncClient.push_notes, shared.net, Env.NetworkMgr.wifi = push, net, wifi
+    SyncClient.sync, shared.net, Env.NetworkMgr.wifi = push, net, wifi
     p:onCloseDocument()
     UIManager:close(r)
 end)

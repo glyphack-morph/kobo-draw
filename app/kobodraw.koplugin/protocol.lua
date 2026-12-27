@@ -1,14 +1,13 @@
 --[[
 Pure parts of the device to hub protocol: NDJSON framing, the first lines
 of a connection (hello, get_background), point batching for an open stroke,
-rate limiting, and the welcome comparison that decides which notes to
-resend. No KOReader or socket requires; time is always passed in as
-seconds.
+rate limiting, and the comparison that decides which notes the tablet and
+the hub do not agree on (notes_to_resend). No KOReader or socket requires;
+time is always passed in as seconds.
 ]]
 
 local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
-local Groups = require("kobodraw.groups")
 local codec = require("kobodraw.jsoncodec")
 
 local round = Geometry.round
@@ -24,7 +23,6 @@ Protocol.DEFAULT_PORT = 8788
 Protocol.BATCH_INTERVAL = 0.05
 Protocol.BATCH_POINTS = 16
 Protocol.VIEW_INTERVAL = 0.2
-Protocol.SNAPSHOT_INTERVAL = 60
 Protocol.MAX_LINE = 64 * 1024 * 1024
 
 -- First line of the stroke connection, with the token the tablet got when
@@ -168,13 +166,14 @@ function PointBuffer:push(x, y, p)
 end
 
 -- Points first..last relative to (x0, y0) and their pressures, rounded for
--- compact JSON.
+-- compact JSON as Excalidraw.freedraw rounds those of the finished stroke:
+-- the position first, then the offset.
 function PointBuffer:relative(first, last, x0, y0)
     local xs, ys, ps = self.xs, self.ys, self.ps
     local points, pressures = {}, {}
     for i = first, last do
         local n = i - first + 1
-        points[n] = { round(xs[i] - x0, 2), round(ys[i] - y0, 2) }
+        points[n] = { round(round(xs[i], 2) - x0, 2), round(round(ys[i], 2) - y0, 2) }
         pressures[n] = round(ps[i], 3)
     end
     return codec.array(points), codec.array(pressures)
@@ -213,34 +212,31 @@ function StrokeBatcher.new(interval, max_points)
     }, StrokeBatcher)
 end
 
--- Starts tracking a stroke. `header` holds id, color, width, seed,
--- updated (unix ms) and optionally groups (the stroke's groupIds, deepest
--- first); the stroke's origin is its first sample.
-function StrokeBatcher:start(note_id, header, now)
+-- Starts tracking a stroke. `el` is a freedraw with everything the finished
+-- stroke will have but its points (Excalidraw.piece makes both from it), so
+-- the hub's stroke draws as the tablet's; the stroke's origin is its first
+-- sample.
+function StrokeBatcher:start(note_id, el, now)
     self.open = true
     self.note_id = note_id
-    self.header = header
+    self.el = el
     self.sent = 0
     self.begun = false
     self.last_time = now
 end
 
 function StrokeBatcher:_message(source, last)
-    local h = self.header
+    local t = self.el
     if not self.begun then
         self.begun = true
         local xs, ys, ps = source:rounded(last)
         self.x0, self.y0 = xs[1], ys[1]
         self.sent = last
-        local el = Excalidraw.freedraw(h.id, h.color, h.width, xs, ys, ps, h.seed, h.updated)
-        if h.groups then
-            el.groupIds = Groups.copy(h.groups)
-        end
-        return { t = "begin", note = self.note_id, el = el }
+        return { t = "begin", note = self.note_id, el = Excalidraw.piece(t, t.id, xs, ys, ps, t.seed, t.updated) }
     end
     local points, pressures = source:relative(self.sent + 1, last, self.x0, self.y0)
     self.sent = last
-    return { t = "pts", note = self.note_id, id = h.id, points = points, pressures = pressures }
+    return { t = "pts", note = self.note_id, id = t.id, points = points, pressures = pressures }
 end
 
 -- Returns the next message due for the open stroke, or nil.
@@ -259,8 +255,9 @@ function StrokeBatcher:poll(now, source)
     return self:_message(source, source.count)
 end
 
--- Closes the stroke: returns the remaining messages, ending with end.
-function StrokeBatcher:finish(source)
+-- Closes the stroke, finished at `updated` (unix ms): returns the remaining
+-- messages, ending with end.
+function StrokeBatcher:finish(source, updated)
     if not self.open then
         return {}
     end
@@ -271,7 +268,7 @@ function StrokeBatcher:finish(source)
         end
     end
     if self.begun then
-        msgs[#msgs + 1] = { t = "end", note = self.note_id, id = self.header.id }
+        msgs[#msgs + 1] = { t = "end", note = self.note_id, id = self.el.id, updated = updated }
     end
     self.open = false
     return msgs
@@ -305,21 +302,35 @@ function Throttle:reset()
     self.last = -math.huge
 end
 
--- Ids of local notes the hub lacks or holds an older copy of, active note
--- first, then newest first. `locals` are summaries {id, updated}, `known`
--- is the welcome list.
+-- The one comparison of the tablet's notes with the hub's. `locals` are
+-- summaries { id, updated, sum (Note:sum), live }, live true for a note in
+-- memory, `known` is the welcome's list. Returns the ids of the notes to
+-- send whole, active note first, then newest first: those the hub lacks,
+-- those the tablet changed later, and those whose elements differ, whoever
+-- changed them (the hub answers with its merged copy). Second: the set of
+-- the ids both sides hold the same. A hub that gives no sums cannot say
+-- that it holds changes of the Mac's, so with it a live note always goes
+-- and no note counts as the same.
 function Protocol.notes_to_resend(locals, known, active_id)
     local hub = {}
     for _, k in ipairs(known or {}) do
         if type(k) == "table" and type(k.id) == "string" then
-            hub[k.id] = tonumber(k.updated) or 0
+            hub[k.id] = k
         end
     end
-    local out = {}
+    local out, same = {}, {}
     for _, n in ipairs(locals) do
-        local theirs = hub[n.id]
-        if theirs == nil or (n.updated or 0) > theirs then
+        local k = hub[n.id]
+        local differs
+        if k and k.sum and n.sum then
+            differs = k.sum ~= n.sum
+        else
+            differs = n.live
+        end
+        if not k or differs or (n.updated or 0) > (tonumber(k.updated) or 0) then
             out[#out + 1] = n
+        elseif k.sum then
+            same[n.id] = true
         end
     end
     table.sort(out, function(a, b)
@@ -334,7 +345,7 @@ function Protocol.notes_to_resend(locals, known, active_id)
     for i, n in ipairs(out) do
         ids[i] = n.id
     end
-    return ids
+    return ids, same
 end
 
 -- Reconnect delays in seconds: 1, 2, 5, then 10 for every later try.

@@ -48,11 +48,12 @@ function CanvasBook.install(Canvas)
     end
 
     -- Adds the page stamp of this session just above the canvas box `box`
-    -- of an element about to be added, when the note was opened from a
+    -- of an element being added, when the note was opened from a
     -- book and nothing got a stamp yet. The stamp is synced and shown. It
     -- opens an undo group, so the element joins its undo step: returns
     -- the stamp when the caller must end that group after adding the
-    -- element, otherwise nil.
+    -- element, otherwise nil. A caller with a group open already ends it
+    -- anyway.
     function Canvas:place_stamp(box)
         local ref = self.stamp_ref
         -- Only the book's own note gets stamps, not a page's note.

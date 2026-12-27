@@ -1,0 +1,73 @@
+[
+ {
+  "name": "empty",
+  "elements": [],
+  "sum": "0:811c9dc5"
+ },
+ {
+  "name": "one stroke",
+  "elements": [
+   {
+    "id": "s1",
+    "updated": 1794390000123
+   }
+  ],
+  "sum": "1:8713bb4b"
+ },
+ {
+  "name": "two, in order",
+  "elements": [
+   {
+    "id": "s1",
+    "updated": 1794390000123
+   },
+   {
+    "id": "r2",
+    "updated": 1794390005000
+   }
+  ],
+  "sum": "2:2398c22a"
+ },
+ {
+  "name": "two, other order",
+  "elements": [
+   {
+    "id": "r2",
+    "updated": 1794390005000
+   },
+   {
+    "id": "s1",
+    "updated": 1794390000123
+   }
+  ],
+  "sum": "2:f3ecfb70"
+ },
+ {
+  "name": "no updated time counts as 0",
+  "elements": [
+   {
+    "id": "t3",
+    "updated": 0
+   }
+  ],
+  "sum": "1:b95bf041"
+ },
+ {
+  "name": "excalidraw ids",
+  "elements": [
+   {
+    "id": "Xk3-_aB9qLmN0pQrStUvW",
+    "updated": 1766822400000
+   },
+   {
+    "id": "a",
+    "updated": 1
+   },
+   {
+    "id": "page_12_frame",
+    "updated": 1766822400999
+   }
+  ],
+  "sum": "3:01901e92"
+ }
+]

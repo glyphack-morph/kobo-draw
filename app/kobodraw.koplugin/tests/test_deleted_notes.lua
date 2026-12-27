@@ -345,13 +345,16 @@ local function sent_ids(conn)
     return table.concat(out, " ")
 end
 
-local function push(w, reply, only)
+-- A round of the sync with a hub that knows the notes `known` and says
+-- `deleted` at each welcome; answer as for Fakes.hub.
+local function push(w, known, deleted, answer, only)
     local sock, conn = Fakes.socket()
-    conn.inbox = reply
+    local hub = Fakes.hub(conn, { known = known, deleted = deleted, answer = answer })
     local t = 0
-    local result = SyncClient.push_notes{ net = { socket = sock, ssl = Fakes.ssl() }, host = Fakes.HOST, port = 8788,
-        macs = Fakes.macs(), timeout = 3, store = w.store, now = function() t = t + 1 return t end, ids = only }
-    return result, conn
+    sock.on_sleep = function(s) t = t + s end
+    local c = SyncClient.new{ socket = sock, ssl = Fakes.ssl(), macs = Fakes.macs(), now = function() return t end, store = w.store }
+    c:set_address(Fakes.HOST, 8788)
+    return c:sync({ ids = only }), conn, hub
 end
 
 T.case("Sync notes now: the welcome's deletions go before anything is sent, a newer note is sent again", function()
@@ -362,10 +365,9 @@ T.case("Sync notes now: the welcome's deletions go before anything is sent, a ne
     add(w.store, "p2", U, { book = BOOK, page = 2 })
     add(w.store, "marks", U, { book = BOOK, page = 3, empty = true })
     -- `gone` counts as unknown there: it is not sent, since it went first.
-    local result, conn = push(w, welcome({ { id = "newer", updated = U }, { id = "p1", updated = U }, { id = "p2", updated = U },
+    local result, conn = push(w, { { id = "newer", updated = U }, { id = "p1", updated = U }, { id = "p2", updated = U },
         { id = "marks", updated = U } }, { { id = "gone", updated = U, at = NOW }, { id = "newer", updated = U, at = NOW },
         { id = "p1", updated = U, at = NOW }, { id = "p2", updated = U, at = NOW }, { id = "marks", updated = U, at = NOW } })
-        .. '{"t":"ack","note":"newer","updated":' .. U + 9 .. "}\n")
     T.truthy(result.ok, tostring(result.error))
     T.eq(sent_ids(conn), "newer")
     T.eq(ids(w.store), "newer", "back on the Mac, it stays")
@@ -377,9 +379,14 @@ T.case("Sync notes now: an ack that says deleted, and a deletion while it sends"
     local w = world()
     add(w.store, "moved", U + 9)
     add(w.store, "other", U)
-    local result = push(w, welcome({ { id = "moved", updated = U }, { id = "other", updated = U } })
-        .. deleted_line({ id = "other", updated = U, at = NOW })
-        .. hub_line("ack", { note = "moved", updated = U + 9, deleted = NOW - 5 }))
+    -- The hub's next welcome says it of both too.
+    local deleted = {}
+    local result = push(w, { { id = "moved", updated = U }, { id = "other", updated = U } }, deleted, function()
+        deleted[1] = { id = "other", updated = U, at = NOW }
+        deleted[2] = { id = "moved", updated = U + 9, at = NOW - 5 }
+        return deleted_line({ id = "other", updated = U, at = NOW })
+            .. hub_line("ack", { note = "moved", updated = U + 9, deleted = NOW - 5 })
+    end)
     T.truthy(result.ok, tostring(result.error))
     T.eq(ids(w.trash), "moved other")
     T.eq(w.deleted.records.moved.at, NOW - 5)
@@ -388,9 +395,10 @@ T.case("Sync notes now: an ack that says deleted, and a deletion while it sends"
     T.eq(result.deleted, 2)
     -- One note sent alone.
     w.deleted:restore({ "moved" })
-    result = push(w, welcome({ { id = "moved", updated = U } }, { { id = "moved", updated = NOW, at = NOW } }), { "moved" })
+    result = push(w, { { id = "moved", updated = U } }, { { id = "moved", updated = NOW, at = NOW } }, nil, { "moved" })
     T.truthy(result.ok)
     T.eq(result.sent, 0)
+    T.eq(result.ids_sent, false)
     T.eq(result.deleted, 1)
 end)
 
@@ -398,12 +406,11 @@ T.case("a note put back on the Mac comes back with a sync, and a restored one is
     local w = world()
     add(w.store, "a", U)
     add(w.store, "b", U)
-    local both = { { id = "a", updated = U }, { id = "b", updated = U } }
-    push(w, welcome(both, { { id = "a", updated = U, at = NOW }, { id = "b", updated = U, at = NOW } }))
+    local function both() return { { id = "a", updated = U }, { id = "b", updated = U } } end
+    push(w, both(), { { id = "a", updated = U, at = NOW }, { id = "b", updated = U, at = NOW } })
     T.eq(ids(w.trash), "a b")
     w.deleted:restore({ "b" })
-    local result, conn = push(w, welcome(both, { { id = "b", updated = U, at = NOW } })
-        .. '{"t":"ack","note":"b","updated":' .. NOW / 1000 .. "}\n")
+    local result, conn = push(w, both(), { { id = "b", updated = U, at = NOW } })
     T.eq(ids(w.store), "a b")
     T.eq(sent_ids(conn), "b", "the one that came back by itself is no change")
     T.truthy(conn.sent:find('"restored":' .. string.format("%d", NOW + 1), 1, true), conn.sent)
@@ -415,7 +422,7 @@ T.case("a hub that knows nothing of deletions changes nothing", function()
     add(w.store, "a", U)
     add(w.store, "b", U)
     w.deleted:put({ "b" })
-    local result, conn = push(w, welcome({ { id = "b", updated = U } }) .. '{"t":"ack","note":"a","updated":' .. U .. "}\n")
+    local result, conn = push(w, { { id = "b", updated = U } })
     T.eq(result.sent, 1)
     T.eq(sent_ids(conn), "a")
     T.eq(ids(w.store) .. " / " .. ids(w.trash), "a / b")
@@ -459,7 +466,8 @@ T.case("with a note open: deletions at the welcome, live and by ack, once the pe
     T.eq(c.state, "ready", "the welcome does not wait")
     T.eq(ids(w.trash), "", "the files do")
     c.near = false
-    pass()
+    -- The index knows none of the notes yet: one is read in each pass.
+    for _ = 1, 6 do pass() end
     T.eq(ids(w.trash), "w1", "not the open note")
     T.eq(sent_ids(conn), "open")
 
