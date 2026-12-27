@@ -27,11 +27,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
-      - name: Hub tests
-        working-directory: server
-        run: go test ./...
       - name: Install LuaJIT
         run: sudo apt-get update && sudo apt-get install -y luajit
+      - name: Hub tests, some with the tablet's own code
+        working-directory: server
+        run: go test ./...
       - name: Fetch KOReader's sha2.lua for the pairing test
         run: git clone --depth 1 https://github.com/koreader/koreader-base vendor/koreader/base
       - name: Plugin tests

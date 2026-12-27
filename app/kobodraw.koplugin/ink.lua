@@ -940,6 +940,30 @@ end
 
 -- History.
 
+-- The elements with the ids in the set `going` are about to go for good:
+-- the ones the tablet cannot read (unread) name the elements next to them
+-- without those, so they keep their place.
+local function leave_unread(self, going)
+    if #self.unread == 0 then
+        return
+    end
+    local prev, last
+    for _, el in ipairs(self:document_elements()) do
+        if not going[el.id] then
+            if last then
+                last.before = el.id
+            end
+            last = self.unread_by_id[el.id]
+            if last then
+                last.after, last.before = prev, nil
+            end
+            prev = el.id
+        end
+    end
+end
+
+-- Takes the element `id` out of the drawing order. Returns its place and
+-- the copy the note held, or nil.
 local function remove_element(self, id)
     local pos = self:index_of(id)
     if not pos then
@@ -951,7 +975,7 @@ local function remove_element(self, id)
     if self.index then
         self.index:remove(el)
     end
-    return pos
+    return pos, el
 end
 
 -- Gives the element at `pos` a drawing order key between its neighbours'.
@@ -1027,49 +1051,61 @@ local function record_deleted(self, removed, added)
     end
 end
 
+-- Removes the elements `going` one by one, from the last with step -1,
+-- before `coming` are put in. Returns the copies the note held, which a
+-- change from the hub may have changed or taken away since, and the place
+-- of each of `going` (nil for one that was gone).
+local function take_out(self, going, coming, step)
+    local gone = {}
+    for _, el in ipairs(going) do
+        gone[el.id] = true
+    end
+    for _, el in ipairs(coming) do
+        gone[el.id] = nil
+    end
+    leave_unread(self, gone)
+    local held, places = {}, {}
+    for i = step > 0 and 1 or #going, step > 0 and #going or 1, step do
+        places[i], held[#held + 1] = remove_element(self, going[i].id)
+    end
+    return held, places
+end
+
 -- Runs a change forward: removes `removed`, then inserts `added`. The first
 -- run records positions so undo and redo restore the exact order. With
--- change.replace set, added elements go where the first removed one was.
+-- change.replace set, added elements go where the first removed one was, and
+-- undo and redo swap them where they are by then: changes from the hub may
+-- have moved them along, and an update line keeps the hub's place. Returns
+-- the effect { removed, added }, removed as take_out.
 local function run_forward(self, change)
     local first_run = change.removed_pos == nil
     change.removed_pos = change.removed_pos or {}
-    for i, el in ipairs(change.removed) do
-        change.removed_pos[i] = remove_element(self, el.id) or change.removed_pos[i]
+    local held, places = take_out(self, change.removed, change.added, 1)
+    for i in ipairs(change.removed) do
+        change.removed_pos[i] = places[i] or change.removed_pos[i]
     end
     if first_run then
         change.added_pos = {}
-        if type(change.at) == "table" then
-            for i, el in ipairs(change.added) do
-                change.added_pos[i] = insert_element(self, el, change.at[i])
-            end
-        else
-            local base = #self.elements + 1
-            if change.at then
-                base = change.at
-            elseif change.replace and change.removed_pos[1] then
-                base = change.removed_pos[1]
-            end
-            for i, el in ipairs(change.added) do
-                change.added_pos[i] = insert_element(self, el, base + i - 1)
-            end
+        local base = not change.at and change.replace and change.removed_pos[1] or change.at or #self.elements + 1
+        for i, el in ipairs(change.added) do
+            change.added_pos[i] = insert_element(self, el, type(base) == "table" and base[i] or base + i - 1)
         end
-        record_deleted(self, change.removed, change.added)
-        return
+    else
+        for i, el in ipairs(change.added) do
+            insert_element(self, el, change.replace and change.removed_pos[1] + i - 1 or change.added_pos[i])
+        end
     end
-    for i, el in ipairs(change.added) do
-        insert_element(self, el, change.added_pos[i])
-    end
-    record_deleted(self, change.removed, change.added)
+    record_deleted(self, held, change.added)
+    return { removed = held, added = change.added }
 end
 
 local function run_backward(self, change)
-    for i = #change.added, 1, -1 do
-        remove_element(self, change.added[i].id)
-    end
+    local held, places = take_out(self, change.added, change.removed, -1)
     for i = #change.removed, 1, -1 do
-        insert_element(self, change.removed[i], change.removed_pos[i])
+        insert_element(self, change.removed[i], change.replace and places[1] or change.removed_pos[i])
     end
-    record_deleted(self, change.added, change.removed)
+    record_deleted(self, held, change.removed)
+    return { removed = held, added = change.removed }
 end
 
 local function push_limited(stack, entry)
@@ -1140,8 +1176,7 @@ function Note:undo()
     local effects = {}
     for i = #entry, 1, -1 do
         local change = entry[i]
-        run_backward(self, change)
-        effects[#effects + 1] = { removed = change.added, added = change.removed }
+        effects[#effects + 1] = run_backward(self, change)
     end
     push_limited(self.redo_stack, entry)
     return effects
@@ -1155,8 +1190,7 @@ function Note:redo()
     end
     local effects = {}
     for _, change in ipairs(entry) do
-        run_forward(self, change)
-        effects[#effects + 1] = { removed = change.removed, added = change.added }
+        effects[#effects + 1] = run_forward(self, change)
     end
     push_limited(self.undo_stack, entry)
     return effects
@@ -1245,6 +1279,9 @@ function Note:delete_remote(ids, at)
         if self:highlight_copy(id) then
             -- KOReader decides whether a highlight goes.
             el, unread = nil, nil
+        end
+        if el or unread then
+            leave_unread(self, { [id] = true })
         end
         if el then
             remove_element(self, id)

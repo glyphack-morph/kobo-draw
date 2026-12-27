@@ -174,3 +174,17 @@ func TestTouch(t *testing.T) {
 		}
 	}
 }
+
+// stamps lists the elements as the sum counts them, highlight copies with
+// an h.
+func stamps(n *note.Note) string {
+	out := ""
+	for _, el := range n.Elements {
+		mark := ""
+		if note.IsHighlight(el) {
+			mark = "h"
+		}
+		out += fmt.Sprintf("%s%s@%d ", el.ID, mark, el.Updated)
+	}
+	return out
+}
