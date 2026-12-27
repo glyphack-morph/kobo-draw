@@ -837,6 +837,17 @@ end
 
 function SyncClient:_disconnect(reason)
     self.log("sync: disconnected:", reason)
+    local round = self.round
+    if round and not round.fresh and not round.failure then
+        -- The connection was open before the round and may have been dead
+        -- for long (the Mac slept): the round opens a new one, once.
+        round.fresh, round.asked = true, true
+        self:_drop()
+        self:_reset_backoff()
+        self:_set_state("offline")
+        self:_maybe_connect(self.now())
+        return
+    end
     self:_end_round("lost", reason)
     self:_drop()
     self.attempt = self.attempt + 1
@@ -1337,8 +1348,9 @@ function SyncClient:sync(opts)
         -- asked: a hello has no welcome yet. hello_due: a whole note went
         -- since the last hello. agreed: only pictures are left. answers
         -- counts welcomes and answered notes, longest is the most of an
-        -- unfinished line that came.
-        asked = true, hello_due = false, agreed = false }
+        -- unfinished line that came. fresh: the connection is not one that
+        -- was ready before the round (_disconnect).
+        asked = true, hello_due = false, agreed = false, fresh = self.state ~= "ready" }
     local was_on = self.enabled
     self.round = round
     -- What waited to go whole (send_saved) goes after the comparison, with
