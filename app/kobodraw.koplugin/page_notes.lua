@@ -866,7 +866,7 @@ function Pages:anchor_words(note)
     local old, new, at = {}, {}, {}
     for i, el in ipairs(note.elements) do
         if anchors[el] then
-            old[#old + 1], new[#new + 1], at[#at + 1] = el, WordAnchor.with(el, anchors[el], note:now_ms()), i
+            old[#old + 1], new[#new + 1], at[#at + 1] = el, WordAnchor.with(el, anchors[el]), i
         end
     end
     note:apply_quiet(Ink.change(old, new, true, at))
@@ -906,15 +906,17 @@ function Pages:fill_page(n, opts)
         return
     end
     if words then
-        add.touch = self:anchor_words(note)
-        if not (add.touch or add.anchor or add.picture) then
+        add.words = self:anchor_words(note)
+        if not (add.words or add.anchor or add.picture) then
             self.store:refresh_summary(note)
             return
         end
     end
-    local changed, err = self.store:fill_page(note, add, os.time())
+    local changed, err, send = self.store:fill_page(note, add, os.time())
     if changed then
-        self.plugin.shared.sync:send_saved(note.id)
+        if send then
+            self.plugin.shared.sync:send_saved(note.id)
+        end
         -- What the reader holds of the page is now older than the file.
         self.plugin:page_left(self.book, n)
     end
@@ -953,11 +955,29 @@ end
 -- How long the message of tell_unplaced shows, in seconds.
 PageNotes.UNPLACED_WAIT = 10
 
+local function tell_not_placed(count)
+    UIManager:nextTick(function()
+        UIManager:show(InfoMessage:new{ text = Messages.ink_not_placed(count), timeout = PageNotes.UNPLACED_WAIT })
+    end)
+end
+
+-- How many things in the note of another layout listed as `p` have no place
+-- in the layout shown: math.huge for all of them, when its ink is from before
+-- Draw kept the words or the text does not hold its page.
+local function unplaced(document, layout, p)
+    if p.empty then
+        return 0
+    end
+    if not (p.unplaced and p.anchor and FlowingPage.anchor_page(document, layout, p.anchor)) then
+        return math.huge
+    end
+    return p.unplaced
+end
+
 -- The reader shows the open book in `layout` (page_overlay.lua tells it):
 -- when it showed another one before in this session, so the font or the like
--- was just changed, and there is ink of other layouts that cannot show at
--- its words (from before Draw kept them), a message says that it is kept
--- and where. Never as a book is opened. The layout shown last is kept in
+-- was just changed, and notes of other layouts hold anything that cannot
+-- show in this one (unplaced), a message says that it is kept and where. Never as a book is opened. The layout shown last is kept in
 -- plugin.shared, which outlives the reader KOReader makes anew when it laid
 -- the book out again.
 function PageNotes.tell_unplaced(plugin, layout)
@@ -970,23 +990,51 @@ function PageNotes.tell_unplaced(plugin, layout)
     local key = book.id or book.file
     local before = shown[key]
     shown[key] = layout
-    if not before or before == layout then
-        return
-    end
-    local count = 0
+    local count, known = 0, {}
     for other, pages in pairs(plugin.shared.store:page_notes(book)) do
         if other ~= layout then
             for __, p in pairs(pages) do
-                if not p.empty and (p.placed or 0) == 0 then
+                local n = unplaced(plugin.ui.document, layout, p)
+                known[p.id] = n
+                if n > 0 then
                     count = count + 1
                 end
             end
         end
     end
-    if count > 0 then
-        UIManager:nextTick(function()
-            UIManager:show(InfoMessage:new{ text = Messages.ink_not_placed(count), timeout = PageNotes.UNPLACED_WAIT })
-        end)
+    plugin.shared.unplaced_known = known
+    if before and before ~= layout and count > 0 then
+        tell_not_placed(count)
+    end
+end
+
+-- The note `id` of the open book changed while its layout was not the one
+-- shown: in the canvas on the picture of its page (open_other), or by the
+-- hub. When it now holds more that cannot show in this layout than was known
+-- (tell_unplaced), the owner is told, for changes of the hub (`hub`) once per
+-- note until the layout changes, as they come one by one.
+function PageNotes.tell_gained(plugin, id, hub)
+    local known = plugin.shared.unplaced_known
+    local book = plugin:open_book()
+    if not (known and book and plugin.ui.document) then
+        return
+    end
+    local layout = FlowingPage.layout(plugin.ui.document)
+    if not layout or layout ~= (plugin.shared.layouts_shown or {})[book.id or book.file] then
+        return
+    end
+    for other, pages in pairs(plugin.shared.store:page_notes(book)) do
+        for __, p in pairs(pages) do
+            if p.id == id and other ~= layout then
+                local n = unplaced(plugin.ui.document, layout, p)
+                local more = n > (known[id] or 0)
+                known[id] = more and hub and math.huge or math.max(n, known[id] == math.huge and n or 0)
+                if more then
+                    tell_not_placed(1)
+                end
+                return
+            end
+        end
     end
 end
 
@@ -1141,22 +1189,36 @@ function PageNotes.open_sheet(plugin, how)
 end
 
 -- The page notes of `book` that hold ink, of every layout, the one written
--- last first: { id, n, layout ("" for fixed pages), placed, updated }.
+-- on last first: { id, n, layout ("" for fixed pages), placed, written }.
+-- Filling in a picture, a place or the highlights is no writing (Note:written).
+-- A note the index knows no time for, from before it had one, was written on
+-- at the latest when it last changed: it is read when that puts it first.
 local function written_pages(store, book)
     local out = {}
     for layout, pages in pairs(store:page_notes(book)) do
         for n, p in pairs(pages) do
             if not p.empty then
-                out[#out + 1] = { id = p.id, n = n, layout = layout, placed = p.placed, updated = p.updated or 0 }
+                out[#out + 1] = { id = p.id, n = n, layout = layout, placed = p.placed,
+                    written = p.written or (p.updated or 0) * 1000 + 999, known = p.written ~= nil }
             end
         end
     end
-    table.sort(out, function(a, b)
-        if a.updated ~= b.updated then
-            return a.updated > b.updated
+    local function later(a, b)
+        if a.written ~= b.written then
+            return a.written > b.written
         end
         return a.id > b.id
-    end)
+    end
+    table.sort(out, later)
+    while out[1] and not out[1].known do
+        local e = out[1]
+        local note = store:load(e.id, book)
+        e.known, e.written = true, note and note:written() or e.written
+        if note then
+            store:refresh_summary(note)
+        end
+        table.sort(out, later)
+    end
     return out
 end
 
@@ -1210,6 +1272,7 @@ function PageNotes.open_written(plugin)
     end)
     return true
 end
+
 -- Opens the note `id` of a page of a flowing book made with another
 -- layout (Notes in this book): on the picture of its page, or on white
 -- when it has none, and the owner is told why, placed as PageNotes.open
@@ -1231,7 +1294,10 @@ function PageNotes.open_other(plugin, id, how)
     note.view:set(how and how.whole and Geometry.Viewport.new(0, 0, 1)
         or PageNotes.view_for({ zoom = 1, oy = 0 }, note.page.w, note.page, Device.screen:getWidth(),
             PageNotes.side(plugin.shared.settings)))
-    plugin:open_note(id, { note = note, backdrop = backdrop, from_book = true })
+    plugin:open_note(id, { note = note, backdrop = backdrop, from_book = true, on_closed = function()
+        plugin:page_left(note.book, note.page.n)
+        PageNotes.tell_gained(plugin, id)
+    end })
     if not backdrop then
         tell(Messages.no_page_picture())
     end

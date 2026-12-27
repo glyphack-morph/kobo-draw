@@ -435,11 +435,12 @@ function Messages.page_pen(mode)
     return mode == "highlight" and _("The pen highlights the words it goes over.") or _("The pen writes on the page.")
 end
 
--- The font or the like was changed and ink of `n` pages does not know its
--- words, so it cannot show in the new layout (PageNotes.tell_unplaced).
+-- `n` pages of another layout hold something that has no place in the one
+-- shown: ink that does not know its word, or a picture
+-- (PageNotes.tell_unplaced, tell_gained).
 function Messages.ink_not_placed(n)
-    local first = n == 1 and _("Ink on 1 page was written with another layout and cannot follow the text.")
-        or T(_("Ink on %1 pages was written with another layout and cannot follow the text."), n)
+    local first = n == 1 and _("Some of what is on 1 page was written or placed with another layout and cannot follow the text.")
+        or T(_("Some of what is on %1 pages was written or placed with another layout and cannot follow the text."), n)
     return first .. " " .. _("It is kept: Draw > Notes in this book lists it, and it shows on the page again when the book has that layout again.")
 end
 

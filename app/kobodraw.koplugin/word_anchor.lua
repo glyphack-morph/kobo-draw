@@ -14,12 +14,20 @@ An element carries customData.kobodraw_at, one of
           (of a word split over two lines the part nearest the element),
     split = true for such a word (left out otherwise),
     side = "left" or "right" when the element lies in that margin of the
-           page or beside it: it follows its word up and down only and
-           keeps its distance from that edge (left out otherwise),
+           page or beside it, or in empty space far from its word: it
+           follows its word up and down only and keeps its distance from
+           that edge (left out otherwise),
     x, y = the element's x and y when this was written }
   { page = true, x, y }  no word was found (a page that is a picture): the
           element keeps its place on the page that holds the note's page
           anchor
+  { none = true, x, y }  the page has words but none near the element, and
+          it lies on something else, such as a note at the foot of the page
+          or a picture: nothing says where that is in another layout, so
+          the element shows in its own only and the owner is told
+An element without any anchor, added where its own layout does not show (in
+the canvas on the picture of its page, or on the Mac), goes with an anchored
+one of its note it was drawn onto or continues (places).
 The element's x and y are kept to see that it was moved since, here or on
 the Mac (stale): it still goes by its old word, with its new distance,
 until its own layout shows again and the word nearest to it is asked for.
@@ -27,7 +35,11 @@ customData travels with the element through undo, copies, the hub and
 Obsidian, so nothing else has to know of it.
 
 Excalidraw elements are never changed in place once they are in a note:
-with() gives a changed copy.
+with() gives a changed copy. Finding a word is no change of the drawing, so
+that copy keeps the element's updated time and version: it never wins a
+merge over an edit or a deletion made elsewhere meanwhile. An edit from
+elsewhere that comes without the anchor gets it back (carry); one lost all
+the same is found again when the element's layout shows.
 
 No KOReader requires.
 ]]
@@ -52,6 +64,9 @@ WordAnchor.SCALE_MIN, WordAnchor.SCALE_MAX = 0.5, 2
 -- Ink that touches no word goes with the ink before it when they are at
 -- most this many word heights apart (joins).
 WordAnchor.NEAR = 1.5
+-- Strokes of handwriting (written_on): lifted at most this many
+-- milliseconds apart, and at most this many word or stroke heights.
+WordAnchor.WRITING_MS, WordAnchor.WRITING_GAP = 2000, 0.75
 
 -- The kinds of element that follow a word. A picture's file belongs to
 -- the other note and a frame only marks a place, so they stay there.
@@ -78,7 +93,7 @@ function WordAnchor.of(el)
     if type(a) ~= "table" or not (num(a.x) and num(a.y)) then
         return nil
     end
-    if a.page == true then
+    if a.page == true or a.none == true then
         return a
     end
     local range = Book.anchor({ from = a.from, to = a.to })
@@ -103,23 +118,6 @@ function WordAnchor.loose(el)
     return a == nil or WordAnchor.stale(el, a)
 end
 
--- How many elements of a note have an anchor, stale or not, and how many
--- are loose.
-function WordAnchor.counts(note)
-    local placed, loose = 0, 0
-    for _, el in ipairs(note.elements) do
-        if WordAnchor.follows(el) then
-            local a = WordAnchor.of(el)
-            if a then
-                placed = placed + 1
-            end
-            if not a or WordAnchor.stale(el, a) then
-                loose = loose + 1
-            end
-        end
-    end
-    return placed, loose
-end
 
 -- Where to ask for the word of an element with the bounding box `box`
 -- { x1, y1, x2, y2 } on a page { w, h } with the text margins { left,
@@ -158,17 +156,57 @@ local function group_of(el)
     return type(el.groupIds) == "table" and el.groupIds[#el.groupIds] or nil
 end
 
+local function in_group(el, prev)
+    return el.containerId == prev.id or (group_of(el) and group_of(el) == group_of(prev)) or false
+end
+
+-- True for a stroke that marks the word { x, y, w, h } it goes by: a closed
+-- loop round the word's middle, or a line under or through it.
+local function marks(el, box, word)
+    local w, h = box[3] - box[1], box[4] - box[2]
+    if w > 3 * h and w >= min(0.8 * word[3], 1.5 * word[4]) then
+        return true
+    end
+    local last = el.points[#el.points]
+    local mx, my = word[1] + word[3] / 2, word[2] + word[4] / 2
+    return box[1] < mx and box[3] > mx and box[2] < my and box[4] > my
+        and w >= 0.6 * word[3] and h >= 0.6 * word[4]
+        and abs(last[1]) <= 0.4 * w and abs(last[2]) <= 0.6 * h
+end
+
+-- True when `el` goes on with the handwriting `prev` is part of: two pen
+-- strokes lifted shortly after one another, side by side on one line (or a
+-- dot over or under the other), neither a mark on its word.
+local function written_on(el, box, a, prev, prev_box, prev_a)
+    if el.type ~= "freedraw" or prev.type ~= "freedraw"
+            or not (el.points and el.points[1] and prev.points and prev.points[1])
+            or abs((tonumber(el.updated) or 0) - (tonumber(prev.updated) or 0)) > WordAnchor.WRITING_MS then
+        return false
+    end
+    local h = box[4] - box[2]
+    local reach = WordAnchor.WRITING_GAP * max(a.box[4], h, prev_box[4] - prev_box[2])
+    if gap(box[1], box[3], prev_box[1], prev_box[3]) > reach then
+        return false
+    end
+    local dot = max(h, box[3] - box[1]) <= 0.35 * a.box[4]
+    if gap(box[2], box[4], prev_box[2], prev_box[4]) > (dot and reach or 0) then
+        return false
+    end
+    return not marks(el, box, a.box) and not marks(prev, prev_box, prev_a.box)
+end
+
 -- True when the element `el` (bounding box `box`, the anchor `a` found for
 -- it) goes with the element before it (`prev`, `prev_box`, `prev_a`),
 -- by the same word: they are grouped, or `el` is the text of the shape
--- `prev`, or both touch no word and lie close together. So a remark
--- written in the margin or in empty space stays in one piece, while marks
+-- `prev`, or both touch no word and lie close together, or both are strokes
+-- of one line of handwriting (written_on). So a remark written in the
+-- margin, in empty space or over the text stays in one piece, while marks
 -- on words next to each other each follow their own.
 function WordAnchor.joins(el, box, a, prev, prev_box, prev_a)
-    if a.page or prev_a.page then
+    if not (a.box and prev_a.box) then
         return false
     end
-    if el.containerId == prev.id or (group_of(el) and group_of(el) == group_of(prev)) then
+    if in_group(el, prev) or written_on(el, box, a, prev, prev_box, prev_a) then
         return true
     end
     local near = WordAnchor.NEAR * a.box[4]
@@ -177,12 +215,88 @@ function WordAnchor.joins(el, box, a, prev, prev_box, prev_a)
         and gap(box[2], box[4], prev_box[2], prev_box[4]) <= near
 end
 
+-- True when an element without an anchor (bounding box `box`) goes with the
+-- anchored one `donor`: grouped or its text, drawn onto it, or close to it
+-- with both off the donor's word. On a page without words every element
+-- keeps its place on the page.
+local function borrows(el, box, donor, donor_box, a)
+    if a.page or in_group(el, donor) or in_group(donor, el) then
+        return true
+    end
+    local gx = gap(box[1], box[3], donor_box[1], donor_box[3])
+    local gy = gap(box[2], box[4], donor_box[2], donor_box[4])
+    if gx == 0 and gy == 0 then
+        return true
+    end
+    local near = WordAnchor.NEAR * a.box[4]
+    return gx <= near and gy <= near and not touches(box, a.box) and not touches(donor_box, a.box)
+end
+
+-- The anchor each element of a note goes by in another layout: its own, or
+-- that of an element it goes with when it has none (borrows; one that goes
+-- with such an element too). Returns { [element] = anchor } and how many
+-- things of the owner's have no place there: such elements, pictures and
+-- the like. Frames only mark a place and are not counted.
+function WordAnchor.places(note)
+    local at, lost, bare, donors = {}, 0, {}, {}
+    for _, el in ipairs(note.elements) do
+        if WordAnchor.follows(el) then
+            local a = WordAnchor.of(el)
+            if not a then
+                bare[#bare + 1] = el
+            elseif a.none then
+                lost = lost + 1
+            else
+                at[el] = a
+                donors[#donors + 1] = el
+            end
+        elseif el.type ~= "frame" and not Highlights.is(el) then
+            lost = lost + 1
+        end
+    end
+    if not donors[1] then
+        return at, lost + #bare
+    end
+    for _, el in ipairs(bare) do
+        local box = note:bbox(el)
+        for i = #donors, 1, -1 do
+            local donor = donors[i]
+            if borrows(el, box, donor, note:bbox(donor), at[donor]) then
+                at[el] = at[donor]
+                donors[#donors + 1] = el
+                break
+            end
+        end
+        if not at[el] then
+            lost = lost + 1
+        end
+    end
+    return at, lost
+end
+
+-- How many elements of a note have a place in other layouts (places), how
+-- many are loose, and how many have no place.
+function WordAnchor.counts(note)
+    local at, lost = WordAnchor.places(note)
+    local placed, loose = 0, 0
+    for _, el in ipairs(note.elements) do
+        if at[el] then
+            placed = placed + 1
+        end
+        if WordAnchor.loose(el) then
+            loose = loose + 1
+        end
+    end
+    return placed, loose, lost
+end
+
 -- The anchor for an element from what was found: word = { from, to, box,
--- split, side }, another element's anchor (joins), or nil for no word.
+-- split, side }, another element's anchor (joins), false for ink that lies
+-- on something else than words, or nil for a page without words.
 function WordAnchor.make(el, word)
     local at = { x = Geometry.round(el.x, 2), y = Geometry.round(el.y, 2) }
     if not word then
-        at.page = true
+        at[word == false and "none" or "page"] = true
         return codec.object(at)
     end
     local b = word.box
@@ -202,11 +316,24 @@ local function custom_with(el, anchor)
     return codec.object(custom)
 end
 
--- A newer copy of an element of a note with `anchor` (nil for none).
-function WordAnchor.with(el, anchor, now_ms)
-    local copy = Excalidraw.revised(el, now_ms)
+-- A copy of an element of a note with `anchor`, of the same version.
+function WordAnchor.with(el, anchor)
+    local copy = setmetatable({}, getmetatable(el))
+    for k, v in pairs(el) do
+        copy[k] = v
+    end
     copy.customData = custom_with(el, anchor)
     return copy
+end
+
+-- `el`, a copy from elsewhere that takes the place of `old` in a note and
+-- is in none yet, keeps the anchor of `old` when it has none, in place.
+-- Moved since, it is stale and still goes by its old word.
+function WordAnchor.carry(old, el)
+    local a = WordAnchor.of(old)
+    if a and WordAnchor.follows(el) and not WordAnchor.of(el) then
+        el.customData = custom_with(el, a)
+    end
 end
 
 -- Gives a new element that is in no note yet its anchor, in place.

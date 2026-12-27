@@ -666,19 +666,38 @@ end
 -- anchor the xpointer of where the page started in the text (from of
 -- Book.anchor, without the text, which the index need not hold; flowing
 -- books only) and anchor_to that of the next page's start, empty as
--- is_empty, placed and loose how many elements follow a word of the text
--- and how many still have to be tied to one (WordAnchor.counts; flowing
--- books only).
+-- is_empty, written when the owner last wrote or changed something in it
+-- (the newest updated time of its elements, in milliseconds; nil without
+-- any), and placed, loose and unplaced how many elements have a place in
+-- other layouts, how many still have to be tied to a word and how many
+-- things have no place there (WordAnchor.counts; flowing books only).
 function Note:summary()
     local book = self.book and { id = self.book.id, file = self.book.file } or nil
     local page = self.page or {}
-    local placed, loose
+    local placed, loose, unplaced
     if page.layout then
-        placed, loose = WordAnchor.counts(self)
+        placed, loose, unplaced = WordAnchor.counts(self)
     end
     return { id = self.id, name = self.name, created = self.created, updated = self.updated, files = self:file_ids(),
         book = book, page = page.n, layout = page.layout, picture = page.picture, anchor = page.anchor and page.anchor.from,
-        anchor_to = page.anchor and page.anchor.to, placed = placed, loose = loose, empty = self:is_empty() }
+        anchor_to = page.anchor and page.anchor.to, placed = placed, loose = loose, unplaced = unplaced,
+        written = self:written(), empty = self:is_empty() }
+end
+
+-- When something of the owner's was last written or changed in the note, in
+-- milliseconds, or nil. The note's own time also changes when the program
+-- fills in its page block or the page's highlights.
+function Note:written()
+    local last
+    for _, el in ipairs(self.elements) do
+        if not Highlights.is(el) then
+            last = math.max(last or 0, updated_of(el))
+        end
+    end
+    for _, entry in ipairs(self.unread) do
+        last = math.max(last or 0, updated_of(entry.el))
+    end
+    return last
 end
 
 -- True when the note holds nothing of the owner's: no element (also none
@@ -1182,6 +1201,7 @@ function Note:put_remote(el)
     end
     Excalidraw.complete(el)
     if old then
+        WordAnchor.carry(old, el)
         self.elements[self:index_of(el.id)] = el
         self.by_id[el.id] = el
         self.keys[el], self.keys[old] = self.keys[old], nil
@@ -1333,6 +1353,9 @@ function Note:merge_document(t)
                     keep(own, old ~= nil, entry)
                 end
             elseif not gone(item.el) then
+                if old and item.ok then
+                    WordAnchor.carry(old, item.el)
+                end
                 keep(item.ok and Excalidraw.complete(item.el) or item.el, item.ok,
                     { el = item.el, after = item.after, before = item.before })
             end

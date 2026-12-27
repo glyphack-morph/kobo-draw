@@ -130,6 +130,10 @@ local function shared()
     store.on_hub_change = function(note)
         if note.page then
             PageOverlay.changed(note.book, note.page.n)
+            local reader = PluginShare.kobodraw and PluginShare.kobodraw.reader
+            if reader then
+                PageNotes.tell_gained(reader, note.id, true)
+            end
         end
     end
     DeletedNotes.attach(store, {
@@ -224,6 +228,10 @@ function KoboDraw:init()
         self.highlight_pages = HighlightPages.new(self)
     end
     PageOverlay.attach(self:page_notes_opts())
+    -- The plugin's instance in the open reader, for changes from the hub.
+    if self.ui and self.ui.document then
+        self.shared.reader = self
+    end
     SleepSend.install(function(say) self:send_before_sleep(say) end)
 end
 
@@ -340,6 +348,9 @@ end
 -- The reader gives up the pen (what it wrote on the page is saved first).
 function KoboDraw:onCloseWidget()
     PageNotes.detach(self)
+    if self.shared.reader == self then
+        self.shared.reader = nil
+    end
 end
 
 -- The book closes: after the pen's ink is saved, the pages with
@@ -1111,7 +1122,8 @@ end
 -- PageBackdrop: the document page drawn under the ink, which the canvas
 -- frees when it closes), note (the note `id` already in memory, such as a
 -- page note not on disk yet: it is not loaded again), pages (the pages a
--- page canvas turns, page_notes.lua). The canvas keeps
+-- page canvas turns, page_notes.lua), on_closed (called when the canvas
+-- closed and saved). The canvas keeps
 -- opts as open_opts, so a speed test can open the note again the same way
 -- (test_opts).
 function KoboDraw:open_note(id, opts)
@@ -1158,6 +1170,7 @@ function KoboDraw:open_note(id, opts)
         settings = s.settings,
         rotation_before = opts.rotation,
         on_notes = function(rotation) self:show_browser(rotation) end,
+        on_closed = opts.on_closed,
         on_exit = not from_book and function() self:show_home() end or nil,
         on_menu = self:menu_opener(),
         on_share = function(shared_note, ids) self:share(shared_note, ids) end,

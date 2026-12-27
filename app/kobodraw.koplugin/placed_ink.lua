@@ -21,7 +21,10 @@ so who paints keeps the result while the page shows.
 local logger = require("logger")
 local time = require("ui/time")
 
+local Excalidraw = require("kobodraw.excalidraw")
 local FlowingPage = require("kobodraw.flowing_page")
+local Geometry = require("kobodraw.geometry")
+local Highlights = require("kobodraw.highlights")
 local Ink = require("kobodraw.ink")
 local WordAnchor = require("kobodraw.word_anchor")
 
@@ -29,25 +32,44 @@ local PlacedInk = {}
 
 -- The notes of other layouts whose ink may lie on `page` of the layout
 -- shown, named `layout`: those with ink that knows its word and whose own
--- page's text meets this page, { id, n (its own page), updated } in the
--- order of their ids. `notes` is Store:page_notes of the book. Empty for a
--- book with fixed pages (layout nil).
-function PlacedInk.candidates(document, layout, notes, page)
+-- page's text meets this page, { id, n (its own page), stamp (another one
+-- when its ink or what is known of it changed), note (see held) } in the
+-- order of their ids. `notes` is Store:page_notes of the book. held
+-- (optional): notes in memory that could not be saved yet, { id, n, layout,
+-- note } each, which count instead of the stored ones. Empty for a book with
+-- fixed pages (layout nil).
+function PlacedInk.candidates(document, layout, notes, page, held)
     local out = {}
     if not layout then
         return out
     end
+    local function add(p, n, note)
+        if (p.placed or 0) == 0 or not p.anchor then
+            return
+        end
+        local a = FlowingPage.anchor_page(document, layout, p.anchor)
+        -- Without an end it was the last page of the book.
+        local b = a and a <= page and (p.anchor_to
+            and FlowingPage.anchor_page(document, layout, p.anchor_to) or document:getPageCount())
+        if b and page <= b then
+            -- A word found is no change of the note (WordAnchor.with).
+            local stamp = string.format("%s/%s/%s/%s", tostring(p.updated), tostring(p.placed), tostring(p.loose),
+                note and "held" or "")
+            out[#out + 1] = { id = p.id, n = n, stamp = stamp, note = note }
+        end
+    end
+    local in_memory = {}
+    for _, h in ipairs(held or {}) do
+        in_memory[h.id] = true
+        if h.layout ~= layout then
+            add(h.note:summary(), h.n, h.note)
+        end
+    end
     for other, pages in pairs(notes) do
         if other ~= layout then
             for n, p in pairs(pages) do
-                if (p.placed or 0) > 0 and p.anchor then
-                    local a = FlowingPage.anchor_page(document, layout, p.anchor)
-                    -- Without an end it was the last page of the book.
-                    local b = a and a <= page and (p.anchor_to
-                        and FlowingPage.anchor_page(document, layout, p.anchor_to) or document:getPageCount())
-                    if b and page <= b then
-                        out[#out + 1] = { id = p.id, n = n, updated = p.updated }
-                    end
+                if not in_memory[p.id] then
+                    add(p, n)
                 end
             end
         end
@@ -61,7 +83,7 @@ end
 function PlacedInk.key(list)
     local parts = {}
     for i, c in ipairs(list) do
-        parts[i] = c.id .. "@" .. tostring(c.updated)
+        parts[i] = c.id .. "@" .. c.stamp
     end
     return table.concat(parts, " ")
 end
@@ -82,9 +104,9 @@ local function load(store, book, list, cache)
     local notes, kept = {}, {}
     for _, c in ipairs(list) do
         local e = cache[c.id]
-        if not (e and e.updated == c.updated) then
-            local note = store:load(c.id, book)
-            e = note and note.page and { note = note, updated = c.updated } or nil
+        if not (e and e.stamp == c.stamp and (not c.note or e.note == c.note)) then
+            local note = c.note or store:load(c.id, book)
+            e = note and note.page and { note = note, stamp = c.stamp } or nil
         end
         if e then
             kept[c.id] = e
@@ -100,12 +122,46 @@ local function load(store, book, list, cache)
     return notes
 end
 
+-- Ink that goes with one word (t.a) and would lie off the page, such as a
+-- long remark in the space after a chapter whose end is now at the bottom of
+-- a page, moves back onto it as one piece. Ink beside the page stays there.
+local function keep_on_page(placed, to)
+    local groups = {}
+    for i, p in ipairs(placed) do
+        local a = p.t.a
+        if a.box then
+            local key = p.t.note.id .. "\n" .. a.from .. "\n" .. a.to
+            local g = groups[key] or { side = a.side ~= nil }
+            groups[key] = g
+            g.box = Geometry.box_union(g.box, Ink.element_bbox(p.el))
+            g[#g + 1] = i
+        end
+    end
+    local function shift(a, b, size)
+        local mid = (a + b) / 2
+        if mid >= 0 and mid < size then
+            return 0
+        end
+        return b - a > size and -a or (mid < 0 and -a or size - b)
+    end
+    for _, g in pairs(groups) do
+        local b = g.box
+        local dx = g.side and 0 or shift(b[1], b[3], to.w)
+        local dy = shift(b[2], b[4], to.h)
+        if dx ~= 0 or dy ~= 0 then
+            for _, i in ipairs(g) do
+                placed[i].el = Excalidraw.moved(placed[i].el, dx, dy)
+            end
+        end
+    end
+end
+
 local function place(cre, todo, to)
-    local out, boxes = {}, {}
+    local placed, boxes = {}, {}
     for _, t in ipairs(todo) do
         local a = t.a
         if a.page then
-            out[#out + 1] = WordAnchor.placed(t.el, a, nil, nil, t.note.page, to, t.note.id)
+            placed[#placed + 1] = { t = t, el = WordAnchor.placed(t.el, a, nil, nil, t.note.page, to, t.note.id) }
         else
             local key = a.from .. "\n" .. a.to
             if boxes[key] == nil then
@@ -113,9 +169,15 @@ local function place(cre, todo, to)
             end
             local b = boxes[key]
             if b then
-                out[#out + 1] = WordAnchor.placed(t.el, a, b[1], b[2] ~= nil, t.note.page, to, t.note.id)
+                placed[#placed + 1] = { t = t,
+                    el = WordAnchor.placed(t.el, a, b[1], b[2] ~= nil, t.note.page, to, t.note.id) }
             end
         end
+    end
+    keep_on_page(placed, to)
+    local out = {}
+    for i, p in ipairs(placed) do
+        out[i] = p.el
     end
     return out
 end
@@ -136,8 +198,9 @@ function PlacedInk.note(document, layout, store, book, page, list, cache, debug)
     local t0 = time.now()
     local todo = {}
     for _, note in ipairs(load(store, book, list, cache)) do
+        local at = WordAnchor.places(note)
         for _, el in ipairs(note.elements) do
-            local a = WordAnchor.follows(el) and WordAnchor.of(el)
+            local a = at[el]
             if a and page_of(document, layout, note, a) == page then
                 todo[#todo + 1] = { el = el, a = a, note = note }
             end
@@ -164,21 +227,20 @@ function PlacedInk.note(document, layout, store, book, page, list, cache, debug)
 end
 
 -- The page of the layout shown where the ink written last in the note `id`
--- of another layout lies, or nil when none of it has a place.
+-- of another layout lies, or nil when that has no place there.
 function PlacedInk.last_page(document, layout, store, book, id)
     local note = store:load(id, book)
     if not (note and note.page) then
         return nil
     end
-    for i = #note.elements, 1, -1 do
-        local el = note.elements[i]
-        local a = WordAnchor.follows(el) and WordAnchor.of(el)
-        local page = a and page_of(document, layout, note, a)
-        if page then
-            return page
+    local last
+    for _, el in ipairs(note.elements) do
+        if not Highlights.is(el) and not (last and (tonumber(el.updated) or 0) < (tonumber(last.updated) or 0)) then
+            last = el
         end
     end
-    return nil
+    local a = last and WordAnchor.places(note)[last]
+    return a and page_of(document, layout, note, a) or nil
 end
 
 return PlacedInk

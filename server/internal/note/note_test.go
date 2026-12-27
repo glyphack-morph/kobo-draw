@@ -173,6 +173,36 @@ func TestMergeKeepsTheNewerCopyOfEachElement(t *testing.T) {
 	}
 }
 
+// The tablet finds the word old ink lies at and writes it into customData
+// without a new updated time (word_anchor.lua): the hub takes it on a tie,
+// and an edit or a deletion made on the Mac meanwhile stays.
+func TestMergeFoundWordNeverBeatsAnEdit(t *testing.T) {
+	word := json.RawMessage(`{"kobodraw_at":{"from":"/a.1","to":"/a.2"}}`)
+	hub := note.New(noteID, "n", 100)
+	hub.Elements = []excalidraw.Element{box(t, "a", 40), box(t, "b", 20), box(t, "c", 20)}
+	hub.Elements[0].X = 9
+	hub.Delete([]string{"b"})
+	tablet := note.New(noteID, "n", 100)
+	tablet.Elements = []excalidraw.Element{box(t, "a", 20), box(t, "b", 20), box(t, "c", 20)}
+	for i := range tablet.Elements {
+		tablet.Elements[i].CustomData = word
+	}
+	if _, err := hub.Merge(tablet); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(hub); got != "a c " {
+		t.Fatalf("elements %q", got)
+	}
+	a, _ := hub.Element("a")
+	c, _ := hub.Element("c")
+	if a.X != 9 || a.Updated != 40 {
+		t.Errorf("the edit was undone: x %v updated %d", a.X, a.Updated)
+	}
+	if string(c.CustomData) != string(word) || c.Updated != 20 {
+		t.Errorf("customData %s updated %d", c.CustomData, c.Updated)
+	}
+}
+
 func TestMergeKeepsNamedFrame(t *testing.T) {
 	hub := note.New(noteID, "Places", 100)
 	name := "Budget"

@@ -59,11 +59,13 @@ T.case("an anchor is written into customData beside what is there, and read back
     T.eq(a.side, nil)
     T.falsy(WordAnchor.stale(back, a))
     T.falsy(WordAnchor.loose(back))
-    local newer = WordAnchor.with(el, WordAnchor.make(el, nil), 99)
-    T.eq(WordAnchor.of(newer).page, true, "no word: the page")
-    T.truthy(newer.version > el.version and newer ~= el, "a changed copy")
+    local copy = WordAnchor.with(el, WordAnchor.make(el, nil))
+    T.eq(WordAnchor.of(copy).page, true, "no word: the page")
+    T.truthy(copy ~= el, "a copy")
+    T.same({ copy.updated, copy.version, copy.versionNonce }, { el.updated, el.version, el.versionNonce },
+        "of the same version: finding a word is no edit")
     T.eq(WordAnchor.of(el).from, "/body/p[1]/text().5", "the element itself as it was")
-    T.eq(WordAnchor.of(WordAnchor.with(el, nil, 99)), nil, "taken out")
+    T.eq(WordAnchor.of(WordAnchor.with(el, nil)), nil, "taken out")
 end)
 
 T.case("a bad anchor is none, never an error", function()
@@ -85,7 +87,7 @@ T.case("a bad anchor is none, never an error", function()
     for _, custom in ipairs({ codec.null, "text", 5 }) do
         el.customData = custom
         T.eq(WordAnchor.of(el), nil)
-        T.truthy(WordAnchor.of(WordAnchor.with(el, WordAnchor.make(el, word()), 5)), "one can still be written")
+        T.truthy(WordAnchor.of(WordAnchor.with(el, WordAnchor.make(el, word()))), "one can still be written")
     end
 end)
 
@@ -172,7 +174,7 @@ T.case("a moved element is stale and still goes by its old word, with its new di
     T.same(b, { 290, 450, 360, 490 })
 end)
 
-T.case("counts: how much ink follows a word and how much is loose; highlights, pictures and frames are neither", function()
+T.case("counts: how much ink follows a word, how much is loose and what has no place; a picture has none, highlights and frames do not count", function()
     local note = Ink.new_note{ id = "n", elements = {} }
     local one = loop()
     WordAnchor.fresh(one, WordAnchor.make(one, word()))
@@ -183,9 +185,52 @@ T.case("counts: how much ink follows a word and how much is loose; highlights, p
     hl.customData = codec.object({ [Highlights.FIELD] = { pos0 = "a", pos1 = "b" } })
     note:apply(Ink.change({}, { one, two, three, hl, X.image("i1", "file", 0, 0, 10, 10, 1, 1),
         X.frame("f1", "Here", 0, 0, 10, 10, 1, 1) }))
-    local placed, loose = WordAnchor.counts(note)
+    local placed, loose, unplaced = WordAnchor.counts(note)
     T.eq(placed, 2)
     T.eq(loose, 2)
+    T.eq(unplaced, 2, "the rectangle far from them and the picture")
+end)
+
+T.case("places: ink without a word goes with ink it was drawn onto or a remark it goes on with, else it has none", function()
+    local note = Ink.new_note{ id = "n", elements = {} }
+    local mark = loop()
+    WordAnchor.fresh(mark, WordAnchor.make(mark, word()))
+    local remark = stroke("s2", { { 620, 405 }, { 630, 415 } })
+    WordAnchor.fresh(remark, WordAnchor.make(remark, word({ side = "right", box = { 500, 400, 50, 20 } })))
+    -- Added elsewhere: onto the loop, on with the remark twice, a loop round
+    -- the next word, and one on nothing.
+    local onto = stroke("s3", { { 150, 220 }, { 300, 260 } })
+    local on, further = stroke("s4", { { 650, 405 }, { 660, 415 } }), stroke("s5", { { 685, 405 }, { 695, 415 } })
+    local next_word = stroke("s6", { { 170, 190 }, { 230, 190 }, { 230, 215 }, { 170, 215 }, { 170, 190 } })
+    local far = stroke("s7", { { 300, 600 }, { 340, 640 } })
+    note:apply(Ink.change({}, { mark, remark, next_word, far, on, further, onto }))
+    local at, lost = WordAnchor.places(note)
+    T.eq(at[onto], WordAnchor.of(mark))
+    T.eq(at[on], WordAnchor.of(remark))
+    T.eq(at[further], WordAnchor.of(remark), "one after the other")
+    T.eq(at[next_word], nil, "a mark on another word is not guessed at")
+    T.eq(at[far], nil)
+    T.eq(lost, 2)
+    -- Ink on something that is no word has no place and is not asked for again.
+    local none = WordAnchor.with(far, WordAnchor.make(far, false))
+    T.eq(WordAnchor.of(round_trip(none)).none, true)
+    T.falsy(WordAnchor.loose(none))
+    T.truthy(WordAnchor.loose(X.moved(none, 5, 0, 9)), "until it is moved")
+end)
+
+T.case("carry: an edit from elsewhere without the anchor keeps the one of the copy it replaces", function()
+    local old = loop()
+    WordAnchor.fresh(old, WordAnchor.make(old, word()))
+    local edit = X.moved(loop(), 0, 60, 9)
+    edit.customData = codec.object({ mine = "kept" })
+    WordAnchor.carry(old, edit)
+    T.eq(WordAnchor.of(edit).from, WordAnchor.of(old).from)
+    T.eq(edit.customData.mine, "kept")
+    T.truthy(WordAnchor.loose(edit), "moved, so its word is asked for again")
+    local own = loop()
+    WordAnchor.fresh(own, WordAnchor.make(own, nil))
+    WordAnchor.carry(old, own)
+    T.eq(WordAnchor.of(own).page, true, "its own stays")
 end)
 
 T.case("joins: remarks off the words stay in one piece, marks on words do not", function()
@@ -211,4 +256,35 @@ T.case("joins: remarks off the words stay in one piece, marks on words do not", 
     T.falsy(WordAnchor.joins(text, Ink.element_bbox(text), a_of(text), shape, Ink.element_bbox(shape), a_of(shape)))
     text.groupIds, shape.groupIds = codec.array({ "in", "g" }), codec.array({ "g" })
     T.truthy(WordAnchor.joins(text, Ink.element_bbox(text), a_of(text), shape, Ink.element_bbox(shape), a_of(shape)))
+end)
+
+T.case("joins: the strokes of a line of handwriting over text share one word; loops, underlines and other lines do not", function()
+    local function at(el, ms, box)
+        el.updated = ms
+        return el, Ink.element_bbox(el), WordAnchor.make(el, word({ box = box }))
+    end
+    local function joins(e2, b2, a2, e1, b1, a1)
+        return WordAnchor.joins(e2, b2, a2, e1, b1, a1)
+    end
+    -- Two letters over two words next to each other.
+    local e1, b1, a1 = at(stroke("s1", { { 130, 198 }, { 138, 222 }, { 146, 198 } }), 1000, { 100, 200, 50, 20 })
+    local e2, b2, a2 = at(stroke("s2", { { 152, 200 }, { 160, 220 }, { 170, 200 } }), 1600, { 155, 200, 40, 20 })
+    T.truthy(joins(e2, b2, a2, e1, b1, a1), "one after the other")
+    T.falsy(joins(at(e2, 9000, { 155, 200, 40, 20 }), b2, a2, e1, b1, a1), "8 seconds later")
+    -- The dot of an i over it.
+    local dot, bd, ad = at(stroke("s3", { { 138, 188 }, { 140, 190 } }), 1500, { 100, 200, 50, 20 })
+    T.truthy(joins(dot, bd, ad, e1, b1, a1), "a dot over it")
+    local below, bb, ab = at(stroke("s4", { { 130, 230 }, { 138, 254 }, { 146, 230 } }), 1500, { 100, 230, 50, 20 })
+    T.falsy(joins(below, bb, ab, e1, b1, a1), "the next line")
+    local far, bf, af = at(stroke("s5", { { 200, 198 }, { 210, 222 } }), 1500, { 200, 200, 40, 20 })
+    T.falsy(joins(far, bf, af, e1, b1, a1), "a word further on")
+    -- Loops round two words next to each other, drawn fast, even touching.
+    local l1, c1, o1 = at(stroke("l1", { { 95, 195 }, { 153, 195 }, { 153, 225 }, { 95, 225 }, { 96, 197 } }), 1000, { 100, 200, 50, 20 })
+    local l2, c2, o2 = at(stroke("l2", { { 151, 195 }, { 199, 195 }, { 199, 225 }, { 151, 225 }, { 153, 197 } }), 1800, { 155, 200, 40, 20 })
+    T.falsy(joins(l2, c2, o2, l1, c1, o1), "each its own word")
+    T.falsy(joins(e2, b2, a2, l1, c1, o1), "nor writing after a loop")
+    -- Underlines of two words.
+    local u1, d1, v1 = at(stroke("u1", { { 100, 219 }, { 150, 221 } }), 1000, { 100, 200, 50, 20 })
+    local u2, d2, v2 = at(stroke("u2", { { 154, 219 }, { 196, 221 } }), 1700, { 155, 200, 40, 20 })
+    T.falsy(joins(u2, d2, v2, u1, d1, v1))
 end)

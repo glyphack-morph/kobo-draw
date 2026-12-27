@@ -3,8 +3,9 @@ Writes a small EPUB for the real runs of a book that flows its text
 (tests/real/flowing.lua, started by run.sh). No library: the zip, the PNG
 picture and the XHTML are written by hand, stored without compression.
 
-  MakeEpub.write(path, identifiers)   writes the file; identifiers: the
-                         dc:identifier elements after its own, if any
+  MakeEpub.write(path, identifiers, css)   writes the file; identifiers:
+                         the dc:identifier elements after its own, css:
+                         rules after its own, if any
   MakeEpub.CHAPTERS      the chapters: { title, paragraphs, linear }
 
 Six chapters in the spine, a heading each and enough plain text for some
@@ -15,7 +16,7 @@ third holds one picture and a footnote link, the fifth is a long chapter
 starts with its own words ("Chapter 2, paragraph 5.") so a test can tell
 where a word comes from. Deterministic: the same bytes every time.
 
-Run alone: luajit make_epub.lua <out.epub> [identifiers]
+Run alone: luajit make_epub.lua <out.epub> [identifiers] [css]
 ]]
 
 local bit = require("bit")
@@ -177,7 +178,7 @@ local function zip(entries)
         .. u32(#cd) .. u32(offset) .. u16(0)
 end
 
-function MakeEpub.write(path, identifiers)
+function MakeEpub.write(path, identifiers, css)
     seed = 12345
     local manifest, spine, nav = {}, {}, {}
     local files = {
@@ -185,7 +186,7 @@ function MakeEpub.write(path, identifiers)
         { "META-INF/container.xml", '<?xml version="1.0"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
             .. '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>\n' },
         { "OEBPS/style.css", "h1 { text-align: center; margin: 1em 0; } p { text-align: justify; text-indent: 1.2em; margin: 0; }"
-            .. " div.pic { text-align: center; margin: 1em 0; } aside { font-size: 0.8em; }\n" },
+            .. " div.pic { text-align: center; margin: 1em 0; } aside { font-size: 0.8em; }\n" .. (css or "") },
         { "OEBPS/quay.png", png() },
     }
     for c, ch in ipairs(MakeEpub.CHAPTERS) do
@@ -212,7 +213,7 @@ function MakeEpub.write(path, identifiers)
 end
 
 if arg and arg[0] and arg[0]:find("make_epub%.lua$") and arg[1] then
-    MakeEpub.write(arg[1], arg[2])
+    MakeEpub.write(arg[1], arg[2], arg[3])
 end
 
 return MakeEpub

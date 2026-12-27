@@ -738,10 +738,10 @@ T.case("the index keeps what ink of a flowing page follows a word; an entry from
     s:list()
     local function listed(st)
         local p = st:book_pages(book, layout)[3]
-        return { p.placed, p.loose, p.anchor, p.anchor_to }
+        return { p.placed, p.loose, p.anchor, p.anchor_to, p.unplaced, p.written }
     end
-    T.same(listed(s), { 1, 1, "/body/p[1]", "/body/p[2]" })
-    T.same(listed(new()), { 1, 1, "/body/p[1]", "/body/p[2]" }, "from the index file")
+    T.same(listed(s), { 2, 1, "/body/p[1]", "/body/p[2]", 0, 1 })
+    T.same(listed(new()), { 2, 1, "/body/p[1]", "/body/p[2]", 0, 1 }, "from the index file")
     -- An entry of an older Draw, and one with nonsense.
     local path = idir .. "/" .. Store.INDEX
     local function edit(fn)
@@ -753,9 +753,9 @@ T.case("the index keeps what ink of a flowing page follows a word; an entry from
         f:write(codec.encode(t))
         f:close()
     end
-    edit(function(e) e.placed, e.loose, e.anchor_to = "1", -2, "p[2]" end)
-    T.same(listed(new()), { nil, nil, "/body/p[1]", nil }, "nonsense is not known")
-    edit(function(e) e.placed, e.loose, e.anchor_to = nil, nil, nil end)
+    edit(function(e) e.placed, e.loose, e.anchor_to, e.unplaced, e.written = "1", -2, "p[2]", 0.5, "x" end)
+    T.same(listed(new()), { nil, nil, "/body/p[1]", nil, nil, nil }, "nonsense is not known")
+    edit(function(e) e.placed, e.loose, e.anchor_to, e.unplaced, e.written = nil, nil, nil, nil, nil end)
     s = new()
     local loads, load = 0, s.load
     s.load = function(...) loads = loads + 1 return load(...) end
@@ -764,10 +764,10 @@ T.case("the index keeps what ink of a flowing page follows a word; an entry from
     T.eq(p.loose, nil)
     T.eq(loads, 0, "not read again for it")
     s:refresh_summary(assert(s:load(note.id)))
-    T.same(listed(s), { 1, 1, "/body/p[1]", "/body/p[2]" }, "known once looked at")
+    T.same(listed(s), { 2, 1, "/body/p[1]", "/body/p[2]", 0, 1 }, "known once looked at")
     loads = 0
     s:list()
     T.eq(loads, 0, "and still not read again")
-    T.same(listed(new()), { 1, 1, "/body/p[1]", "/body/p[2]" }, "also in the index file")
+    T.same(listed(new()), { 2, 1, "/body/p[1]", "/body/p[2]", 0, 1 }, "also in the index file")
     os.execute('rm -rf "' .. idir .. '"')
 end)

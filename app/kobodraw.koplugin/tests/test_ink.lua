@@ -724,14 +724,47 @@ T.case("the summary of a page of a flowing book says what ink follows a word and
         page = { n = 3, w = 600, h = 800, layout = "1012 30 600x800",
             anchor = { from = "/body/p[1]", to = "/body/p[2]", text = "words" } } }
     local s = note:summary()
-    T.same({ s.placed, s.loose, s.anchor, s.anchor_to }, { 0, 0, "/body/p[1]", "/body/p[2]" })
+    T.same({ s.placed, s.loose, s.unplaced, s.anchor, s.anchor_to }, { 0, 0, 0, "/body/p[1]", "/body/p[2]" })
     local a, b = X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 1), X.box("r2", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 1)
     WordAnchor.fresh(a, WordAnchor.make(a, nil))
     note:apply(Ink.change({}, { a, b }))
     s = note:summary()
-    T.same({ s.placed, s.loose }, { 1, 1 })
+    T.same({ s.placed, s.loose, s.unplaced }, { 2, 1, 0 }, "on a page without words the other keeps its place too")
     note.page.layout, note.page.anchor = nil, nil
     s = note:summary()
     T.eq(s.placed, nil, "a page of a PDF")
     T.eq(s.loose, nil)
+end)
+
+T.case("finding the word of old ink never beats an edit or a deletion made elsewhere, which keep or lose the word", function()
+    local WordAnchor = require("kobodraw.word_anchor")
+    local word = { from = "/body/p[1]/text().5", to = "/body/p[1]/text().9", box = { 0, 0, 5, 5 } }
+    local function els()
+        return { X.box("a", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 100), X.box("b", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 100),
+            X.box("c", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 100) }
+    end
+    -- The tablet found the words long after the Mac moved a and deleted b.
+    local function tablet()
+        local note = Ink.new_note{ id = "n", name = "n", created = 1, updated = 1, elements = {}, clock = function() return 9000 end }
+        note:apply(Ink.change({}, els()))
+        local old, new = {}, {}
+        for i, el in ipairs(note.elements) do
+            old[i], new[i] = el, WordAnchor.with(el, WordAnchor.make(el, word))
+        end
+        note:apply_quiet(Ink.change(old, new, true))
+        return note
+    end
+    local mac = els()
+    mac[1] = X.moved(mac[1], 40, 0, 200)
+    local note = tablet()
+    note:merge_document({ elements = { mac[1], mac[3] }, files = {}, kobodraw = { id = "n", updated = 2, deleted = { b = 200 } } })
+    T.eq(note.by_id.a.x, 40, "the move stays")
+    T.eq(note.by_id.b, nil, "the deleted one stays away")
+    T.eq(WordAnchor.of(note.by_id.a).from, word.from, "the moved one keeps its old word")
+    T.truthy(WordAnchor.loose(note.by_id.a), "until it is asked for again")
+    T.eq(WordAnchor.of(note.by_id.c).from, word.from, "the same version on both sides: the one with the word")
+    note = tablet()
+    T.truthy((note:put_remote(X.moved(els()[1], 40, 0, 200))), "one change at a time")
+    T.eq(note.by_id.a.x, 40)
+    T.eq(WordAnchor.of(note.by_id.a).from, word.from)
 end)
