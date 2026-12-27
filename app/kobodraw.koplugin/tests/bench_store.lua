@@ -1,8 +1,9 @@
 --[[
 Storage benchmark, not part of run.lua. Saves, loads and lists a
 synthetic dense note (2000 pen strokes of 60 points and 120 shapes, the
-speed test's) the way the store does, and prints timings and the Lua heap
-growth. Usage, from the plugin folder:
+speed test's) the way the store does, then a page note of a flowing book
+(300 strokes of 60 points) without and with the word each stroke lies at
+(word_anchor.lua), and prints timings and the Lua heap growth. Usage, from the plugin folder:
 
   luajit tests/bench_store.lua
 
@@ -35,7 +36,7 @@ os.execute('mkdir -p "' .. dir .. '"')
 
 local function list_dir(d)
     local out = {}
-    local p = io.popen('ls -a "' .. d .. '"')
+    local p = io.popen('ls -a "' .. d .. '" 2>/dev/null')
     for name in p:lines() do
         out[#out + 1] = name
     end
@@ -105,6 +106,38 @@ time("first spatial index of a loaded note", function()
     loaded.index = nil
     loaded:spatial()
 end)
+
+-- A page note of a flowing book, its strokes with and without their words.
+local WordAnchor = require("kobodraw.word_anchor")
+for _, words in ipairs({ false, true }) do
+    local what = words and "with words" or "without words"
+    local book = { title = "Bench", file = "/mnt/onboard/bench.epub", id = "bench" }
+    local page = assert(store:new_page(1765000000, book, { n = words and 2 or 1, w = 1264, h = 1680, of = 300,
+        layout = "3539043688 300 1264x1680" }))
+    local els = {}
+    for i = 1, 300 do
+        local xs, ys, ps = {}, {}, {}
+        local x0, y0 = 20 + (i * 37) % 1100, 40 + (i * 53) % 1500
+        for k = 1, 60 do
+            xs[k], ys[k], ps[k] = x0 + k * 1.7 + (k * k % 5) * 0.31, y0 + (k * 7 % 23) * 1.3, 0.5
+        end
+        local el = Excalidraw.freedraw("s" .. i, "#1e1e1e", 2, xs, ys, ps, i, 1765000000000)
+        if words then
+            local at = "/body/DocFragment[12]/body/div[2]/p[" .. 10 + i % 14 .. "]/text()[1]."
+            WordAnchor.fresh(el, WordAnchor.make(el, { from = at .. 100 + i, to = at .. 107 + i, box = { x0 - 4, y0 - 6, 131, 64 } }))
+        end
+        els[i] = el
+    end
+    page:apply(Ink.change({}, els))
+    assert(store:save(page))
+    io.write(string.format("%-46s %9.1f KB\n", "300 strokes " .. what .. ", file size", #store:encode(page) / 1024))
+    time("300 strokes " .. what .. ", load", function() assert(store:load(page.id, book)) end)
+    time("300 strokes " .. what .. ", encode (first save)", function()
+        DocJson.forget()
+        store:encode(page)
+    end)
+    store:delete(page.id)
+end
 
 -- The notes list: 40 small notes and the dense one, with the index.
 for i = 1, 40 do

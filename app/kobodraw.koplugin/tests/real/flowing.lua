@@ -10,7 +10,8 @@ $KOBODRAW_REAL_OUT.
 Checks: the page under the canvas is the reader's own page pixel for
 pixel at zoom 1; a pen swipe opens the note and a finger swipe turns the
 page; ink shows over the page in the reader; the page keys in both ways of
-the setting; after a layout change the old ink is not drawn, its note
+the setting; after a layout change the old ink is drawn at its words only
+(reflow.lua checks where), its note
 opens on the picture of its page and a new note of the same page number
 is a note of its own, and once the old layout is back its ink is drawn
 again; the note's anchor (where its page is in the text) finds the page
@@ -278,7 +279,7 @@ local function main(ui)
         T.eq(a.text, page_text(START):sub(1, #a.text), "not the page's text")
         T.truthy(#a.text > 200, "the text is short")
     end)
-    T.case("another font size: the old ink is not drawn; the note is placed on the page that holds its text, flagged, listed there, and opens on its picture", function()
+    T.case("another font size: the old ink is drawn only at its words; the note is placed on the page that holds its text, flagged, listed there, and opens on its picture", function()
         ui:handleEvent(Event:new("SetFontSize", font + 2))
         wait(0.5)
         local layout = FlowingPage.layout(ui.document)
@@ -298,14 +299,46 @@ local function main(ui)
             or (page_text(anchor_page) .. " " .. page_text(anchor_page + 1)):find(first_words, 1, true),
             "the old page's first words are not on the page found")
         T.truthy(page_text(anchor_page):find(a.text:match("^%s*(%S+)"), 1, true), "not even its first word")
-        for _, n in ipairs({ START, anchor_page }) do
+        -- The page of each element's word, and where the ink may be there.
+        local WordAnchor = require("kobodraw.word_anchor")
+        local at, pages, all = {}, { START, anchor_page }, 0
+        for _, el in ipairs(store:load(first_id).elements) do
+            local wa = WordAnchor.of(el)
+            T.truthy(wa and wa.from, "an element without its word")
+            local on = wa and wa.from and FlowingPage.anchor_page(ui.document, layout, wa.from)
+            if on then
+                at[on] = true
+                if on ~= START and on ~= anchor_page then pages[#pages + 1] = on end
+            end
+        end
+        for _, n in ipairs(pages) do
             ui:handleEvent(Event:new("GotoPage", n))
             wait(0.5)
             local now = grab(ui)
             local alone = page_alone(n)
             local diff = exact_diff(now, 0, 0, alone, 0, 0, fx - 1, SH - 80)
-            note("page", n, "pixels of the reader's page that are not crengine's own page, left of the flags:", diff)
-            T.eq(diff, 0, "ink is drawn over a page of another layout")
+            local inked = 0
+            if at[n] then
+                local entry = ui.view.view_modules[PageOverlay.NAME].placed.entry
+                local placed = entry.note
+                for _, el in ipairs(placed.elements) do
+                    local bx = placed:bbox(el)
+                    if bx[1] >= SW then
+                        -- The stroke beside the page stays beside it.
+                        T.truthy(entry.right, "no flag for the ink beside the page")
+                    else
+                        local x, y = math.max(0, math.floor(bx[1]) - 6), math.max(0, math.floor(bx[2]) - 6)
+                        local got = exact_diff(now, x, y, alone, x, y,
+                            math.min(fx - 1, math.ceil(bx[3]) + 6) - x, math.min(SH - 80, math.ceil(bx[4]) + 6) - y)
+                        T.truthy(got > 200, "the ink does not show on the page of its word")
+                        inked = inked + got
+                    end
+                end
+                all = all + #placed.elements
+            end
+            note("page", n, "pixels of the reader's page that are not crengine's own page, left of the flags:", diff,
+                "of them in the ink's boxes:", inked)
+            T.truthy(diff <= inked, "ink is drawn away from its words")
             T.eq(grey_flag(now, alone), n == anchor_page, "the grey flag on page " .. n)
             if n == anchor_page then
                 shot("flowing-04-moved-flag")
@@ -313,6 +346,7 @@ local function main(ui)
             now:free()
             alone:free()
         end
+        T.eq(all, #store:load(first_id).elements, "an element shows nowhere")
         local calls, real = 0, cre.getPageFromXPointer
         -- Paints ask crengine nothing more: what it found is kept.
         local mt = getmetatable(cre)
