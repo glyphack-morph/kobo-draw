@@ -1495,6 +1495,42 @@ T.case("a round with a note open uses its connection, hands it the Mac's changes
     T.eq(got.client.enabled, true)
 end)
 
+-- A round with a note open whose connection is dead by then: reading fails
+-- until a new connection is opened, or for good with `stays_dead`.
+local function round_on_dead_connection(stays_dead)
+    local live = live_note()
+    return round_with({ sums = true }, { live = live, store = push_store({}), before = function(c, conn)
+        c:note_opened(live)
+        c:start()
+        for _ = 1, 9 do c:waitEvent() end
+        T.eq(c.state, "ready")
+        conn.recv_error = "closed"
+        local sock = c.net.socket
+        local tcp = sock.tcp
+        sock.tcp = function()
+            if not stays_dead then conn.recv_error = nil end
+            return tcp()
+        end
+    end })
+end
+
+T.case("a round with a note open whose connection was dead opens a new one and agrees there", function()
+    local result, conn, got = round_on_dead_connection(false)
+    T.truthy(result.ok, tostring(result.kind) .. " " .. tostring(result.error))
+    T.eq(got.sock.opened, 2, "one new connection")
+    T.eq(got.hub.hellos, 2, "hello when the note opened and on the new connection")
+    T.eq(got.client.state, "ready")
+    T.eq(got.client.enabled, true)
+end)
+
+T.case("a round opens a new connection only once: when that breaks too the round is lost", function()
+    local result, conn, got = round_on_dead_connection(true)
+    T.falsy(result.ok)
+    T.eq(result.kind, "lost")
+    T.eq(got.sock.opened, 2)
+    T.eq(got.client.enabled, true, "the open note goes on trying by itself")
+end)
+
 T.case("a round leaves what send_after asks as it was, but with every note agreed on nothing is unsent", function()
     local _, __, got = round_with({ mute = true }, { before = function(c) c.was_ready, c.unsent = true, true end })
     T.eq(got.client.was_ready, true)
