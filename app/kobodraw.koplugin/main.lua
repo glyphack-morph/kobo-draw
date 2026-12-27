@@ -252,7 +252,10 @@ function KoboDraw:page_notes_opts()
     return { ui = self.ui, store = self.shared.store, settings = self.shared.settings,
         book = function() return self:open_book() end,
         open_other = function(id) PageNotes.open_other(self, id) end,
-        layout_shown = function(layout) PageNotes.fill_lacking(self, layout) end }
+        layout_shown = function(layout)
+            PageNotes.fill_lacking(self, layout)
+            PageNotes.tell_unplaced(self, layout)
+        end }
 end
 
 function KoboDraw:onDispatcherRegisterActions()

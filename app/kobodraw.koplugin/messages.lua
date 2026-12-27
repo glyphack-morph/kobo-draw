@@ -420,8 +420,7 @@ end
 
 -- A book opened from the notes list (PageNotes.open_written) whose free
 -- sheet is empty while pages have ink that cannot show now: KOReader is
--- laying the book out again; scroll mode or two pages side by side; the
--- pages were written in another layout and their place is not known.
+-- laying the book out again; scroll mode or two pages side by side.
 function Messages.book_pages_rendering()
     return _("The book is being laid out again after a change. The pages you wrote on show here once that is done, in a few seconds.")
 end
@@ -430,8 +429,12 @@ function Messages.book_pages_mode()
     return _("You wrote on pages of this book, and this is its empty free sheet. The pages cannot show here while the book is set to scroll or to two pages side by side. To change that: bottom menu, first tab, View Mode page, Two Columns off.")
 end
 
-function Messages.book_ink_elsewhere()
-    return _("This book has ink on pages written with another layout. Draw > Notes in this book lists them.")
+-- The font or the like was changed and ink of `n` pages does not know its
+-- words, so it cannot show in the new layout (PageNotes.tell_unplaced).
+function Messages.ink_not_placed(n)
+    local first = n == 1 and _("Ink on 1 page was written with another layout and cannot follow the text.")
+        or T(_("Ink on %1 pages was written with another layout and cannot follow the text."), n)
+    return first .. " " .. _("It is kept: Draw > Notes in this book lists it, and it shows on the page again when the book has that layout again.")
 end
 
 -- Pen writes on the page, while the book shows no page the ink can go

@@ -32,8 +32,10 @@ screen.
 
 Painting a rect (render_column): white, each page's pattern in its band,
 each page's document page (or a thin outline where nothing is held yet),
-then the ink of every held note over all of it, each with its own view,
-since ink beside or below a page may reach into a neighbour's band. The
+then the ink of other layouts of a flowing book at its words
+(placed_ink.lua, a picture only: the pen, the eraser and selection do not
+see it), then the ink of every held note over all of it, each with its own
+view, since ink beside or below a page may reach into a neighbour's band. The
 document pages never render while painting (PageBackdrop's `later`): a
 clean draw paints what is held, stretched when of another zoom, and marks
 the page due. After a pan or pinch the due pages render one at a time,
@@ -125,6 +127,7 @@ function CanvasColumn.install(Canvas)
         self.backdrop, self.renderer.backdrop = nil, nil
         local first = self:page_entry(n, false)
         first.note, first.k = note, w / note.page.w
+        first.placed = self:placed_note(n)
         self.column.held[n] = first
         self.column.opened_x = self:column_view().x
         if pages.at_sheet then
@@ -177,8 +180,9 @@ function CanvasColumn.install(Canvas)
     end
 
     -- A held page: { n, backdrop, note, k (column units per note unit),
-    -- images, paper, autosaver (once it was active), unreadable }. The
-    -- note is read from disk when `load` is set and the page has one.
+    -- images, paper, autosaver (once it was active), unreadable, placed (the
+    -- ink of other layouts on it, placed_note) }. The note is read from disk
+    -- when `load` is set and the page has one.
     function Canvas:page_entry(n, load)
         if n == 0 then
             return self:sheet_entry()
@@ -187,6 +191,9 @@ function CanvasColumn.install(Canvas)
         local L = col.layout
         local e = { n = n, k = 1, backdrop = PageBackdrop.new{ document = self.pages.ui.document, page = n,
             w = L.w, h = L:height(n), later = true } }
+        if load then
+            e.placed = self:placed_note(n)
+        end
         local p = load and self.pages:listed(n)
         if p then
             local note, err, kind = self.store:load(p.id, self.pages.book)
@@ -211,6 +218,15 @@ function CanvasColumn.install(Canvas)
             end
         end
         return e
+    end
+
+    -- The ink of other layouts that lies on page n (Pages:placed), or nil.
+    function Canvas:placed_note(n)
+        local note = self.pages:placed(n)
+        if note then
+            note.measure_text = function(el) return self.renderer:measure_text(el) end
+        end
+        return note
     end
 
     function Canvas:page_note_in(e, note)
@@ -595,16 +611,27 @@ function CanvasColumn.install(Canvas)
                 end
             end
         end
-        -- The ink, of the passive pages first, each with its own view.
+        -- The ink: that of other layouts, then the passive pages', then
+        -- the active one's, each with its own view.
         local images, hidden, paper = r.images, r.hidden, r.paper
-        r.paper, r.hidden = nil, nil
-        local order = {}
+        r.paper, r.hidden, r.images = nil, nil, nil
+        local order, placed = {}, {}
         for n, e in pairs(col.held) do
             if n ~= col.active and e.note then
                 order[#order + 1] = n
             end
+            if e.placed then
+                placed[#placed + 1] = n
+            end
         end
         table.sort(order)
+        table.sort(placed)
+        for __, n in ipairs(placed) do
+            local note = col.held[n].placed
+            if r:draw(bb, note, Column.note_view(cv, L:top(n), L.w / note.page.w), x, y, w, h, Renderer.KEEP) then
+                colored = true
+            end
+        end
         for __, n in ipairs(order) do
             local e = col.held[n]
             r.images = e.images

@@ -45,7 +45,8 @@ new one then. A note made before gets both the first time its own layout
 shows again (fill_lacking, from the reader's paint, one note per
 PICTURE_WAIT and never while a canvas is open). In another layout such a
 note is placed at the page that holds its start (PageOverlay.moved): the
-reader shows a grey flag there, never its ink, Notes in this book lists
+reader shows a grey flag there and its ink at the words it was drawn at
+(placed_ink.lua), Notes in this book lists
 it at that page, and Draw on this page there first asks whether to open
 the page's own note of this layout or the old note on its picture
 (ask_moved).
@@ -124,6 +125,7 @@ local PageOverlay = require("kobodraw.page_overlay")
 local PageInk = require("kobodraw.page_ink")
 local PagePoint = require("kobodraw.page_point")
 local PenInput = require("kobodraw.pen_input")
+local PlacedInk = require("kobodraw.placed_ink")
 local Pairing = require("kobodraw.pairing")
 local Paper = require("kobodraw.paper")
 local SyncNow = require("kobodraw.sync_now")
@@ -475,11 +477,12 @@ PageNotes.Pages = Pages
 -- layout: the layout shown (FlowingPage.layout), nil for fixed pages.
 -- left_pages: the pages the canvas left, for their pictures and anchors.
 -- reached: the pages ink from elsewhere reached (note_reached).
+-- placed_cache: the notes of other layouts read last (placed).
 function Pages.new(plugin, book)
     local ui = plugin.ui
     return setmetatable({ plugin = plugin, ui = ui, store = plugin.shared.store, book = book,
         of = ui.document:getPageCount(), first = nil, layout = FlowingPage.layout(ui.document), left_pages = {},
-        reached = {} }, Pages)
+        reached = {}, placed_cache = {} }, Pages)
 end
 
 -- The index entry { id, empty, picture } of the note of page n, or nil.
@@ -589,6 +592,24 @@ function Pages:sheet()
     if note.book and not util.tableEquals(note.book, self.book) then
         note.book = self.book
         store:save(note)
+    end
+    return note
+end
+
+-- The ink of other layouts that lies on page n of this one, as a note in
+-- memory (PlacedInk.note), or nil: none, a book with fixed pages, or
+-- crengine failed. The notes read for it are kept for the next pages.
+function Pages:placed(n)
+    local document, layout = self.ui.document, self.layout
+    if not (layout and document) or FlowingPage.unready(self.ui) or FlowingPage.layout(document) ~= layout then
+        return nil
+    end
+    local list = PlacedInk.candidates(document, layout, self.store:page_notes(self.book), n)
+    local ok, note = pcall(PlacedInk.note, document, layout, self.store, self.book, n, list, self.placed_cache,
+        self.plugin.shared.settings:get("debug_log"))
+    if not ok then
+        logger.warn("kobodraw: the ink of other layouts on page", n, "is not shown:", note)
+        return nil
     end
     return note
 end
@@ -929,6 +950,46 @@ function PageNotes.fill_lacking(plugin, layout)
     end
 end
 
+-- How long the message of tell_unplaced shows, in seconds.
+PageNotes.UNPLACED_WAIT = 10
+
+-- The reader shows the open book in `layout` (page_overlay.lua tells it):
+-- when it showed another one before in this session, so the font or the like
+-- was just changed, and there is ink of other layouts that cannot show at
+-- its words (from before Draw kept them), a message says that it is kept
+-- and where. Never as a book is opened. The layout shown last is kept in
+-- plugin.shared, which outlives the reader KOReader makes anew when it laid
+-- the book out again.
+function PageNotes.tell_unplaced(plugin, layout)
+    local book = plugin:open_book()
+    if not (book and layout) then
+        return
+    end
+    local shown = plugin.shared.layouts_shown or {}
+    plugin.shared.layouts_shown = shown
+    local key = book.id or book.file
+    local before = shown[key]
+    shown[key] = layout
+    if not before or before == layout then
+        return
+    end
+    local count = 0
+    for other, pages in pairs(plugin.shared.store:page_notes(book)) do
+        if other ~= layout then
+            for __, p in pairs(pages) do
+                if not p.empty and (p.placed or 0) == 0 then
+                    count = count + 1
+                end
+            end
+        end
+    end
+    if count > 0 then
+        UIManager:nextTick(function()
+            UIManager:show(InfoMessage:new{ text = Messages.ink_not_placed(count), timeout = PageNotes.UNPLACED_WAIT })
+        end)
+    end
+end
+
 -- Opens the canvas beside the page the reader shows in the middle of the
 -- screen. how (optional): sheet (open at the free sheet instead: the
 -- canvas is placed for that page first, so the sheet shows at the zoom
@@ -1080,13 +1141,13 @@ function PageNotes.open_sheet(plugin, how)
 end
 
 -- The page notes of `book` that hold ink, of every layout, the one written
--- last first: { id, n, layout ("" for fixed pages), anchor, updated }.
+-- last first: { id, n, layout ("" for fixed pages), placed, updated }.
 local function written_pages(store, book)
     local out = {}
     for layout, pages in pairs(store:page_notes(book)) do
         for n, p in pairs(pages) do
             if not p.empty then
-                out[#out + 1] = { id = p.id, n = n, layout = layout, anchor = p.anchor, updated = p.updated or 0 }
+                out[#out + 1] = { id = p.id, n = n, layout = layout, placed = p.placed, updated = p.updated or 0 }
             end
         end
     end
@@ -1102,9 +1163,10 @@ end
 -- The notes list opened the book in the reader: when its free sheet is
 -- empty and pages have ink, the canvas opens at the page written on last,
 -- the whole page on the screen, and the reader goes there first (KOReader's
--- Back returns). Ink of another layout counts at the page that holds its
--- place in the text now; with One page at a time, whose canvas does not
--- show it there, its own note opens on the picture of its page. Returns
+-- Back returns). Ink of another layout shows at the page that holds its
+-- words now (PlacedInk). When it has none there, and with One page at a
+-- time, whose canvas does not show it, its own note opens on the picture of
+-- its page: the owner always sees the ink. Returns
 -- true when it opened something, else false and, when there is ink the
 -- owner would not see, the text that says where it is.
 function PageNotes.open_written(plugin)
@@ -1130,29 +1192,24 @@ function PageNotes.open_written(plugin)
     end
     local layout = FlowingPage.layout(document)
     local column = plugin.shared.settings:get("page_notes") == "column"
-    for __, e in ipairs(list) do
-        local at
-        if e.layout == (layout or "") then
-            at = e.n
-        elseif not column then
-            PageNotes.open_other(plugin, e.id, { whole = true })
-            return true
-        elseif e.anchor then
-            at = FlowingPage.anchor_page(document, layout, e.anchor)
-        end
-        if at then
-            if ui:getCurrentPage() ~= at then
-                BookUI.go_to({ page = at, file = document.file }, book)
-            end
-            UIManager:nextTick(function()
-                PageNotes.open(plugin, { asked = true, page = at, whole = true })
-            end)
-            return true
-        end
+    local e, at = list[1], nil
+    if e.layout == (layout or "") then
+        at = e.n
+    elseif column and (e.placed or 0) > 0 then
+        at = PlacedInk.last_page(document, layout, store, book, e.id)
     end
-    return false, Messages.book_ink_elsewhere()
+    if not at then
+        PageNotes.open_other(plugin, e.id, { whole = true })
+        return true
+    end
+    if ui:getCurrentPage() ~= at then
+        BookUI.go_to({ page = at, file = document.file }, book)
+    end
+    UIManager:nextTick(function()
+        PageNotes.open(plugin, { asked = true, page = at, whole = true })
+    end)
+    return true
 end
-
 -- Opens the note `id` of a page of a flowing book made with another
 -- layout (Notes in this book): on the picture of its page, or on white
 -- when it has none, and the owner is told why, placed as PageNotes.open

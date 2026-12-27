@@ -89,7 +89,11 @@ Notes beside a page, in Draw > Settings > Notes and books, picks how the book sh
 
 The note of a page you leave is saved; when that fails a message says so and the note stays open. A page you only looked at leaves nothing behind. Notes in this book lists the pages that have one.
 
-In books that flow their text (EPUB and the like) the pages depend on the font, its size, the margins and the like. A note belongs to the page as it was when you wrote it: change the font size and the text moves, so the old notes are no longer drawn over the page. Each note also keeps where its page is in the book and the page's text, so after a change it can still be found: the page that now holds the start of that text shows a small grey flag at its right edge, under the blue one, and Notes in this book lists the note at that page, marked "(written in another layout)". Draw on this page there first asks whether to open the page's own note or the old one. An old note opens over a picture of its page as it was; its ink is never drawn over the new text. Notes made before this version learn where their page is the next time the book shows them in their own layout. You can write a new note on the same page number. Set the font back and the old notes show over the text again.
+In books that flow their text (EPUB and the like) the pages depend on the font, its size, the margins and the like. Your ink remembers the word you drew it at. Change the font size and the text moves, and the ink moves with it: a circle round a word is round that word again, on whatever page it is now, and a remark in the margin stays beside its line. While KOReader lays the book out again, for a few seconds after the change, no ink shows; then it is back. Ink over several words goes by the word in its middle, and handwriting over the text goes word by word, so it can come out spread. Pictures do not move with the text. Set the font back and everything is exactly where you drew it.
+
+The note itself still belongs to the page as it was when you wrote it, and that is where you change or erase that ink. The page that now holds the start of the old page shows a small grey flag at its right edge, under the blue one, and Notes in this book lists the note at that page, marked "(written in another layout)". Draw on this page there first asks whether to open the page's own note or the old one, which opens over a picture of its page as it was. What you write on the page now goes into a note of its own. With One page at a time, notes do not show the ink that moved; the book does.
+
+Ink from before this version learns its words the next time the book shows it in its own layout: set the font back once and it follows from then on. Until then it cannot move with the text, and a message says so after you change the font. It is kept, and Notes in this book lists it.
 
 With all pages on one canvas this is the note of the whole book: the free sheet (the book's own note, see Notes in this book) lies above page 1. Scroll up past page 1, press the back page button on page 1, or tap Sheet on the side bar (a sheet above a page with an arrow) to get there; tap Sheet again to go back to the page you came from. What you write above page 1 goes to the sheet. The sheet shows at the size it has when opened alone; it does not grow while the note is open, so ink you add below its end runs over page 1 until the next time you open the note. The highlighter makes nothing on the sheet, and the page buttons go from the sheet to page 1.
 
@@ -110,6 +114,8 @@ While it is on, the pen does not select text, follow links or open the menu: use
 
 In an EPUB in scroll mode, with two pages side by side, or while the book is laid out again after a change, and in a PDF shown reflowed, the pen cannot write on the page: it says so once and does what it does in KOReader.
 
+In an EPUB, what you write stays with the word you wrote it at when you change the font or the margins (see Draw on this page).
+
 What you write is saved a moment after you lift the pen, and at once when you turn the page, close the book, the tablet sleeps or a note opens. There is no undo, no colour choice and no toolbar here yet: the pen uses the colour and width set in Draw > Settings > Pen and tools.]],
     },
     {
@@ -120,7 +126,7 @@ A book has one note. It holds the pages of the book with what you wrote beside t
 In a book, Draw > Notes in this book lists what is in the note:
 - Free sheet, always first: opens the note at the free sheet. The first time, it makes the book's note.
 - The drawings of highlights and pictures, each with its chapter and page. Tap one to open it.
-- The pages with notes, in page order: the pages you wrote on, not the ones that only have highlights. Tap one to go to that page in the book. Pages written with another font or layout are listed at the page that now holds their text, marked "(written in another layout)"; those whose place is not known come last, marked "(other layout)". See Draw on this page.
+- The pages with notes, in page order: the pages you wrote on, not the ones that only have highlights. Tap one to go to that page in the book. Pages written with another font or layout show their ink at its words, and are listed at the page that now holds their text, marked "(written in another layout)"; those whose place is not known come last, marked "(other layout)". See Draw on this page.
 - When there is nothing yet, a line says how to start.
 - Picture of this page, last (see Picture of this page).
 
