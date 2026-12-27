@@ -430,9 +430,10 @@ local function new_pen_state()
         dismissing = false,
         raw_x = 0, raw_y = 0,
         last_sx = 0, last_sy = 0, start_sx = 0, start_sy = 0, moved = false,
-        -- The stroke being drawn: its id, colours, widths and the top of
-        -- the area it may paint into.
-        stroke_id = nil, seed = 0, color = nil, live_color = nil, color_hex = nil,
+        -- The stroke being drawn: the element without its points
+        -- (start_stroke), its colours, widths and the top of the area it
+        -- may paint into.
+        stroke = nil, color = nil, live_color = nil, color_hex = nil,
         stroke_width = 0, pixel_w = 1, top = 0, left = 0,
         last_redraw = 0, preview_x = 0, preview_y = 0, preview_w = 0, preview_h = 0,
         erase_cx = 0, erase_cy = 0,
@@ -1043,7 +1044,6 @@ function Canvas:attach_sync(later)
     sync.on_background = function(msg) self:on_background(msg) end
     sync.on_clip = function(msg) self:on_clip_saved(msg) end
     sync.on_remote = function(msg) self:on_remote(msg) end
-    sync.shown_notes = function() return self.column and self:shown_notes() or {} end
     sync.files.on_file = function(note_id, file_id) self:on_picture_file(note_id, file_id) end
     sync.files.hold = function()
         local g = self.gesture
@@ -1078,7 +1078,6 @@ function Canvas:detach_sync()
     sync.on_background = nil
     sync.on_clip = nil
     sync.on_remote = nil
-    sync.shown_notes = nil
     sync.files.on_file = nil
     sync.files.hold = nil
     sync.on_status = nil
@@ -2668,16 +2667,14 @@ end
 
 function Canvas:start_stroke(sx, sy, p, now)
     local pen, note = self.pen, self.note
-    pen.stroke_id = note:next_id("freedraw")
-    pen.seed = note:next_seed()
     pen.color_hex = self.state.color
     pen.color = self.renderer:color(pen.color_hex)
     pen.live_color = self.refresh.live_black and self.renderer:color("#000000") or pen.color
     pen.stroke_width = self.state.width
     -- In write in box mode the stroke joins the box's group, and is stored
     -- thin enough to show at the pen's normal width while zoomed in.
-    pen.groups = self.writing and self.writing.group_ids or nil
-    if pen.groups then
+    local groups = self.writing and self.writing.group_ids
+    if groups then
         pen.stroke_width = WriteBox.stroke_width(self.state.width, self.view.scale)
     end
     pen.pixel_w = self.renderer:pen_width(pen.stroke_width, self.view.scale)
@@ -2688,15 +2685,16 @@ function Canvas:start_stroke(sx, sy, p, now)
     self.points:push(cx, cy, p)
     self:ink_segment(sx, sy, sx, sy, now)
     self:snap_arm(sx, sy, now)
+    -- The stroke without its points: what the hub is sent now and what the
+    -- note gets when the pen lifts are both made of it (Excalidraw.piece).
+    local stroke = Style.apply(Excalidraw.freedraw(note:next_id("freedraw"), pen.color_hex, pen.stroke_width,
+        { cx }, { cy }, { p }, note:next_seed(), note:now_ms()), self.state.style)
+    if groups then
+        stroke.groupIds = Groups.copy(groups)
+    end
+    pen.stroke = stroke
     if self.sync then
-        self.sync:stroke_begin(note.id, {
-            id = pen.stroke_id,
-            color = pen.color_hex,
-            width = pen.stroke_width,
-            seed = pen.seed,
-            updated = note:now_ms(),
-            groups = pen.groups,
-        }, self.points)
+        self.sync:stroke_begin(note.id, stroke, self.points)
     end
 end
 
@@ -2901,37 +2899,21 @@ function Canvas:finish_stroke()
         return
     end
     local xs, ys, ps = self.points:lists()
-    local el = Excalidraw.freedraw(pen.stroke_id, pen.color_hex, pen.stroke_width, xs, ys, ps,
-        pen.seed, note:now_ms())
-    Style.apply(el, self.state.style)
-    if pen.groups then
-        el.groupIds = Groups.copy(pen.groups)
-        -- The box joins the group in the same undo step as the first
-        -- stroke written into it.
-        note:begin_group()
-        self:sync_effects(self:group_write_box())
-        note:apply(Ink.change({}, { el }))
-        note:end_group()
-    else
-        local stamp = self:place_stamp(note:bbox(el))
-        note:apply(Ink.change({}, { el }))
-        if stamp then
-            note:end_group()
-            -- The stamp was rendered before the stroke was in the note,
-            -- which wiped the live ink of the stroke there.
-            self:show_rect(self:box_rect(note:bbox(stamp)))
-        end
+    local t = pen.stroke
+    local el = Excalidraw.piece(t, t.id, xs, ys, ps, t.seed, note:now_ms())
+    -- One undo step with the box written into, which joins the stroke's
+    -- group, and with the page stamp. Both sides get the stroke first and
+    -- then the stamp: the hub holds the stroke since the pen went down.
+    note:begin_group()
+    self:sync_effects(self:group_write_box())
+    note:apply(Ink.change({}, { el }))
+    if self.sync then
+        self.sync:stroke_end(el.updated)
     end
+    self:place_stamp(note:bbox(el))
+    note:end_group()
     if pen.color_hex ~= Ink.BLACK or self:box_has_color(note:bbox(el)) then
         self.refresh.color = true
-    end
-    if self.sync then
-        self.sync:stroke_end()
-        -- The stroke messages carry no opacity, so a see-through stroke
-        -- follows as a whole element.
-        if el.opacity ~= 100 then
-            self.sync:send({ t = "update", note = note.id, el = el })
-        end
     end
     if el.opacity ~= 100 then
         self:show_rect(self:box_rect(note:bbox(el)))
@@ -2939,12 +2921,13 @@ function Canvas:finish_stroke()
     self:after_change()
 end
 
--- Marks the note changed: autosave, sync safety net and the undo buttons.
+-- Marks the note changed: autosave, its updated time on the hub and the
+-- undo buttons.
 function Canvas:after_change()
     self.note:touch(os.time())
     self.autosaver:mark_dirty()
     if self.sync then
-        self.sync:note_changed()
+        self.sync:note_changed(self.note)
     elseif self.pages then
         self:sync_page_note()
     end
@@ -2965,10 +2948,7 @@ function Canvas:sync_effects(effects)
     if not self.sync then
         return
     end
-    for __, effect in ipairs(effects) do
-        self.sync:send_all(Ink.change_messages(self.note.id, effect))
-    end
-    self:sync_picture_order(effects)
+    self.sync:send_all(Ink.change_messages(self.note, effects))
 end
 
 -- Eraser.
@@ -4574,16 +4554,14 @@ end
 -- open one in memory, taken when Rename is tapped: it holds every stroke
 -- and every change a sync brought meanwhile, of which its file is only
 -- the last saved copy, so loading the file here would lose ink. It is
--- saved at once (with what else waits to be saved) and, after a save,
--- sent to the Mac whole, since no element line carries the name; when the
--- Mac is not connected the welcome after reconnecting sends it. Not on
--- the card screen, which shows one card of a book note (see
--- toolbar_state).
+-- saved at once (with what else waits to be saved) and, after a save, the
+-- Mac is told the name (SyncClient:note_renamed); when it is not connected
+-- the comparison after reconnecting finds the change. Not on the card
+-- screen, which shows one card of a book note (see toolbar_state).
 --
 -- In a book canvas it renames the book's own note (Canvas:book_note),
 -- whichever page the pen is on: the one note of the book in the list.
--- When that is not the open note it is saved straight away, and the hub
--- hears of the new name when the note next opens or syncs.
+-- When that is not the open note it is saved straight away.
 function Canvas:rename_note()
     if not self:can_rename() then
         return
@@ -4607,8 +4585,8 @@ function Canvas:rename_note()
                 return self.autosaver:flush()
             end,
             on_done = function(ok)
-                if ok and note == self.note and self.sync then
-                    self.sync:send_snapshot(note)
+                if ok and self.sync then
+                    self.sync:note_renamed(note)
                 elseif ok and note == self.note and self.pages then
                     self:sync_page_note()
                 end
@@ -4990,7 +4968,7 @@ end
 
 -- Asks where to sync, once the pen is away. Whatever is picked, nothing is
 -- lost: the notes are saved on the tablet, and the Mac the next connection
--- reaches gets every note it lacks at its welcome.
+-- reaches gets every note that is not the same there at its welcome.
 function Canvas:tell_unreachable()
     if not self.active then
         return

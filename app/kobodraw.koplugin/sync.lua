@@ -7,6 +7,24 @@ socket uses timeout 0, the TCP connect and the TLS handshake are polled, and
 partial writes keep their offset. Other code only appends messages to a Lua
 queue, so the stylus callback never touches the socket.
 
+The tablet and the hub first agree on every note, then share the changes.
+
+Agree (_compare), at every welcome: the hub lists each note with its
+updated time and the fingerprint of its elements (Note:sum), and
+Protocol.notes_to_resend says which are not the same on both sides. Those
+go whole; the hub merges each and answers with its merged copy when that
+is not what the tablet sent, and the tablet folds it in
+(Note:apply_remote). Sync notes now (push_notes) does the same on a
+connection of its own.
+
+Share: from then on only lines with the changes go, each with all the hub
+needs to end with the same note: begin, pts and end for a stroke, add,
+update and delete (Ink.change_messages), rename, and touch for the note's
+updated time. No whole note goes on a timer. One goes only when the hub is
+not known to hold the note as it is (`agreed`): a new one, or one changed
+in a way no line tells (send_saved). Should a line ever be lost, the next
+welcome finds the difference.
+
 The hub's certificate must belong to one of the paired Macs, and the first
 line carries the token that Mac gave at pairing. When that fails (an
 unknown certificate, or the hub denied the token) the client stops
@@ -64,8 +82,6 @@ SyncClient.RETRYABLE = { cert_changed = true, unknown_mac = true }
 -- note or nil, busy() true while the pen is down, on_status(status)
 -- optional, log optional.
 -- on_background(msg) is set by the open canvas and receives background lines.
--- shown_notes() is set by the open canvas: the ids of the notes on disk it
--- shows without having opened them (ask_merged), asked again at welcome.
 -- on_clip(msg) is set by the open canvas and receives the hub's answers to
 -- clip requests (clip_saved lines).
 -- on_remote(msg) is set by the open canvas and receives changes to its note
@@ -99,10 +115,14 @@ function SyncClient.new(opts)
         -- the ids in the order they came (_store_changes).
         stored = {},
         stored_order = {},
-        -- The welcome whose deleted notes wait until the pen is away.
-        deleted_due = nil,
-        -- Ids asked for their merged copy in this connection (ask_merged).
-        asked = {},
+        -- The welcome whose notes were not compared yet: that waits until
+        -- the pen is away (_compare).
+        welcome = nil,
+        -- By id, the notes the hub holds as the tablet does but for lines
+        -- on their way: found the same by the comparison or sent whole in
+        -- this connection. The value is the note's updated time last told
+        -- (note_changed), or true.
+        agreed = {},
         log = opts.log or function() end,
         host = nil,
         port = Protocol.DEFAULT_PORT,
@@ -139,8 +159,6 @@ function SyncClient.new(opts)
         -- Set by stop and send_saved (PageNotes.send_after).
         was_ready = false,
         unsent = false,
-        snapshot_due = false,
-        last_snapshot = -math.huge,
         -- State and queued count last handed to on_status.
         reported_state = nil,
         reported_queued = nil,
@@ -292,12 +310,14 @@ function SyncClient:_reset_backoff()
     self.next_try = 0
 end
 
--- Retries right away, forgetting the backoff.
+-- Retries right away, forgetting the backoff. While connected it says hello
+-- again: the hub answers with a new welcome, and the notes are compared
+-- anew.
 function SyncClient:connect_now()
     self:_reset_backoff()
     self.online_checked = -math.huge
-    if self.state == "ready" and self.active_id then
-        self:_queue_resync()
+    if self.state == "ready" then
+        self:send(Protocol.hello(self.mac.token))
     end
 end
 
@@ -359,7 +379,7 @@ function SyncClient:_notify()
 end
 
 -- Queueing. Messages only queue while the hub is ready; otherwise the
--- welcome comparison after reconnecting sends whole notes instead.
+-- comparison after the next welcome finds what changed.
 
 function SyncClient:send(msg)
     if self.state ~= "ready" then
@@ -375,14 +395,6 @@ function SyncClient:send_raw(line)
     return self:send({ raw = line })
 end
 
--- Queues a snapshot of the open note now, for a change the single element
--- lines cannot tell the hub, such as an element placed below the others.
-function SyncClient:send_snapshot(note)
-    if self.state == "ready" then
-        self:_queue_snapshot(note)
-    end
-end
-
 function SyncClient:send_all(msgs)
     for _, m in ipairs(msgs) do
         self:send(m)
@@ -394,18 +406,14 @@ end
 -- hub's clip_saved answer carries, or nil when the hub is not ready. The
 -- hub applies lines in the order they come, so the changes queued before
 -- the request reach it first. The one thing that can still be missing is
--- the note itself after a reconnect, while its snapshot waits in the
--- resend list; it then goes out now, ahead of the request.
+-- the note itself after a reconnect, while it waits to be sent whole; it
+-- then goes out now, ahead of the request.
 function SyncClient:send_clip(note, ids)
     if self.state ~= "ready" then
         return nil
     end
-    for i, id in ipairs(self.resend) do
-        if id == note.id then
-            table.remove(self.resend, i)
-            self:_queue_snapshot(note)
-            break
-        end
+    if not self.agreed[note.id] then
+        self:_send_whole(note)
     end
     self.clip_req = self.clip_req + 1
     self:send({ t = "clip", note = note.id, req = self.clip_req, ids = codec.array(ids) })
@@ -413,20 +421,22 @@ function SyncClient:send_clip(note, ids)
 end
 
 -- Starts streaming a stroke whose samples are written into `source`, a
--- PointBuffer. Only stores references; nothing is sent here.
-function SyncClient:stroke_begin(note_id, header, source)
+-- PointBuffer; el as for StrokeBatcher:start. Only stores references;
+-- nothing is sent here.
+function SyncClient:stroke_begin(note_id, el, source)
     self.stroke_source = source
-    self.batcher:start(note_id, header, self.now())
+    self.batcher:start(note_id, el, self.now())
 end
 
--- Closes the stroke and queues its remaining points and end.
-function SyncClient:stroke_end()
+-- Closes the stroke, finished at `updated` (unix ms), and queues its
+-- remaining points and end.
+function SyncClient:stroke_end(updated)
     local source = self.stroke_source
     self.stroke_source = nil
     if not source then
         return
     end
-    self:send_all(self.batcher:finish(source))
+    self:send_all(self.batcher:finish(source, updated))
 end
 
 -- Drops the stroke being streamed. When the hub already heard of it, the
@@ -437,40 +447,30 @@ function SyncClient:stroke_cancel()
     self.stroke_source = nil
     batcher:cancel()
     if begun then
-        self:send({ t = "delete", note = batcher.note_id, ids = { batcher.header.id } })
+        self:send({ t = "delete", note = batcher.note_id, ids = { batcher.el.id }, at = batcher.el.updated + 1 })
     end
 end
 
--- The tablet now shows this note: send it in full and say it is active.
--- It counts as asked for its merged copy (ask_merged).
+-- The tablet now shows this note: says so, after the note itself when the
+-- hub is not known to hold it as it is. Before the comparison (_compare)
+-- that is not known yet, and it looks at this note too.
 function SyncClient:note_opened(note)
     self.active_id = note.id
-    self.asked[note.id] = true
     if self.state ~= "ready" then
         return
     end
-    self:_queue_snapshot(note)
+    if not (self.welcome or self.agreed[note.id]) then
+        self:_send_whole(note)
+    end
     self:send({ t = "active", note = note.id })
 end
 
--- The tablet shows the note `id` without having opened it (a passive page
--- or the sheet of a book canvas): its snapshot goes once the pen is away,
--- and the hub answers with its merged copy when it holds changes made on
--- the computer while the tablet was not connected, as for an opened note.
--- Once per note and connection: while connected the hub sends every
--- change as it is made, and the tablet takes it.
-function SyncClient:ask_merged(id)
-    if self.state == "ready" and not self.asked[id] then
-        self.asked[id] = true
-        self:_resend_once(id)
-    end
-end
-
--- The note `id` changed on disk outside a canvas (the picture of its
--- page): its file goes to the hub once the pen is away. Not connected,
--- the comparison at the next welcome sends it; `unsent` says there is one
--- since the client stopped.
+-- The note `id` changed in a way no line tells the hub, on disk outside a
+-- canvas (the picture of its page) or in memory: it goes to the hub whole
+-- once the pen is away. Not connected, the comparison at the next welcome
+-- sends it; `unsent` says there is one since the client stopped.
 function SyncClient:send_saved(id)
+    self.agreed[id] = nil
     if self.state == "ready" then
         self:_resend_once(id)
     else
@@ -487,9 +487,25 @@ function SyncClient:_resend_once(id)
     self.resend[#self.resend + 1] = id
 end
 
--- Asks for a safety net snapshot of the live note at most every SNAPSHOT_INTERVAL seconds.
-function SyncClient:note_changed()
-    self.snapshot_due = true
+-- The lines of a change to `note` are queued: tells the hub the note's new
+-- updated time, unless it knows it. A note not agreed on goes whole, with
+-- its time.
+function SyncClient:note_changed(note)
+    local told = self.agreed[note.id]
+    if told and told ~= note.updated then
+        self:send({ t = "touch", note = note.id, updated = note.updated })
+        self.agreed[note.id] = note.updated
+    end
+end
+
+-- `note` has a new name, saved already.
+function SyncClient:note_renamed(note)
+    if self.agreed[note.id] then
+        self:send({ t = "rename", note = note.id, name = note.name })
+        self:note_changed(note)
+    else
+        self:send_saved(note.id)
+    end
 end
 
 function SyncClient:send_view(note, final)
@@ -513,11 +529,10 @@ function SyncClient:set_screen(w, h)
     self:send(self.screen)
 end
 
--- A snapshot line for a note in memory.
-function SyncClient:_queue_snapshot(note)
+-- Queues a snapshot line of a note in memory.
+function SyncClient:_send_whole(note)
     self.queue[#self.queue + 1] = { t = "note", note = note:to_table() }
-    self.last_snapshot = self.now()
-    self.snapshot_due = false
+    self.agreed[note.id] = note.updated
 end
 
 -- A snapshot line of a note document's JSON text.
@@ -545,13 +560,6 @@ function SyncClient:_raw_snapshot_line(id)
     return raw_snapshot_line(self.store, id)
 end
 
-function SyncClient:_queue_resync()
-    if not self.store then
-        return
-    end
-    self.resend = Protocol.notes_to_resend(self.store:list(), {}, self.active_id)
-end
-
 -- Main loop hook.
 
 -- Called by UIManager on every loop pass. Never blocks and returns nil,
@@ -572,14 +580,14 @@ function SyncClient:waitEvent()
     if self.link and (self.state == "waiting" or self.state == "ready") then
         self:_read()
     end
-    if self.deleted_due and not self.busy() then
-        self:_apply_deleted_due()
-    end
     if #self.inbox > 0 and not self.busy() then
         self:_drain_inbox()
     end
     if #self.stored_order > 0 and not self.busy() then
         self:_store_changes()
+    end
+    if self.welcome and not self.busy() then
+        self:_compare()
     end
     if self.state == "ready" then
         self:_produce(now)
@@ -813,7 +821,8 @@ function SyncClient:_drop()
     self.out = Tls.Outbox.new()
     self.resend = {}
     self.inbox = {}
-    self.deleted_due = nil
+    self.agreed = {}
+    self.welcome = nil
     self.hover_wanted = false
     self.hub_clips = false
     self.files:reset()
@@ -993,12 +1002,41 @@ function SyncClient:_apply_line(line)
     end
 end
 
--- Does what the welcome says of deleted notes (DeletedNotes:on_welcome).
-function SyncClient:_apply_deleted_due()
-    local msg = self.deleted_due
-    self.deleted_due = nil
+-- Compares the notes with those of the welcome: takes the notes deleted on
+-- the Mac away (DeletedNotes:on_welcome), then lists those to send whole.
+-- Runs once the pen is away and after the changes the hub sent before the
+-- welcome, which it counted. While the index lacks notes it reads one of
+-- them in each pass (Store:read_next), so the pen never waits for more. A
+-- note in memory is compared as it is there.
+function SyncClient:_compare()
+    local msg, store = self.welcome, self.store
+    if store and store:read_next() then
+        return
+    end
+    self.welcome = nil
     self:_store_changes()
-    self.store.deleted:on_welcome(msg, self.mac.fingerprint, self.live_note)
+    if store and store.deleted then
+        store.deleted:on_welcome(msg, self.mac.fingerprint, self.live_note)
+    end
+    local locals = store and store:list() or {}
+    local active = self.active_id and self.live_note(self.active_id)
+    -- A new note may not be on disk yet.
+    local listed = not active
+    for _, s in ipairs(locals) do
+        listed = listed or s.id == active.id
+    end
+    if not listed then
+        locals[#locals + 1] = { id = active.id }
+    end
+    for i, s in ipairs(locals) do
+        local live = self.live_note(s.id)
+        if live then
+            s = live:summary()
+            s.live, locals[i] = true, s
+        end
+        self.files:want(s.id, s.files)
+    end
+    self.resend, self.agreed = Protocol.notes_to_resend(locals, msg.known, self.active_id)
 end
 
 -- The hub no longer knows the token of `mac`: forgets that pairing and
@@ -1012,59 +1050,22 @@ function SyncClient:_on_denied(mac, reason)
 end
 
 function SyncClient:_on_welcome(msg)
-    if self.store and self.store.deleted then
-        self.deleted_due = msg
-        -- With the pen near it waits: the notes deleted there are no newer
-        -- than the hub's, so none of them is sent meanwhile.
-        if not self.busy() then
-            self:_apply_deleted_due()
-        end
-    end
-    local locals = self.store and self.store:list() or {}
-    local live = self.active_id and self.live_note(self.active_id)
-    if live then
-        local found = false
-        for _, s in ipairs(locals) do
-            if s.id == live.id then
-                s.updated = math.max(s.updated or 0, live.updated)
-                found = true
-            end
-        end
-        if not found then
-            locals[#locals + 1] = live:summary()
-        end
-    end
-    self.resend = Protocol.notes_to_resend(locals, msg.known, self.active_id)
-    -- The open note always goes to the hub, which answers with its merged
-    -- copy when it holds changes made on the computer.
-    if live and self.resend[1] ~= live.id then
-        table.insert(self.resend, 1, live.id)
-    end
-    -- A new connection: what the tablet shows is asked for once more.
-    self.asked = {}
-    if live then
-        self.asked[live.id] = true
-    end
-    for _, id in ipairs(self.shown_notes and self.shown_notes() or {}) do
-        self.asked[id] = true
-        self:_resend_once(id)
-    end
+    self.welcome = msg
+    self.agreed = {}
     self.hover_wanted = msg.hover == true
     self.hub_clips = msg.clips == true
     self.macs:set_frames(self.mac.fingerprint, msg.frames == true)
     self:_set_state("ready")
-    self.files:on_welcome(msg.need, locals, msg.files)
-    if live then
-        self.files:want(live.id, live:file_ids())
-    end
+    self.files:on_welcome(msg.need, msg.files)
     if self.screen then
-        self.queue[#self.queue + 1] = self.screen
+        self:send(self.screen)
     end
     if self.active_id then
-        self.queue[#self.queue + 1] = { t = "active", note = self.active_id }
-    end
-    if live then
-        self.queue[#self.queue + 1] = view_message(live)
+        self:send({ t = "active", note = self.active_id })
+        local live = self.live_note(self.active_id)
+        if live then
+            self:send(view_message(live))
+        end
     end
 end
 
@@ -1093,7 +1094,8 @@ function SyncClient:_encode_queue()
     end
 end
 
--- Adds due stroke batches and, while the pen is away, note snapshots.
+-- Adds due stroke batches and, while the pen is away, the next note to send
+-- whole.
 function SyncClient:_produce(now)
     local source = self.stroke_source
     if source then
@@ -1103,30 +1105,28 @@ function SyncClient:_produce(now)
         end
     end
     if not self.busy() then
-        self:_produce_snapshots(now)
+        self:_send_next_whole()
     end
 end
 
-function SyncClient:_produce_snapshots(now)
+-- Sends the next note of the resend list whole: from memory when it is
+-- there, else its file. One that went meanwhile (note_opened, send_clip) is
+-- skipped.
+function SyncClient:_send_next_whole()
     local id = table.remove(self.resend, 1)
-    if id then
-        local live = self.live_note(id)
-        if live then
-            self:_queue_snapshot(live)
-        else
-            self:_encode_queue()
-            local line = self:_raw_snapshot_line(id)
-            if line then
-                self.out:push(line)
-            end
-        end
+    if not id or self.agreed[id] then
         return
     end
-    if self.snapshot_due and now - self.last_snapshot >= Protocol.SNAPSHOT_INTERVAL then
-        local live = self.active_id and self.live_note(self.active_id)
-        if live then
-            self:_queue_snapshot(live)
-        end
+    local live = self.live_note(id)
+    if live then
+        self:_send_whole(live)
+        return
+    end
+    self:_encode_queue()
+    local line = self:_raw_snapshot_line(id)
+    if line then
+        self.out:push(line)
+        self.agreed[id] = true
     end
 end
 
@@ -1416,8 +1416,8 @@ end
 -- Sends notes to a paired Mac on a short blocking connection of its own,
 -- one at a time, each confirmed by the hub before the next goes. opts:
 -- net, host, port, macs, timeout (for opening) as for test_connection;
--- store; now() seconds; ids, the notes to send, or nil for every note the
--- hub lacks or holds an older copy of; on_count(total, mac) optional,
+-- store; now() seconds; ids, the notes to send, or nil for every note that
+-- is not the same on both sides (Protocol.notes_to_resend); on_count(total, mac) optional,
 -- called once the welcome says how many notes go; limit optional, the
 -- seconds all the notes may take together: when they are over the rest is
 -- not sent and the kind is "time". Returns { ok = true,
@@ -1462,7 +1462,7 @@ function SyncClient.push_notes(opts)
     if store.deleted then
         count_gone(store.deleted:on_welcome(welcome, mac.fingerprint))
     end
-    local ids = opts.ids or Protocol.notes_to_resend(store:list(), welcome.known, nil)
+    local ids = opts.ids or (Protocol.notes_to_resend(store:list(), welcome.known, nil))
     result.total = #ids
     if opts.on_count then
         opts.on_count(#ids, mac)

@@ -128,11 +128,10 @@ function FileSync.document_files(doc)
     return out
 end
 
--- A new connection is ready: forget refusals, queue what the hub said it
--- lacks and fetch what the tablet lacks. `summaries` are the store's note
--- summaries, which list the file ids each note shows. `supported` is the
--- welcome's files flag.
-function FileSync:on_welcome(need, summaries, supported)
+-- A welcome came: forget refusals and queue what the hub said it lacks.
+-- `supported` is the welcome's files flag. What the tablet lacks is asked
+-- for when the notes are compared (SyncClient:_compare).
+function FileSync:on_welcome(need, supported)
     self.supported = supported == true
     self.refused = {}
     self.failures = 0
@@ -144,9 +143,6 @@ function FileSync:on_welcome(need, summaries, supported)
                 self:upload(ref.note, ref.file)
             end
         end
-    end
-    for _, s in ipairs(summaries or {}) do
-        self:want(s.id, s.files)
     end
 end
 

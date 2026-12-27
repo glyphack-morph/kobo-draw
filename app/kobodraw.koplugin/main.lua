@@ -1855,8 +1855,7 @@ function KoboDraw:sync_now_runner()
 end
 
 -- Sends notes to a paired Mac without opening a note. opts as for
--- SyncNow:run; nil sends every note the hub lacks or holds an older copy
--- of.
+-- SyncNow:run; nil sends every note that is not the same on both sides.
 function KoboDraw:sync_notes(opts)
     self:sync_now_runner():run(opts)
 end

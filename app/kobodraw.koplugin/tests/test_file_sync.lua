@@ -67,7 +67,7 @@ T.case("pictures the hub lacks are uploaded with the token, header then bytes", 
     local png = Fakes.png(3, 2, "rest")
     local store = mem_store({ n1 = { [A] = png } }, { n1 = true })
     local files, conn = fake_sync(store)
-    files:on_welcome({ { note = "n1", file = A }, { note = "n1", file = B } }, {}, true)
+    files:on_welcome({ { note = "n1", file = A }, { note = "n1", file = B } }, true)
     T.eq(files:pending(), 1)
     conn.inbox = '{"t":"file_stored","note":"n1","file":"' .. A .. '"}\n'
     T.truthy(files:step(0))
@@ -89,7 +89,8 @@ T.case("missing pictures are downloaded, stored and announced", function()
     local files, conn = fake_sync(store)
     local got = {}
     files.on_file = function(n, f) got[#got + 1] = n .. "/" .. f end
-    files:on_welcome(nil, { { id = "n1", files = { A } } }, true)
+    files:on_welcome(nil, true)
+    files:want("n1", { A })
     conn.inbox = codec.encode({ t = "image", note = "n1", file = A, type = "image/png", size = #png, w = 5, h = 5 })
         .. "\n" .. png
     files:step(0)
@@ -112,7 +113,8 @@ T.case("bytes that are not a picture are refused and not asked for again", funct
     files:download("n1", A)
     T.eq(files:pending(), 0)
     -- A new connection tries again.
-    files:on_welcome(nil, { { id = "n1", files = { A } } }, true)
+    files:on_welcome(nil, true)
+    files:want("n1", { A })
     T.eq(files:pending(), 1)
 end)
 
@@ -137,7 +139,8 @@ end)
 T.case("a hub from before pictures never gets a files request", function()
     local store = mem_store({ n1 = { [A] = Fakes.png(1, 1) } }, { n1 = true })
     local files, conn = fake_sync(store)
-    files:on_welcome({ { note = "n1", file = A } }, { { id = "n1", files = { B } } }, nil)
+    files:on_welcome({ { note = "n1", file = A } }, nil)
+    files:want("n1", { B })
     T.falsy(files:step(0))
     T.eq(conn.sent, "")
     T.eq(files:pending(), 0)

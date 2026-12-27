@@ -368,12 +368,14 @@ end)
 
 T.case("picking a page pattern changes the note and repaints once", function()
     local c = fake_canvas()
+    c.sync = { send_saved = function(_, id) c.log[#c.log + 1] = { "send_saved", id } end }
     c.renderer.paper = Paper.new(c.renderer, "none")
     c:set_paper("grid")
     T.eq(Paper.of(c.note), "grid")
     T.eq(c.renderer.paper.kind, "grid")
     T.truthy(called(c, "full_repaint"))
-    T.truthy(called(c, "mark_dirty"))
+    T.truthy(called(c, "after_change"))
+    T.eq(called(c, "send_saved")[2], c.note.id, "the Mac gets the pattern with the whole note")
     c.log = {}
     c:set_paper("grid")
     T.eq(called(c, "full_repaint"), nil)

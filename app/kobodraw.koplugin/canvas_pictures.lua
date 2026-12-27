@@ -483,22 +483,6 @@ function CanvasPictures.install(Canvas, helpers)
         self:show_canvas(false, self:redraw_all(), "full")
     end
 
-    -- The hub adds new elements on top; a snapshot tells it a picture went
-    -- below the others. Called for every change sent.
-    function Canvas:sync_picture_order(effects)
-        if not (self.sync and self.sync:is_ready()) then
-            return
-        end
-        for _, effect in ipairs(effects) do
-            for _, el in ipairs(effect.added or {}) do
-                if el.type == "image" and self.note.elements[#self.note.elements] ~= el then
-                    self.sync:send_snapshot(self.note)
-                    return
-                end
-            end
-        end
-    end
-
     -- The bytes of a picture arrived: its stored copy is asked for, and
     -- the canvas redraws when this note shows it.
     function Canvas:on_picture_file(note_id, file_id)
