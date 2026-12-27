@@ -944,7 +944,7 @@ end
 -- the ones the tablet cannot read (unread) name the elements next to them
 -- without those, so they keep their place.
 local function leave_unread(self, going)
-    if #self.unread == 0 then
+    if #self.unread == 0 or next(going) == nil then
         return
     end
     local prev, last
@@ -1087,12 +1087,15 @@ local function run_forward(self, change)
     if first_run then
         change.added_pos = {}
         local base = not change.at and change.replace and change.removed_pos[1] or change.at or #self.elements + 1
+        local each = type(base) == "table"
         for i, el in ipairs(change.added) do
-            change.added_pos[i] = insert_element(self, el, type(base) == "table" and base[i] or base + i - 1)
+            -- A list without a place for this one puts it on top.
+            change.added_pos[i] = insert_element(self, el, not each and base + i - 1 or base[i])
         end
     else
+        local base = change.replace and change.removed_pos[1]
         for i, el in ipairs(change.added) do
-            insert_element(self, el, change.replace and change.removed_pos[1] + i - 1 or change.added_pos[i])
+            insert_element(self, el, base and base + i - 1 or change.added_pos[i])
         end
     end
     record_deleted(self, held, change.added)
