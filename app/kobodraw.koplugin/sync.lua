@@ -1332,7 +1332,7 @@ end
 -- broke, a picture did not go, or the hub does not answer) or time (limit).
 function SyncClient:sync(opts)
     opts = opts or {}
-    local round = { notes = {}, ids = opts.ids or {}, gone = {}, pictures = 0, compares = 0, answers = 0, longest = 0,
+    local round = { notes = {}, gone = {}, pictures = 0, compares = 0, answers = 0, longest = 0,
         on_count = opts.on_count, stop = self.now() + (opts.limit or math.huge),
         -- asked: a hello has no welcome yet. hello_due: a whole note went
         -- since the last hello. agreed: only pictures are left. answers
@@ -1341,8 +1341,13 @@ function SyncClient:sync(opts)
         asked = true, hello_due = false, agreed = false }
     local was_on = self.enabled
     self.round = round
-    -- The comparison finds these too.
-    self.resend = {}
+    -- What waited to go whole (send_saved) goes after the comparison, with
+    -- the notes asked for.
+    local ids = self.resend
+    for _, id in ipairs(opts.ids or {}) do
+        ids[#ids + 1] = id
+    end
+    round.ids, self.resend = ids, {}
     if not was_on then
         -- The Mac may have another address by now.
         self.ip = nil
