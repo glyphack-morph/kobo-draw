@@ -1,7 +1,9 @@
 --[[
-Sync notes now: sends notes to a paired Mac without opening a note, on a
-short connection of its own (SyncClient.push_notes) with the same pinned
-certificate and token as the stroke connection.
+Sync notes now: makes the notes the same on the tablet and on a paired Mac
+without opening a note, on a short connection of its own
+(SyncClient.push_notes) with the same pinned certificate and token as the
+stroke connection. Each note that is not the same on both sides goes to
+the Mac and comes back with the Mac's changes, when it has any.
 
 With more than one paired Mac it first asks which one to send to, and the
 Mac picked becomes the hub address in use, as picking it under Hub address
@@ -186,7 +188,7 @@ function SyncNow:when_connected(where, fn)
 end
 
 -- Sends notes and says how it went. opts: ids (the notes to send, nil for
--- every note the hub lacks or holds an older copy of), note_name (names
+-- every note that is not the same on both sides), note_name (names
 -- the one note sent from the notes list), on_done(result) optional.
 -- Not being paired and missing TLS support are told before Wi-Fi is
 -- turned on.
@@ -219,9 +221,9 @@ function SyncNow:go(opts)
     end
 end
 
--- Sends every note the hub lacks or holds an older copy of to the hub
--- address in use, without a dialog, message or question, and only when
--- Wi-Fi is connected already. Returns { ok = true, sent } or { ok = false,
+-- Sends every note that is not the same on both sides to the hub address
+-- in use, without a dialog, message or question, and only when Wi-Fi is
+-- connected already. Returns { ok = true, sent } or { ok = false,
 -- reason, sent } with the reason not_paired, no_answer (also without Wi-Fi
 -- or an address), busy (pairing) or failed. Unlike Sync notes now it sends
 -- no saved reports. opts: limit and on_count as for

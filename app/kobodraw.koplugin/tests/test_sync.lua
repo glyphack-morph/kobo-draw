@@ -4,6 +4,7 @@ local SyncClient = require("kobodraw.sync")
 local P = require("kobodraw.protocol")
 local Ink = require("kobodraw.ink")
 local codec = require("kobodraw.jsoncodec")
+local X = require("kobodraw.excalidraw")
 
 local fake_socket = Fakes.socket
 local TOKEN = Fakes.TOKEN
@@ -14,6 +15,11 @@ local function sent_lines(conn)
         out[#out + 1] = codec.decode(line)
     end
     return out
+end
+
+-- What a stroke starts with (Canvas:start_stroke).
+local function stroke(id, updated)
+    return X.freedraw(id, "#1e1e1e", 2, { 0 }, { 0 }, { 0.5 }, 1, updated)
 end
 
 -- A client on the fake socket, with a fake LuaSec and the fake hub's
@@ -41,7 +47,8 @@ end
 -- Store does.
 local function fake_store(summaries, raw)
     return {
-        list = function() local out = {} for i, s in ipairs(summaries) do out[i] = { id = s.id, updated = s.updated } end return out end,
+        list = function() local out = {} for i, s in ipairs(summaries) do out[i] = { id = s.id, updated = s.updated, sum = s.sum, files = s.files } end return out end,
+        read_next = function() return false end,
         read_raw = function(_, id) return raw[id] end,
         load = function(_, id)
             if not raw[id] then
@@ -133,20 +140,20 @@ T.case("stroke points stream in 50 ms batches and end", function()
     c:waitEvent()
     conn.sent = ""
     local buf = P.PointBuffer.new()
-    c:stroke_begin("n1", { id = "s1", color = "#1e1e1e", width = 2, seed = 1, updated = 5 }, buf)
+    c:stroke_begin("n1", stroke("s1", 5), buf)
     buf:push(10, 10, 0.5)
     c:waitEvent()
     for i = 1, 3 do buf:push(10 + i, 10, 0.5) end
     advance(0.01); c:waitEvent()
     advance(0.05); c:waitEvent()
     buf:push(20, 10, 0.5)
-    c:stroke_end()
+    c:stroke_end(77)
     c:waitEvent()
     local lines = sent_lines(conn)
     T.eq(lines[1].t, "begin"); T.eq(lines[1].el.id, "s1")
     T.eq(lines[2].t, "pts"); T.eq(#lines[2].points, 3)
     T.eq(lines[3].t, "pts"); T.same(lines[3].points[1], { 10, 0 })
-    T.eq(lines[4].t, "end")
+    T.eq(lines[4].t, "end"); T.eq(lines[4].updated, 77)
 end)
 
 T.case("partial writes keep their offset", function()
@@ -409,7 +416,7 @@ local function ready_client(live, store, busy)
     return c, conn, advance
 end
 
-T.case("the open note is sent after welcome even when the hub has the same time", function()
+T.case("a hub that gives no sums gets the open note after welcome even when it has the same time", function()
     local sock, conn = fake_socket()
     local live = Ink.new_note{ id = "live", name = "Live", created = 1, updated = 50 }
     local c, advance = new_client(sock, fake_store({ { id = "live", updated = 50 } }, {}), live)
@@ -472,52 +479,176 @@ T.case("changes from the hub to notes that are not open go to the store, one wri
     T.eq(table.concat(writes, ","), "shelved:note+update+delete,other:update")
 end)
 
-T.case("notes a book canvas shows without opening them are sent at welcome and when they come into view", function()
+-- A client connected with `live` open, to a hub whose welcome lists `known`,
+-- and the store's notes `summaries` with the texts `raw`. Third: runs
+-- passes and returns the lines the tablet sent since the last time, but
+-- for active, view and hello lines.
+local function agreed_client(live, known, summaries, raw)
     local sock, conn = fake_socket()
-    local raw = {
-        p4 = '{"type":"excalidraw","kobodraw":{"id":"p4"},"elements":[]}',
-        p5 = '{"type":"excalidraw","kobodraw":{"id":"p5"},"elements":[]}',
-    }
-    local live = Ink.new_note{ id = "live", name = "Live", created = 1, updated = 50 }
-    local c, advance = new_client(sock, fake_store({ { id = "live", updated = 50 }, { id = "p4", updated = 1 },
-        { id = "p5", updated = 1 } }, raw), live)
-    c.shown_notes = function() return { "p4" } end
+    local c, advance = new_client(sock, fake_store(summaries or {}, raw or {}), live)
     c:note_opened(live)
     c:start()
     c:waitEvent(); c:waitEvent()
-    conn.inbox = '{"t":"welcome","proto":2,"known":[{"id":"live","updated":50},{"id":"p4","updated":1},'
-        .. '{"id":"p5","updated":1}]}\n'
-    for _ = 1, 4 do advance(0.01); c:waitEvent() end
-    c:ask_merged("p5")
-    c:ask_merged("p5")
-    for _ = 1, 4 do advance(0.01); c:waitEvent() end
-    local sent = {}
-    for _, m in ipairs(sent_lines(conn)) do
-        if m.t == "note" then sent[#sent + 1] = m.note.kobodraw.id end
+    local function welcome(list)
+        conn.inbox = conn.inbox .. codec.encode(codec.object({ proto = 3, sums = true, known = codec.array(list) }))
+            :gsub("^{", '{"t":"welcome",') .. "\n"
     end
-    T.eq(table.concat(sent, ","), "live,p4,p5", "each once, the open note first")
-    -- Scrolled away and back in the same connection: nothing again.
-    local function notes_sent()
-        local out = {}
-        for _, m in ipairs(sent_lines(conn)) do
-            if m.t == "note" then out[#out + 1] = m.note.kobodraw.id end
+    welcome(known)
+    local seen = 0
+    local function sent(dt)
+        for _ = 1, 5 do advance(dt or 0.01); c:waitEvent() end
+        local out, all = {}, sent_lines(conn)
+        for i = seen + 1, #all do
+            local m = all[i]
+            if m.t ~= "active" and m.t ~= "view" and m.t ~= "hello" then out[#out + 1] = m end
         end
+        seen = #all
         return out
     end
-    local before = #notes_sent()
-    c:ask_merged("p5")
-    c:ask_merged("p4")
-    c:ask_merged("live")
-    for _ = 1, 4 do advance(0.01); c:waitEvent() end
-    T.eq(#notes_sent(), before, "a second ask in the same connection queues nothing")
-    -- A new welcome (the connection came back): asked once more.
-    conn.inbox = '{"t":"welcome","proto":2,"known":[{"id":"live","updated":50},{"id":"p4","updated":1},'
-        .. '{"id":"p5","updated":1}]}\n'
-    for _ = 1, 4 do advance(0.01); c:waitEvent() end
-    c:ask_merged("p5")
-    c:ask_merged("p5")
-    for _ = 1, 4 do advance(0.01); c:waitEvent() end
-    T.eq(table.concat(notes_sent(), ",", before + 1), "live,p4,p5", "once more each after the new welcome")
+    return c, conn, sent, welcome
+end
+
+local function kinds(lines)
+    local out = {}
+    for i, m in ipairs(lines) do
+        out[i] = m.t == "note" and "note " .. m.note.kobodraw.id or m.t
+    end
+    return table.concat(out, ",")
+end
+
+local function live_note()
+    local note = Ink.new_note{ id = "live", name = "Live", created = 1, updated = 50 }
+    note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 100) }))
+    note.updated = 50
+    return note
+end
+
+T.case("notes the hub holds the same are not sent, at the welcome or when they open", function()
+    local live = live_note()
+    local c, _, sent, welcome = agreed_client(live, { { id = "live", updated = 50, sum = live:sum() },
+        { id = "p4", updated = 1, sum = "0:811c9dc5" } }, { { id = "live", updated = 50, sum = "stale" },
+        { id = "p4", updated = 1, sum = "0:811c9dc5" } })
+    T.eq(kinds(sent()), "")
+    c:note_opened(Ink.new_note{ id = "p4", created = 1, updated = 1 })
+    c:note_opened(live)
+    T.eq(kinds(sent()), "")
+    -- No whole copy with time either, also after a change told by lines.
+    live:touch(60)
+    c:note_changed(live)
+    T.eq(kinds(sent(30)), "touch")
+    T.eq(kinds(sent(30)), "")
+    -- A new note goes whole once, before it is active.
+    local fresh = Ink.new_note{ id = "fresh", created = 1, updated = 70 }
+    c:note_opened(fresh)
+    T.eq(kinds(sent()), "note fresh")
+    c:note_opened(live)
+    c:note_opened(fresh)
+    T.eq(kinds(sent()), "")
+    -- Asked to connect while connected: hello again, and a fresh compare.
+    c:connect_now()
+    T.eq(kinds(sent()), "")
+    welcome({ { id = "live", updated = 60, sum = "1:00000000" }, { id = "p4", updated = 1, sum = "0:811c9dc5" } })
+    T.eq(kinds(sent()), "note live")
+end)
+
+T.case("connect_now while connected says hello again on the same connection", function()
+    local live = live_note()
+    local c, conn, sent = agreed_client(live, { { id = "live", updated = 50, sum = live:sum() } })
+    sent()
+    conn.sent = ""
+    c:connect_now()
+    c:waitEvent()
+    T.same(sent_lines(conn), { P.hello(TOKEN) })
+    T.falsy(conn.closed)
+end)
+
+T.case("a note the Mac changed goes at the welcome though its own time is the same", function()
+    local live = live_note()
+    local raw = { p4 = '{"type":"excalidraw","kobodraw":{"id":"p4"},"elements":[]}' }
+    local _, __, sent = agreed_client(live, { { id = "live", updated = 50, sum = "1:00000000" },
+        { id = "p4", updated = 1, sum = "2:00000000" }, { id = "p5", updated = 1, sum = "0:811c9dc5" } },
+        { { id = "live", updated = 50, sum = live:sum() }, { id = "p4", updated = 1, sum = "0:811c9dc5" },
+            { id = "p5", updated = 1, sum = "0:811c9dc5" } }, raw)
+    T.eq(kinds(sent()), "note live,note p4")
+end)
+
+T.case("the comparison waits for the pen and counts the changes that came before the welcome", function()
+    local live = live_note()
+    local c, conn, sent, welcome = agreed_client(live, { { id = "live", updated = 50, sum = live:sum() } })
+    c.on_remote = function(msg) live:apply_remote(msg) end
+    sent()
+    local near = true
+    c.busy = function() return near end
+    local mac = X.box("m1", "rectangle", "#1e1e1e", 2, 0, 0, 5, 5, 1, 200)
+    local after = live_note()
+    after:put_remote(mac)
+    conn.inbox = conn.inbox .. codec.encode(codec.object({ note = "live", el = mac })):gsub("^{", '{"t":"update",') .. "\n"
+    welcome({ { id = "live", updated = 50, sum = after:sum() } })
+    local list, listed = c.store.list, 0
+    c.store.list = function(...) listed = listed + 1 return list(...) end
+    T.eq(kinds(sent()), "")
+    T.eq(listed, 0, "no note is read while the pen is near")
+    near = false
+    T.eq(kinds(sent()), "", "the change is in before the comparison")
+    T.eq(listed, 1)
+    T.truthy(live.by_id.m1)
+end)
+
+T.case("notes the index lacks are read one in each pass before the comparison", function()
+    local live = live_note()
+    local c, conn, _, welcome = agreed_client(live, { { id = "live", updated = 50, sum = live:sum() } })
+    local left = 3
+    c.store.read_next = function()
+        if left == 0 then return false end
+        left = left - 1
+        return true
+    end
+    welcome({})
+    for want = 2, 0, -1 do
+        c:waitEvent()
+        T.eq(left, want)
+        T.falsy(conn.sent:find('"t":"note"', 1, true), "nothing goes before")
+    end
+    c:waitEvent(); c:waitEvent()
+    T.truthy(conn.sent:find('"t":"note"', 1, true))
+end)
+
+T.case("a change no line tells sends the note whole, once", function()
+    local live = live_note()
+    local raw = { p4 = '{"type":"excalidraw","kobodraw":{"id":"p4"},"elements":[]}' }
+    local c, _, sent = agreed_client(live, { { id = "live", updated = 50, sum = live:sum() },
+        { id = "p4", updated = 1, sum = "0:811c9dc5" } }, { { id = "p4", updated = 1, sum = "0:811c9dc5" } }, raw)
+    T.eq(kinds(sent()), "")
+    c:send_saved("p4")
+    c:send_saved("p4")
+    c:send_saved("live")
+    T.eq(kinds(sent()), "note p4,note live")
+    T.eq(kinds(sent()), "")
+    -- It opens before its turn: whole then, and not again.
+    c:send_saved("live")
+    c:note_opened(live)
+    T.eq(kinds(sent()), "note live")
+end)
+
+T.case("touch goes once for each new time, a rename as a line of its own", function()
+    local live = live_note()
+    local c, _, sent = agreed_client(live, { { id = "live", updated = 50, sum = live:sum() } })
+    sent()
+    live.updated = 60
+    c:note_changed(live)
+    c:note_changed(live)
+    local lines = sent()
+    T.same(lines, { { t = "touch", note = "live", updated = 60 } })
+    live.updated = 61
+    c:note_changed(live)
+    T.eq(kinds(sent()), "touch")
+    live.name, live.updated = "Other", 62
+    c:note_renamed(live)
+    T.same(sent(), { { t = "rename", note = "live", name = "Other" }, { t = "touch", note = "live", updated = 62 } })
+    -- One the hub is not known to hold goes whole, with its name.
+    local fresh = Ink.new_note{ id = "fresh", created = 1, updated = 70 }
+    c:note_changed(fresh)
+    T.eq(kinds(sent()), "")
 end)
 
 T.case("changes to a note that is not open wait while the pen is near", function()
@@ -540,19 +671,19 @@ T.case("a cancelled stroke is deleted on the hub only when the hub heard of it",
     local c, conn, advance = ready_client(live)
     local points = P.PointBuffer.new()
     points:push(1, 2, 0.5)
-    c:stroke_begin("live", { id = "s1", color = "#1e1e1e", width = 2, seed = 1, updated = 5 }, points)
+    c:stroke_begin("live", stroke("s1", 5), points)
     c:stroke_cancel()
     advance(0.1); c:waitEvent()
     local before = #sent_lines(conn)
-    c:stroke_begin("live", { id = "s2", color = "#1e1e1e", width = 2, seed = 2, updated = 6 }, points)
+    c:stroke_begin("live", stroke("s2", 6), points)
     advance(0.1); c:waitEvent()
     c:stroke_cancel()
     advance(0.1); c:waitEvent()
     local lines = sent_lines(conn)
     T.eq(#lines, before + 2)
     T.eq(lines[#lines - 1].t, "begin")
-    T.eq(lines[#lines].t, "delete"); T.eq(lines[#lines].ids[1], "s2")
-    c:stroke_end()
+    T.eq(lines[#lines].t, "delete"); T.eq(lines[#lines].ids[1], "s2"); T.eq(lines[#lines].at, 7)
+    c:stroke_end(9)
     advance(0.1); c:waitEvent()
     T.eq(#sent_lines(conn), before + 2)
 end)

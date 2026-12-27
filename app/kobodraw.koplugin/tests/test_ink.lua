@@ -23,6 +23,21 @@ local function ids(list)
     return table.concat(out, ",")
 end
 
+local function remote_box(id, x, updated)
+    return { id = id, type = "rectangle", x = x, y = 0, width = 10, height = 10,
+        strokeColor = "#e03131", strokeWidth = 2, updated = updated }
+end
+
+local function doc_of(elements, deleted)
+    return { type = "excalidraw", version = 2, elements = elements, appState = {}, files = {},
+        kobodraw = { format = 2, id = "n1", created = 1, updated = 2, deleted = deleted } }
+end
+
+-- Ids of a document's elements, in their order.
+local function doc_ids(t)
+    return ids(t.elements)
+end
+
 T.case("note ids look like date-time-rand", function()
     local id = Ink.new_note_id(os.time{ year = 2026, month = 11, day = 9, hour = 14, min = 30, sec = 12 },
         function() return 1 end)
@@ -211,9 +226,11 @@ T.case("pixel eraser splits a stroke into new pieces in place", function()
     T.truthy(added[1].id ~= s.id and added[2].id ~= s.id)
     -- Pieces sit where the old stroke was, before the rectangle.
     T.eq(ids(note.elements), added[1].id .. "," .. added[2].id .. ",r9")
-    local msgs = Ink.change_messages(note.id, changes[1])
+    local msgs = Ink.change_messages(note, changes)
     T.eq(msgs[1].t, "delete"); T.same(msgs[1].ids, { s.id })
-    T.eq(msgs[2].t, "add"); T.eq(msgs[3].t, "add")
+    T.eq(msgs[1].at, note.deleted[s.id])
+    T.eq(msgs[2].t, "add"); T.eq(msgs[2].el, added[1]); T.eq(msgs[2].after, "")
+    T.eq(msgs[3].t, "add"); T.eq(msgs[3].el, added[2]); T.eq(msgs[3].after, added[1].id)
 end)
 
 T.case("pixel eraser pieces keep the stroke's look, groups and other fields", function()
@@ -325,11 +342,6 @@ T.case("the deleted list survives saving and loading and drops old ids", functio
     T.eq(loaded.deleted.ancient, nil)
 end)
 
-local function remote_box(id, x, updated)
-    return { id = id, type = "rectangle", x = x, y = 0, width = 10, height = 10,
-        strokeColor = "#e03131", strokeWidth = 2, updated = updated }
-end
-
 T.case("an element from the hub replaces an older copy in place", function()
     local note = new_note()
     note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 10, 10, 1, 100),
@@ -404,7 +416,7 @@ T.case("clear removes everything as one undo step", function()
     local change = note:clear()
     T.eq(#note.elements, 0)
     T.eq(ids(change.removed), a.id .. "," .. b.id)
-    local msgs = Ink.change_messages(note.id, change)
+    local msgs = Ink.change_messages(note, { change })
     T.eq(#msgs, 1)
     T.eq(msgs[1].t, "delete")
     T.eq(table.concat(msgs[1].ids, ","), a.id .. "," .. b.id)
@@ -416,10 +428,135 @@ T.case("clear removes everything as one undo step", function()
 end)
 
 T.case("change messages use update when an id is replaced", function()
+    local note = new_note()
     local el = X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 1, 1, 1, 1)
     local el2 = X.box("r1", "rectangle", "#1e1e1e", 2, 5, 5, 6, 6, 1, 1)
-    local msgs = Ink.change_messages("n", { removed = { el }, added = { el2 } })
+    note:apply(Ink.change({}, { el }))
+    local msgs = Ink.change_messages(note, { note:apply(Ink.change({ el }, { el2 }, true)) })
     T.eq(#msgs, 1); T.eq(msgs[1].t, "update"); T.eq(msgs[1].el.x, 5)
+    T.eq(msgs[1].after, nil)
+end)
+
+T.case("the add of an element that comes back by undo says what lies below it", function()
+    local note = new_note()
+    local function box(id)
+        return note:apply(Ink.change({}, { X.box(id, "rectangle", "#1e1e1e", 2, 0, 0, 9, 9, 1, 1) })).added[1]
+    end
+    local a, b, c = box("a"), box("b"), box("c")
+    local gone = Ink.change_messages(note, { note:apply(Ink.change({ a, b }, {})) })
+    T.eq(#gone, 1)
+    T.eq(gone[1].at, note.deleted.a)
+    local at = gone[1].at
+    local msgs = Ink.change_messages(note, note:undo())
+    T.eq(#msgs, 2)
+    T.eq(msgs[1].t, "add"); T.eq(msgs[1].el.id, "a"); T.eq(msgs[1].after, "")
+    T.eq(msgs[2].t, "add"); T.eq(msgs[2].el.id, "b"); T.eq(msgs[2].after, "a")
+    T.truthy(msgs[1].el.updated > at and msgs[2].el.updated > at, "later than the deletion the hub remembers")
+    -- One on top says nothing, one above an element the tablet cannot read
+    -- names it.
+    note:apply(Ink.change({ c }, {}))
+    msgs = Ink.change_messages(note, note:undo())
+    T.eq(msgs[1].el.id, "c"); T.eq(msgs[1].after, nil)
+    note:put_remote({ id = "odd", type = "sticker", updated = 5 })
+    local d = box("d")
+    box("e")
+    note:apply(Ink.change({ d }, {}))
+    msgs = Ink.change_messages(note, note:undo())
+    T.eq(msgs[1].el.id, "d"); T.eq(msgs[1].after, "odd")
+end)
+
+T.case("several effects of one change make one message per element", function()
+    local note = new_note()
+    local function box(id, x) return X.box(id, "rectangle", "#1e1e1e", 2, x, 0, x + 9, 9, 1, 1) end
+    local a = note:apply(Ink.change({}, { box("a", 0) })).added[1]
+    local added = note:apply(Ink.change({}, { box("b", 0) }))
+    local grown = note:apply(Ink.change({ added.added[1] }, { box("b", 5) }, true))
+    local passing = note:apply(Ink.change({}, { box("c", 0) }))
+    local gone = note:apply(Ink.change({ passing.added[1], a }, {}))
+    local msgs = Ink.change_messages(note, { added, grown, passing, gone })
+    T.eq(#msgs, 2)
+    T.eq(msgs[1].t, "delete"); T.same(msgs[1].ids, { "a" }, "one that came and went is not told")
+    T.eq(msgs[2].t, "add"); T.eq(msgs[2].el.x, 5, "as it is now")
+end)
+
+T.case("the sum of a note is the one the hub computes (tests/sum_vectors.json)", function()
+    local dir = debug.getinfo(1, "S").source:sub(2):match("^(.*)/[^/]+$") or "."
+    local f = assert(io.open(dir .. "/../../../tests/sum_vectors.json", "rb"))
+    local vectors = codec.decode(f:read("*a"))
+    f:close()
+    local cases = vectors.cases or vectors
+    T.truthy(#cases > 0)
+    for _, v in ipairs(cases) do
+        local note = new_note()
+        -- Straight into the note's list: the vectors are not whole elements.
+        note.elements = {}
+        for i, el in ipairs(v.elements) do
+            local updated = el.updated
+            if updated == codec.null then updated = nil end
+            note.elements[i] = { id = el.id, updated = updated }
+        end
+        T.eq(note:sum(), v.sum, v.name)
+    end
+end)
+
+T.case("the sum counts what the tablet cannot read, in its place, and survives the file", function()
+    local note = Ink.note_from_table(doc_of({
+        { id = "a", type = "rectangle", x = 0, y = 0, width = 5, height = 5, updated = 10 },
+        { id = "odd", type = "sticker", updated = 7 },
+        { id = "b", type = "rectangle", x = 0, y = 0, width = 5, height = 5, updated = 10 },
+    }), clock)
+    T.truthy(note:sum():find("^3:%x%x%x%x%x%x%x%x$"), note:sum())
+    T.eq(note:summary().sum, note:sum())
+    T.eq(Ink.note_from_table(codec.decode(codec.encode(note:to_table())), clock):sum(), note:sum())
+end)
+
+T.case("the sum follows every change of the note, whatever it kept from the last time", function()
+    local note = new_note()
+    local function same(label)
+        T.eq(note:sum(), Ink.note_from_table(codec.decode(codec.encode(note:to_table())), clock):sum(), label)
+    end
+    for i = 1, 5 do
+        note:apply(Ink.change({}, { X.box("r" .. i, "rectangle", "#1e1e1e", 2, 0, 0, 9, 9, 1, i) }))
+        same("added " .. i)
+    end
+    note:apply(Ink.change({ note.by_id.r2, note.by_id.r5 }, {}))
+    same("deleted")
+    note:undo()
+    same("back, with new times")
+    note:redo()
+    same("deleted again")
+    note:put_remote(remote_box("r3", 7, 1e12))
+    same("replaced in place")
+end)
+
+T.case("after the hub's merged copy is folded in both hold the same, highlight copies in their places", function()
+    local function rect(id, updated) return { id = id, type = "rectangle", x = 0, y = 0, width = 5, height = 5, updated = updated } end
+    local function mark(id, updated)
+        local el = rect(id, updated)
+        el.customData = { kobodraw = true, kobodraw_highlight = { key = id } }
+        return el
+    end
+    T.truthy(require("kobodraw.highlights").is(mark("h", 1)))
+    local note = Ink.note_from_table(doc_of({ mark("h1", 10), rect("a", 10), mark("h2", 10), rect("b", 10) }), clock)
+    -- The Mac changed b and added c: the hub keeps the tablet's order.
+    local hub = doc_of({ mark("h1", 10), rect("a", 10), mark("h2", 10), rect("b", 20), rect("c", 20) })
+    T.truthy(note:merge_document(hub))
+    T.eq(doc_ids(note:to_table()), "h1,a,h2,b,c")
+    T.eq(note:sum(), Ink.note_from_table(hub, clock):sum())
+    -- A highlight copy the document lacks stays, under the ink.
+    T.truthy(note:merge_document(doc_of({ mark("h1", 10), rect("a", 10), rect("b", 30), rect("c", 20) })))
+    T.eq(doc_ids(note:to_table()), "h1,h2,a,b,c")
+end)
+
+T.case("a delete line's time is remembered, never before the element's own", function()
+    local note = new_note()
+    note:apply(Ink.change({}, { X.box("a", "rectangle", "#1e1e1e", 2, 0, 0, 9, 9, 1, 100),
+        X.box("b", "rectangle", "#1e1e1e", 2, 0, 0, 9, 9, 1, 900), X.box("c", "rectangle", "#1e1e1e", 2, 0, 0, 9, 9, 1, 1) }))
+    note:apply_remote({ t = "delete", note = note.id, ids = { "a", "b" }, at = 500 })
+    T.eq(note.deleted.a, 500)
+    T.eq(note.deleted.b, 901)
+    note:apply_remote({ t = "delete", note = note.id, ids = { "c" } })
+    T.eq(note.deleted.c, clock(), "an older hub does not say when")
 end)
 
 T.case("a change always gives a newer time, also when the Mac's clock is ahead", function()
@@ -504,16 +641,6 @@ T.case("loading drops deleted elements, keeps unreadable ones apart and complete
 end)
 
 -- A document holding `elements`, of the note "n1".
-local function doc_of(elements, deleted)
-    return { type = "excalidraw", version = 2, elements = elements, appState = {}, files = {},
-        kobodraw = { format = 2, id = "n1", created = 1, updated = 2, deleted = deleted } }
-end
-
--- Ids of a document's elements, in their order.
-local function doc_ids(t)
-    return ids(t.elements)
-end
-
 T.case("elements the tablet cannot read stay unchanged in their place in the file, never shown or hit", function()
     local odd = { id = "s1", type = "freedraw", x = 1000, y = 1000, points = {}, customField = { deep = { 1, 2 } },
         updated = 50, strokeWidth = 2 }
@@ -666,7 +793,7 @@ T.case("merging the hub's copy keeps unreadable elements of both sides by the sa
         T.falsy(seen[el.id], "one element per id: " .. el.id)
         seen[el.id] = true
     end
-    T.eq(doc_ids(t), "mac,a,both,mine,fixed,spoilt", "the tablet's own one stays after what it followed")
+    T.eq(doc_ids(t), "mac,a,both,fixed,spoilt,mine", "the tablet's own one after the document's")
     T.eq(note:merge_document(codec.decode(codec.encode(note:to_table()))), false, "nothing new the second time")
 end)
 

@@ -305,6 +305,33 @@ T.case("an index entry from before page notes is read again once", function()
     os.execute('rm -rf "' .. dir .. '"')
 end)
 
+T.case("an index from before fingerprints is filled one note at a time", function()
+    local dir = fresh("sums")
+    local s = new_store(dir)
+    for i = 1, 3 do
+        assert(s:create(1762700000 + i, letters()))
+    end
+    local sums = {}
+    for _, n in ipairs(s:list()) do sums[n.id] = n.sum end
+    local idx = codec.decode(read(dir .. "/" .. Store.INDEX))
+    for _, e in pairs(idx) do e.sum = nil end
+    write(dir .. "/" .. Store.INDEX, codec.encode(idx))
+    write(dir .. "/broken.excalidraw", "{ broken")
+    s = new_store(dir)
+    local loads, load = 0, s.load
+    s.load = function(self, id) loads = loads + 1; return load(self, id) end
+    for i = 1, 4 do
+        T.eq(s:read_next(), true)
+        T.eq(loads, i)
+    end
+    T.eq(s:read_next(), false, "the one that does not load counts once too")
+    for _, n in ipairs(s:list()) do T.eq(n.sum, sums[n.id]) end
+    T.eq(loads, 4)
+    s = new_store(dir)
+    T.truthy(s:list()[1].sum, "kept in the index")
+    os.execute('rm -rf "' .. dir .. '"')
+end)
+
 T.case("an old entry of a note that cannot be read keeps its name and book", function()
     local dir = fresh("old-broken")
     local s = new_store(dir)

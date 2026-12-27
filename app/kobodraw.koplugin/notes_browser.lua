@@ -2,7 +2,7 @@
 Notes screen: a full screen list of notes, newest first, with name and
 date. Tap opens a note, long press offers rename, delete, export and send
 to Mac, the first line (or the plus icon) creates a new note, the second
-line sends every note the Mac lacks and the third ("Delete notes") starts
+line makes the notes the same here and on the Mac and the third ("Delete notes") starts
 select mode. With notes in Recently deleted a line under it opens their
 list (deleted_browser.lua).
 
@@ -485,8 +485,8 @@ function NotesBrowser:show_actions(item)
     UIManager:show(dialog)
 end
 
--- Sends the note `id` to the Mac, or every note the Mac lacks or holds an
--- older copy of when id is nil. The list reloads afterwards, since copies
+-- Sends the note `id` to the Mac, or every note that is not the same on
+-- both sides when id is nil. The list reloads afterwards, since copies
 -- merged with changes made on the Mac change their dates.
 function NotesBrowser:sync(id, name)
     self.on_sync({

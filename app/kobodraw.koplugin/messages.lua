@@ -276,11 +276,11 @@ local function sent_text(result, where, note_name)
             return T(_("Nothing was sent to %1 at %2."), name, where.host) .. unreadable_text(result)
         end
         if result.sent == 0 and (result.pictures or 0) > 0 then
-            return T(_("%1 at %2 had every note and lacked some pictures. Pictures sent: %3."), name, where.host,
+            return T(_("The notes on %1 at %2 and on the tablet were the same, but the Mac lacked some pictures. Pictures sent: %3."), name, where.host,
                 result.pictures)
         end
         if result.sent == 0 then
-            return T(_("%1 at %2 already has every note from this tablet. Nothing was sent."), name, where.host)
+            return T(_("%1 at %2 and the tablet hold the same notes. There was nothing to send."), name, where.host)
         end
         if result.sent == 1 then
             return T(_("Sent 1 note to %1 at %2."), name, where.host) .. merged_text(result) .. unreadable_text(result)
@@ -306,8 +306,8 @@ end
 
 -- The message for Sync notes now. `where` is { host, port, hub }; result
 -- is what SyncClient.push_notes returned. note_name names the one note
--- that was sent from the notes list, or is nil when every note the hub
--- lacked was sent.
+-- that was sent from the notes list, or is nil when every note that
+-- was not the same on both sides was sent.
 function Messages.sync_result(result, where, note_name)
     return sent_text(result, where, note_name) .. deleted_text(result)
 end

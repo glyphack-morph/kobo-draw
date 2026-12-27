@@ -459,7 +459,8 @@ T.case("with a note open: deletions at the welcome, live and by ack, once the pe
     T.eq(c.state, "ready", "the welcome does not wait")
     T.eq(ids(w.trash), "", "the files do")
     c.near = false
-    pass()
+    -- The index knows none of the notes yet: one is read in each pass.
+    for _ = 1, 6 do pass() end
     T.eq(ids(w.trash), "w1", "not the open note")
     T.eq(sent_ids(conn), "open")
 

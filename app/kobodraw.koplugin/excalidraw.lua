@@ -203,7 +203,8 @@ local PIECE_OWN = { id = true, x = true, y = true, width = true, height = true, 
 -- ys and pressures), as the pixel eraser leaves it: a new element with an
 -- id and seed of its own that keeps every other field of `el`, such as
 -- its colour, width, opacity, groups, link and customData. The caller
--- gives it a groupIds list of its own.
+-- gives it a groupIds list of its own. The pen's stroke is made the same
+-- way, of an `el` without points of its own (Canvas:start_stroke).
 function Excalidraw.piece(el, id, xs, ys, ps, seed, now_ms)
     local piece = Excalidraw.freedraw(id, el.strokeColor, el.strokeWidth, xs, ys, ps, seed, now_ms)
     for k, v in pairs(el) do

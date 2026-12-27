@@ -6,7 +6,8 @@ and a fake LuaSec (tests/fakes.lua). Every connection the plugin opens is
 a new fake connection, so the stroke connection and the files connection
 are apart, as on the device. The hub answers hello with welcome, a note
 snapshot with its merged copy when that holds more than the tablet's
-(else an ack), and get_file with the picture's bytes; a change made on the
+(else an ack), and get_file with the picture's bytes; it applies the
+change lines of the tablet as server/ does. A change made on the
 Mac goes to the tablet as an update line, after a file line for a new
 picture, the way applyMacEdit sends them.
 
@@ -17,7 +18,10 @@ open (dropped while it is closed, then taken from the hub's merged copy
 when it opens, with the new picture fetched and drawn). Also a rename of
 the open note with the Rename button: the hub gets the new name at once
 while connected, with the note at the next connection otherwise, and
-nothing after a failed save. Run on its own:
+nothing after a failed save. Then the two halves of the sync: while
+connected only lines with changes travel and both sides hold the same
+after each, and Sync notes now brings a change of the Mac's to a note the
+tablet did not touch. Run on its own:
 
   luajit tests/smoke_mac_edits.lua
 
@@ -36,6 +40,7 @@ T.file("smoke_mac_edits.lua")
 
 local Fakes = require("fakes")
 local codec = require("kobodraw.jsoncodec")
+local Ink = require("kobodraw.ink")
 
 -- The fake hub.
 
@@ -124,10 +129,59 @@ local function merge(doc, snap)
     return merged, diverged
 end
 
+-- The sum of the hub's copy of note `id` (Note:sum, which
+-- tests/sum_vectors.json holds to the hub's).
+function Hub.sum(id)
+    return assert(Ink.note_from_table(codec.decode(codec.encode(Hub.docs[id])))):sum()
+end
+
+-- Applies a change line of the tablet to the hub's copy, as server/ does.
+function Hub.change(msg)
+    local doc = Hub.docs[msg.note]
+    if not doc then
+        return
+    end
+    local function find(id)
+        for i, el in ipairs(doc.elements) do
+            if el.id == id then
+                return i, el
+            end
+        end
+    end
+    if msg.t == "touch" then
+        doc.kobodraw.updated = math.max(doc.kobodraw.updated, msg.updated)
+    elseif msg.t == "rename" then
+        doc.appState.name = msg.name
+    elseif msg.t == "begin" or msg.t == "add" or msg.t == "update" then
+        local at = find(msg.el.id)
+        if at then
+            doc.elements[at] = msg.el
+        else
+            local below = msg.after and find(msg.after)
+            table.insert(doc.elements, msg.after == "" and 1 or below and below + 1 or #doc.elements + 1, msg.el)
+        end
+    elseif msg.t == "pts" then
+        local __, el = find(msg.id)
+        for i, p in ipairs(msg.points) do
+            el.points[#el.points + 1], el.pressures[#el.pressures + 1] = p, msg.pressures[i]
+        end
+    elseif msg.t == "end" then
+        local __, el = find(msg.id)
+        el.updated = msg.updated
+    elseif msg.t == "delete" then
+        for _, id in ipairs(msg.ids) do
+            local at = find(id)
+            if at then
+                table.remove(doc.elements, at)
+            end
+        end
+    end
+end
+
 function Hub.known()
     local out = {}
     for id, doc in pairs(Hub.docs) do
-        out[#out + 1] = { id = id, updated = doc.kobodraw.updated }
+        out[#out + 1] = { id = id, updated = doc.kobodraw.updated, sum = Hub.sum(id) }
     end
     return codec.array(out)
 end
@@ -137,7 +191,8 @@ function Hub.on_line(conn, msg)
     if msg.t == "hello" then
         T.eq(msg.token, Fakes.TOKEN, "hello carries the paired token")
         conn.role = "strokes"
-        write(conn, { t = "welcome", proto = 3, known = Hub.known(), files = true, need = codec.array({}) })
+        write(conn, { t = "welcome", proto = 3, known = Hub.known(), files = true, sums = true,
+            need = codec.array({}) })
     elseif msg.t == "note" and type(msg.note) == "table" then
         local id = msg.note.kobodraw.id
         local merged, diverged = merge(Hub.docs[id], msg.note)
@@ -147,6 +202,8 @@ function Hub.on_line(conn, msg)
         else
             write(conn, { t = "ack", note = id, updated = msg.note.kobodraw.updated })
         end
+    elseif msg.note and conn.role == "strokes" then
+        Hub.change(msg)
     elseif msg.t == "get_file" then
         conn.role = "files"
         Hub.gets[#Hub.gets + 1] = { conn = conn, note = msg.note, file = msg.file, token = msg.token }
@@ -445,7 +502,6 @@ T.case("a closed note takes the Mac's changes into its file while another note i
     pump(5)
     T.near(c.note.by_id[ink.id].x, ink.x + 40, 1e-9, "the Mac's move is in")
     T.eq(c.note.by_id[pic.id].fileId, PIC3)
-    T.truthy(c.note.files[PIC3], "the note lists the picture's file")
     T.truthy(shows_picture(c, c.note.by_id[pic.id]), "the picture is drawn")
     pump_until(function() return hub_has(a_id, ink.id) end, "the hub still holds A's ink")
     Env.advance(3)
@@ -496,8 +552,9 @@ T.case("elements of the Mac the tablet cannot read stay in the open note's file,
     T.eq(#ids[ink.id].points, 0, "the newer copy of the stroke is")
     T.truthy(ids[kept.id], "and the other stroke")
     -- The Mac deletes both.
-    local conn = Hub.strokes()
-    write(conn, { t = "delete", note = c.note.id, ids = codec.array({ "macSticker", ink.id }) })
+    local gone = { t = "delete", note = c.note.id, ids = codec.array({ "macSticker", ink.id }), at = t + 2 }
+    Hub.change(gone)
+    write(Hub.strokes(), gone)
     pump_until(function() return c.note.unread_by_id.macSticker == nil and c.note.unread_by_id[ink.id] == nil end,
         "the deletes reach them")
     Env.advance(3)
@@ -571,14 +628,16 @@ local function rename(c, name)
     Env.press_top("Rename")
 end
 
--- The names of note `id` in the snapshots the tablet sent since line
--- number `from`.
+-- The names of note `id` in the rename lines the tablet sent since line
+-- number `from`; a whole note counts as "whole".
 local function sent_names(id, from)
     local out = {}
     for i = from, #Hub.heard do
         local m = Hub.heard[i].msg
         if m.t == "note" and type(m.note) == "table" and m.note.kobodraw.id == id then
-            out[#out + 1] = m.note.appState.name
+            out[#out + 1] = "whole"
+        elseif m.t == "rename" and m.note == id then
+            out[#out + 1] = m.name
         end
     end
     return out
@@ -594,7 +653,7 @@ T.case("a rename of the open note goes to the hub at once, or with the note at t
     rename(c, "Before connecting")
     connect(c)
     T.eq(Hub.docs[id].appState.name, "Before connecting")
-    -- Renamed while connected: a snapshot goes at once.
+    -- Renamed while connected: a rename line goes at once.
     local from = #Hub.heard + 1
     rename(c, "While connected")
     pump(5)
@@ -613,6 +672,126 @@ T.case("a rename of the open note goes to the hub at once, or with the note at t
     T.eq(Hub.docs[id].appState.name, "While connected")
     Env.UIManager:close(c)
     Env.tick()
+    Env.check_errors()
+end)
+
+-- The kinds of the lines about note `id` the tablet sent since line number
+-- `from`, but for touch, active and view, and those lines.
+local function sent_lines(id, from)
+    local kinds, lines = {}, {}
+    for i = from, #Hub.heard do
+        local m = Hub.heard[i].msg
+        local note = type(m.note) == "table" and m.note.kobodraw.id or m.note
+        if note == id and m.t ~= "touch" and m.t ~= "active" and m.t ~= "view" then
+            kinds[#kinds + 1], lines[#lines + 1] = m.t, m
+        end
+    end
+    return table.concat(kinds, ","), lines
+end
+
+T.case("connected, only changes travel, and an undone delete goes back under the ink on the Mac too", function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    local X = require("kobodraw.excalidraw")
+    local note = c.note
+    local id = note.id
+    local x, y = c.view:to_canvas(100, 100)
+    local box = X.box(note:next_id("rectangle"), "rectangle", "#1e1e1e", 2, x, y, x + 100, y + 60, note:next_seed(),
+        note.clock())
+    box.backgroundColor = "#1e1e1e"
+    c:sync_effects({ note:apply(Ink.change({}, { box })) })
+    c:after_change()
+    connect(c)
+    pump(5)
+    T.eq(Hub.sum(id), note:sum(), "agreed")
+    local from = #Hub.heard + 1
+    local function same(label)
+        pump(5)
+        T.eq(Hub.sum(id), note:sum(), label)
+        T.eq(Hub.docs[id].kobodraw.updated, note.updated, label .. ": the note's time")
+    end
+    Env.stroke({ 110, 110, 150, 130, 190, 110 })
+    same("after a stroke")
+    local ink = note.elements[#note.elements]
+    T.eq(ink.type, "freedraw")
+    T.eq(codec.encode(by_id(Hub.docs[id].elements)[ink.id].points), codec.encode(ink.points), "point for point")
+    c:sync_effects({ note:apply(Ink.change({ box }, {})) })
+    c:after_change()
+    same("after the delete")
+    c:undo()
+    same("after the undo")
+    T.eq(note.elements[1].id, box.id)
+    T.eq(Hub.docs[id].elements[1].id, box.id, "under the ink on the Mac")
+    c:redo()
+    same("after the redo")
+    c:undo()
+    -- Longer than the once a minute whole copy of before took.
+    for _ = 1, 65 do
+        Env.advance(1)
+        pump(1)
+    end
+    same("a minute later")
+    local kinds, lines = sent_lines(id, from)
+    kinds = kinds:gsub("pts,", "")
+    T.eq(kinds, "begin,end,delete,add,delete,add")
+    T.eq(lines[#lines].after, "")
+    T.truthy(lines[#lines - 1].at < lines[#lines].el.updated, "back after it was deleted")
+    -- Closed and opened again: the hub holds it already.
+    Env.UIManager:close(c)
+    Env.tick()
+    from = #Hub.heard + 1
+    plugin:open_note(id)
+    Env.tick()
+    pump_until(function() return shared.sync.state == "ready" end, "connected again")
+    pump(10)
+    T.eq(sent_lines(id, from), "", "nothing to agree on")
+    Env.UIManager:close(canvas())
+    Env.tick()
+    Env.check_errors()
+end)
+
+T.case("Sync notes now brings a change of the Mac's to a note the tablet did not touch", function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    local id = c.note.id
+    Env.stroke({ 100, 100, 150, 130, 200, 100 })
+    local ink = c.note.elements[1]
+    connect(c)
+    pump(5)
+    Env.UIManager:close(c)
+    Env.tick()
+    T.eq(Hub.sum(id), assert(store:load(id)):sum(), "both the same")
+    -- The Mac moves the ink; the note's own time stays.
+    local moved = {}
+    for k, v in pairs(by_id(Hub.docs[id].elements)[ink.id]) do
+        moved[k] = v
+    end
+    moved.x, moved.updated = moved.x + 40, ink.updated + 5000
+    Hub.mac_update(id, moved)
+    local function sync_now()
+        plugin:sync_notes()
+        for _ = 1, 20 do
+            Env.tick()
+            pump(1)
+        end
+        local text = Env.top() and Env.top().text or ""
+        while Env.top() do
+            Env.UIManager:close(Env.top())
+        end
+        Env.tick()
+        return text
+    end
+    local from = #Hub.heard + 1
+    local text = sync_now()
+    T.eq(sent_lines(id, from), "note")
+    T.truthy(text:find("came back with changes", 1, true), text)
+    T.near(assert(store:load(id)).by_id[ink.id].x, ink.x + 40, 1e-9, "the Mac's move is on the tablet")
+    from = #Hub.heard + 1
+    text = sync_now()
+    T.eq(sent_lines(id, from), "")
+    T.truthy(text:find("hold the same notes", 1, true), text)
     Env.check_errors()
 end)
 
