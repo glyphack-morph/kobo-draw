@@ -1498,11 +1498,11 @@ function Ink.change_messages(note, effects)
             pos[el] = note:index_of(id)
         elseif had[id] then
             deleted[#deleted + 1] = id
-            at = math.min(at, note.deleted[id])
+            at = math.min(at, note.deleted[id] or at)
         end
     end
     if #deleted > 0 then
-        msgs[1] = { t = "delete", note = note.id, ids = deleted, at = at }
+        msgs[1] = { t = "delete", note = note.id, ids = deleted, at = at < math.huge and at or nil }
     end
     if #now == 0 then
         return msgs
