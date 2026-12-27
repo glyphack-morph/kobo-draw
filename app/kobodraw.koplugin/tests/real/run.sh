@@ -11,7 +11,8 @@
 # on both, then the pen writing on the page (page_ink.lua) on both, then
 # one note per book (book.lua) on both, then changes from the hub to a
 # book's notes (book_sync.lua) on both, then the Places list above a note
-# (places.lua) on Alice.pdf.
+# (places.lua) on Alice.pdf, then the sync with a real hub (hub.lua), built
+# from server/ with Go (from mise when mise is there).
 # Not part of tests/run.lua. Downloads nothing.
 #
 #   app/kobodraw.koplugin/tests/real/run.sh <KOReader build folder> [out folder]
@@ -24,11 +25,13 @@
 # out folder (a new temporary folder by default). Prints one line per
 # check and PASS or FAIL at the end; exits non zero on any failure.
 #
-# The launches run in four chains side by side, one for each set of
+# The launches run in five chains side by side, one for each set of
 # KOReader homes and books (see chain_home and below): about 4 minutes
 # instead of 9, with up to about 1 GB of memory held. The output is the
 # same either way. KOBODRAW_REAL_JOBS=1 runs the chains one after the
 # other, for comparing or on a computer with little memory.
+# KOBODRAW_REAL_CHAINS names the chains to run, all by default: "home hl
+# taps book hub".
 set -u
 build=${1:?usage: run.sh <KOReader build folder> [out folder]}
 build=$(cd "$build" && pwd) || exit 2
@@ -158,23 +161,85 @@ chain_book() {
     reader places.lua book-alice.pdf places "the Places list above a note, Alice.pdf"
 }
 
+# The plugin and a real hub on ports of its own, paired through fakedevice
+# (hub.lua). The hub goes with the chain, however that ends.
+chain_hub() {
+    echo "== the hub: built from server/, started and paired"
+    mx=
+    command -v mise > /dev/null && mx="mise exec --"
+    (cd "$plugin/../../server" && $mx go build -o "$out/bin/" ./cmd/kobodraw-hub ./cmd/fakedevice) || { echo "  FAIL the hub does not build (it needs Go)"; status=1; return; }
+    hub="$out/hub"
+    rm -rf "$hub" && mkdir -p "$hub/data" "$hub/export"
+    hub_pid=
+    trap 'kill $hub_pid $pair_pid 2> /dev/null; wait' EXIT
+    pair_pid=
+    start_hub && pair_hub || { echo "  FAIL no paired hub, see $hub"; tail -n 5 "$hub"/*.log; status=1; return; }
+    export KOBODRAW_HUB_STATE="$hub/pairing.json" KOBODRAW_HUB_URL="http://127.0.0.1:$port"
+    export KOBODRAW_HUB_DATA="$hub/data" KOBODRAW_HUB_EXPORT="$hub/export"
+    make_home "$out/home-hub"
+    export KO_HOME="$out/home-hub"
+    reader hub.lua Alice.pdf hub "the sync with a real hub"
+}
+# Starts the hub on two ports next to each other that are free.
+start_hub() {
+    port=$((20000 + $$ % 20000))
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        port=$((port + 2))
+        "$out/bin/kobodraw-hub" -data "$hub/data" -http "127.0.0.1:$port" -tcp "127.0.0.1:$((port + 1))" \
+            -export "$hub/export" -no-discovery > "$hub/hub.log" 2>&1 &
+        hub_pid=$!
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            sleep 0.5
+            kill -0 $hub_pid 2> /dev/null || break
+            "$out/bin/kobodraw-hub" status -data "$hub/data" -http "127.0.0.1:$port" > /dev/null 2>&1 && return 0
+        done
+        kill $hub_pid 2> /dev/null
+    done
+    return 1
+}
+# Pairs as the owner does: opens pairing on the hub, asks from the
+# (fake) tablet, types its code on the hub.
+pair_hub() {
+    mkfifo "$hub/code"
+    "$out/bin/kobodraw-hub" pair -data "$hub/data" -http "127.0.0.1:$port" < "$hub/code" > "$hub/pair.log" 2>&1 &
+    pair_pid=$!
+    exec 9> "$hub/code"
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        grep -qs 'Pairing is open' "$hub/pair.log" && break
+        sleep 0.5
+    done
+    timeout 30 "$out/bin/fakedevice" -pair -addr "127.0.0.1:$((port + 1))" -state "$hub/pairing.json" > "$hub/fakedevice.log" 2>&1 &
+    device_pid=$!
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        code=$(sed -n 's/^Pairing code: //p' "$hub/fakedevice.log" 2> /dev/null)
+        [ -n "$code" ] && break
+        sleep 0.5
+    done
+    echo "$code" >&9
+    exec 9>&-
+    wait $device_pid
+}
+
 # A chain in a subshell of its own, so its exports stay in it; its exit
 # status is its own. With KOBODRAW_REAL_JOBS=1 the chains run one after
 # the other, otherwise side by side: the first prints as it goes, the
 # others' lines are held and printed in order once it is done.
 chain() { (status=0; chain_$1; exit $status); }
 status=0
+chains=${KOBODRAW_REAL_CHAINS:-home hl taps book hub}
 if [ "${KOBODRAW_REAL_JOBS:-}" = 1 ]; then
-    for c in home hl taps book; do chain $c || status=1; done
+    for c in $chains; do chain $c || status=1; done
 else
     held=$(mktemp -d)
+    first=${chains%% *}
+    others=${chains#"$first"}
     set --
-    for c in hl taps book; do
+    for c in $others; do
         chain $c > "$held/$c" &
         set -- "$@" $!
     done
-    chain home || status=1
-    for c in hl taps book; do
+    chain $first || status=1
+    for c in $others; do
         wait "$1" || status=1
         shift
         cat "$held/$c"
