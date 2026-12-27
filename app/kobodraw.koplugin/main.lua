@@ -40,6 +40,7 @@ local DeletedNotes = require("kobodraw.deleted_notes")
 local Discovery = require("kobodraw.discovery")
 local Excalidraw = require("kobodraw.excalidraw")
 local Help = require("kobodraw.help")
+local Highlights = require("kobodraw.highlights")
 local HighlightPages = require("kobodraw.highlight_pages")
 local ImageFiles = require("kobodraw.image_files")
 local Ink = require("kobodraw.ink")
@@ -294,6 +295,12 @@ function KoboDraw:onDispatcherRegisterActions()
         title = _("Draw: pen writes on the page on or off"),
         reader = true,
     })
+    Dispatcher:registerAction("kobodraw_page_pen", {
+        category = "none",
+        event = "KoboDrawPagePen",
+        title = _("Draw: pen writes or highlights on the page"),
+        reader = true,
+    })
 end
 
 function KoboDraw:onKoboDrawPagePicture()
@@ -368,6 +375,22 @@ function KoboDraw:onKoboDrawPageInk()
         return false
     end
     self:toggle_page_ink()
+    return true
+end
+
+-- Turns the pen on the page into a highlighter or back (page_ink.lua): the
+-- Draw book menu entry and the Dispatcher action. Holds for the next stroke.
+function KoboDraw:toggle_page_pen()
+    local settings = self.shared.settings
+    settings:set("page_pen", settings:get("page_pen") == "highlight" and "write" or "highlight")
+end
+
+function KoboDraw:onKoboDrawPagePen()
+    if not (self:open_book() and Highlights.supported(self.ui)) then
+        return false
+    end
+    self:toggle_page_pen()
+    UIManager:show(InfoMessage:new{ text = Messages.page_pen(self.shared.settings:get("page_pen")), timeout = 2 })
     return true
 end
 
@@ -1439,6 +1462,7 @@ function KoboDraw:draw_menu()
         separator = true,
     })
     add(book_items[3])
+    add(book_items[4])
     add({
         text = _("Settings"),
         sub_item_table_func = function() return self:safe_menu(self.settings_menu) end,
@@ -1468,6 +1492,13 @@ function KoboDraw:book_menu_items()
             keep_menu_open = true,
             callback = function() self:toggle_page_ink() end,
         },
+        Highlights.supported(self.ui) and {
+            text = _("Pen highlights on the page"),
+            enabled_func = function() return self.shared.settings:get("pen_on_page") == true end,
+            checked_func = function() return self.shared.settings:get("page_pen") == "highlight" end,
+            keep_menu_open = true,
+            callback = function() self:toggle_page_pen() end,
+        } or nil,
     }
 end
 

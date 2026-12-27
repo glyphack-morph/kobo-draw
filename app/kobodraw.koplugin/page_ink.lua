@@ -55,6 +55,15 @@ for coloured ink), which wipes the live ink. The eraser end erases the
 strokes of the page's note it touched, as the canvas's stroke eraser
 does, when it lifts.
 
+The pen as a highlighter. With the setting page_pen on "highlight", in a
+reader that keeps highlights (Highlights.supported), what the tip draws
+shows as it goes like ink, but when it lifts the words it went over become
+a KOReader highlight in the pen's colour, as with the canvas's Highlighter
+(Highlights.find and save, canvas_highlight.lua): no text under it makes
+nothing and says so, the same words again make no second one, and nothing
+goes into the note. KOReader draws the highlight and keeps it on its words
+in every layout. The eraser end still erases ink only.
+
 Its place in the text. The first stroke of a page of a flowing book also
 finds where that page is in the book's text (opts.page_anchor, about 2 ms
 here), while the layout it was written in still shows; the first save
@@ -101,6 +110,7 @@ local Canvas = require("kobodraw.canvas_widget")
 local Excalidraw = require("kobodraw.excalidraw")
 local FlowingPage = require("kobodraw.flowing_page")
 local Geometry = require("kobodraw.geometry")
+local Highlights = require("kobodraw.highlights")
 local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
 local PageBackdrop = require("kobodraw.page_backdrop")
@@ -157,8 +167,8 @@ function PageInk.new(opts)
         page_note = opts.page_note,
         page_anchor = opts.page_anchor,
         saved = opts.saved,
-        -- The pen: down, its slot, its mode ("draw" or "erase"), the page
-        -- it writes on, the screen points of the contact.
+        -- The pen: down, its slot, its mode ("draw" or "erase"), whether a
+        -- stroke highlights, the page it writes on, the screen points of the contact.
         -- last_seen: the last sample of a contact the ink took (the
         -- palm); near: the last pen sample of any kind (saving waits).
         pen = { down = false, slot = nil, mode = nil, place = nil, last_seen = -math.huge, near = -math.huge,
@@ -412,6 +422,7 @@ function PageInk:pen_down(h, place, mode, sx, sy, now)
     end
     self:read_settings()
     local settings, r = self.settings, self.refresh
+    pen.highlight = settings:get("page_pen") == "highlight" and Highlights.supported(self.ui)
     local page_w = h.note.page.w
     local native_w = PageBackdrop.size(self.ui.document, place.page).w
     local renderer = self.renderer
@@ -449,7 +460,8 @@ function PageInk:pen_up(now)
         self:flush_refresh(now)
     end
     local xs, ys = pen.points:lists()
-    self.finished[#self.finished + 1] = { mode = pen.mode, place = pen.place, xs = xs, ys = ys,
+    local mode = pen.mode == "draw" and pen.highlight and "highlight" or pen.mode
+    self.finished[#self.finished + 1] = { mode = mode, place = pen.place, xs = xs, ys = ys,
         color = pen.color_hex, width = pen.stroke_width, layout = pen.layout }
     pen.mode, pen.place, pen.layout = nil, nil, nil
     UIManager:nextTick(self.commit_fn)
@@ -563,7 +575,11 @@ function PageInk:commit()
         elseif f.mode == "draw" then
             self:add_stroke(h, f)
         else
-            self:erase(h, f)
+            if f.mode == "highlight" then
+                self:highlight(h, f)
+            else
+                self:erase(h, f)
+            end
             if #h.ops == 0 and not h.saver.dirty then
                 self:let_go(h)
             end
@@ -637,6 +653,35 @@ function PageInk:add_stroke(h, f)
         self.clean.color = true
     end
     self:changed(h)
+end
+
+-- Makes the words a stroke went over a KOReader highlight. The page is
+-- painted again with the clean refresh, which also wipes the live line.
+function PageInk:highlight(h, f)
+    local c, place, ui = self.clean, f.place, self.ui
+    c.x, c.y, c.w, c.h = Geometry.rect_union(c.x, c.y, c.w, c.h, place.x, place.y, place.w, place.h)
+    if h.layout and not self:in_layout(h) then
+        return
+    end
+    local view = self:page_view(h, place)
+    local xs, ys = {}, {}
+    for i = 1, #f.xs do
+        xs[i], ys[i] = view:to_canvas(f.xs[i], f.ys[i])
+    end
+    local found = Highlights.find(ui, h.note.page, xs, ys, #xs)
+    if not (found and found.boxes[1]) then
+        UIManager:show(InfoMessage:new{ text = Messages.no_text_to_highlight(), timeout = 3 })
+        return
+    end
+    if Highlights.taken(ui, found.pos0, found.pos1) then
+        return
+    end
+    if Highlights.save(ui, found, Highlights.color_name(f.color)) then
+        c.color = true
+        if self.plugin.highlight_pages then
+            self.plugin.highlight_pages:soon()
+        end
+    end
 end
 
 -- Erases the strokes of the held note the eraser end touched along its

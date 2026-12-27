@@ -114,6 +114,8 @@ While it is on, the pen does not select text, follow links or open the menu: use
 
 In an EPUB in scroll mode, with two pages side by side, or while the book is laid out again after a change, and in a PDF shown reflowed, the pen cannot write on the page: it says so once and does what it does in KOReader.
 
+Pen highlights on the page, under it in the Draw menu of a book (or "Draw: pen writes or highlights on the page" on a tap or gesture), makes the pen a highlighter: draw over the words, from the first to the last, and when you lift the pen they get a KOReader highlight in the colour of the pen (red, blue or green; black and grey give yellow). No ink is written then. It stays on its words through every change of the font. Change or delete it as any highlight in KOReader, with a finger. The eraser end still erases ink. Tap the entry again to write.
+
 In an EPUB, what you write stays with the word you wrote it at when you change the font or the margins (see Draw on this page).
 
 What you write is saved a moment after you lift the pen, and at once when you turn the page, close the book, the tablet sleeps or a note opens. There is no undo, no colour choice and no toolbar here yet: the pen uses the colour and width set in Draw > Settings > Pen and tools.]],

@@ -429,6 +429,12 @@ function Messages.book_pages_mode()
     return _("You wrote on pages of this book, and this is its empty free sheet. The pages cannot show here while the book is set to scroll or to two pages side by side. To change that: bottom menu, first tab, View Mode page, Two Columns off.")
 end
 
+-- The pen on the page switched by a gesture, to `mode` ("write" or
+-- "highlight").
+function Messages.page_pen(mode)
+    return mode == "highlight" and _("The pen highlights the words it goes over.") or _("The pen writes on the page.")
+end
+
 -- The font or the like was changed and ink of `n` pages does not know its
 -- words, so it cannot show in the new layout (PageNotes.tell_unplaced).
 function Messages.ink_not_placed(n)

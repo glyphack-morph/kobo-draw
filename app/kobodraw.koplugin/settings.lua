@@ -56,6 +56,9 @@ Settings.DEFAULTS = {
     -- page's note (page_ink.lua, a test version). While on, a pen swipe
     -- opens the canvas only with the pen key that pans held.
     pen_on_page = true,
+    -- What the pen does there: "write", or "highlight" the words it goes
+    -- over in KOReader (PageInk:highlight).
+    page_pen = "write",
     -- Device pixels drawn per unit of strokeWidth at zoom 1 for shapes,
     -- lines and arrows; arrowheads grow by the same factor (arrowhead.lua).
     width_multiplier = 3,
