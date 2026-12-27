@@ -453,7 +453,7 @@ end
 
 -- A stroke written on the page could not be saved into the page's note.
 function Messages.page_ink_not_saved(err)
-    return T(_("What you wrote on the page could not be saved yet: %1\nIt stays on the page and saving is tried again every few seconds while the book is open."), tostring(err))
+    return T(_("What you wrote on the page could not be saved yet: %1\nIt stays on the page and saving is tried again every few seconds until KOReader closes."), tostring(err))
 end
 
 -- A note of a page of a flowing book made with another layout, which has
@@ -465,6 +465,17 @@ end
 -- The Highlighter (canvas_highlight.lua): the stroke went over no text.
 function Messages.no_text_to_highlight()
     return _("No text under the stroke, so nothing was highlighted.")
+end
+
+-- The pen as a highlighter (PageInk:highlight): the book was laid out again
+-- while the pen was down, so the stroke lies on other words now.
+function Messages.highlight_relaid()
+    return _("The page was laid out again while you drew, so nothing was highlighted. Draw over the words again.")
+end
+
+-- KOReader took no highlight for the words under the stroke.
+function Messages.highlight_not_kept()
+    return _("KOReader could not add the highlight. Draw over the words again.")
 end
 
 -- Share by email.

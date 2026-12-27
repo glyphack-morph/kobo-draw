@@ -652,6 +652,28 @@ T.case("the pen on the page as a highlighter: words get a KOReader highlight and
     T.eq(#Env.widgets_of("info", from), 1, "said once")
     T.eq(Env.widgets_of("info", from)[1].text, Messages.no_text_to_highlight())
     Env.dismiss("info")
+    -- The book is laid out again while the pen is down: said, nothing made.
+    from = #Env.widgets + 1
+    Env.pen_down(30, 180)
+    Env.pen_move(400, 180)
+    reader.rolling.rendering_state = 1
+    Env.pen_up(400, 180)
+    Env.tick()
+    T.eq(#Env.widgets_of("info", from), 1)
+    T.eq(Env.widgets_of("info", from)[1].text, Messages.highlight_relaid())
+    reader.rolling.rendering_state = nil
+    Env.dismiss("info")
+    Env.advance(3)
+    -- KOReader does not keep it: said.
+    local save = reader.highlight.saveHighlight
+    reader.highlight.saveHighlight = function() error("not kept") end
+    from = #Env.widgets + 1
+    pen({ 30, 180, 200, 180, 400, 180 })
+    reader.highlight.saveHighlight = save
+    T.eq(#Env.widgets_of("info", from), 1)
+    T.eq(Env.widgets_of("info", from)[1].text, Messages.highlight_not_kept())
+    T.eq(#made(reader), before + 1)
+    Env.dismiss("info")
     -- Back to writing: ink, which the eraser end erases also in highlight mode.
     T.truthy(plugin:onKoboDrawPagePen(), "the Dispatcher action")
     Env.dismiss("info")

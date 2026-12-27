@@ -86,7 +86,12 @@ background waits (busy, PageNotes.pen_busy). flush() ends a stroke in
 progress and saves at once: on a page turn, when the book closes, before
 the device sleeps, when the setting is turned off and before a canvas
 opens. A save that fails keeps the note held and painted and is tried
-again.
+again. Such a note is also kept in the plugin's shared state
+(shared.unsaved), which outlives the reader: KOReader makes the reader anew
+when it laid the book out again, and the next one of the same book holds the
+note again (attach), so its ink shows at its words in the new layout too
+(PageOverlay). While no pen ink of a reader holds it, retry() saves it, every
+RETRY seconds and at every flush.
 
 The palm. A finger gesture while the pen writes, or within
 PenInput.FINGER_BLOCK (0.3 s) after it lifted, is dropped before the
@@ -137,6 +142,8 @@ local PEN_NEAR = 1
 -- Seconds after the last change a held note is saved, and the longest a
 -- pen held near may hold off a save.
 PageInk.SAVE_DELAY = 2
+-- Seconds between two tries to save notes no reader holds any more.
+PageInk.RETRY = 30
 local STALE_SAVE = 30
 
 local function now_s()
@@ -230,11 +237,97 @@ function PageInk:attach()
         return getmetatable(widget).handleEvent(widget, ev)
     end
     self.wrapped = ui.handleEvent
+    for __, u in ipairs(PageInk.show_unsaved(self.plugin)) do
+        local h = self:hold_note(u.n, u.layout, u.note)
+        h.ops, h.anchor, h.told, u.ink = u.ops, u.anchor, true, self
+        h.saver:mark_dirty()
+    end
 end
 
--- Stops: saves what is written and takes the palm guard out.
+-- The notes whose save failed so far, by id: { note, ops, n, layout, book,
+-- anchor, ink (the PageInk that holds it, nil for none) }.
+local function unsaved(shared)
+    shared.unsaved = shared.unsaved or {}
+    return shared.unsaved
+end
+
+-- Lets the overlay of the plugin's reader paint the notes of its book whose
+-- save failed so far. They may have changed on disk since: marked stale, they
+-- are read again before they are saved. Returns their entries.
+function PageInk.show_unsaved(plugin)
+    local out = {}
+    if next(unsaved(plugin.shared)) == nil then
+        return out
+    end
+    local book, overlay = plugin:open_book(), PageOverlay.of(plugin.ui)
+    for __, u in pairs(unsaved(plugin.shared)) do
+        if book and Book.match(u.book, book) then
+            if overlay then
+                overlay:hold(u.n, u.note, u.layout)
+                overlay.held[PageOverlay.held_key(u.layout, u.n)].stale = true
+            end
+            out[#out + 1] = u
+        end
+    end
+    return out
+end
+
+local retry_shared
+
+-- True for a note whose save failed and that no reader holds any more.
+function PageInk.waits(id)
+    return retry_shared ~= nil and retry_shared.unsaved[id] ~= nil
+end
+
+local function retry_later()
+    PageInk.retry(retry_shared)
+end
+
+-- Tries to save the notes whose save failed and which no PageInk holds any
+-- more: into the stored note as it is now, or as a new one. What fails again
+-- is tried again after RETRY.
+function PageInk.retry(shared)
+    UIManager:unschedule(retry_later)
+    local left = false
+    for id, u in pairs(unsaved(shared)) do
+        if not u.ink then
+            local stored = shared.store:load(id, u.book)
+            local note = stored and stored.page and stored or u.note
+            PageInk.replay(note, u.ops)
+            if u.anchor and not note.page.anchor then
+                note.page.anchor = Book.anchor(u.anchor)
+            end
+            note:touch(os.time())
+            if shared.store:save(note) then
+                shared.unsaved[id] = nil
+                PageOverlay.changed(u.book, u.n)
+                PageOverlay.release_all(u.book, u.n, u.layout)
+                shared.sync:send_saved(id)
+            else
+                left = true
+            end
+        end
+    end
+    if left then
+        retry_shared = shared
+        UIManager:scheduleIn(PageInk.RETRY, retry_later)
+    end
+end
+
+-- Stops: saves what is written and takes the palm guard out. A note that
+-- cannot be saved now is left to the next reader or to retry().
 function PageInk:detach()
     self:flush()
+    for __, h in pairs(self.held) do
+        UIManager:unschedule(h.saver.task)
+        local u = unsaved(self.plugin.shared)[h.note.id]
+        if u then
+            u.ink, retry_shared = nil, self.plugin.shared
+            UIManager:unschedule(retry_later)
+            UIManager:scheduleIn(PageInk.RETRY, retry_later)
+        end
+    end
+    self.held = {}
     UIManager:unschedule(self.commit_fn)
     UIManager:unschedule(self.cleanup_fn)
     local ui = self.ui
@@ -519,10 +612,14 @@ function PageInk:hold(n, layout)
     end
     local overlay = PageOverlay.of(self.ui)
     local note = overlay and overlay:shown_note(n, layout) or self.page_note(n, layout)
-    if not note then
-        return nil
-    end
-    h = { n = n, layout = layout, key = key, note = note, ops = {} }
+    return note and self:hold_note(n, layout, note) or nil
+end
+
+-- Holds `note`, the note of page n of `layout`.
+function PageInk:hold_note(n, layout, note)
+    local key = PageOverlay.held_key(layout, n)
+    local overlay = PageOverlay.of(self.ui)
+    local h = { n = n, layout = layout, key = key, note = note, ops = {} }
     local ink = self
     -- The saver writes through save_held, which puts this pen's changes
     -- into the stored note again when it changed on disk meanwhile. A new
@@ -619,6 +716,9 @@ function PageInk:find_places(h, el)
     local ok, err = pcall(function()
         if not (h.anchor or h.note.page.anchor) and self.page_anchor then
             h.anchor = self.page_anchor(h.n)
+            -- In the note at once: should the save fail, the ink is placed
+            -- by it in the next layout.
+            h.note.page.anchor = Book.anchor(h.anchor)
         end
         local a = FlowingPage.anchor_elements(self.ui.document, h.note, el)[el]
         if a then
@@ -661,6 +761,7 @@ function PageInk:highlight(h, f)
     local c, place, ui = self.clean, f.place, self.ui
     c.x, c.y, c.w, c.h = Geometry.rect_union(c.x, c.y, c.w, c.h, place.x, place.y, place.w, place.h)
     if h.layout and not self:in_layout(h) then
+        UIManager:show(InfoMessage:new{ text = Messages.highlight_relaid(), timeout = 4 })
         return
     end
     local view = self:page_view(h, place)
@@ -681,6 +782,9 @@ function PageInk:highlight(h, f)
         if self.plugin.highlight_pages then
             self.plugin.highlight_pages:soon()
         end
+    else
+        logger.warn("kobodraw: KOReader did not keep the highlight of a stroke on page", h.n)
+        UIManager:show(InfoMessage:new{ text = Messages.highlight_not_kept(), timeout = 4 })
     end
 end
 
@@ -783,6 +887,8 @@ function PageInk:save_held(h)
         logger.warn("kobodraw: the page note", h.note.id, "was not saved:", err)
         -- Kept and painted; its saver tries again after its delay.
         h.saver:mark_dirty()
+        unsaved(self.plugin.shared)[h.note.id] = { note = h.note, ops = h.ops, n = h.n, layout = h.layout,
+            book = h.note.book, anchor = h.anchor, ink = self }
         if not h.told then
             h.told = true
             UIManager:show(InfoMessage:new{ text = Messages.page_ink_not_saved(err) })
@@ -803,6 +909,7 @@ function PageInk:let_go(h)
         return
     end
     self.held[h.key] = nil
+    unsaved(self.plugin.shared)[h.note.id] = nil
     local overlay = PageOverlay.of(self.ui)
     if overlay then
         overlay:release(h.n, h.layout)

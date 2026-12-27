@@ -344,6 +344,9 @@ function PageNotes.attach(plugin)
     local ui = plugin.ui
     local settings = plugin.shared.settings
     local swipe, ink = settings:get("pen_swipe") and true or false, settings:get("pen_on_page") and true or false
+    if not ink and ui and ui.document then
+        PageInk.show_unsaved(plugin)
+    end
     if watch.plugin == plugin or not (swipe or ink) then
         return
     end
@@ -419,6 +422,10 @@ function PageNotes.flush_ink(plugin)
     if watch.plugin == plugin and watch.ink then
         watch.ink:flush()
     end
+    -- Ink a save failed for that no reader holds any more.
+    if next(plugin.shared.unsaved or {}) then
+        PageInk.retry(plugin.shared)
+    end
 end
 
 -- True while the pen draws a stroke on the page of the plugin's reader.
@@ -465,7 +472,7 @@ function PageNotes.holds(id)
             return true
         end
     end
-    return false
+    return PageInk.waits(id)
 end
 
 -- The pages of a book, as a page canvas turns them.

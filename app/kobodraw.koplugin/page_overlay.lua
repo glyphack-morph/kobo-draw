@@ -323,6 +323,17 @@ function PageOverlay.changed(book, n)
     return showed
 end
 
+-- Ends the hold of page n of `layout` of `book` in every open reader, once
+-- its note was saved without one (PageInk.retry).
+function PageOverlay.release_all(book, n, layout)
+    for o in pairs(attached) do
+        local shown = o:book_now()
+        if shown and Book.match(shown, book) then
+            o:release(n, layout)
+        end
+    end
+end
+
 function Overlay:book_now()
     local ok, book = pcall(self.book)
     return ok and book or nil
@@ -394,7 +405,14 @@ end
 -- page and kept while that page shows and none of its notes changes. A
 -- failure is logged and the page shows without it.
 function Overlay:placed_entry(document, layout, book, notes, page)
-    local list = PlacedInk.candidates(document, layout, notes, page)
+    -- Ink the pen wrote in another layout whose save failed so far.
+    local held = {}
+    for __, h in pairs(self.held) do
+        if h.layout and h.layout ~= layout and h.note then
+            held[#held + 1] = { id = h.id, n = h.n, layout = h.layout, note = h.note }
+        end
+    end
+    local list = PlacedInk.candidates(document, layout, notes, page, held)
     local key = PlacedInk.key(list)
     local p = self.placed
     if p and p.page == page and p.layout == layout and p.key == key then
