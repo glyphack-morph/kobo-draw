@@ -12,7 +12,8 @@
 # that ink through a font change (reflow.lua) on the EPUB, ink on a footnote at the foot of a page (footnote.lua), then one note per book (book.lua) on both, then changes from the hub to a
 # book's notes (book_sync.lua) on both, then the Places list above a note
 # (places.lua) on Alice.pdf, then the sync with a real hub (hub.lua), built
-# from server/ with Go (from mise when mise is there).
+# from server/ with Go (from mise when mise is there), and the pages of the
+# EPUB whole in that hub's file while the canvas is open (page_whole.lua).
 # Not part of tests/run.lua. Downloads nothing.
 #
 #   app/kobodraw.koplugin/tests/real/run.sh <KOReader build folder> [out folder]
@@ -57,7 +58,7 @@ end
 LUA
 }
 cp "$alice" "$out/Alice.pdf"
-rm -rf "$out/test.epub" "$out/test.sdr" "$out"/hl-* "$out"/hlp-* "$out"/taps-* "$out"/ink-* "$out"/reflow* "$out"/book-* "$out"/book.*
+rm -rf "$out/test.epub" "$out/test.sdr" "$out"/hl-* "$out"/hlp-* "$out"/taps-* "$out"/ink-* "$out"/reflow* "$out"/book-* "$out"/book.* "$out"/whole.*
 "$build/luajit" "$plugin/tests/real/make_epub.lua" "$out/test.epub" || exit 2
 # Copies for the Highlighter, which runs in a KOReader home of its own.
 cp "$out/test.epub" "$out/hl-book.epub"
@@ -78,6 +79,8 @@ cp "$alice" "$out/ink-alice.pdf"
 cp "$out/test.epub" "$out/reflow.epub"
 # And with the footnote shown at the foot of its page.
 "$build/luajit" "$plugin/tests/real/make_epub.lua" "$out/reflow-foot.epub" "" "aside { -cr-hint: footnote-inpage; }" || exit 2
+# And for pages written on with the hub connected.
+cp "$out/test.epub" "$out/whole.epub"
 # And for one note per book.
 cp "$out/test.epub" "$out/book.epub"
 cp "$alice" "$out/book-alice.pdf"
@@ -187,6 +190,9 @@ chain_hub() {
     make_home "$out/home-hub"
     export KO_HOME="$out/home-hub"
     reader hub.lua Alice.pdf hub "the sync with a real hub"
+    make_home "$out/home-whole"
+    export KO_HOME="$out/home-whole"
+    reader page_whole.lua whole.epub page-whole "pages scrolled to and written on, whole on the Mac with the canvas open, test.epub"
 }
 # Starts the hub on two ports next to each other that are free.
 start_hub() {

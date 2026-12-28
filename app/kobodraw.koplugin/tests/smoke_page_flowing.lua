@@ -915,6 +915,34 @@ T.case("the canvas closed while the Mac was connected: the picture made after it
     store:delete(store:book_pages(book, FlowingPage.layout(doc))[9].id)
 end)
 
+T.case("a page written on gets its place and its picture, and the hub hears of both, while the canvas is open", function()
+    settings:set("page_notes", "column")
+    go_to(20)
+    local sync, send_saved, told = plugin.shared.sync, plugin.shared.sync.send_saved, {}
+    function sync:send_saved(id)
+        told[id] = true
+        return send_saved(self, id)
+    end
+    local c = open_page()
+    Env.stroke({ 60, 250, 120, 280, 180, 250 })
+    local id = c.note.id
+    T.eq(c.note.page.n, 20)
+    for _ = 1, 20 do
+        Env.advance(1)
+        Env.tick()
+    end
+    T.eq(Canvas.current(), c, "the canvas is open")
+    local note = store:load(id)
+    sync.send_saved = send_saved
+    local anchor, picture = note.page.anchor, store:page_picture(note)
+    close(c)
+    settings:set("page_notes", "page")
+    store:delete(id)
+    T.truthy(anchor, "its place in the text")
+    T.truthy(picture, "its picture")
+    T.truthy(told[id], "the hub gets the note with them")
+end)
+
 T.case("deleting the whole note of the book deletes the notes of every layout and their pictures", function()
     doc.size = 16
     -- Page 3 of this layout has a note; its picture comes after it closed.
