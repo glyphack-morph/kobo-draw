@@ -97,6 +97,14 @@ local function go_to(n)
     reader:handleEvent(Event:new("GotoPage", n))
 end
 
+-- The pen away long enough for `count` pages to get what their notes lack.
+local function pages_filled(count)
+    for __ = 1, count + 1 do
+        Env.advance(PageNotes.PICTURE_WAIT)
+        Env.tick()
+    end
+end
+
 local function rgb(bb, x, y)
     local p = bb:getPixel(x, y):getColorRGB32()
     return { p.r, p.g, p.b }
@@ -280,9 +288,9 @@ T.case("one page at a time: write, turn with the page keys, close; the ink shows
     local saved = store:load(first_id)
     T.eq(#saved.elements, 1)
     T.eq(saved.page.layout, "1012 30 600x800", "the layout is in the file")
-    -- The picture of page 3 comes after the canvas closed, none of page 4
-    -- or 5, which have no note, and none while a canvas is open again
-    -- (it may hold the note).
+    -- The picture of page 3 comes once the pen is away, none of page 4 or
+    -- 5, which have no note, also while a canvas is open again, but not with
+    -- the pen near it.
     local sync, sent = plugin.shared.sync, {}
     local send_saved = sync.send_saved
     sync.send_saved = function(self, id)
@@ -291,16 +299,14 @@ T.case("one page at a time: write, turn with the page keys, close; the ink shows
     end
     T.eq(store:page_picture(saved), nil, "not while the canvas closes")
     local again = open_page()
-    for __ = 1, 3 do
-        Env.advance(PageNotes.PICTURE_WAIT)
-        Env.tick()
-    end
-    T.eq(store:load(first_id).page.picture, nil, "not while a canvas is open")
+    local pen_near = again.pen_near
+    again.pen_near = function() return true end
+    pages_filled(3)
+    T.eq(store:load(first_id).page.picture, nil, "not while the pen is near")
+    again.pen_near = pen_near
+    pages_filled(1)
+    T.truthy(store:load(first_id).page.picture, "with a canvas open")
     close(again)
-    for __ = 1, 3 do
-        Env.advance(PageNotes.PICTURE_WAIT)
-        Env.tick()
-    end
     saved = store:load(first_id)
     local path = store:page_picture(saved)
     T.truthy(saved.page.picture and path == store:file_path(first_id, saved.page.picture),
@@ -772,19 +778,13 @@ T.case("a note without an anchor and picture gets both when its layout shows aga
         sent[#sent + 1] = id
         return send_saved(self, id)
     end
-    -- Not while a canvas is open (one on page 7, which has no note).
+    -- Also with a canvas open (on page 7, which has no note).
     go_to(7)
     overlay.layout_told = nil
     paint()
     local c = open_page()
-    Env.advance(PageNotes.PICTURE_WAIT)
-    Env.tick()
-    T.eq(store:load(old.id).page.anchor, nil, "not while a canvas is open")
-    close(c)
-    Env.advance(PageNotes.PICTURE_WAIT)
-    Env.tick()
-    Env.advance(PageNotes.PICTURE_WAIT)
-    Env.tick()
+    pages_filled(2)
+    T.eq(Canvas.current(), c)
     local got = store:load(old.id)
     T.eq(got.page.anchor and got.page.anchor.from, "/body/w[165]", "where page 6 starts")
     T.truthy(store:page_picture(got), "and its picture")
@@ -798,6 +798,7 @@ T.case("a note without an anchor and picture gets both when its layout shows aga
         times = times + (id == old.id and 1 or 0)
     end
     T.eq(times, 1, "once, for all of it")
+    close(c)
     plugin.shared.sync.send_saved = send_saved
     doc.size = 16
     go_to(10)
@@ -896,6 +897,7 @@ T.case("the canvas closed while the Mac was connected: the picture made after it
         runs = runs + 1
         T.eq(opts.limit, 10)
         T.truthy(store:page_picture(assert(store:load(store:book_pages(book, FlowingPage.layout(doc))[9].id))), "written by then")
+        return { ok = true }
     end
     for _, live in ipairs({ true, false }) do
         go_to(9)
@@ -941,6 +943,150 @@ T.case("a page written on gets its place and its picture, and the hub hears of b
     T.truthy(anchor, "its place in the text")
     T.truthy(picture, "its picture")
     T.truthy(told[id], "the hub gets the note with them")
+end)
+
+T.case("a send after the canvas closed that failed is tried again a few times, not once a canvas is open", function()
+    local sync, quiet, runs = plugin.shared.sync, plugin.send_quietly, 0
+    local works = false
+    function plugin:send_quietly()
+        runs = runs + 1
+        sync.unsent = not works
+        return { ok = works }
+    end
+    local function after_close()
+        go_to(9)
+        local c = open_page()
+        runs, works = 0, false
+        close(c)
+        sync.was_ready, sync.unsent = true, true
+        PageNotes.send_after(plugin)
+        Env.advance(PageNotes.SEND_WAIT)
+        T.eq(runs, 1)
+    end
+    after_close()
+    works = true
+    Env.advance(PageNotes.SEND_AGAIN[1])
+    T.eq(runs, 2, "tried again")
+    Env.advance(500)
+    T.eq(runs, 2, "it went")
+    after_close()
+    Env.advance(1000)
+    T.eq(runs, 1 + #PageNotes.SEND_AGAIN, "then left for the next connection")
+    T.eq(sync.unsent, true)
+    after_close()
+    local c = open_page()
+    Env.advance(1000)
+    T.eq(runs, 1, "not under an open canvas")
+    close(c)
+    plugin.send_quietly, sync.was_ready, sync.unsent = quiet, false, false
+end)
+
+-- Writes on the page the canvas shows; the id of its note.
+local function write_page(c, n)
+    Env.stroke({ 60, 250, 120, 280, 180, 250 })
+    T.eq(c.note.page.n, n)
+    return c.note.id
+end
+
+local function whole(id)
+    local note = store:load(id)
+    return note.page.anchor ~= nil and store:page_picture(note) ~= nil
+end
+
+T.case("one page at a time: a page written on, then the one before it with the page key, both whole with the canvas open, all ink kept, undo too", function()
+    settings:set("page_notes", "page")
+    go_to(22)
+    local c = open_page()
+    local later = write_page(c, 22)
+    key("RPgBack")
+    local earlier = write_page(c, 21)
+    Env.advance(2.5)
+    pages_filled(2)
+    T.eq(Canvas.current(), c)
+    T.truthy(whole(earlier) and whole(later), "both")
+    -- The worker saved the note in the canvas's memory: the canvas goes on
+    -- with it.
+    Env.stroke({ 60, 350, 120, 380, 180, 350 })
+    T.eq(c.note.id, earlier)
+    c:undo()
+    Env.stroke({ 60, 450, 120, 480, 180, 450 })
+    close(c)
+    local note = store:load(earlier)
+    T.eq(#note.elements, 2)
+    T.truthy(whole(earlier), "still whole")
+    store:delete(earlier)
+    store:delete(later)
+end)
+
+T.case("a page written on is whole though the canvas closed and opened again at once, or the pages could not show meanwhile", function()
+    go_to(23)
+    local c = open_page()
+    local id = write_page(c, 23)
+    close(c)
+    c = open_page()
+    pages_filled(1)
+    T.truthy(whole(id) and Canvas.current() == c, "closed and opened again")
+    close(c)
+    store:delete(id)
+    -- Scroll mode, and a canvas that lies on its side: nothing is done, and
+    -- nothing is forgotten.
+    go_to(24)
+    c = open_page()
+    id = write_page(c, 24)
+    close(c)
+    view.view_mode = "scroll"
+    pages_filled(3)
+    T.falsy(whole(id), "not in scroll mode")
+    view.view_mode = "page"
+    plugin:onChangeViewMode()
+    pages_filled(1)
+    T.truthy(whole(id), "back in page mode")
+    store:delete(id)
+    go_to(25)
+    c = open_page()
+    id = write_page(c, 25)
+    local size = FlowingPage.size
+    FlowingPage.size = function() return { w = 800, h = 600 } end
+    Env.advance(2.5)
+    pages_filled(3)
+    T.truthy(store:load(id), "saved")
+    T.falsy(store:page_picture(store:load(id)), "not while turned")
+    FlowingPage.size = size
+    close(c)
+    pages_filled(1)
+    T.truthy(whole(id), "upright again")
+    store:delete(id)
+end)
+
+T.case("a picture that cannot be written is tried once, and again when its note is saved or its layout shows", function()
+    go_to(26)
+    local tries, write_picture = 0, FlowingPage.write_picture
+    FlowingPage.write_picture = function()
+        tries = tries + 1
+        return false, "no space"
+    end
+    local c = open_page()
+    local id = write_page(c, 26)
+    Env.advance(2.5)
+    pages_filled(5)
+    T.eq(tries, 1, "once")
+    Env.stroke({ 60, 350, 120, 380, 180, 350 })
+    Env.advance(2.5)
+    pages_filled(5)
+    T.eq(tries, 2, "saved again")
+    close(c)
+    pages_filled(5)
+    T.eq(#store:load(id).elements, 2, "the ink is there")
+    tries = 0
+    plugin:onPageUpdate(26)
+    pages_filled(5)
+    T.eq(tries, 0, "a page turn tries nothing")
+    FlowingPage.write_picture = write_picture
+    overlay.layout_told = nil
+    paint()
+    pages_filled(1)
+    T.truthy(whole(id), "its layout showed again")
+    store:delete(id)
 end)
 
 T.case("deleting the whole note of the book deletes the notes of every layout and their pictures", function()

@@ -402,6 +402,21 @@ T.case("status is reported once per change, not on every pass", function()
     T.eq(c.unsent, true)
     c:stop()
     T.eq(c.was_ready, false)
+    T.eq(c.unsent, true, "still")
+end)
+
+T.case("stopped with a note still to go whole, or before the comparison, something is unsent", function()
+    local c = ready_client()
+    c.busy = function() return true end
+    c:send_saved("n1")
+    c:waitEvent()
+    c:stop()
+    T.eq(c.was_ready, true)
+    T.eq(c.unsent, true, "a note waited for the pen")
+    c = ready_client()
+    c.welcome = { known = {} }
+    c:stop()
+    T.eq(c.unsent, true, "the notes were not compared yet")
 end)
 
 local function ready_client(live, store, busy)

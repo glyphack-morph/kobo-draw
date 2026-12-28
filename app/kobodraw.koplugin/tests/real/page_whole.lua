@@ -7,7 +7,9 @@ What the owner does: Draw on this page, write, scroll to the page above (or
 below) in the same canvas and write there too, the Mac connected all along.
 The page scrolled to has no note before that ink. In the book's file it must
 be the picture of the page with its chapter's place, not an outline: without
-Sync notes now, and without closing the canvas.
+Sync notes now, and without closing the canvas. The same with one page at a
+time, and when the canvas closes right after the ink, also with the Wi-Fi
+gone for a moment then.
 
 Environment: as hub.lua.
 ]]
@@ -67,7 +69,7 @@ local function main(ui)
             if how == "picture, placed" then break end
             D.wait_real(0.5)
         end
-        T.eq(how, "picture, placed", "page " .. n .. " in the Mac's file " .. SOON .. " s after the ink, the canvas open")
+        T.eq(how, "picture, placed", "page " .. n .. " in the Mac's file " .. SOON .. " s after the ink")
     end
 
     -- Two strokes on page n where the canvas shows it: on the page and
@@ -107,6 +109,61 @@ local function main(ui)
         write_on(START + 1)
         whole_on_mac(START + 1)
         T.truthy(Canvas.current(), "the canvas is still open")
+    end)
+    -- Two strokes on the page the canvas shows alone or opened on, which it
+    -- returns: on the page and beside it.
+    local function write_here()
+        D.contact(D.TOOL_PEN, 1, SW * 0.08, SH * 0.4, SW * 0.28, SH * 0.42, 12)
+        D.contact(D.TOOL_PEN, 1, SW * 0.45, SH * 0.5, SW * 0.8, SH * 0.52, 12)
+        return Canvas.current().note.page.n
+    end
+    local function open_and_write()
+        plugin:onKoboDrawPageNotes()
+        D.wait(2)
+        return write_here()
+    end
+    T.case("one page at a time: a page, then the one before it with the page key", function()
+        Canvas.current():onClose()
+        D.wait(8)
+        shared.settings:set("page_notes", "page")
+        ui:handleEvent(require("ui/event"):new("GotoPage", START + 6))
+        D.wait(1)
+        T.eq(open_and_write(), START + 6)
+        D.key("RPgBack")
+        D.wait(1)
+        T.eq(write_here(), START + 5)
+        whole_on_mac(START + 5)
+        whole_on_mac(START + 6)
+        T.truthy(Canvas.current(), "the canvas is still open")
+        Canvas.current():onClose()
+        D.wait(8)
+    end)
+    -- Closed a moment after the ink: the Mac answered, and the page is
+    -- neither saved nor whole.
+    local function write_and_close(n)
+        ui:handleEvent(require("ui/event"):new("GotoPage", n))
+        D.wait(1)
+        T.eq(open_and_write(), n)
+        for _ = 1, 10 do
+            if shared.sync.state == "ready" then break end
+            D.wait_real(0.1)
+        end
+        T.eq(shared.sync.state, "ready")
+        Canvas.current():onClose()
+    end
+    T.case("closed right after the ink: the page follows by itself", function()
+        write_and_close(START + 8)
+        whole_on_mac(START + 8)
+    end)
+    T.case("closed right after the ink and the Wi-Fi gone as it would follow: it goes once that is back", function()
+        write_and_close(START + 10)
+        local Net = require("ui/network/manager")
+        local connected = Net.isConnected
+        Net.isConnected = function() return false end
+        D.wait(8)
+        Net.isConnected = connected
+        T.truthy(on_mac(START + 10) ~= "picture, placed", "not there yet")
+        whole_on_mac(START + 10)
     end)
     T.case("nothing was logged as an error by the plugin", function()
         T.eq(#D.plugin_errors(), 0, table.concat(D.plugin_errors(), "\n"))

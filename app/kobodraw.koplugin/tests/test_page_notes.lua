@@ -441,6 +441,13 @@ T.case("the picture of a flowing page: named by the page block once written, kep
     -- Deleted with the note.
     s:delete(p.id)
     T.eq(io.open(s:files_dir(p.id) .. "/" .. PIC2 .. ".png", "rb"), nil)
+
+    -- Filled in within the second it was written: a newer time all the same,
+    -- or the hub, which was told of the ink, would not hear of it.
+    local quick = assert(s:new_page(1762700001, BOOK, { n = 5, w = 600, h = 800, layout = "L" }, random))
+    assert(s:save(quick))
+    T.eq(s:fill_page(quick, { picture = { id = PIC, write = w } }, 1762700001), true)
+    T.eq(quick.updated, 1762700002)
     os.execute('rm -rf "' .. dir .. '"')
 end)
 
