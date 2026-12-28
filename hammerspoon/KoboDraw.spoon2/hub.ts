@@ -32,9 +32,6 @@ type InfoResult = [info: HubInfo, error: null] | [info: null, error: string];
 type Processes = Record<string, string>;
 
 export const Hub = {
-	// Returns the state of the overlay connection for the ready block.
-	overlayStatus: (): string => "not started",
-
 	// The local token in the hub's data folder. start points it at the folder
 	// in the hub's info.
 	token: new LocalToken(),
@@ -425,14 +422,14 @@ async function restart(): Promise<void> {
 	startOnceStopped(cfg, strays);
 }
 
-// Prints the hub's ready text and the Spoon's overlay state.
+// Prints the hub's ready text.
 function printReady(statusBody: string | null | undefined): void {
 	const status = JsonReader.decode(statusBody ?? "")[0];
 	const ready =
 		Util.isTable(status) && typeof status.ready === "string"
 			? status.ready
-			: `kobodraw: the hub answers at ${info?.http}\n`;
-	console.log(`${ready}  overlay     ${Hub.overlayStatus()}`);
+			: `kobodraw: the hub answers at ${info?.http}`;
+	console.log(ready.trimEnd());
 }
 
 // Asks the hub for its status once a second until it answers, then prints

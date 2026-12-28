@@ -60,28 +60,23 @@ For all flags, defaults and saved settings, run `kobodraw-hub help all` or `kobo
 
 One hub at a time runs with a data folder: a second one, also with other ports, refuses to start and says which process holds the folder, since both would write the notes and the export files. The hub holds a lock on <data-dir>/hub.lock (which holds its process id); the system lets go of it when the hub exits or dies. Up to 0.12.5 there was no lock, and a hub from then still takes none. The subcommands take no lock and work beside a running hub.
 
-On start the hub prints the Mac's network addresses, like this:
+On start the hub prints where it can be reached and where it exports to, like this:
 
 ```
-kobo-draw hub running
-  live page: http://localhost:8787/ (kobodraw-hub token prints its key)
-  type one of these into the tablet as the hub address, port 8788:
-    192.168.1.20 (en0)
-  or let the tablet find this Mac by itself: it asks the network when the address stops answering,
-    and Hub address > Find the Mac on this network lists the hubs it hears (UDP port 8788)
-  certificate fingerprint: ab12...ef90
-  data: ~/Library/Application Support/kobo-draw
-  export: ~/Kobo notes (Obsidian format, .excalidraw.md, book canvases show noted pages)
-  clips: ~/Kobo notes/Clips (SVG and .excalidraw.md)
-  pair a tablet: run kobodraw-hub pair, tap Pair with Mac on it, then type its code
+kobo-draw hub is running, ready for connections
+  live page: http://localhost:8787/
+  address: 192.168.1.20 (port 8788)
+  export: /Users/you/Kobo notes
 ```
+
+The address is the one to type into the tablet when it does not find the Mac by itself. With Wi-Fi and a cable there are two; either works. VPNs and the bridges of virtual machines are left out.
 
 The first time the tablet connects, macOS may ask whether hub may accept incoming connections. Click Allow. The search of the network arrives over UDP, which the macOS firewall may ask about separately.
 
 ## Point the tablet at it and pair
 
 - On the Mac, open pairing: pick Pair a tablet in the KoboDraw panel, or run kobodraw-hub pair in a terminal. Pairing stays open for 3 minutes.
-- Tap Pair with Mac in Draw > Settings > Mac. With no hub address set, the tablet asks the network for a hub with pairing open and uses it (with several it lets you pick one). If it finds none, set the hub address on the tablet to one of the addresses the hub printed (the one on your Wi-Fi, usually en0; port 8788) and tap Pair with Mac again. The tablet shows a code like 7KQ2 M9XD 4RTA W8PN.
+- Tap Pair with Mac in Draw > Settings > Mac. With no hub address set, the tablet asks the network for a hub with pairing open and uses it (with several it lets you pick one). If it finds none, set the hub address on the tablet to the address the hub printed (port 8788) and tap Pair with Mac again. The tablet shows a code like 7KQ2 M9XD 4RTA W8PN.
 - On the Mac, type that code into the Hammerspoon prompt that pops up, or into the waiting kobodraw-hub pair. Spaces, dashes and case do not matter.
 - The tablet says "Paired with" and the Mac's name. From then on it connects by itself.
 

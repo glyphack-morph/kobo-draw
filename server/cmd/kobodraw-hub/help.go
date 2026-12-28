@@ -36,7 +36,7 @@ var commandHelps = []commandHelp{
 	{
 		name:  "status",
 		usage: "kobodraw-hub status [flags]",
-		short: "Ask a running hub for its ready text, including the addresses tablets can use and the export folders. Exits with an error when the hub is not running.",
+		short: "Ask a running hub for its ready text: the live page, the address to type into the tablet and the export folder. Exits with an error when the hub is not running.",
 		flags: "Flags: -data selects the local token folder, and every hub option can be supplied to locate the running hub.",
 	},
 	{

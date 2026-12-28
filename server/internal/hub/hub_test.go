@@ -445,21 +445,14 @@ func TestHTTPAPI(t *testing.T) {
 
 func TestReadyText(t *testing.T) {
 	h := startHub(t)
-	ready := h.ReadyText()
-	for _, want := range []string{
-		"kobo-draw hub running",
-		"live page: http://localhost:",
-		"certificate fingerprint: " + h.Fingerprint(),
-		"data: " + h.cfg.DataDir,
-		"export: " + h.cfg.ExportDir + " (plain .excalidraw files, book canvases show noted pages)",
-		"clips: " + h.ClipsDir() + " (SVG and .excalidraw)",
-	} {
-		if !strings.Contains(ready, want) {
-			t.Errorf("ready text does not contain %q:\n%s", want, ready)
-		}
+	address := "none found; is Wi-Fi on?"
+	if addrs := lanAddresses(); len(addrs) > 0 {
+		address = fmt.Sprintf("%s (port %d)", strings.Join(addrs, " or "), listenerPort(h.TCPAddr()))
 	}
-	if want := "  pair a tablet: run kobodraw-hub pair, tap Pair with Mac on it, then type its code\n"; !strings.HasSuffix(ready, want) {
-		t.Errorf("ready text does not end in %q", want)
+	want := fmt.Sprintf("kobo-draw hub is running, ready for connections\n  live page: http://localhost:%d/\n  address: %s\n  export: %s\n",
+		listenerPort(h.HTTPAddr()), address, h.cfg.ExportDir)
+	if got := h.ReadyText(); got != want {
+		t.Errorf("ready text:\n%s\nwant:\n%s", got, want)
 	}
 }
 

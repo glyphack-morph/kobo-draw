@@ -40,7 +40,7 @@ run is the only function. It does four things:
 - Starts the hub as a detached process.
 - Starts the overlay hidden and connects to the hub. Show it with Show ink in the panel.
 - Binds the hotkey, which opens the panel. Here it is hyper P (cmd, ctrl and alt held, the same hyper key the Clay spoon uses).
-- Waits for the hub and then prints a ready block in the Hammerspoon console: the live page URL, the address and port to type into the tablet for each network interface, the export folder, whether a tablet is connected and the overlay state.
+- Waits for the hub and then prints a ready block in the Hammerspoon console: the live page URL, the address and port to type into the tablet, and the export folder.
 
 Everything else is in the panel.
 

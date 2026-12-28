@@ -205,8 +205,6 @@ const api = {
 
 const panel = new Panel(api);
 
-Hub.overlayStatus = () => session?.connection.status ?? "not started";
-
 // Restart hub found new addresses: the overlay connects to the new one,
 // unless its url was given in the overlay options.
 Hub.infoChanged = (info) => {

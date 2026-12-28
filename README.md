@@ -52,7 +52,7 @@ Flags: -json is required, -data selects the data folder, and every hub option ca
 
 Usage: kobodraw-hub status [flags]
 
-Ask a running hub for its ready text, including the addresses tablets can use and the export folders. Exits with an error when the hub is not running.
+Ask a running hub for its ready text: the live page, the address to type into the tablet and the export folder. Exits with an error when the hub is not running.
 
 Flags: -data selects the local token folder, and every hub option can be supplied to locate the running hub.
 
