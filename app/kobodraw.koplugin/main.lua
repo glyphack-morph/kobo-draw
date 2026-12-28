@@ -136,6 +136,13 @@ local function shared()
             end
         end
     end
+    -- Whoever saved it, a page note may lack its picture now.
+    store.on_save = function(note)
+        local reader = PluginShare.kobodraw and PluginShare.kobodraw.reader
+        if reader and note.page and note.page.layout then
+            PageNotes.wake(reader, note.id)
+        end
+    end
     DeletedNotes.attach(store, {
         settings = settings,
         holds = PageNotes.holds,
@@ -235,8 +242,10 @@ function KoboDraw:init()
 end
 
 -- The moments the pages with highlights are brought up to date
--- (highlight_pages.lua). None of them stops the event.
+-- (highlight_pages.lua), and pages may show again whose notes lack
+-- something. None of them stops the event.
 function KoboDraw:onAnnotationsModified()
+    PageNotes.wake(self)
     if self.highlight_pages then
         self.highlight_pages:soon()
     end
@@ -261,7 +270,7 @@ function KoboDraw:page_notes_opts()
         book = function() return self:open_book() end,
         open_other = function(id) PageNotes.open_other(self, id) end,
         layout_shown = function(layout)
-            PageNotes.fill_lacking(self, layout)
+            PageNotes.wake(self, true)
             PageNotes.tell_unplaced(self, layout)
         end }
 end
@@ -359,7 +368,7 @@ function KoboDraw:onCloseDocument()
     PageNotes.detach(self)
     if self.highlight_pages then
         self.highlight_pages:closing()
-        PageNotes.fill_now(HighlightPages.BUDGET)
+        PageNotes.fill_now(self, HighlightPages.BUDGET)
     end
 end
 
@@ -408,6 +417,7 @@ end
 -- what the pen wrote on the page is saved, a stroke in progress included.
 function KoboDraw:onPageUpdate()
     PageNotes.flush_ink(self)
+    PageNotes.wake(self)
 end
 
 KoboDraw.onPosUpdate = KoboDraw.onPageUpdate
@@ -427,8 +437,7 @@ function KoboDraw:finish_pages(budget)
     if self.highlight_pages then
         self.highlight_pages:now(budget, true)
     end
-    PageNotes.fill_lacking(self)
-    PageNotes.fill_now(budget - time.to_s(time.now() - t0))
+    PageNotes.fill_now(self, budget - time.to_s(time.now() - t0))
 end
 
 -- Makes the notes the same on the tablet and the Mac without a tap, and

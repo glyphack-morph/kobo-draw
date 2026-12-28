@@ -283,8 +283,12 @@ end
 
 function SyncClient:stop()
     self.enabled = false
-    -- For PageNotes.send_after: whether the hub was there until now.
-    self.was_ready, self.unsent = self.state == "ready", false
+    -- For PageNotes.send_after: whether the hub was there until now, and
+    -- whether it still lacks anything: notes not compared yet, notes to go
+    -- whole, bytes the socket did not take, pictures.
+    self.was_ready = self.state == "ready"
+    self.unsent = not self.was_ready or self.welcome ~= nil or self.resend[1] ~= nil or self.queue[1] ~= nil
+        or self.out.bytes > 0 or self.files:pending() > 0
     self:_store_changes()
     self:_forget_find()
     if self.seen_due and not self.busy() then
@@ -486,7 +490,7 @@ end
 -- The note `id` changed in a way no line tells the hub, on disk outside a
 -- canvas (the picture of its page) or in memory: it goes to the hub whole
 -- once the pen is away. Not connected, the comparison at the next welcome
--- sends it; `unsent` says there is one since the client stopped.
+-- sends it; `unsent` says there is one, until a round went through (sync).
 function SyncClient:send_saved(id)
     self.agreed[id] = nil
     if self.state == "ready" then

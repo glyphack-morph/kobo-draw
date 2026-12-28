@@ -42,7 +42,7 @@ at the words it was drawn at, on the pages that hold them now
 (placed_ink.lua), under the page's own note. Ink that does not know its
 word (written before Draw kept them, its layout not shown since) is not
 painted: it would lie over other text. The first paint of each layout tells the plugin (opts.layout_shown) so the
-notes of that layout get their anchor and picture (PageNotes.fill_lacking).
+notes of that layout get what they lack (PageNotes.wake).
 
 A page note's page lies at x 0..page.w, y 0..page.h in note units, so the
 note shows with the scale zoom * native page width / page.w, its origin on

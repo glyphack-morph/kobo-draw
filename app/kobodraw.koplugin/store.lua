@@ -284,7 +284,8 @@ end
 -- time the whole note goes there, and the hub has no use for them. The
 -- page block then
 -- names what it got and the note is saved with `now` as its updated
--- time, a change like any other: the hub gets the note and asks for the
+-- time, or a later one when it was changed in this second already (the hub
+-- tells notes apart by it), a change like any other: the hub gets the note and asks for the
 -- picture's bytes. Nothing the page block has is replaced. Returns true
 -- when the note changed, false when it lacked nothing of `add` or is no
 -- page note of a flowing book, nil when nothing could be added; why
@@ -329,7 +330,7 @@ function Store:fill_page(note, add, now)
     page.anchor = anchor or had_anchor
     local more = anchor ~= nil or picture ~= nil
     if more then
-        note:touch(now)
+        note:touch(math.max(now, note.updated + 1))
     end
     local ok, err = self:save(note)
     if not ok then
@@ -491,7 +492,8 @@ end
 
 -- Writes the note and its index entry. The first save of a note made by
 -- new_page never writes over a file that took its id meanwhile from
--- outside Draw.
+-- outside Draw. on_save(note), when the owner of the store set it, hears of
+-- every note written.
 function Store:save(note)
     if self.reserved[note.id] and self:exists(note.id) then
         return false, "note id taken"
@@ -511,6 +513,9 @@ function Store:save(note)
         s.modified = self.modified and self.modified(self:path(note.id))
         self.summaries[note.id] = s
         self.index_dirty = true
+    end
+    if ok and self.on_save then
+        self.on_save(note)
     end
     return ok, err
 end

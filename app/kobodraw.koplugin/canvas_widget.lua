@@ -1045,10 +1045,7 @@ function Canvas:lend_notes(open)
     sync.busy = function() return open and self:pen_near() end
     sync.on_remote = open and function(msg) self:on_remote(msg) end or nil
     sync.files.on_file = open and function(note_id, file_id) self:on_picture_file(note_id, file_id) end or nil
-    sync.files.hold = open and function()
-        local g = self.gesture
-        return g ~= nil and (g.pan_start ~= nil or g.zoom_start ~= nil)
-    end or nil
+    sync.files.hold = open and function() return self:moving() end or nil
 end
 
 -- Points the shared sync client at this canvas and starts it. With
@@ -1500,6 +1497,19 @@ end
 -- True while the pen touches or hovers, or did within the last second.
 function Canvas:pen_near()
     return self.pen.down or now_s() - self.pen.last_seen < PEN_NEAR
+end
+
+-- True while fingers pan or zoom the view.
+function Canvas:moving()
+    local g = self.gesture
+    return g ~= nil and (g.pan_start ~= nil or g.zoom_start ~= nil)
+end
+
+-- True while the pen writes or is near, or fingers move the view: work on
+-- the book's notes in the background waits then (PageNotes.pen_busy).
+-- `asked`: only a pen that writes counts.
+function Canvas:busy(asked)
+    return self.pen.down or not asked and (self:pen_near() or self:moving())
 end
 
 -- Drawing helpers.

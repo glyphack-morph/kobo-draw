@@ -35,7 +35,7 @@ paint, and not while the pages of a flowing book cannot show
 (FlowingPage.unready: scroll mode, two pages, being laid out again): it
 waits for the next of those moments, and the new layout or view mode is
 one. Only when the owner sends the notes does it run with the canvas open
-(PageNotes.pen_busy). Notes written while no canvas is open reach the hub at the next
+(ready). Notes written while no canvas is open reach the hub at the next
 connection by the welcome comparison (sync.lua), as do their pictures.
 
 Cost. A small record per book in KOReader's settings of the book
@@ -51,8 +51,8 @@ A flowing book. A highlight's place on a page holds only in one layout,
 like page notes. When the layout changes, the highlight-only notes of
 the old layout (by the record) lose their copy, so they leave the Mac's
 file, and the pages of the new layout are made. Notes with ink keep what
-they have. The new notes get the picture of their page (Pages:fill_pages,
-one per second, after the canvas closed).
+they have. The new notes get the picture of their page like any page note
+that lacks it (page_notes.lua).
 ]]
 
 local UIManager = require("ui/uimanager")
@@ -192,15 +192,23 @@ function HighlightPages.new(plugin)
 end
 
 -- The book when the pass can run now, else nil and why not: a reader
--- that keeps highlights, the pen holding no notes (PageNotes.pen_busy:
--- "canvas" while a canvas is open, "ink" while the pen writes on the
--- page; `asked` as there), the pages of a flowing book able to show.
+-- that keeps highlights, no canvas open ("canvas"), the pen away
+-- (PageNotes.pen_busy: "ink" while it writes on the page), the pages of a
+-- flowing book able to show. `asked`: the owner waits for it (notes are
+-- sent), so a canvas on the pages the reader shows does not count: it gives
+-- the notes it holds (Pages:held).
 function HighlightPages:ready(asked)
     local ui = self.ui
     if not (ui and ui.document and Highlights.supported(ui)) then
         return nil
     end
-    local PageNotes = package.loaded["kobodraw.page_notes"]
+    local PageNotes, Canvas = package.loaded["kobodraw.page_notes"], package.loaded["kobodraw.canvas_widget"]
+    local canvas = Canvas and Canvas.current()
+    local pages = canvas and canvas.pages
+    if canvas and not (asked and pages and pages.ui.document
+            and FlowingPage.layout(pages.ui.document) == pages.layout) then
+        return nil, "canvas"
+    end
     local busy = PageNotes and PageNotes.pen_busy(asked)
     if busy then
         return nil, busy
@@ -381,9 +389,6 @@ function HighlightPages:page(work, n)
         work.rec.pages[n] = nil
     elseif wanted[1] then
         work.rec.pages[n] = sig
-        if work.layout then
-            work.pages:fill_pages({ n })
-        end
     else
         work.rec.pages[n] = HighlightPages.NONE .. sig
     end
