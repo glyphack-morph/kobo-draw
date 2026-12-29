@@ -2202,6 +2202,11 @@ local SETTINGS = {
                     { "page", _("One page at a time") },
                     { "column", _("All pages on one canvas") },
                 }),
+                self:choice_item(_("Sharp book text when zoomed"), "page_text", {
+                    { "zoom", _("After every zoom") },
+                    { "clean", _("When you tap Clean") },
+                    { "off", _("Never (jagged)") },
+                }),
                 self:toggle_item(_("Draw buttons on pictures in books"), "picture_hold", {
                     help = _("A long press on a picture in a book shows it full screen with Draw on it, Draw under it and Open drawing above KOReader's own buttons. Off, a long press does what KOReader does."),
                 }),

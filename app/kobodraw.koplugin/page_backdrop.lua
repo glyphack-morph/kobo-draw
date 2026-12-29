@@ -65,7 +65,9 @@ buffer is freed at once, so it is held only while one page renders. The
 words of a flowing book's page are drawn again at the zoom over that
 (page_words.lua), so its text is as sharp as at zoom 1, and only what else
 the page shows is scaled. They are looked for once per page and kept with
-it; when that fails the whole page is scaled.
+it; when that fails the whole page is scaled. The setting page_text says
+when all this is done (quick()); else the page at zoom 1 is stretched with
+nearest neighbour sampling, less work and jagged.
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -102,13 +104,18 @@ local uint8pt = ffi.typeof("uint8_t *")
 local uint32pt = ffi.typeof("uint32_t *")
 
 -- o: document, page (1 based), w, h (the page rect in note units); or
--- picture (the path of a picture of the page), w, h.
+-- picture (the path of a picture of the page), w, h. settings: the
+-- plugin's, for page_text; without them the page is always drawn sharp.
 function PageBackdrop.new(o)
     return setmetatable({
         document = o.document, page = o.page, w = o.w, h = o.h, picture = o.picture,
-        -- The held part: { bb, rough, scale, x, y, w, h }, the part's rect
-        -- in page pixels at scale, rough its black and white copy or nil.
+        settings = o.settings,
+        -- The held part: { bb, rough, scale, x, y, w, h, quick }, the part's
+        -- rect in page pixels at scale, rough its black and white copy or
+        -- nil, quick true when it was only stretched.
         held = nil,
+        -- The zoom at which Clean was tapped with this page on screen.
+        cleaned = nil,
         -- Page renders done, for tests and the log.
         renders = 0,
         -- True once a render failed: the page is left out from then on.
@@ -200,6 +207,18 @@ function PageBackdrop:free()
     end
 end
 
+-- True when the page is only to be stretched at `scale`, not drawn sharp:
+-- a page that cannot zoom, at another zoom than 1, by the setting page_text
+-- ("zoom": sharp after every zoom, "clean": once Clean is tapped, until the
+-- zoom changes, "off": never).
+function PageBackdrop:quick(scale)
+    if not (self.picture or FlowingPage.is(self.document)) or scale * self.w / self:native_w() == 1 then
+        return false
+    end
+    local when = self.settings and self.settings:get("page_text") or "zoom"
+    return when == "off" or when == "clean" and self.cleaned ~= scale
+end
+
 -- Renders and holds the part of the page for a screen the size of bb at
 -- `scale`, the page W by H pixels at screen (sx, sy). Returns the held
 -- part, or nil when there is nothing to hold or the render failed.
@@ -212,7 +231,8 @@ function PageBackdrop:hold(bb, scale, W, H, sx, sy)
     -- MuPDF clears what it draws into to white (run_page) and page:draw
     -- writes every pixel of the buffer.
     local part = Blitbuffer.new(w, h, bb:getType())
-    local ok, err = pcall(self.render, self, scale * self.w / self:native_w(), x, y, part)
+    local quick = self:quick(scale)
+    local ok, err = pcall(self.render, self, scale * self.w / self:native_w(), x, y, part, quick)
     self.renders = self.renders + 1
     if not ok then
         part:free()
@@ -220,12 +240,13 @@ function PageBackdrop:hold(bb, scale, W, H, sx, sy)
         logger.warn("kobodraw: page", self.page, "could not be drawn:", err)
         return nil
     end
-    self.held = { bb = part, scale = scale, x = x, y = y, w = w, h = h, W = W, H = H }
+    self.held = { bb = part, scale = scale, x = x, y = y, w = w, h = h, W = W, H = H, quick = quick }
     return self.held
 end
 
--- Renders the part (x, y) of the page at `zoom` into bb, its size.
-function PageBackdrop:render(zoom, x, y, bb)
+-- Renders the part (x, y) of the page at `zoom` into bb, its size; with
+-- `quick` a page that cannot zoom is stretched.
+function PageBackdrop:render(zoom, x, y, bb, quick)
     local flowing = not self.picture and FlowingPage.is(self.document)
     if not (flowing or self.picture) then
         PageBackdrop.render_part(self.document, self.page, zoom, x, y, bb)
@@ -243,6 +264,10 @@ function PageBackdrop:render(zoom, x, y, bb)
         return full
     end
     local ok, err = pcall(function()
+        if quick and Stretch.can(bb, page()) then
+            Stretch.blit(bb, 0, 0, bb:getWidth(), bb:getHeight(), page(), -x, -y, 1 / zoom, 1 / zoom)
+            return
+        end
         if flowing and zoom ~= 1 and self:draw_words(page, zoom, x, y, bb) then
             return
         end
@@ -429,18 +454,20 @@ function PageBackdrop:draw_page(bb, view, r, sx, sy, W, H)
     return self:blit(bb, held.bb, sx, sy, x1, y1, x2, y2)
 end
 
--- True when the held part is of `scale` and covers the screen rect
--- x1 <= x < x2, y1 <= y < y2 of the page placed at screen (sx, sy).
+-- True when the held part is of `scale`, as sharp as it is to be, and
+-- covers the screen rect x1 <= x < x2, y1 <= y < y2 of the page placed at
+-- screen (sx, sy).
 function PageBackdrop:holds(scale, sx, sy, x1, y1, x2, y2)
     local held = self.held
     return held ~= nil and held.scale == scale and held.x <= x1 - sx and held.y <= y1 - sy
         and held.x + held.w >= x2 - sx and held.y + held.h >= y2 - sy
+        and (not held.quick or self:quick(scale))
 end
 
 -- Renders now what a clean draw at `view` on a screen the size of bb
 -- needs, unless it is held already or none of the page is on screen.
--- Returns true when it rendered.
-function PageBackdrop:prepare(bb, view)
+-- `clean`: Clean was tapped (quick()). Returns true when it rendered.
+function PageBackdrop:prepare(bb, view, clean)
     self.due = false
     if self.broken then
         return false
@@ -448,7 +475,13 @@ function PageBackdrop:prepare(bb, view)
     local sx, sy, W, H = self:screen_rect(view)
     local x1, y1 = max(sx, 0), max(sy, 0)
     local x2, y2 = min(sx + W, bb:getWidth()), min(sy + H, bb:getHeight())
-    if x2 <= x1 or y2 <= y1 or self:holds(view.scale, sx, sy, x1, y1, x2, y2) then
+    if x2 <= x1 or y2 <= y1 then
+        return false
+    end
+    if clean then
+        self.cleaned = view.scale
+    end
+    if self:holds(view.scale, sx, sy, x1, y1, x2, y2) then
         return false
     end
     self:hold(bb, view.scale, W, H, sx, sy)

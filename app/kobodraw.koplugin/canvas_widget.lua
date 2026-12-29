@@ -1279,6 +1279,12 @@ local SETTING_APPLIERS = {
     width_multiplier = Canvas.apply_width_setting,
     pen_diagnostics = Canvas.apply_diag_setting,
     bars_right = Canvas.apply_bars_setting,
+    page_text = function(self)
+        self:full_repaint("partial")
+        if self.column and self:in_column() then
+            self:column_moved()
+        end
+    end,
     color = Canvas.apply_ink_setting,
     width = Canvas.apply_ink_setting,
     text_size = Canvas.apply_ink_setting,
@@ -4428,7 +4434,10 @@ local ACTION_BUTTONS = {
     rename_note = function(self) self:rename_note() end,
     share = function(self) self:share_note() end,
     sync = function(self) self:sync_now() end,
-    clean = function(self) self:full_repaint("full") end,
+    clean = function(self)
+        self:clean_pages()
+        self:full_repaint("full")
+    end,
     sheet = function(self) self:toggle_sheet() end,
     screenshot = function(self) self:request_screenshot() end,
     background_off = function(self) self:hide_background() end,

@@ -390,8 +390,24 @@ T.case("the display part, experiments and phases run on stand-ins, read the driv
 end)
 
 T.case("skipped parts and no touch are reported and end cleanly", function()
-    local viewer, asked = run_test("idle")
+    -- A book that flows its text open: its page is timed zoomed too. The
+    -- stand-in for MuPDF's scaling takes many seconds at this size; the
+    -- real one runs in tests/real/flowing.lua.
+    local PageBackdrop = require("kobodraw.page_backdrop")
+    local scale_part = PageBackdrop.scale_part
+    PageBackdrop.scale_part = function() end
+    local readerui = package.loaded["apps/reader/readerui"]
+    local doc = dofile(Env.tests_dir .. "/fake_document.lua").flowing{ size = 12 }
+    package.loaded["apps/reader/readerui"] = { instance = { rolling = {}, document = doc,
+        getCurrentPage = function() return 2 end } }
+    local ok, viewer, asked = pcall(run_test, "idle")
+    package.loaded["apps/reader/readerui"] = readerui
+    PageBackdrop.scale_part = scale_part
+    assert(ok, viewer)
     Env.check_errors()
+    for _, how in ipairs({ "render at fit width", "zoomed to 1.5, stretched", "zoomed to 1.5, sharp" }) do
+        T.truthy(viewer.text:find("book page " .. how .. ": median", 1, true), viewer.text)
+    end
     T.truthy(viewer.text:find("scribble du: skipped, no touch in 40 s", 1, true), viewer.text)
     T.truthy(viewer.text:find("drag fast: skipped, no touch in 40 s", 1, true), viewer.text)
     T.eq(asked, 0)

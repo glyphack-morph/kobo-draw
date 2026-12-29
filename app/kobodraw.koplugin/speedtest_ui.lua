@@ -43,6 +43,7 @@ local T = require("ffi/util").template
 local Canvas = require("kobodraw.canvas_widget")
 local Geometry = require("kobodraw.geometry")
 local Ink = require("kobodraw.ink")
+local FlowingPage = require("kobodraw.flowing_page")
 local PageBackdrop = require("kobodraw.page_backdrop")
 local Paper = require("kobodraw.paper")
 local Raster = require("kobodraw.raster")
@@ -359,25 +360,38 @@ local function cpu_tests(ctx)
         }
     end
     -- The current page of the book open in the reader rendered as the
-    -- canvas of a page note renders it at a new zoom, at fit width.
+    -- canvas of a page note renders it at a new zoom: at fit width, and of
+    -- a book that flows its text also zoomed in, both ways of the setting
+    -- page_text.
     local reader = package.loaded["apps/reader/readerui"]
     reader = reader and reader.instance
-    if reader and reader.paging and reader.document then
+    local function render_page(label, what, scale, page_text)
+        local b
         add{
-            label = "book page render at fit width", n = 3, unit = "ms per render",
-            what = "the reader's current page, as under a page note (page_backdrop.lua)",
-            setup = new_scratch,
-            run = function()
+            label = label, n = 3, unit = "ms per render", what = what,
+            setup = function()
+                new_scratch()
                 local doc, n, w = reader.document, reader:getCurrentPage(), math.min(sw, sh)
-                local b = PageBackdrop.new{ document = doc, page = n, w = w, h = PageBackdrop.height(doc, n, w) }
-                local held = b:hold(scratch, 1, w, math.floor(b.h + 0.5), 0, 0)
-                b:free()
-                if not held then
+                b = PageBackdrop.new{ document = doc, page = n, w = w, h = PageBackdrop.height(doc, n, w),
+                    settings = { get = function() return page_text end } }
+            end,
+            run = function()
+                if not b:hold(scratch, scale, math.floor(b.w * scale + 0.5), math.floor(b.h * scale + 0.5), 0, 0) then
                     error("the page could not be drawn")
                 end
             end,
-            teardown = free_scratch,
+            teardown = function()
+                b:free()
+                free_scratch()
+            end,
         }
+    end
+    if reader and reader.document and (reader.paging or FlowingPage.is(reader.document)) then
+        render_page("book page render at fit width", "the reader's current page, as under a page note (page_backdrop.lua)", 1)
+        if not reader.paging then
+            render_page("book page zoomed to 1.5, stretched", "the same page, Sharp book text when zoomed: Never", 1.5, "off")
+            render_page("book page zoomed to 1.5, sharp", "the same page; the first and slowest also finds its words", 1.5, "zoom")
+        end
     end
     add{
         label = "drag frame strips, 1264x28 and 28x1680 at zoom 1", what = dense, n = 20, unit = "ms per frame",

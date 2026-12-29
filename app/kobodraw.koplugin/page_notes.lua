@@ -615,7 +615,8 @@ end
 
 -- The document page under a page note's ink.
 function Pages:backdrop(note)
-    return PageBackdrop.new{ document = self.ui.document, page = note.page.n, w = note.page.w, h = note.page.h }
+    return PageBackdrop.new{ document = self.ui.document, page = note.page.n, w = note.page.w, h = note.page.h,
+        settings = self.plugin.shared.settings }
 end
 
 -- The canvas left page n, whose note may have changed and can get the words
@@ -1292,7 +1293,8 @@ function PageNotes.open_other(plugin, id, how)
     local path = store:page_picture(note)
     local backdrop
     if path then
-        backdrop = PageBackdrop.new{ picture = path, w = note.page.w, h = note.page.h }
+        backdrop = PageBackdrop.new{ picture = path, w = note.page.w, h = note.page.h,
+            settings = plugin.shared.settings }
     end
     note.view:set(how and how.whole and Geometry.Viewport.new(0, 0, 1)
         or PageNotes.view_for({ zoom = 1, oy = 0 }, note.page.w, note.page, Device.screen:getWidth(),

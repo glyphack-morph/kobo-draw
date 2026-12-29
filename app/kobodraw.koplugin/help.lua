@@ -59,7 +59,7 @@ A picture larger than the screen, such as a whole Mac screen, stays in the note 
 
 The settings are under Settings in the Draw menu, in groups:
 - Pen and tools: pen and shape widths, eraser, default colour, width and text size, snapping shapes, parentheses that make a highlight, the pen keys.
-- Notes and books: page pattern, toolbar shown, bars on the right, pen writes on the page, pen swipe opens the canvas, notes beside a page, Draw buttons on pictures, export folder.
+- Notes and books: page pattern, toolbar shown, bars on the right, pen writes on the page, pen swipe opens the canvas, notes beside a page, sharp book text when zoomed, Draw buttons on pictures, export folder.
 - Screen: how live ink and the page are refreshed.
 - Mac: hub address, pairing, test connection, send notes before sleep, pen hover.
 - Email: the mail account for sharing.
@@ -164,6 +164,11 @@ The page shows with a bar at the bottom. Drag over the part to keep, with the pe
 - Draw under it: the picture stays at the top of the screen, with the chapter and page, and you draw under it, as with a highlight.
 - Draw on it: the picture goes at the top of the drawing space, as wide as the screen, and you draw over it. Eraser strokes and a resting pen leave it alone; a tap with Select, or a loop round all of it, selects it to move, resize or delete it, and the eraser held still on it for half a second removes it.
 Cancel drags again. The drawing is kept in the book's note and listed under Notes in this book.]],
+    },
+    {
+        "Sharp book text when zoomed",
+        [[
+At the size it has in the reader the page of an EPUB under your notes is exactly the reader's. Zoomed in or out Draw has to draw its words again, and that takes a moment. After every zoom does it each time, right after you let go. When you tap Clean leaves the page stretched, with jagged letters, until you tap Clean on the side bar; the pages on the screen then turn sharp and stay so until you zoom again. Never always leaves them stretched. PDF pages are always sharp.]],
     },
     {
         "Draw buttons on pictures in books",

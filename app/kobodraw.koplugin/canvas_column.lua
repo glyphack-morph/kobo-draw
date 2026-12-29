@@ -190,7 +190,7 @@ function CanvasColumn.install(Canvas)
         local col = self.column
         local L = col.layout
         local e = { n = n, k = 1, backdrop = PageBackdrop.new{ document = self.pages.ui.document, page = n,
-            w = L.w, h = L:height(n), later = true } }
+            w = L.w, h = L:height(n), later = true, settings = self.settings } }
         if load then
             e.placed = self:placed_note(n)
         end
@@ -684,6 +684,23 @@ function CanvasColumn.install(Canvas)
             end
         end
         UIManager:scheduleIn(0, col.render_fn)
+    end
+
+    -- Clean was tapped: the pages on screen are drawn sharp now, when the
+    -- setting page_text leaves that to it, and what they wait for.
+    function Canvas:clean_pages()
+        if self.backdrop then
+            self.backdrop:prepare(self.canvas_bb, self.view, true)
+        end
+        if not (self.column and self:in_column()) then
+            return
+        end
+        local cv = self:column_view()
+        for n, e in pairs(self.column.held) do
+            if e.backdrop then
+                e.backdrop:prepare(self.canvas_bb, Column.note_view(cv, self.column.layout:top(n), 1), true)
+            end
+        end
     end
 
     -- A change from the hub to the note of a passive page (or the sheet):

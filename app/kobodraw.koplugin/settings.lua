@@ -48,6 +48,11 @@ Settings.DEFAULTS = {
     -- (canvas_pages.lua), or "column", all pages in one column on one
     -- canvas, the page buttons moving by one page (canvas_column.lua).
     page_notes = "column",
+    -- When the page of a flowing book (EPUB) under a note is drawn sharp at
+    -- another zoom than the reader's: "zoom", after every zoom, "clean", on a
+    -- tap on Clean, or "off", never; else it is stretched, which is less work
+    -- (PageBackdrop:quick).
+    page_text = "zoom",
     -- A sideways pen swipe over a book page in the reader opens the page
     -- canvas (page_notes.lua). Off leaves the pen in the reader to
     -- KOReader: no stylus observer and no swipe zones.
