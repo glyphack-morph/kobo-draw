@@ -167,8 +167,13 @@ function CanvasPages.install(Canvas)
         if self.column then
             self:close_column()
         else
-            self.pages:closed(self.note.page.n)
+            self.pages:closed(self:shown_page())
         end
+    end
+
+    -- The page a page canvas shows, the one in the middle of a column.
+    function Canvas:shown_page()
+        return self.column and self:middle_page() or self.note.page.n
     end
 
     require("kobodraw.canvas_column").install(Canvas)

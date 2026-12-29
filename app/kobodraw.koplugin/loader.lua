@@ -64,6 +64,7 @@ Loader.MODULES = {
     "page_backdrop",
     "page_column",
     "page_ink",
+    "page_words",
     "paren_marks",
     "page_notes",
     "paired_macs",

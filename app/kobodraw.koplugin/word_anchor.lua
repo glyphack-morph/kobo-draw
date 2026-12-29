@@ -13,10 +13,12 @@ An element carries customData.kobodraw_at, one of
     box = { x, y, w, h } the word's box in the note's units as it was
           (of a word split over two lines the part nearest the element),
     split = true for such a word (left out otherwise),
-    side = "left" or "right" when the element lies in that margin of the
-           page or beside it, or in empty space far from its word: it
-           follows its word up and down only and keeps its distance from
-           that edge (left out otherwise),
+    side = "left" or "right" when the element lies in the blank margin
+           there or beside the page, or in empty space far from its word
+           (aside): it follows its word up and down only and keeps its
+           distance from that edge. false when it does not; left out by
+           versions up to 0.26.2, which missed most of the blank margin
+           (places finds that ink),
     x, y = the element's x and y when this was written }
   { page = true, x, y }  no word was found (a page that is a picture): the
           element keeps its place on the page that holds the note's page
@@ -64,6 +66,11 @@ WordAnchor.SCALE_MIN, WordAnchor.SCALE_MAX = 0.5, 2
 -- Ink that touches no word goes with the ink before it when they are at
 -- most this many word heights apart (joins).
 WordAnchor.NEAR = 1.5
+-- Ink beside its word (aside), in word heights: farther than BESIDE it is in
+-- empty space; in the margin, up to HUGGING it goes with the word all the
+-- same, as a parenthesis before it, unless it is larger than LARGE, as a bar
+-- or a remark.
+WordAnchor.BESIDE, WordAnchor.HUGGING, WordAnchor.LARGE = 3, 1 / 3, 1.5
 -- Strokes of handwriting (written_on): lifted at most this many
 -- milliseconds apart, and at most this many word or stroke heights.
 WordAnchor.WRITING_MS, WordAnchor.WRITING_GAP = 2000, 0.75
@@ -120,19 +127,32 @@ end
 
 
 -- Where to ask for the word of an element with the bounding box `box`
--- { x1, y1, x2, y2 } on a page { w, h } with the text margins { left,
--- right }: the middle of the box, kept on the page, and the side ("left"
--- or "right") when the box lies in a margin or beside the page.
-function WordAnchor.point(box, page, margins)
-    local x = max(0, min(page.w - 1, (box[1] + box[3]) / 2))
-    local y = max(0, min(page.h - 1, (box[2] + box[4]) / 2))
-    local side
-    if box[3] <= margins.left then
-        side = "left"
-    elseif box[1] >= page.w - margins.right then
-        side = "right"
+-- { x1, y1, x2, y2 } on a page { w, h }: the middle of the box, kept on the
+-- page.
+function WordAnchor.point(box, page)
+    return max(0, min(page.w - 1, (box[1] + box[3]) / 2)), max(0, min(page.h - 1, (box[2] + box[4]) / 2))
+end
+
+-- The side of the page the middle of the box is on.
+function WordAnchor.half(box, page)
+    return (box[1] + box[3]) / 2 < page.w / 2 and "left" or "right"
+end
+
+-- The side an element with the box `box` keeps to when it lies beside its
+-- word { x, y, w, h } and not with it: in the margin, which is what lies
+-- outside `column`, the { left, right } edges of the page's text, or far
+-- from the word; false when it goes with the word. Without the column what
+-- is left of its nearest word counts as the margin: no text is there.
+function WordAnchor.aside(box, word, page, column)
+    local x, h = (box[1] + box[3]) / 2, word[4]
+    local gap = max(word[1] - box[3], box[1] - word[1] - word[3])
+    local margin = x < (column and column[1] or word[1]) or column and x > column[2]
+    local size = max(box[4] - box[2], margin and box[3] - box[1] or 0)
+    if gap > WordAnchor.BESIDE * h or margin and gap > WordAnchor.HUGGING * h
+            or gap > -h / 4 and size > WordAnchor.LARGE * h then
+        return WordAnchor.half(box, page)
     end
-    return x, y, side
+    return false
 end
 
 -- True when an element with the box `box` is more likely the underline of
@@ -232,6 +252,26 @@ local function borrows(el, box, donor, donor_box, a)
     return gx <= near and gy <= near and not touches(box, a.box) and not touches(donor_box, a.box)
 end
 
+-- Gives the anchors `at` of a note that do not say whether their element is
+-- in the margin (`side` left out) the side it is on, all ink of one word as
+-- one, so a remark stays in one piece.
+local function old_sides(note, at)
+    local boxes, sided = {}, {}
+    for el, a in pairs(at) do
+        if a.box and a.side == nil then
+            local b, all = note:bbox(el), boxes[a.from]
+            boxes[a.from] = all and { min(all[1], b[1]), min(all[2], b[2]), max(all[3], b[3]), max(all[4], b[4]) } or b
+        end
+    end
+    for el, a in pairs(at) do
+        local side = boxes[a.from] and a.side == nil and WordAnchor.aside(boxes[a.from], a.box, note.page)
+        if side then
+            sided[a] = sided[a] or setmetatable({ side = side }, { __index = a })
+            at[el] = sided[a]
+        end
+    end
+end
+
 -- The anchor each element of a note goes by in another layout: its own, or
 -- that of an element it goes with when it has none (borrows; one that goes
 -- with such an element too). Returns { [element] = anchor } and how many
@@ -257,6 +297,7 @@ function WordAnchor.places(note)
     if not donors[1] then
         return at, lost + #bare
     end
+    old_sides(note, at)
     for _, el in ipairs(bare) do
         local box = note:bbox(el)
         for i = #donors, 1, -1 do

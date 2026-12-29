@@ -7,7 +7,6 @@ local codec = require("kobodraw.jsoncodec")
 
 local FIELD = WordAnchor.FIELD
 local PAGE = { w = 600, h = 800 }
-local MARGINS = { left = 20, right = 30 }
 
 -- The word at (100, 200), 50 by 20.
 local function word(extra)
@@ -91,17 +90,59 @@ T.case("a bad anchor is none, never an error", function()
     end
 end)
 
-T.case("the point asked for is the middle, kept on the page; the side is the margin or beyond", function()
-    local x, y, side = WordAnchor.point({ 100, 200, 140, 260 }, PAGE, MARGINS)
-    T.same({ x, y, side }, { 120, 230 })
-    x, y, side = WordAnchor.point({ -300, 700, -100, 1000 }, PAGE, MARGINS)
-    T.same({ x, y, side }, { 0, 799, "left" }, "beside the page and past its end")
-    x, y, side = WordAnchor.point({ 700, -90, 900, -10 }, PAGE, MARGINS)
-    T.same({ x, y, side }, { 599, 0, "right" })
-    T.eq(select(3, WordAnchor.point({ 5, 10, 20, 30 }, PAGE, MARGINS)), "left", "up to the text's edge")
-    T.eq(select(3, WordAnchor.point({ 5, 10, 21, 30 }, PAGE, MARGINS)), nil, "into the text")
-    T.eq(select(3, WordAnchor.point({ 570, 10, 590, 30 }, PAGE, MARGINS)), "right")
-    T.eq(select(3, WordAnchor.point({ 569, 10, 590, 30 }, PAGE, MARGINS)), nil)
+T.case("the point asked for is the middle, kept on the page", function()
+    T.same({ WordAnchor.point({ 100, 200, 140, 260 }, PAGE) }, { 120, 230 })
+    T.same({ WordAnchor.point({ -300, 700, -100, 1000 }, PAGE) }, { 0, 799 }, "beside the page and past its end")
+    T.same({ WordAnchor.point({ 700, -90, 900, -10 }, PAGE) }, { 599, 0 })
+end)
+
+T.case("ink in the margin keeps to its side, also in the blank part the book itself leaves; marks at a word go with it", function()
+    -- A page of text from 100 to 500, its first and last word of a line.
+    local column = { 100, 500 }
+    local first, last = { 100, 200, 50, 20 }, { 450, 200, 50, 20 }
+    for name, c in pairs({
+        ["a bar in the margin"] = { { 30, 200, 34, 330 }, first, "left" },
+        ["a bar close to the text"] = { { 90, 200, 97, 330 }, first, "left" },
+        ["a brace that touches it"] = { { 85, 200, 103, 330 }, first, "left" },
+        ["a dash in the margin"] = { { 60, 208, 80, 210 }, first, "left" },
+        ["beside the page"] = { { -300, 200, -100, 230 }, first, "left" },
+        ["a tick in the right margin"] = { { 520, 200, 535, 215 }, last, "right" },
+        ["beside the page on the right"] = { { 700, 200, 900, 230 }, last, "right" },
+        ["a parenthesis before the word"] = { { 90, 198, 97, 222 }, first, false },
+        ["an arrow into the text"] = { { 60, 205, 120, 215 }, first, false },
+        ["a loop round it"] = { { 80, 190, 160, 230 }, first, false },
+        ["a loop round it and the lines below"] = { { 80, 190, 170, 290 }, first, false },
+        ["an underline that sticks out"] = { { 85, 221, 150, 223 }, first, false },
+        ["a tick after a short last line"] = { { 180, 200, 195, 215 }, first, false },
+        ["far after a short last line"] = { { 380, 200, 395, 215 }, first, "right" },
+    }) do
+        T.eq(WordAnchor.aside(c[1], c[2], PAGE, column), c[3], name)
+    end
+end)
+
+T.case("ink written before the blank margin was known keeps to its side too, a remark as one", function()
+    local note = Ink.new_note{ id = "n", page = { n = 1, w = 600, h = 800 } }
+    local function add(id, points, w)
+        local el = stroke(id, points)
+        WordAnchor.fresh(el, WordAnchor.make(el, w))
+        note:apply_quiet(Ink.change({}, { el }))
+        return el
+    end
+    local other = word({ from = "/body/p[2]/text().5", to = "/body/p[2]/text().9" })
+    local bar = add("bar", { { 30, 200 }, { 30, 330 } }, word())
+    -- A remark whose last letter all but touches the text.
+    local letters = { add("a", { { 40, 200 }, { 50, 215 } }, other), add("b", { { 92, 200 }, { 98, 215 } }, other) }
+    local third = word({ from = "/body/p[3]/text().5", to = "/body/p[3]/text().9" })
+    local ring = add("ring", { { 90, 190 }, { 160, 230 } }, third)
+    local fourth = word({ from = "/body/p[4]/text().5", to = "/body/p[4]/text().9", side = false })
+    local asked = add("asked", { { 60, 200 }, { 62, 330 } }, fourth)
+    local at = WordAnchor.places(note)
+    T.eq(at[bar].side, "left")
+    T.eq(at[bar].from, word().from, "still by its word")
+    T.same({ at[letters[1]].side, at[letters[2]].side }, { "left", "left" })
+    T.eq(at[ring].side, nil)
+    T.eq(at[asked].side, false, "asked for with the text at hand: left as it is")
+    T.eq(WordAnchor.of(bar).side, nil, "the ink itself is not changed")
 end)
 
 T.case("a flat stroke in the top quarter of a word is the underline of the line above", function()

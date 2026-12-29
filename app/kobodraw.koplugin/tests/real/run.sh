@@ -76,7 +76,8 @@ cp "$alice" "$out/hlp-alice.pdf"
     '<dc:identifier>someapp:https://example.org/a?b=1&amp;c=2</dc:identifier><dc:identifier>urn:isbn:123</dc:identifier>' || exit 2
 cp "$alice" "$out/ink-alice.pdf"
 # And for that ink through a font change.
-cp "$out/test.epub" "$out/reflow.epub"
+# with a wide margin of the book's own.
+"$build/luajit" "$plugin/tests/real/make_epub.lua" "$out/reflow.epub" "" "body { margin: 0 2em; }" || exit 2
 # And with the footnote shown at the foot of its page.
 "$build/luajit" "$plugin/tests/real/make_epub.lua" "$out/reflow-foot.epub" "" "aside { -cr-hint: footnote-inpage; }" || exit 2
 # And for pages written on with the hub connected.

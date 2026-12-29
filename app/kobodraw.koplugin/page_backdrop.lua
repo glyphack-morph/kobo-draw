@@ -60,9 +60,12 @@ as `picture`) is a file at one size. Both are the page at zoom 1, w by h
 pixels. At zoom 1 the page of a flowing book is drawn straight into the
 held part, which is then the whole page; at any other zoom the page at
 zoom 1 is made in a buffer of its own (drawn, or decoded from the
-picture), the held part is stretched from it with nearest neighbour
-sampling (stretch.lua) and the buffer is freed at once, so it is held
-only while one page renders.
+picture), the held part is scaled smoothly from it (scale_part) and the
+buffer is freed at once, so it is held only while one page renders. The
+words of a flowing book's page are drawn again at the zoom over that
+(page_words.lua), so its text is as sharp as at zoom 1, and only what else
+the page shows is scaled. They are looked for once per page and kept with
+it; when that fails the whole page is scaled.
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -70,6 +73,8 @@ local ffi = require("ffi")
 local logger = require("logger")
 
 local FlowingPage = require("kobodraw.flowing_page")
+local Images = require("kobodraw.images")
+local PageWords = require("kobodraw.page_words")
 local Raster = require("kobodraw.raster")
 local Stretch = require("kobodraw.stretch")
 
@@ -108,6 +113,9 @@ function PageBackdrop.new(o)
         renders = 0,
         -- True once a render failed: the page is left out from then on.
         broken = false,
+        -- The words of a flowing book's page (page_words.lua), false when
+        -- they cannot be drawn, nil until a zoom needs them.
+        words = nil,
         -- With `later` set (the column of pages, canvas_pages.lua) a clean
         -- draw never renders: it paints what is held, stretched when of
         -- another zoom, and sets `due`; prepare() renders.
@@ -227,12 +235,48 @@ function PageBackdrop:render(zoom, x, y, bb)
         FlowingPage.draw(self.document, self.page, bb)
         return
     end
-    local full = flowing and FlowingPage.bitmap(self.document, self.page, bb:getType()) or PageBackdrop.load(self.picture, bb)
-    local ok, err = pcall(PageBackdrop.stretch_part, full, zoom, x, y, bb)
-    full:free()
+    -- The page at zoom 1, when it is needed.
+    local full
+    local function page()
+        full = full or flowing and FlowingPage.bitmap(self.document, self.page, bb:getType())
+            or PageBackdrop.load(self.picture, bb)
+        return full
+    end
+    local ok, err = pcall(function()
+        if flowing and zoom ~= 1 and self:draw_words(page, zoom, x, y, bb) then
+            return
+        end
+        bb:fill(Blitbuffer.COLOR_WHITE)
+        PageBackdrop.scale_part(page(), zoom, x, y, bb)
+    end)
+    if full then
+        full:free()
+    end
     if not ok then
         error(err, 0)
     end
+end
+
+-- Renders a flowing book's page like render with its words drawn again
+-- (page_words.lua), looked for once, in what page() gives. Returns false
+-- when they cannot be drawn.
+function PageBackdrop:draw_words(page, zoom, x, y, bb)
+    if self.words == false then
+        return false
+    end
+    local ok, err = pcall(function()
+        self.words = self.words or PageWords.find(self.document, self.page, page())
+        bb:fill(Blitbuffer.COLOR_WHITE)
+        if self.words.rest then
+            PageBackdrop.scale_part(page(), zoom, x, y, bb, self.words.rest)
+        end
+        PageWords.paint(self.words, zoom, x, y, bb)
+    end)
+    if not ok then
+        logger.warn("kobodraw: the words of page", self.page, "stay a picture:", err)
+        self.words = false
+    end
+    return ok
 end
 
 -- The picture at `path` decoded into a new buffer of bb's type.
@@ -256,18 +300,26 @@ function PageBackdrop.load(path, bb)
 end
 
 -- Paints into bb the part (x, y) at `zoom` of `full`, the page at zoom 1
--- in a buffer of bb's type: one blit at zoom 1, else stretched.
-function PageBackdrop.stretch_part(full, zoom, x, y, bb)
+-- in a buffer of bb's type: one blit at zoom 1, else scaled smoothly, the
+-- pixels the part needs and no others; of these only the rect `only` { x1,
+-- y1, x2, y2 } of the page when given. The rest of bb is left as it is.
+function PageBackdrop.scale_part(full, zoom, x, y, bb, only)
     local w, h = bb:getWidth(), bb:getHeight()
-    if zoom == 1 then
-        bb:fill(Blitbuffer.COLOR_WHITE)
-        bb:blitFrom(full, 0, 0, x, y, w, h)
+    only = only or { 0, 0, full:getWidth(), full:getHeight() }
+    local x1, y1 = max(only[1], floor(x / zoom)), max(only[2], floor(y / zoom))
+    local x2, y2 = min(only[3], ceil((x + w) / zoom)), min(only[4], ceil((y + h) / zoom))
+    if x2 <= x1 or y2 <= y1 then
         return
     end
-    if not Stretch.can(bb, full) then
-        error("the page cannot be scaled here", 0)
+    -- Where it lands in bb.
+    local dx, dy = floor(x1 * zoom - x + 0.5), floor(y1 * zoom - y + 0.5)
+    local dw, dh = max(1, floor(x2 * zoom - x + 0.5) - dx), max(1, floor(y2 * zoom - y + 0.5) - dy)
+    local src = full:viewport(x1, y1, x2 - x1, y2 - y1)
+    local scaled = Images.scale_bb(src, dw, dh)
+    bb:blitFrom(scaled, max(0, dx), max(0, dy), max(0, -dx), max(0, -dy), dw, dh)
+    if scaled ~= src then
+        scaled:free()
     end
-    Stretch.blit(bb, 0, 0, w, h, full, -x, -y, 1 / zoom, 1 / zoom)
 end
 
 -- The page's width in its own units, asked once.

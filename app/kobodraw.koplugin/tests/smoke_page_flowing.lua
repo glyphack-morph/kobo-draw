@@ -1028,8 +1028,7 @@ T.case("a page written on is whole though the canvas closed and opened again at 
     T.truthy(whole(id) and Canvas.current() == c, "closed and opened again")
     close(c)
     store:delete(id)
-    -- Scroll mode, and a canvas that lies on its side: nothing is done, and
-    -- nothing is forgotten.
+    -- Scroll mode: nothing is done, and nothing is forgotten.
     go_to(24)
     c = open_page()
     id = write_page(c, 24)
@@ -1042,19 +1041,28 @@ T.case("a page written on is whole though the canvas closed and opened again at 
     pages_filled(1)
     T.truthy(whole(id), "back in page mode")
     store:delete(id)
+end)
+
+T.case("a canvas turned on its side shows the page as the reader laid it out, whole, and keeps its note and picture that size", function()
     go_to(25)
-    c = open_page()
-    id = write_page(c, 25)
-    local size = FlowingPage.size
-    FlowingPage.size = function() return { w = 800, h = 600 } end
+    local layout = FlowingPage.layout(doc)
+    local c = open_page()
+    c:on_button("rotate")
+    T.eq(Env.Screen:getWidth(), 800, "on its side")
+    T.eq(FlowingPage.layout(doc), layout, "the same layout")
+    local draws = #doc.draws
+    local id = write_page(c, 25)
     Env.advance(2.5)
-    pages_filled(3)
-    T.truthy(store:load(id), "saved")
-    T.falsy(store:page_picture(store:load(id)), "not while turned")
-    FlowingPage.size = size
-    close(c)
     pages_filled(1)
-    T.truthy(whole(id), "upright again")
+    T.truthy(#doc.draws > draws, "drawn since")
+    for k = draws + 1, #doc.draws do
+        T.same({ doc.draws[k].w, doc.draws[k].h }, { 600, 800 })
+    end
+    T.truthy(whole(id), "with its picture")
+    c:on_button("rotate")
+    close(c)
+    local note = store:load(id)
+    T.same({ note.page.w, note.page.h, note.page.layout }, { 600, 800, layout })
     store:delete(id)
 end)
 
@@ -1432,6 +1440,34 @@ T.case("ink in the empty space after the text follows the last line, keeps its p
     cre.getWordBoxesFromPositions = real
     T.near(got.elements[2].y - got.elements[1].y, 40 * 16 / 12, 0.1)
     T.truthy(got.elements[2].y + got.elements[2].height <= 801 and got.elements[1].y > 600, "at the foot of the page")
+    wipe()
+end)
+
+T.case("ink that goes with a word now at the end of its line moves back onto the page; ink in the margin beside it stays", function()
+    wipe()
+    local WordAnchor, PlacedInk = require("kobodraw.word_anchor"), require("kobodraw.placed_ink")
+    change_font(12)
+    local note = red_note(14, { { 80, 194, 200, 214 } })
+    T.eq(WordAnchor.of(note.elements[1]).side, false, "it goes with its word")
+    doc.size = 16
+    local layout = FlowingPage.layout(doc)
+    local n = FlowingPage.anchor_page(doc, layout, WordAnchor.of(note.elements[1]).from)
+    local real = cre.getWordBoxesFromPositions
+    -- Its word, before it on the line then, is the last of a line now.
+    local function shown(side)
+        local got = store:load(note.id)
+        local a = WordAnchor.of(got.elements[1])
+        a.box, a.side = require("kobodraw.jsoncodec").array({ 40, 194, 35, 20 }), side
+        assert(store:save(got))
+        cre.getWordBoxesFromPositions = function() return { { x0 = 560, y0 = 300, x1 = 595, y1 = 320 } } end
+        local placed = PlacedInk.note(doc, layout, store, book, n,
+            PlacedInk.candidates(doc, layout, store:page_notes(book), n), {})
+        cre.getWordBoxesFromPositions = real
+        return placed.elements[1]
+    end
+    local el = shown(false)
+    T.near(el.x + el.width, 600, 1.5, "on the page, its line too")
+    T.eq(shown("left").x, 80, "at its place in the margin")
     wipe()
 end)
 

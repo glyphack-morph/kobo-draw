@@ -229,9 +229,96 @@ local function main(ui)
         cc:onClose()
         wait(1)
         T.eq(ui:getCurrentPage(), START + 1, "the reader is not on the page in the middle")
-        settings:set("page_notes", "page")
         ui:handleEvent(Event:new("GotoPage", START))
         wait(0.5)
+    end)
+
+    T.case("KOReader saves the page read to in the canvas while that is open, as it does before sleep", function()
+        PageNotes.open(plugin)
+        wait(1.5)
+        local cc = Canvas.current()
+        key("RPgFwd")
+        key("RPgFwd")
+        wait(1.5)
+        T.eq(cc:middle_page(), START + 2)
+        local shown = D.grab()
+        UIManager:flushSettings()
+        local saved = ui.doc_settings:readSetting("last_xpointer")
+        T.eq(saved and ui.document:getPageFromXPointer(saved), START + 2, "the place saved")
+        wait(1)
+        T.eq(Canvas.current(), cc, "the canvas stays")
+        T.eq(cc:middle_page(), START + 2, "where it was")
+        local now = D.grab()
+        T.eq(exact_diff(now, 0, 0, shown, 0, 0, SW, SH), 0, "and nothing on it changed")
+        now:free()
+        shown:free()
+        -- Back to the page the canvas opened on: the reader goes back too.
+        key("RPgBack")
+        key("RPgBack")
+        wait(1.5)
+        cc:onClose()
+        wait(1)
+        T.eq(ui:getCurrentPage(), START, "the reader is not on the page in the middle")
+        settings:set("page_notes", "page")
+    end)
+
+    T.case("zoomed, the words of the page are drawn again, each where crengine has it", function()
+        local PageBackdrop = require("kobodraw.page_backdrop")
+        local alone = page_alone(START)
+        local b = PageBackdrop.new{ document = ui.document, page = START, w = SW, h = SH }
+        -- How much of a word's ink may lie elsewhere: made smaller and
+        -- larger again a letter loses its edges.
+        for zoom, most in pairs({ [2] = 0.15, [1.7] = 0.15, [0.6] = 0.5 }) do
+            local big = Blitbuffer.new(math.floor(SW * zoom + 0.5), math.floor(SH * zoom + 0.5), Screen.bb:getType())
+            local t0 = time.monotonic()
+            b:render(zoom, 0, 0, big)
+            local took = ms(t0)
+            T.truthy(b.words and #b.words >= 0.95 * b.words.all, "words left a picture")
+            -- Made as large as the page again it is that page.
+            local back = Blitbuffer.new(SW, SH, Screen.bb:getType())
+            back:fill(Blitbuffer.COLOR_WHITE)
+            PageBackdrop.scale_part(big, SW / big:getWidth(), 0, 0, back)
+            local worst, which = 0, nil
+            for _, w in ipairs(b.words) do
+                local dark, off = 0, 0
+                for y = w.y, math.min(SH, w.y + w.h) - 1 do
+                    for x = w.x, w.x + w.w - 1 do
+                        local p, q = alone:getPixel(x, y):getColor8().a, back:getPixel(x, y):getColor8().a
+                        dark = dark + (p < 0x40 and 1 or 0)
+                        off = off + ((p < 0x40 and q > 0xC0 or p > 0xC0 and q < 0x40) and 1 or 0)
+                    end
+                end
+                if off / dark > worst then worst, which = off / dark, w.text end
+            end
+            note(string.format("zoom %.1f: %d of %d words, %.1f ms; worst word %s, %.3f of its ink elsewhere", zoom,
+                #b.words, b.words.all, took, tostring(which), worst))
+            T.truthy(worst < most, "a word is not where it was")
+            big:free()
+            back:free()
+        end
+        alone:free()
+    end)
+
+    T.case("turned on its side the canvas shows the reader's page whole, and turned back too", function()
+        PageNotes.open(plugin)
+        wait(1)
+        local cc = Canvas.current()
+        local alone = page_alone(START)
+        for _, side in ipairs({ true, false }) do
+            cc:on_button("rotate")
+            wait(1)
+            T.eq(Screen:getWidth() > Screen:getHeight(), side)
+            shot("flowing-04-turned-" .. tostring(side))
+            local full = FlowingPage.bitmap(ui.document, START, Screen.bb:getType())
+            T.same({ full:getWidth(), full:getHeight() }, { SW, SH })
+            T.eq(exact_diff(full, 0, 0, alone, 0, 0, SW, SH), 0, "another page than the reader's")
+            full:free()
+            T.eq(cc.backdrop.held.W / cc.backdrop.held.H, cc.backdrop.w / cc.backdrop.h)
+        end
+        alone:free()
+        cc:onClose()
+        wait(1)
+        T.eq(FlowingPage.layout(ui.document), store:load(first_id).page.layout, "the layout is as before")
     end)
 
     local font = ui.document.configurable.font_size

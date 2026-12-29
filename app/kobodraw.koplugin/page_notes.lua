@@ -673,17 +673,25 @@ function Pages:mark_reached()
     self.reached = {}
 end
 
--- The canvas closed on page n: the reader goes there when the canvas
--- turned to it, then hears that the page was left. Closed on the free
--- sheet (0), the reader stays where it is. The ink of the pages gets its
+-- The canvas shows page n: the reader goes there when the canvas turned to
+-- it. On the free sheet (0) the reader stays where it is. Called as the
+-- canvas closes and whenever KOReader saves (Canvas:onFlushSettings), so the
+-- place read to in the canvas is kept however KOReader ends.
+function Pages:follow(n)
+    local ui = self.ui
+    if n >= 1 and n ~= self.first and ui.document and ui:getCurrentPage() ~= n then
+        BookUI.go_to({ page = n, file = ui.document.file }, self.book)
+        self.first = n
+    end
+end
+
+-- The canvas closed on page n: the reader follows it there (follow), then
+-- hears that the page was left. The ink of the pages gets its
 -- words at once, for at most ANCHOR_BUDGET: a font size changed right after
 -- would leave it without. Pictures come one at a time (step), and the pages
 -- with highlights are brought up to date (highlight_pages.lua).
 function Pages:closed(n)
-    local ui = self.ui
-    if n >= 1 and n ~= self.first and ui.document and ui:getCurrentPage() ~= n then
-        BookUI.go_to({ page = n, file = ui.document.file }, self.book)
-    end
+    self:follow(n)
     self:left(n)
     self:mark_reached()
     PageNotes.fill_now(self.plugin, PageNotes.ANCHOR_BUDGET, { picture = false })

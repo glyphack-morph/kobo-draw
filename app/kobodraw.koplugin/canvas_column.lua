@@ -777,7 +777,7 @@ function CanvasColumn.install(Canvas)
     function Canvas:close_column()
         local col = self.column
         UIManager:unschedule(col.render_fn)
-        local middle = self:middle_page()
+        local middle = self:shown_page()
         self:note_reaches()
         for n, e in pairs(col.held) do
             if (e.autosaver or n == col.active) and n ~= middle then

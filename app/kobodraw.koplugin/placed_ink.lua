@@ -131,7 +131,7 @@ local function keep_on_page(placed, to)
         local a = p.t.a
         if a.box then
             local key = p.t.note.id .. "\n" .. a.from .. "\n" .. a.to
-            local g = groups[key] or { side = a.side ~= nil }
+            local g = groups[key] or { side = a.side }
             groups[key] = g
             g.box = Geometry.box_union(g.box, Ink.element_bbox(p.el))
             g[#g + 1] = i

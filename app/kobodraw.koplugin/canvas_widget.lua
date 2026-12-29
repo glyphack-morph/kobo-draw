@@ -1375,6 +1375,10 @@ function Canvas:onFlushSettings()
     if self.column then
         self:flush_pages()
     end
+    -- The reader under the canvas saves its place after this.
+    if self.pages then
+        self.pages:follow(self:shown_page())
+    end
     self:restore_powerdown_delay()
 end
 

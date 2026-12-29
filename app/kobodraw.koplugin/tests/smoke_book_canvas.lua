@@ -200,6 +200,27 @@ T.case("Sheet jumps to the sheet and back to the page at its view, without measu
     T.eq(reader:getCurrentPage(), 5)
 end)
 
+T.case("the reader follows the canvas whenever KOReader saves, so the place read to is kept", function()
+    local c = open(5)
+    local function saved_at()
+        c:onFlushSettings()
+        return reader:getCurrentPage()
+    end
+    T.eq(saved_at(), 5)
+    c:scroll_page(1)
+    c:scroll_page(1)
+    T.eq(reader:getCurrentPage(), 5, "not at every page")
+    T.eq(saved_at(), 7)
+    T.eq(Canvas.current(), c, "the canvas stays")
+    c:on_button("sheet")
+    T.eq(saved_at(), 7, "the free sheet is no place in the book")
+    c:on_button("sheet")
+    c:scroll_page(-1)
+    c:scroll_page(-1)
+    close(c)
+    T.eq(reader:getCurrentPage(), 5, "back at the page it was opened on")
+end)
+
 T.case("Places in the book column follows the active page note and free sheet", function()
     local function has_item(menu, text)
         for _, line in ipairs(menu.shown) do

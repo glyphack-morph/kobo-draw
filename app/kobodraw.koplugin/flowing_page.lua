@@ -4,8 +4,9 @@ crengine) for notes beside a page: what page_backdrop.lua, page_notes.lua
 and page_overlay.lua need of crengine, and nothing else of it.
 
 The page is the view. crengine lays the book out into pages the size of
-the reader's view, the whole screen (ReaderRolling sets it to
-Screen:getSize(), readerrolling.lua line 1108), so a page note of a
+the reader's view, the whole screen as it is while the reader shows
+(ReaderRolling sets it to Screen:getSize(), readerrolling.lua line 1108; a
+canvas turned over the reader does not change it), so a page note of a
 flowing book is that size in note units: note units are crengine's window
 pixels on that page, the page at x 0..w, y 0..h, the footer and margins
 included.
@@ -92,10 +93,13 @@ function FlowingPage.is(document)
     return document ~= nil and document.provider == "crengine"
 end
 
--- The size of every page in note units: the view's.
+-- The size of every page in note units: the view's, for which crengine laid
+-- the book out. Not the screen's: a canvas over the reader can be turned.
 function FlowingPage.size()
+    local reader = require("apps/reader/readerui").instance
+    local view = reader and reader.view and reader.view.dimen
     local screen = Device.screen
-    return { w = screen:getWidth(), h = screen:getHeight() }
+    return { w = view and view.w or screen:getWidth(), h = view and view.h or screen:getHeight() }
 end
 
 -- The name of the layout the book is shown with now; nil for a book with
@@ -216,13 +220,6 @@ function FlowingPage.word_at(cre, x, y)
     return boxes and { from = r.pos0, to = r.pos1, boxes = boxes } or nil
 end
 
--- The text margins of a page, { left, right }.
-function FlowingPage.margins(document)
-    local ok, m = pcall(function() return document:getPageMargins() end)
-    m = ok and type(m) == "table" and m or {}
-    return { left = tonumber(m.left) or 0, right = tonumber(m.right) or 0 }
-end
-
 -- The squared distance from a point to a box { x, y, w, h }.
 local function distance(b, x, y)
     local dx = math.max(b[1] - x, 0, x - b[1] - b[3])
@@ -233,24 +230,49 @@ end
 -- A word farther than this many of its heights above or below the ink's
 -- middle is not on its line.
 local OFF_LINE = 0.5
--- Ink farther than this many heights beside the words of its line, or
--- farther than WordAnchor.NEAR below or above them, keeps its place across
--- the page, as in a margin.
-local BESIDE = 3
 
--- The rows of the page looked at last, by document (weak): { layout, page,
--- h, [y] = true for a row (from 0) something is drawn in }.
-local rows_of = setmetatable({}, { __mode = "k" })
+-- What was asked of the page looked at last, by document (weak): { layout,
+-- page, rows, column }, once for all the ink written on it.
+local looked = setmetatable({}, { __mode = "k" })
+
+local function look_at(document, n)
+    local layout = FlowingPage.layout(document)
+    local seen = looked[document]
+    if not (seen and seen.layout == layout and seen.page == n) then
+        seen = { layout = layout, page = n }
+        looked[document] = seen
+    end
+    return seen
+end
+
+-- The left and right edge of the text of `page`, crengine on it: what lies
+-- outside is the margin. A book's own margins and indents come on top of
+-- those of KOReader, so the lines themselves say it.
+local function column_of(cre, document, page)
+    local seen = look_at(document, page.n)
+    if not seen.column then
+        local r = cre:getTextFromPositions(0, 0, page.w - 1, page.h - 1, false, false)
+        local lines = type(r) == "table" and r.pos0 and r.pos1 and FlowingPage.word_boxes(cre, r.pos0, r.pos1)
+            or { { 0, 0, page.w, page.h } }
+        local left, right = page.w, 0
+        for _, b in ipairs(lines) do
+            left, right = min(left, b[1]), max(right, b[1] + b[3])
+        end
+        seen.column = { left, right }
+    end
+    return seen.column
+end
 
 -- True when nothing is drawn on page n from the row y1 to y2: every row of
--- one colour. The page is drawn once for all the ink written on it.
+-- one colour.
 local function empty_rows(document, n, y1, y2)
-    local layout = FlowingPage.layout(document)
-    local rows = rows_of[document]
-    if not (rows and rows.layout == layout and rows.page == n) then
+    local seen = look_at(document, n)
+    local rows = seen.rows
+    if not rows then
         local bb = FlowingPage.bitmap(document, n, Blitbuffer.TYPE_BB8)
         local w = bb:getWidth()
-        rows = { layout = layout, page = n, h = bb:getHeight() }
+        -- { h, [y] = true for a row (from 0) something is drawn in }
+        rows = { h = bb:getHeight() }
         local data = ffi.cast("const uint8_t *", bb.data)
         for y = 0, rows.h - 1 do
             local row = data + y * tonumber(bb.stride)
@@ -262,7 +284,7 @@ local function empty_rows(document, n, y1, y2)
             end
         end
         bb:free()
-        rows_of[document] = rows
+        seen.rows = rows
     end
     for y = max(0, floor(y1)), min(rows.h, ceil(y2)) - 1 do
         if rows[y] then
@@ -275,8 +297,8 @@ end
 -- The word an element with the bounding box `box` goes by on `page`
 -- (WordAnchor.make): nil when the page has none, false when the element
 -- lies on something that is no word crengine gives.
-local function word_for(cre, document, box, page, margins)
-    local x, y, side = WordAnchor.point(box, page, margins)
+local function word_for(cre, document, box, page)
+    local x, y = WordAnchor.point(box, page)
     local word = FlowingPage.word_at(cre, x, y)
     if not word then
         return nil
@@ -301,8 +323,9 @@ local function word_for(cre, document, box, page, margins)
             word, b = next_word, c
         end
     end
+    local column = column_of(cre, document, page)
     local above_it
-    if not side and WordAnchor.flat(box, b) then
+    if not WordAnchor.aside(box, b, page, column) and WordAnchor.flat(box, b) then
         local above = FlowingPage.word_at(cre, x, b[2] - b[4] / 2)
         if above and nearest(above)[2] < b[2] then
             word, b, above_it = above, nearest(above), true
@@ -322,18 +345,17 @@ local function word_for(cre, document, box, page, margins)
             return false
         end
     end
-    if not side and (off > WordAnchor.NEAR or max(b[1] - box[3], box[1] - b[1] - b[3]) > BESIDE * b[4]) then
-        side = x < page.w / 2 and "left" or "right"
-    end
+    -- Far below or above the text it keeps its place across the page too.
+    local side = off > WordAnchor.NEAR and WordAnchor.half(box, page) or WordAnchor.aside(box, b, page, column)
     return { from = word.from, to = word.to, box = b, split = word.boxes[2] ~= nil, side = side }
 end
 
-local function anchors_of(cre, document, note, list, margins)
+local function anchors_of(cre, document, note, list)
     local out = {}
     for _, e in ipairs(list) do
         local el, prev = e.el, e.prev
         local box = note:bbox(el)
-        local a = WordAnchor.make(el, word_for(cre, document, box, note.page, margins))
+        local a = WordAnchor.make(el, word_for(cre, document, box, note.page))
         local prev_a = prev and (out[prev] or WordAnchor.of(prev))
         if prev_a and (out[prev] or not WordAnchor.stale(prev, prev_a))
                 and WordAnchor.joins(el, box, a, prev, note:bbox(prev), prev_a) then
@@ -368,7 +390,7 @@ function FlowingPage.anchor_elements(document, note, new)
     if not list[1] then
         return {}
     end
-    local ok, out = FlowingPage.on_page(document, note.page.n, anchors_of, document, note, list, FlowingPage.margins(document))
+    local ok, out = FlowingPage.on_page(document, note.page.n, anchors_of, document, note, list)
     if cre.clearSelection then
         pcall(cre.clearSelection, cre)
     end

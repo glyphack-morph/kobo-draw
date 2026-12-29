@@ -440,7 +440,7 @@ T.case("the reader's contrast goes to the render", function()
     close(c)
 end)
 
-T.case("a flowing book's page: drawn straight in at zoom 1, stretched from one draw at another zoom", function()
+T.case("a flowing book's page: drawn straight in at zoom 1, scaled from one draw at another zoom", function()
     local doc = FakeDocument.flowing{ size = 12 }
     local b = PageBackdrop.new{ document = doc, page = 3, w = 600, h = 800 }
     local note = assert(plugin.shared.store:create(os.time()))

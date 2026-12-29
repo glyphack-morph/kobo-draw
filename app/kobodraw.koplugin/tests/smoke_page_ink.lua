@@ -839,7 +839,7 @@ T.case("a flowing book: a stroke carries the word it was drawn at as soon as it 
     T.eq(a.from, "/s[12]/p[10]/l[3]/w[1].0")
     T.eq(a.to, "/s[12]/p[10]/l[3]/w[1].1")
     T.same({ a.box[1], a.box[2], a.box[3], a.box[4] }, { 20, 78, 40, 12 }, "the word's box")
-    T.eq(a.side, nil)
+    T.eq(a.side, false)
     T.eq(el.customData.kobodraw, true, "the mark of the plugin stays")
     a = drawn({ 4, 300, 14, 312 })
     T.eq(a.side, "left", "in the margin")

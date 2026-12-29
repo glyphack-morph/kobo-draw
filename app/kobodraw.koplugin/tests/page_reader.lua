@@ -50,7 +50,8 @@ function PageReader.new_reader(Env, o)
         -- has it while it lays the book out again.
         reader.page = o.page or 3
         reader.rolling.rendering_state = nil
-        reader.view = { view_mode = "page", state = { page = reader.page, offset = { x = 0, y = 0 } } }
+        reader.view = { view_mode = "page", state = { page = reader.page, offset = { x = 0, y = 0 } },
+            dimen = { w = Env.Screen:getWidth(), h = Env.Screen:getHeight() } }
     end
     reader.view.ui, reader.view.document = reader, reader.document
     -- ReaderBookmark:removeItemByIndex, which ReaderHighlight:deleteHighlight
