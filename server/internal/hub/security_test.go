@@ -82,6 +82,7 @@ func TestFirstLineMustBeHelloWithAKnownToken(t *testing.T) {
 }
 
 func TestFailureLimitBlocksAddress(t *testing.T) {
+	logged := captureLog(t)
 	h := startHub(t)
 	var now atomic.Int64
 	now.Store(time.Now().UnixNano())
@@ -93,8 +94,14 @@ func TestFailureLimitBlocksAddress(t *testing.T) {
 		d.closed()
 	}
 	token := pairTablet(t, h)
-	if err := handshake(h); err == nil || isTimeout(err) {
-		t.Fatalf("a blocked address was not closed at once: %v", err)
+	for range 3 {
+		if err := handshake(h); err == nil || isTimeout(err) {
+			t.Fatalf("a blocked address was not closed at once: %v", err)
+		}
+	}
+	// One line says the address is blocked, none for each try after it.
+	if lines := logged.count("too many failed"); lines != 1 {
+		t.Errorf("%d log lines about the block", lines)
 	}
 	now.Add(int64(61 * time.Second))
 	if err := handshake(h); err != nil {
@@ -545,11 +552,15 @@ func TestPairingNeedsArmingOnTheMac(t *testing.T) {
 // prompts. None of it counts: pairing still works from that address, and
 // so do the tablet's other connections.
 func TestTapsBeforeArmingDoNotLockTheTabletOut(t *testing.T) {
+	logged := captureLog(t)
 	h := startHub(t)
 	for i := range h.limiter.Max + 1 {
 		if m, ok := sendPair(t, h).read().(protocol.PairFailed); !ok || m.Reason != "not_armed" {
 			t.Fatalf("tap %d before arming: %#v", i, m)
 		}
+	}
+	if lines := logged.count("pairing refused"); lines != 1 {
+		t.Errorf("%d log lines for the same refusal", lines)
 	}
 	p := startPairing(t, h)
 	if _, ok := p.read().(protocol.PairWait); !ok {
@@ -570,6 +581,21 @@ func TestTapsBeforeArmingDoNotLockTheTabletOut(t *testing.T) {
 		t.Fatalf("POST result %q", got)
 	}
 	dialDevice(t, h)
+}
+
+// TestHelloWritesOneLogLine says hello with line ends in the names a tablet
+// gives itself, which must not make lines of their own in the log.
+func TestHelloWritesOneLogLine(t *testing.T) {
+	logged := captureLog(t)
+	h := startHub(t)
+	d := dialTLS(t, h)
+	d.send(`{"t":"hello","proto":3,"device":"a\nforged","app":"b\nforged","token":"` + pairTablet(t, h) + `"}`)
+	if _, ok := d.read().(protocol.Welcome); !ok {
+		t.Fatal("no welcome")
+	}
+	if lines := logged.count("forged"); lines != 1 {
+		t.Errorf("%d log lines hold the names of one hello", lines)
+	}
 }
 
 func TestPairingArmingExpires(t *testing.T) {

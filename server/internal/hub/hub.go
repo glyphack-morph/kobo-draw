@@ -92,6 +92,7 @@ type Hub struct {
 	localToken *auth.LocalToken
 	tablets    *auth.Tablets
 	limiter    *auth.Limiter
+	refusals   refusals
 	pairing    *pairing
 	// pending holds one slot per tablet connection that has not sent its
 	// first line yet.
@@ -189,7 +190,7 @@ func open(cfg Config, lock *os.File) (*Hub, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Hub{cfg: cfg, store: st, bg: bg, files: files, lock: lock, hover: true, devices: map[*deviceConn]bool{}, viewers: map[*viewer]bool{},
-		drawn: make(chan struct{}, 1), limiter: auth.NewLimiter(), pending: make(chan struct{}, maxPending), macName: macName(), ctx: ctx, cancel: cancel}
+		drawn: make(chan struct{}, 1), limiter: auth.NewLimiter(), refusals: refusals{last: map[string]time.Time{}}, pending: make(chan struct{}, maxPending), macName: macName(), ctx: ctx, cancel: cancel}
 	if err := h.openSecrets(); err != nil {
 		cancel()
 		return nil, err
