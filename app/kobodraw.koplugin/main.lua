@@ -1250,9 +1250,10 @@ function KoboDraw:open_last()
     local s = self.shared
     local id = s.settings:get("last_note")
     if id and s.store:exists(id) then
-        local note = s.store:load(id)
-        if note and note.book then
-            self:open_book_entry(note.book, not note.page and id or s.store:find_book(note.book))
+        -- From the index: opening reads the note file, which is slow enough once.
+        local sum = s.store:summary(id)
+        if sum and sum.book then
+            self:open_book_entry(sum.book, not sum.page and id or s.store:find_book(sum.book))
             return
         end
         self:open_note(id)
