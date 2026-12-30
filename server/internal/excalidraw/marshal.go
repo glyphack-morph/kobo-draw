@@ -1,86 +1,211 @@
 package excalidraw
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"math"
+	"reflect"
+	"slices"
+	"strconv"
+	"unicode/utf8"
+)
 
-// baseJSON holds the fields every element has, in Excalidraw's order.
-type baseJSON struct {
-	ID              string          `json:"id"`
-	Type            Kind            `json:"type"`
-	X               float64         `json:"x"`
-	Y               float64         `json:"y"`
-	Width           float64         `json:"width"`
-	Height          float64         `json:"height"`
-	Angle           float64         `json:"angle"`
-	StrokeColor     string          `json:"strokeColor"`
-	BackgroundColor string          `json:"backgroundColor"`
-	FillStyle       string          `json:"fillStyle"`
-	StrokeWidth     float64         `json:"strokeWidth"`
-	StrokeStyle     string          `json:"strokeStyle"`
-	Roughness       float64         `json:"roughness"`
-	Opacity         float64         `json:"opacity"`
-	GroupIDs        []string        `json:"groupIds"`
-	FrameID         *string         `json:"frameId"`
-	Index           *string         `json:"index"`
-	Roundness       *Roundness      `json:"roundness"`
-	Seed            int64           `json:"seed"`
-	Version         int64           `json:"version"`
-	VersionNonce    int64           `json:"versionNonce"`
-	IsDeleted       bool            `json:"isDeleted"`
-	BoundElements   json.RawMessage `json:"boundElements"`
-	Updated         int64           `json:"updated"`
-	Link            *string         `json:"link"`
-	Locked          bool            `json:"locked"`
-	CustomData      json.RawMessage `json:"customData"`
+// typeFields holds the known types, and for each the fields it has beside
+// the base fields, in the order Excalidraw writes them. The base fields,
+// which every element has, are the ones of Element down to customData.
+var typeFields = map[Kind][]string{
+	Freedraw:  {"points", "pressures", "simulatePressure", "lastCommittedPoint"},
+	Rectangle: nil,
+	Ellipse:   nil,
+	Diamond:   nil,
+	Line:      {"points", "lastCommittedPoint", "startBinding", "endBinding", "startArrowhead", "endArrowhead"},
+	Arrow:     {"points", "lastCommittedPoint", "startBinding", "endBinding", "startArrowhead", "endArrowhead", "elbowed"},
+	Text:      {"text", "originalText", "fontSize", "fontFamily", "textAlign", "verticalAlign", "containerId", "autoResize", "lineHeight"},
+	Image:     {"status", "fileId", "scale", "crop"},
+	Frame:     {"name"},
 }
 
-type freedrawJSON struct {
-	baseJSON
-	Points             []Point         `json:"points"`
-	Pressures          []float64       `json:"pressures"`
-	SimulatePressure   bool            `json:"simulatePressure"`
-	LastCommittedPoint json.RawMessage `json:"lastCommittedPoint"`
+// fieldAt gives the place of a field in Element by its name in JSON.
+var fieldAt = func() map[string]int {
+	out := map[string]int{}
+	t := reflect.TypeFor[Element]()
+	for i := range t.NumField() {
+		if name := t.Field(i).Tag.Get("json"); name != "" && name != "-" {
+			out[name] = i
+		}
+	}
+	return out
+}()
+
+// lastBase is the place of the last base field.
+var lastBase = fieldAt["customData"]
+
+// writtenField is a field of Element and its key as it stands in the JSON.
+type writtenField struct {
+	at  int
+	key string
 }
 
-type lineJSON struct {
-	baseJSON
-	Points             []Point         `json:"points"`
-	LastCommittedPoint json.RawMessage `json:"lastCommittedPoint"`
-	StartBinding       json.RawMessage `json:"startBinding"`
-	EndBinding         json.RawMessage `json:"endBinding"`
-	StartArrowhead     *string         `json:"startArrowhead"`
-	EndArrowhead       *string         `json:"endArrowhead"`
+// written lists what MarshalJSON writes for each known type, in order, and
+// under "" the base fields, all it writes for another type beside Extra.
+var written = func() map[Kind][]writtenField {
+	base := make([]writtenField, lastBase+1)
+	for name, at := range fieldAt {
+		if at <= lastBase {
+			base[at] = writtenField{at, `"` + name + `":`}
+		}
+	}
+	out := map[Kind][]writtenField{"": base}
+	for kind, names := range typeFields {
+		out[kind] = slices.Clone(base)
+		for _, name := range names {
+			out[kind] = append(out[kind], writtenField{fieldAt[name], `"` + name + `":`})
+		}
+	}
+	return out
+}()
+
+// MarshalJSON writes the base fields plus only the fields of the element's
+// type, then what Extra holds.
+func (e Element) MarshalJSON() ([]byte, error) {
+	return e.appendJSON(nil)
 }
 
-type arrowJSON struct {
-	lineJSON
-	Elbowed bool `json:"elbowed"`
+// AppendElements appends the elements to b as a JSON list, [] when there
+// are none.
+func AppendElements(b []byte, els []Element) ([]byte, error) {
+	b = append(b, '[')
+	for i := range els {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		var err error
+		if b, err = els[i].appendJSON(b); err != nil {
+			return nil, err
+		}
+	}
+	return append(b, ']'), nil
 }
 
-type textJSON struct {
-	baseJSON
-	Text          string  `json:"text"`
-	OriginalText  string  `json:"originalText"`
-	FontSize      float64 `json:"fontSize"`
-	FontFamily    int     `json:"fontFamily"`
-	TextAlign     string  `json:"textAlign"`
-	VerticalAlign string  `json:"verticalAlign"`
-	ContainerID   *string `json:"containerId"`
-	AutoResize    bool    `json:"autoResize"`
-	LineHeight    float64 `json:"lineHeight"`
+func (e *Element) appendJSON(b []byte) ([]byte, error) {
+	kind := e.Type
+	if !kind.Known() {
+		kind = ""
+	}
+	v := reflect.ValueOf(e).Elem()
+	sep := byte('{')
+	var err error
+	for _, f := range written[kind] {
+		b = append(append(b, sep), f.key...)
+		if b, err = appendField(b, v.Field(f.at).Addr().Interface()); err != nil {
+			return nil, err
+		}
+		sep = ','
+	}
+	if len(e.Extra) == 0 {
+		return append(b, '}'), nil
+	}
+	more, err := json.Marshal(e.Extra)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(b, ','), more[1:]...), nil
 }
 
-// imageJSON adds the fields of an image element, as Excalidraw writes them.
-type imageJSON struct {
-	baseJSON
-	Status string          `json:"status"`
-	FileID string          `json:"fileId"`
-	Scale  [2]float64      `json:"scale"`
-	Crop   json.RawMessage `json:"crop"`
+// appendField appends the JSON of the field p points to, the same bytes
+// json.Marshal gives, but [] for a missing list and null for missing raw
+// JSON. What nearly all fields hold is written here, the rest by it.
+func appendField(b []byte, p any) ([]byte, error) {
+	switch p := p.(type) {
+	case *string:
+		return appendString(b, *p), nil
+	case *Kind:
+		return appendString(b, string(*p)), nil
+	case **string:
+		if *p != nil {
+			return appendString(b, **p), nil
+		}
+		return append(b, "null"...), nil
+	case *float64:
+		return appendNumber(b, *p)
+	case *int64:
+		return strconv.AppendInt(b, *p, 10), nil
+	case *bool:
+		return strconv.AppendBool(b, *p), nil
+	case *json.RawMessage:
+		if raw := orNull(*p); usualRaw(raw) {
+			return append(b, raw...), nil
+		}
+	case *[]string:
+		if len(*p) == 0 {
+			return append(b, "[]"...), nil
+		}
+	case *[]float64:
+		return appendNumbers(b, *p)
+	case *[]Point:
+		b = append(b, '[')
+		for i := range *p {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			var err error
+			if b, err = appendNumbers(b, (*p)[i][:]); err != nil {
+				return nil, err
+			}
+		}
+		return append(b, ']'), nil
+	}
+	more, err := json.Marshal(p)
+	return append(b, more...), err
 }
 
-type frameJSON struct {
-	baseJSON
-	Name *string `json:"name"`
+func appendNumbers(b []byte, list []float64) ([]byte, error) {
+	b = append(b, '[')
+	for i, f := range list {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		var err error
+		if b, err = appendNumber(b, f); err != nil {
+			return nil, err
+		}
+	}
+	return append(b, ']'), nil
+}
+
+func appendNumber(b []byte, f float64) ([]byte, error) {
+	size := math.Abs(f)
+	// Nearly all numbers of a drawing have at most three decimals. Such a
+	// one has the digits of a whole number, and there are no other digits as
+	// short: any two numbers of up to 15 digits differ as a float64.
+	if n := math.Round(size * 1000); n < 1e15 && n/1000 == size {
+		if math.Signbit(f) {
+			b = append(b, '-')
+		}
+		b = strconv.AppendUint(b, uint64(n)/1000, 10)
+		if part := uint64(n) % 1000; part > 0 {
+			b = append(b, '.', byte('0'+part/100), byte('0'+part/10%10), byte('0'+part%10))
+			for b[len(b)-1] == '0' {
+				b = b[:len(b)-1]
+			}
+		}
+		return b, nil
+	}
+	if size >= 1e-6 && size < 1e21 {
+		return strconv.AppendFloat(b, f, 'f', -1, 64), nil
+	}
+	// Written with an exponent, or no number at all.
+	more, err := json.Marshal(f)
+	return append(b, more...), err
+}
+
+func appendString(b []byte, s string) []byte {
+	for i := range len(s) {
+		if c := s[i]; c < ' ' || c >= utf8.RuneSelf || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			more, _ := json.Marshal(s)
+			return append(b, more...)
+		}
+	}
+	return append(append(append(b, '"'), s...), '"')
 }
 
 func orNull(raw json.RawMessage) json.RawMessage {
@@ -90,71 +215,8 @@ func orNull(raw json.RawMessage) json.RawMessage {
 	return raw
 }
 
-func (e *Element) base() baseJSON {
-	groups := e.GroupIDs
-	if groups == nil {
-		groups = []string{}
-	}
-	return baseJSON{
-		ID: e.ID, Type: e.Type, X: e.X, Y: e.Y, Width: e.Width, Height: e.Height, Angle: e.Angle,
-		StrokeColor: e.StrokeColor, BackgroundColor: e.BackgroundColor, FillStyle: e.FillStyle,
-		StrokeWidth: e.StrokeWidth, StrokeStyle: e.StrokeStyle, Roughness: e.Roughness, Opacity: e.Opacity,
-		GroupIDs: groups, FrameID: e.FrameID, Index: e.Index, Roundness: e.Roundness,
-		Seed: e.Seed, Version: e.Version, VersionNonce: e.VersionNonce, IsDeleted: e.IsDeleted,
-		BoundElements: orNull(e.BoundElements), Updated: e.Updated, Link: e.Link, Locked: e.Locked,
-		CustomData: orNull(e.CustomData),
-	}
-}
-
-func (e *Element) line() lineJSON {
-	return lineJSON{
-		baseJSON: e.base(), Points: nonNilPoints(e.Points), LastCommittedPoint: orNull(e.LastCommittedPoint),
-		StartBinding: orNull(e.StartBinding), EndBinding: orNull(e.EndBinding),
-		StartArrowhead: e.StartArrowhead, EndArrowhead: e.EndArrowhead,
-	}
-}
-
-func nonNilPoints(p []Point) []Point {
-	if p == nil {
-		return []Point{}
-	}
-	return p
-}
-
-// MarshalJSON writes the base fields plus only the fields of the element's
-// type, then what Extra holds.
-func (e Element) MarshalJSON() ([]byte, error) {
-	b, err := e.marshalKnown()
-	if err != nil || len(e.Extra) == 0 {
-		return b, err
-	}
-	more, err := json.Marshal(e.Extra)
-	if err != nil {
-		return nil, err
-	}
-	b[len(b)-1] = ','
-	return append(b, more[1:]...), nil
-}
-
-func (e Element) marshalKnown() ([]byte, error) {
-	switch e.Type {
-	case Freedraw:
-		ps := e.Pressures
-		if ps == nil {
-			ps = []float64{}
-		}
-		return json.Marshal(freedrawJSON{e.base(), nonNilPoints(e.Points), ps, e.SimulatePressure, orNull(e.LastCommittedPoint)})
-	case Line:
-		return json.Marshal(e.line())
-	case Arrow:
-		return json.Marshal(arrowJSON{e.line(), e.Elbowed})
-	case Text:
-		return json.Marshal(textJSON{e.base(), e.Text, e.OriginalText, e.FontSize, e.FontFamily,
-			e.TextAlign, e.VerticalAlign, e.ContainerID, e.AutoResize, e.LineHeight})
-	case Image:
-		return json.Marshal(imageJSON{e.base(), e.Status, e.FileID, e.Scale, orNull(e.Crop)})
-	case Frame:
-		return json.Marshal(frameJSON{e.base(), e.Name})
-	}
-	return json.Marshal(e.base())
+// usualRaw reports whether raw JSON is one of the two values nearly all
+// elements have, which stand just as canonical and json.Marshal write them.
+func usualRaw(raw json.RawMessage) bool {
+	return string(raw) == "null" || string(raw) == customDataMark
 }

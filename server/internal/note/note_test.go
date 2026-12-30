@@ -1,9 +1,11 @@
 package note_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -420,5 +422,39 @@ func TestMergeKeepsVersions(t *testing.T) {
 	}
 	if v := n.Elements[0].Version; v != 41 || n.Elements[0].X != 5 {
 		t.Errorf("changed copy: version %d x %g, want 41 and 5", v, n.Elements[0].X)
+	}
+}
+
+// TestEncodeIsWhatJSONWrites: the document written with its elements put
+// straight into it is the one Go's JSON package writes of the struct, plain
+// and indented.
+func TestEncodeIsWhatJSONWrites(t *testing.T) {
+	n := note.New("n1", "a <b>", 100)
+	grid := 20.0
+	n.AppState.GridSize = &grid
+	check := func(name string) {
+		t.Helper()
+		type plain note.Note
+		want, _ := json.Marshal((*plain)(n))
+		if got, err := n.Encode(); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("%s: %v\ngot  %s\nwant %s", name, err, got, want)
+		}
+		files := map[string]note.FileData{"f1": {MimeType: "image/png", ID: "f1", DataURL: "data:image/png;base64,AA=="}}
+		want = bytes.Replace(want, []byte(`"files":{}`), []byte(`"files":{"f1":{"mimeType":"image/png","id":"f1","dataURL":"data:image/png;base64,AA==","created":0}}`), 1)
+		if got, err := n.EncodeWithFiles(files); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("%s with files: %v\ngot  %s\nwant %s", name, err, got, want)
+		}
+		indented, _ := json.MarshalIndent((*plain)(n), "", "\t")
+		if md, err := n.Obsidian(nil, note.ObsidianOptions{}); err != nil || !bytes.Contains(md, append([]byte("```json\n"), indented...)) {
+			t.Errorf("%s: %v\nfile %s\nwant in it %s", name, err, md, indented)
+		}
+	}
+	check("empty")
+	n.Elements = append(n.Elements, stroke(t), box(t, "b1", 6))
+	n.Kobodraw.Deleted = map[string]int64{"s0": 7}
+	check("two elements")
+	n.Elements[0].X = math.Inf(1)
+	if b, err := n.Encode(); err == nil {
+		t.Errorf("a number that is none was written: %s", b)
 	}
 }

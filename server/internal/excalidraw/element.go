@@ -124,11 +124,8 @@ func ValidID(s string) bool {
 // the fields of. Elements of other types (an embedded web page, what a newer
 // Excalidraw adds) are kept as they are and drawn by nobody but Excalidraw.
 func (k Kind) Known() bool {
-	switch k {
-	case Freedraw, Rectangle, Ellipse, Diamond, Line, Arrow, Text, Image, Frame:
-		return true
-	}
-	return false
+	_, ok := typeFields[k]
+	return ok
 }
 
 // Clone returns a copy that shares no slices with e.

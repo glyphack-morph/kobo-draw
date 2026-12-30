@@ -13,18 +13,6 @@ import (
 	"unicode/utf8"
 )
 
-// fieldAt gives the place of a field in Element by its name in JSON.
-var fieldAt = func() map[string]int {
-	out := map[string]int{}
-	t := reflect.TypeFor[Element]()
-	for i := range t.NumField() {
-		if name := t.Field(i).Tag.Get("json"); name != "" && name != "-" {
-			out[name] = i
-		}
-	}
-	return out
-}()
-
 // member is one field of an element's JSON.
 type member struct {
 	key, raw []byte
@@ -32,6 +20,12 @@ type member struct {
 	at int
 	// folded says key is the field's name but for upper and lower case.
 	folded bool
+}
+
+// writtenFor reports whether MarshalJSON writes the field for an element of
+// type k. The others go into Extra.
+func (m member) writtenFor(k Kind) bool {
+	return m.at >= 0 && !m.folded && (m.at <= lastBase || slices.Contains(typeFields[k], string(m.key)))
 }
 
 // UnmarshalJSON reads an element that may hold only the fields the device
@@ -54,13 +48,8 @@ func (e *Element) UnmarshalJSON(b []byte) error {
 		}
 	}
 	*e = Defaults(kind)
-	known := kind.Known()
-	base := written[""]
-	if known {
-		base = written[kind]
-	}
 	for _, m := range fields {
-		if m.at >= 0 && !m.folded && base[m.at] || madeByPlugin[string(m.key)] {
+		if m.writtenFor(kind) || madeByPlugin[string(m.key)] {
 			continue
 		}
 		if e.Extra == nil {
@@ -70,13 +59,13 @@ func (e *Element) UnmarshalJSON(b []byte) error {
 	}
 	mend := true
 	if twice {
-		fields, mend = settle(fields, !known && e.Extra != nil)
+		fields, mend = settle(fields, !kind.Known() && e.Extra != nil)
 	}
 	v := reflect.ValueOf(e).Elem()
 	for _, m := range fields {
 		// A field of another type may have the name of one here, and be
 		// something else.
-		if m.at < 0 || !known && (m.folded || !base[m.at]) {
+		if m.at < 0 || !kind.Known() && !m.writtenFor(kind) {
 			continue
 		}
 		if whole, ok := wholeNumber(m); ok && mend {

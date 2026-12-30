@@ -67,7 +67,7 @@ func randomNumber(r *rand.Rand) string {
 func randomString(r *rand.Rand) string {
 	out := `"`
 	for range r.IntN(5) {
-		out += pick(r, "a", "solid", "#1e1e1e", " ", "é", "سلام", "漢", "<b>&", "\u2028", "\x7f", "\xff", "\xed\xa0\x80",
+		out += pick(r, "a", "solid", "#1e1e1e", " ", "é", "سلام", "漢", "<", ">", "&", "\u2028", "\x7f", "\xff", "\xed\xa0\x80",
 			`\n`, `\"`, `\\`, `\/`, `\u0041`, `\ud83d\ude00`, `\ud800`, `\u2029`, `\u0000`, "]", "}", ",")
 	}
 	return out + `"`
@@ -151,6 +151,105 @@ func randomElement(r *rand.Rand) []byte {
 	}
 	r.Shuffle(len(fields), func(i, j int) { fields[i], fields[j] = fields[j], fields[i] })
 	return []byte("{" + space() + strings.Join(fields, ",") + "}")
+}
+
+// strangeElement reads a random element and puts things in it that no JSON
+// gives: numbers that are none, missing lists, raw JSON that is broken or
+// not compact.
+func strangeElement(r *rand.Rand) Element {
+	var el Element
+	for json.Unmarshal(randomElement(r), &el) != nil {
+	}
+	raw := func() json.RawMessage {
+		return json.RawMessage(pick(r, "", " ", "null", " null", "{", "[1 , 2]", `{"b":1, "a":"<\u003c>"}`, "[]", " [ ] ", customDataMark, "1.50", `"\u2028 "`))
+	}
+	for range r.IntN(3) {
+		switch r.IntN(10) {
+		case 0:
+			el.X = []float64{math.NaN(), math.Inf(1), math.Inf(-1), 1e21, 999999999999999999999, 1e-6, 9.99e-7, math.Copysign(0, -1)}[r.IntN(8)]
+		case 1:
+			el.Points = append(el.Points, Point{math.Inf(1), 0})
+		case 2:
+			el.Points, el.Pressures, el.GroupIDs = nil, nil, nil
+		case 3:
+			el.Text, el.StrokeColor, el.Link = "\x00\xff\u2029\\<&>\"\t", "\x7fé", ptr("\xe2\x80")
+		case 4:
+			el.Extra = map[string]json.RawMessage{"z": raw(), "a<": nil}
+		case 5:
+			el.BoundElements = raw()
+		case 6:
+			el.CustomData = raw()
+		case 7:
+			el.StartBinding, el.EndBinding = raw(), raw()
+		case 8:
+			el.LastCommittedPoint, el.Crop = raw(), raw()
+		case 9:
+			el.Roundness = &Roundness{Type: 2, Value: ptr(math.NaN())}
+		}
+	}
+	return el
+}
+
+// sameWritten writes el with the writer and with the one it replaced and
+// says how they differ, "" when they do not.
+func sameWritten(el Element) string {
+	want, wantErr := oldWrite(el)
+	got, err := AppendElements([]byte("before"), []Element{el, el})
+	if (err == nil) != (wantErr == nil) {
+		return fmt.Sprintf("error %v, was %v", err, wantErr)
+	}
+	if err == nil && string(got) != "before["+string(want)+","+string(want)+"]" {
+		return fmt.Sprintf("got  %s\nwas  %s", got, want)
+	}
+	if got, err := json.Marshal(el); (err == nil) != (wantErr == nil) || !bytes.Equal(got, want) {
+		return fmt.Sprintf("json.Marshal %s, was %s", got, want)
+	}
+	if got, want := el.Fingerprint(), oldPrint(el); got != want {
+		return fmt.Sprintf("fingerprint %x, was %x", got, want)
+	}
+	return ""
+}
+
+func TestWritesAsBefore(t *testing.T) {
+	r := rand.New(rand.NewPCG(5, 6))
+	els := make([]Element, 0, 10000)
+	for _, raw := range realElements(t) {
+		els = append(els, decode(t, string(raw)))
+	}
+	for len(els) < cap(els) {
+		els = append(els, strangeElement(r))
+	}
+	failed := 0
+	for _, el := range els {
+		if diff := sameWritten(el); diff != "" {
+			t.Fatalf("%+v\n%s", el, diff)
+		}
+		if _, err := oldWrite(el); err != nil {
+			failed++
+		}
+	}
+	if failed < 500 || failed > 5000 {
+		t.Errorf("%d of %d elements could not be written, want some", failed, len(els))
+	}
+}
+
+func TestNumbersAsBefore(t *testing.T) {
+	r := rand.New(rand.NewPCG(7, 8))
+	check := func(f float64) {
+		want, wantErr := json.Marshal(f)
+		got, err := appendNumber(nil, f)
+		if !bytes.Equal(got, want) || (err == nil) != (wantErr == nil) {
+			t.Fatalf("%b: got %s %v, want %s %v", f, got, err, want, wantErr)
+		}
+	}
+	for range 200000 {
+		f := math.Float64frombits(r.Uint64())
+		check(f)
+		cents := float64(r.Int64N(1<<r.IntN(62)+1)) / []float64{1, 10, 100, 1000, 10000}[r.IntN(5)]
+		for _, f := range []float64{cents, -cents, math.Nextafter(cents, 0), math.Nextafter(cents, math.Inf(1)), math.Abs(f)} {
+			check(f)
+		}
+	}
 }
 
 // realElements returns every element of the files in testdata, here and of

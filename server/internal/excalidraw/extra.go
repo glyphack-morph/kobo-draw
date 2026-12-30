@@ -3,25 +3,7 @@ package excalidraw
 import (
 	"encoding/json"
 	"maps"
-	"reflect"
 )
-
-// written says for each known type, and under "" for every other one, which
-// fields of Element MarshalJSON writes, by their place in the struct. All
-// else an element's JSON holds goes into Extra.
-var written = func() map[Kind][]bool {
-	out := map[Kind][]bool{}
-	for _, k := range []Kind{"", Freedraw, Rectangle, Ellipse, Diamond, Line, Arrow, Text, Image, Frame} {
-		b, _ := json.Marshal(Defaults(k))
-		var fields map[string]json.RawMessage
-		json.Unmarshal(b, &fields)
-		out[k] = make([]bool, reflect.TypeFor[Element]().NumField())
-		for key := range fields {
-			out[k][fieldAt[key]] = true
-		}
-	}
-	return out
-}()
 
 // madeByPlugin are the fields the Obsidian plugin adds to a text for itself
 // and works out from its Text Elements section each time it opens a file.

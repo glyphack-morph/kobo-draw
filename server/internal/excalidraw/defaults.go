@@ -16,8 +16,10 @@ const (
 
 // Raw JSON defaults are made fresh on every call because decoding into a
 // json.RawMessage reuses its backing array.
-func jsonNull() json.RawMessage       { return json.RawMessage("null") }
-func customDataMark() json.RawMessage { return json.RawMessage(`{"kobodraw":true}`) }
+func jsonNull() json.RawMessage { return json.RawMessage("null") }
+
+// customDataMark is the customData of what is drawn on the tablet.
+const customDataMark = `{"kobodraw":true}`
 
 func ptr[T any](v T) *T { return &v }
 
@@ -29,7 +31,7 @@ func Defaults(k Kind) Element {
 		StrokeColor: "#1e1e1e", StrokeWidth: 2, StrokeStyle: "solid",
 		Opacity: 100, GroupIDs: []string{},
 		Seed: 1, Version: 1, VersionNonce: 1,
-		BoundElements: jsonNull(), CustomData: customDataMark(),
+		BoundElements: jsonNull(), CustomData: json.RawMessage(customDataMark),
 		LastCommittedPoint: jsonNull(), StartBinding: jsonNull(), EndBinding: jsonNull(),
 		Crop: jsonNull(),
 	}

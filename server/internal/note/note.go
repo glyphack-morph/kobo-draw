@@ -3,6 +3,7 @@
 package note
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -324,7 +325,7 @@ func (n *Note) UnmarshalJSON(b []byte) error {
 
 // Encode returns the note as the bytes stored on disk and exported.
 func (n *Note) Encode() ([]byte, error) {
-	return json.Marshal(n)
+	return n.encode(n.Files)
 }
 
 // EncodeWithFiles returns the note as a complete Excalidraw document whose
@@ -334,15 +335,34 @@ func (n *Note) EncodeWithFiles(files map[string]FileData) ([]byte, error) {
 	if files == nil {
 		files = map[string]FileData{}
 	}
-	return json.Marshal(struct {
-		Type     string               `json:"type"`
-		Version  int                  `json:"version"`
-		Source   string               `json:"source"`
-		Elements []excalidraw.Element `json:"elements"`
-		AppState AppState             `json:"appState"`
-		Files    map[string]FileData  `json:"files"`
-		Kobodraw Meta                 `json:"kobodraw"`
-	}{n.Type, n.Version, n.Source, n.Elements, n.AppState, files, n.Kobodraw})
+	return n.encode(files)
+}
+
+// encode writes the document with the files map files, as json.Marshal
+// writes a Note. The elements, nearly all of it, go straight into the
+// result.
+func (n *Note) encode(files any) ([]byte, error) {
+	b, err := json.Marshal(struct {
+		Type    string `json:"type"`
+		Version int    `json:"version"`
+		Source  string `json:"source"`
+	}{n.Type, n.Version, n.Source})
+	if err != nil {
+		return nil, err
+	}
+	rest, err := json.Marshal(struct {
+		AppState AppState `json:"appState"`
+		Files    any      `json:"files"`
+		Kobodraw Meta     `json:"kobodraw"`
+	}{n.AppState, files, n.Kobodraw})
+	if err != nil {
+		return nil, err
+	}
+	b = append(b[:len(b)-1], `,"elements":`...)
+	if b, err = excalidraw.AppendElements(b, n.Elements); err != nil {
+		return nil, err
+	}
+	return append(append(b, ','), rest[1:]...), nil
 }
 
 // Validate checks the document header and every element, including id uniqueness.
@@ -873,13 +893,16 @@ const obsidianTime = "2006-01-02T15:04"
 func (n *Note) Obsidian(prev *excalidraw.ObsidianFile, o ObsidianOptions) ([]byte, error) {
 	c, blocks := n.obsidianCopy()
 	c.Elements = append(c.Elements, o.Erased...)
-	marshal := func(v any) ([]byte, error) { return json.MarshalIndent(v, "", "\t") }
-	if o.Compact {
-		marshal = json.Marshal
-	}
-	scene, err := marshal(c)
+	scene, err := c.Encode()
 	if err != nil {
 		return nil, err
+	}
+	if !o.Compact {
+		var b bytes.Buffer
+		if err := json.Indent(&b, scene, "", "\t"); err != nil {
+			return nil, err
+		}
+		scene = b.Bytes()
 	}
 	loc := o.Location
 	if loc == nil {

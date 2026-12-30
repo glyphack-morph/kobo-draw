@@ -93,7 +93,7 @@ func (e Element) Fingerprint() uint64 {
 			e.Extra[key] = canonical(raw, false)
 		}
 	}
-	b, _ := json.Marshal(e)
+	b, _ := e.appendJSON(nil)
 	h := fnv.New64a()
 	h.Write(b)
 	return h.Sum64()
@@ -102,6 +102,9 @@ func (e Element) Fingerprint() uint64 {
 // canonical writes a raw JSON value with sorted keys and no spaces, null
 // when it is missing, and null for an empty list when emptyIsNull is set.
 func canonical(raw json.RawMessage, emptyIsNull bool) json.RawMessage {
+	if raw = orNull(raw); usualRaw(raw) {
+		return raw
+	}
 	v, ok := decodeRaw(raw)
 	if !ok {
 		return raw

@@ -90,3 +90,10 @@ func (o Owned) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(b)
 }
+
+func nonNilPoints(p []Point) []Point {
+	if p == nil {
+		return []Point{}
+	}
+	return p
+}
