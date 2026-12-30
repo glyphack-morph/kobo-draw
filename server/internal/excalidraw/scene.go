@@ -60,7 +60,7 @@ func (s *Scene) DecodeElements() ([]Element, int) {
 	failed := 0
 	for _, raw := range s.Elements {
 		var el Element
-		if json.Unmarshal(raw, &el) != nil {
+		if el.UnmarshalJSON(raw) != nil {
 			failed++
 			continue
 		}

@@ -7,11 +7,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"math"
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 )
 
 // Kind is an Excalidraw element type.
@@ -131,73 +129,6 @@ func (k Kind) Known() bool {
 		return true
 	}
 	return false
-}
-
-// UnmarshalJSON reads an element that may hold only the fields the device
-// owns. Missing fields get the defaults for the element's type, and derived
-// fields are recomputed with Normalize.
-func (e *Element) UnmarshalJSON(b []byte) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(b, &fields); err != nil {
-		return err
-	}
-	var kind Kind
-	if raw, ok := fields["type"]; ok {
-		if err := json.Unmarshal(raw, &kind); err != nil {
-			return err
-		}
-	}
-	*e = Defaults(kind)
-	more := extra(kind, fields)
-	if !kind.Known() && len(more) > 0 {
-		// A field of another type may have the name of one here, and be
-		// something else.
-		for key := range more {
-			delete(fields, key)
-		}
-		var err error
-		if b, err = json.Marshal(fields); err != nil {
-			return err
-		}
-	}
-	b, err := wholeNumbers(b, fields)
-	if err != nil {
-		return fmt.Errorf("element: %w", err)
-	}
-	type plain Element
-	if err := json.Unmarshal(b, (*plain)(e)); err != nil {
-		return fmt.Errorf("element: %w", err)
-	}
-	e.Extra = more
-	e.Normalize()
-	return nil
-}
-
-// wholeNumberFields are the integer fields of an element. Some JSON encoders
-// write large whole numbers with a fractional zero, like 1794242717442.0,
-// which Go refuses to read into an integer.
-var wholeNumberFields = []string{"seed", "version", "versionNonce", "updated", "fontFamily"}
-
-// wholeNumbers rewrites integer fields written as floats into plain integers
-// and returns b, whose fields are given, unchanged when nothing needed it.
-func wholeNumbers(b []byte, fields map[string]json.RawMessage) ([]byte, error) {
-	changed := false
-	for _, key := range wholeNumberFields {
-		raw, ok := fields[key]
-		if !ok || !bytes.ContainsAny(raw, ".eE") {
-			continue
-		}
-		f, err := strconv.ParseFloat(string(raw), 64)
-		if err != nil {
-			continue
-		}
-		fields[key] = json.RawMessage(strconv.FormatInt(int64(math.Round(f)), 10))
-		changed = true
-	}
-	if !changed {
-		return b, nil
-	}
-	return json.Marshal(fields)
 }
 
 // Clone returns a copy that shares no slices with e.

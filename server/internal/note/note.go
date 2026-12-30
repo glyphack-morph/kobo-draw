@@ -303,10 +303,9 @@ func (n *Note) Name() string { return n.AppState.Name }
 // Decode parses, completes and validates a note document.
 func Decode(b []byte) (*Note, error) {
 	var n Note
-	if err := json.Unmarshal(b, &n); err != nil {
+	if err := n.UnmarshalJSON(b); err != nil {
 		return nil, fmt.Errorf("decode note: %w", err)
 	}
-	n.fillDefaults()
 	if err := n.Validate(); err != nil {
 		return nil, err
 	}
