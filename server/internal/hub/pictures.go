@@ -95,6 +95,16 @@ func (m *pictureManifest) drop(name string) {
 	}
 }
 
+// makePicturesDir makes the pictures folder, but not the export folder it is
+// in: when that is gone the owner may have renamed it, and an empty one in
+// its place would look like all drawings deleted (see folderThere).
+func makePicturesDir(dir string) error {
+	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return nil
+}
+
 // save writes the list when it changed.
 func (m *pictureManifest) save() {
 	if !m.dirty {
@@ -104,7 +114,7 @@ func (m *pictureManifest) save() {
 		Files map[string]pictureEntry `json:"files"`
 	}{m.files}, "", "  ")
 	if err == nil {
-		err = os.MkdirAll(m.dir, 0o755)
+		err = makePicturesDir(m.dir)
 	}
 	if err == nil {
 		err = store.WriteFileAtomic(filepath.Join(m.dir, manifestName), b)
@@ -155,7 +165,7 @@ func (e *exporter) writePicture(noteID, id string) (string, error) {
 		}
 		return name, nil
 	}
-	if err := os.MkdirAll(e.pictures.dir, 0o755); err != nil {
+	if err := makePicturesDir(e.pictures.dir); err != nil {
 		return "", err
 	}
 	if err := store.WriteFileAtomic(path, data); err != nil {

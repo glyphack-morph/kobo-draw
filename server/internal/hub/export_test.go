@@ -944,3 +944,27 @@ func TestRenameKeepsAnOldFileItNeverRead(t *testing.T) {
 		}
 	}
 }
+
+// TestPanWritesNoFile: moving the view on the tablet (one view line at the
+// end of each pan or zoom) draws nothing, so it should not make the hub
+// write the note's whole file in the data folder and its whole export file
+// again, some megabytes each.
+func TestPanWritesNoFile(t *testing.T) {
+	s := startDeletions(t)
+	s.draw("a1", "Plan", "r1")
+	time.Sleep(3 * s.Hub.cfg.Quiet)
+	stored := s.cfg.DataDir + "/notes/a1.excalidraw"
+	exportBefore, _ := os.Stat(s.file("Plan"))
+	storeBefore, _ := os.Stat(stored)
+	gen := s.exporter.known("a1", s.file("Plan")).Gen
+	s.d.send(`{"t":"view","note":"a1","scrollX":120,"scrollY":-340,"zoom":1.5}`)
+	time.Sleep(5 * s.Hub.cfg.Quiet)
+	exportAfter, _ := os.Stat(s.file("Plan"))
+	storeAfter, _ := os.Stat(stored)
+	if now := s.exporter.known("a1", s.file("Plan")).Gen; now != gen || !exportAfter.ModTime().Equal(exportBefore.ModTime()) {
+		t.Errorf("one pan made the hub write the whole export file again (write %d, was %d)", now, gen)
+	}
+	if !storeAfter.ModTime().Equal(storeBefore.ModTime()) {
+		t.Errorf("one pan made the hub write the whole note in the data folder again")
+	}
+}

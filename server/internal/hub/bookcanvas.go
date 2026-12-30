@@ -673,32 +673,14 @@ func erasedFrom(prev *excalidraw.ObsidianFile, drawn []excalidraw.Element) []exc
 	if prev == nil {
 		return nil
 	}
-	b, err := prev.Scene()
-	if err != nil {
-		return nil
-	}
-	scene, err := excalidraw.ParseScene(b)
-	if err != nil {
-		return nil
-	}
 	keep := make(map[string]bool, len(drawn))
 	for _, el := range drawn {
 		keep[el.ID] = true
 	}
-	var out []excalidraw.Element
-	for _, raw := range scene.Elements {
-		// Only the few elements that go are read in full.
-		var head struct {
-			ID        string          `json:"id"`
-			Type      excalidraw.Kind `json:"type"`
-			IsDeleted bool            `json:"isDeleted"`
-		}
-		var el excalidraw.Element
-		if json.Unmarshal(raw, &head) != nil || keep[head.ID] || head.IsDeleted || !head.Type.Known() || json.Unmarshal(raw, &el) != nil {
-			continue
-		}
+	out := shownIn(prev, func(id string) bool { return !keep[id] })
+	for i := range out {
+		el := &out[i]
 		el.IsDeleted, el.Version, el.Updated = true, el.Version+1, el.Updated+1
-		out = append(out, el)
 	}
 	return out
 }

@@ -552,6 +552,13 @@ func (h *Hub) persist(id string) {
 func (h *Hub) save(id string) error {
 	h.exportMu.Lock()
 	defer h.exportMu.Unlock()
+	if h.exporter != nil && h.exporter.deleted(id) {
+		// Renamed just now, before takeDeletions looked for it: without
+		// this a second file would appear under the old name.
+		if _, err := h.follow(id); err != nil {
+			log.Printf("export: not looking for the renamed file of %s: %v", id, err)
+		}
+	}
 	if !h.store.Has(id) && strings.HasPrefix(id, canvasPrefix) && h.exporter != nil {
 		return h.saveCanvas(id)
 	}

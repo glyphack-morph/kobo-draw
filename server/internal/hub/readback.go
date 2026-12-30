@@ -259,7 +259,9 @@ func fingerprints(els []excalidraw.Element) map[string]uint64 {
 
 // loadState reads the records earlier runs kept in dir and keeps them
 // there from now on. Records of files outside the export folder, from a
-// run with another -export, are left out.
+// run with another -export, are left out. So are those of files that went
+// with the whole folder, which the owner renamed or deleted: that deletes no
+// note, and all are written again.
 func (e *exporter) loadState(dir string) error {
 	if err := os.MkdirAll(dir, store.PrivateDir); err != nil {
 		return err
@@ -269,6 +271,7 @@ func (e *exporter) loadState(dir string) error {
 	if err != nil {
 		return err
 	}
+	lost := 0
 	for _, ent := range entries {
 		id, ok := strings.CutSuffix(ent.Name(), ".json")
 		if !ok || !excalidraw.ValidID(id) {
@@ -282,7 +285,15 @@ func (e *exporter) loadState(dir string) error {
 		if _, in := e.within(w.Path); !in {
 			continue
 		}
+		if e.remade && w.Gone == 0 {
+			lost++
+			e.forget(id)
+			continue
+		}
 		e.written[id] = &w
+	}
+	if lost > 0 {
+		log.Printf("export: %s was gone with the files of %d notes and books; writing them again. If you renamed the folder, start the hub with -export and its new name", e.dir, lost)
 	}
 	return nil
 }

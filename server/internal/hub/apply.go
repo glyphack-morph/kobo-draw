@@ -369,7 +369,11 @@ func (h *Hub) applyEvent(ev protocol.NoteEvent) error {
 	} else {
 		h.broadcastNote(id, out)
 	}
-	h.saver.Touch(id)
+	if _, view := ev.(protocol.View); !view || created {
+		// Where the owner looks is written with the next change: a note and
+		// its export file are megabytes, and every pan sends a view.
+		h.saver.Touch(id)
+	}
 	if _, renamed := ev.(protocol.Rename); created || deleted || renamed {
 		h.broadcastAll(protocol.Notes{Notes: h.store.List()})
 	}

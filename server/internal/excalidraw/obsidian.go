@@ -425,8 +425,9 @@ var (
 	reDataCardInline = regexp.MustCompile(`#\n+%%\n+# Excalidraw Data(?:\n|$)`)
 	reData           = regexp.MustCompile(`(?m)^(%%\n+)?# Excalidraw Data(?:\n|$)`)
 	reDataInline     = regexp.MustCompile(`(?m)(.*)# Excalidraw Data(?:\n|$)`)
-	reDrawing        = regexp.MustCompile("\n##? Drawing\n[^`]*```json\n([\\s\\S]*?)```(?:\n|$)")
-	reDrawingPacked  = regexp.MustCompile("\n##? Drawing\n[^`]*```compressed-json\n([\\s\\S]*?)```(?:\n|$)")
+	// Where a drawing starts; cutDrawing finds where it ends.
+	reDrawing       = regexp.MustCompile("\n##? Drawing\n[^`]*```json\n")
+	reDrawingPacked = regexp.MustCompile("\n##? Drawing\n[^`]*```compressed-json\n")
 	// reEmbedded is a line of the Embedded Files section; the plugin
 	// reads the section up to the Drawing (EMBEDDED_VAULT_FILE_REG).
 	reEmbeddedHead = regexp.MustCompile(`(?m)^(?:## Embedded Files|# Embedded files)\n`)
@@ -451,16 +452,17 @@ func ParseObsidian(b []byte) (*ObsidianFile, error) {
 	}
 	f := &ObsidianFile{front: front}
 	start := -1
-	if m := reDataCard.FindStringSubmatchIndex(rest); m != nil {
+	head := headings(rest)
+	if m := reDataCard.FindStringSubmatchIndex(head); m != nil {
 		start = m[3]
 		f.body = rest[:start]
-	} else if m := reDataCardInline.FindStringIndex(rest); m != nil {
+	} else if m := reDataCardInline.FindStringIndex(head); m != nil {
 		start = m[0] + strings.Index(rest[m[0]:], "%%")
 		f.body = rest[:m[0]] + "\n#\n"
-	} else if m := reData.FindStringIndex(rest); m != nil {
+	} else if m := reData.FindStringIndex(head); m != nil {
 		start = m[0]
 		f.body = rest[:start]
-	} else if m := reDataInline.FindStringSubmatchIndex(rest); m != nil && m[3] > m[2] {
+	} else if m := reDataInline.FindStringSubmatchIndex(head); m != nil && m[3] > m[2] {
 		start = m[3]
 		f.body = rest[:start]
 	}
@@ -472,23 +474,56 @@ func ParseObsidian(b []byte) (*ObsidianFile, error) {
 	}
 	data := rest[start:]
 	f.commented = strings.HasPrefix(data, "%%")
-	begin, end := -1, -1
-	if m := reDrawing.FindStringSubmatchIndex(data); m != nil {
-		begin, end, f.scene = m[0], m[1], data[m[2]:m[3]]
+	begin, scene, tail, ok := cutDrawing(data, reDrawing)
+	f.scene = scene
+	if b, packed, t, is := cutDrawing(data, reDrawingPacked); is && (!ok || len(t) > len(tail)) {
+		begin, f.scene, f.packed, tail, ok = b, "", packed, t, true
 	}
-	if m := reDrawingPacked.FindStringSubmatchIndex(data); m != nil && (end < 0 || m[1] < end) {
-		begin, end, f.scene, f.packed = m[0], m[1], "", data[m[2]:m[3]]
-	}
-	if end < 0 {
+	if !ok {
 		return nil, ErrNoDrawing
 	}
 	f.embedded = embeddedLines(data[:begin])
-	tail := data[end:]
 	if t := strings.TrimPrefix(tail, "\n"); strings.HasPrefix(t, "%%") && (len(t) == 2 || t[2] == '\n') {
 		tail = t[2:]
 	}
 	f.tail = tail
 	return f, nil
+}
+
+// headings returns the start of s that holds every "# Excalidraw Data" in it
+// and what follows the last one on its line. The patterns that look for the
+// heading would else go through the whole drawing, megabytes, at every read.
+func headings(s string) string {
+	const heading = "# Excalidraw Data"
+	end := 0
+	for {
+		i := strings.Index(s[end:], heading)
+		if i < 0 {
+			return s[:min(len(s), end+1)]
+		}
+		end += i + len(heading)
+	}
+}
+
+// cutDrawing finds the drawing that starts as the pattern open says and ends
+// at the first ``` that ends its line: where it begins, the text in the fence
+// and what follows that line.
+func cutDrawing(s string, open *regexp.Regexp) (begin int, in, after string, ok bool) {
+	m := open.FindStringIndex(s)
+	if m == nil {
+		return 0, "", "", false
+	}
+	for from := m[1]; ; {
+		i := strings.Index(s[from:], "```")
+		if i < 0 {
+			return 0, "", "", false
+		}
+		end := from + i + 3
+		if end == len(s) || s[end] == '\n' {
+			return m[0], s[m[1] : end-3], s[min(len(s), end+1):], true
+		}
+		from += i + 1
+	}
 }
 
 // embeddedLines reads the Embedded Files section in the Excalidraw Data

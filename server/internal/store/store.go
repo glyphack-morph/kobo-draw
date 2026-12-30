@@ -174,6 +174,19 @@ func (s *Store) List() []note.Summary {
 	return out
 }
 
+// FileIDs returns the ids of the pictures each note shows, by note id.
+func (s *Store) FileIDs() map[string][]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string][]string{}
+	for id, n := range s.notes {
+		if ids := n.FileIDs(); len(ids) > 0 && !isDeleted(n) {
+			out[id] = ids
+		}
+	}
+	return out
+}
+
 // Sums returns the fingerprint (note.Sum) of every note by id, the deleted
 // ones included.
 func (s *Store) Sums() map[string]string {

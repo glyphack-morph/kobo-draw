@@ -67,15 +67,7 @@ func (h *Hub) takeDeletions() {
 	// No export meanwhile: it could write the file again under us.
 	h.exportMu.Lock()
 	defer h.exportMu.Unlock()
-	names := map[string]string{}
-	for _, id := range ids {
-		if notes := h.notesOf(id); h.isBook(id) {
-			names[id] = bookName(notes)
-		} else if len(notes) > 0 {
-			names[id] = notes[0].Name()
-		}
-	}
-	left, err := h.exporter.follow(names)
+	left, err := h.follow(ids...)
 	if err != nil {
 		log.Printf("export: not taking missing files as deleted: %v", err)
 		return
@@ -83,6 +75,22 @@ func (h *Hub) takeDeletions() {
 	for _, id := range left {
 		h.deleteNotesOf(id)
 	}
+}
+
+// follow has the exporter look for the missing files ids of notes and books
+// (exporter.follow). The caller holds exportMu.
+func (h *Hub) follow(ids ...string) ([]string, error) {
+	names := map[string]string{}
+	for _, id := range ids {
+		if notes := h.notesOf(id); len(notes) == 0 {
+			continue
+		} else if h.isBook(id) {
+			names[id] = bookName(notes)
+		} else {
+			names[id] = notes[0].Name()
+		}
+	}
+	return h.exporter.follow(names)
 }
 
 // deleteNotesOf deletes the notes of the export file id, which is gone, or
@@ -178,7 +186,7 @@ func (e *exporter) gone() []string {
 	if len(out) > 0 && !e.folderThere() {
 		if e.warned[e.dir] != "empty" {
 			e.warned[e.dir] = "empty"
-			log.Printf("export: every file is gone from %s, which is in no Obsidian vault; not taking that as deleting the notes", e.dir)
+			log.Printf("export: every file is gone from %s, and so is the folder, or it is in no Obsidian vault; not taking that as deleting the notes", e.dir)
 		}
 		return nil
 	}
@@ -199,15 +207,21 @@ func isMissing(path string) bool {
 }
 
 // folderThere reports whether the export folder is the one the hub wrote
-// to: it is in an Obsidian vault, or holds a file the hub knows. The caller
-// holds mu.
+// to: it holds a file the hub knows, or is there in an Obsidian vault. The
+// caller holds mu.
 func (e *exporter) folderThere() bool {
 	for _, w := range e.written {
 		if _, ok := statFile(w.Path); ok {
 			return true
 		}
 	}
-	info, err := os.Stat(filepath.Join(openVault(e.dir).root, ".obsidian"))
+	_, err := os.Stat(e.dir)
+	return err == nil && inVault(e.dir)
+}
+
+// inVault reports whether dir is in an Obsidian vault that is there.
+func inVault(dir string) bool {
+	info, err := os.Stat(filepath.Join(openVault(dir).root, ".obsidian"))
 	return err == nil && info.IsDir()
 }
 

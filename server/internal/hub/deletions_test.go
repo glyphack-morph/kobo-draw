@@ -465,3 +465,93 @@ func TestDeletingPlainFiles(t *testing.T) {
 	os.Remove(s.file("Other"))
 	s.stays("a2")
 }
+
+// TestRenamedFileDrawnOnAtOnce: the owner renames a drawing's file in
+// Obsidian while they still write on the tablet. The next stroke must go
+// into the renamed file, as it does when the pen rested for a few seconds
+// first (TestRenamedFileStaysTheNotes), not into a second file under the
+// old name that leaves the renamed one a dead copy.
+func TestRenamedFileDrawnOnAtOnce(t *testing.T) {
+	s := startDeletions(t)
+	n := s.draw("a1", "Plan", "r1")
+	s.move(s.file("Plan"), s.file("My plan"))
+	// The tablet's next change comes before the hub followed the rename.
+	putAll(t, n, rectJSON("r2", 0, 100))
+	s.send(n)
+	time.Sleep((goneLooks + 4) * s.Hub.cfg.Quiet)
+	if exists(s.file("Plan")) {
+		t.Error("a second file was written under the note's old name")
+	}
+	if b, _ := os.ReadFile(s.file("My plan")); !strings.Contains(string(b), `"r2"`) {
+		t.Error("the renamed file did not get the new ink")
+	}
+	// What the owner then changes in the renamed file must reach the note.
+	edited := strings.Replace(readString(t, s.file("My plan")), `"x": 0`, `"x": 77`, 1)
+	if edited == readString(t, s.file("My plan")) {
+		t.Fatal("test: nothing replaced")
+	}
+	writeString(t, s.file("My plan"), edited)
+	time.Sleep(6 * s.Hub.cfg.Quiet)
+	got, _ := s.store.Get("a1")
+	moved := false
+	for _, el := range got.Elements {
+		moved = moved || el.X == 77
+	}
+	if !moved {
+		t.Error("an edit the owner made in the renamed file never reached the note")
+	}
+}
+
+// TestRenamedBookFileDrawnOnAtOnce is the same for a book's one file.
+func TestRenamedBookFileDrawnOnAtOnce(t *testing.T) {
+	s := startDeletions(t)
+	page := pageInk("n5", 5, "r1")
+	s.send(page)
+	s.written("Classical Mechanics", "n5_r1")
+	s.move(s.file("Classical Mechanics"), s.file("Physics"))
+	putAll(t, page, rectJSON("r2", 0, 100))
+	s.send(page)
+	time.Sleep((goneLooks + 6) * s.Hub.cfg.Quiet)
+	if exists(s.file("Classical Mechanics")) {
+		t.Error("a second file was written under the book's name")
+	}
+	if b, _ := os.ReadFile(s.file("Physics")); !strings.Contains(string(b), `"n5_r2"`) {
+		t.Error("the renamed file did not get the new ink")
+	}
+}
+
+// TestRenamedExportFolderIsNotADeletion: the owner renames the export
+// folder inside the vault (Kobo to Kobo notes, in Obsidian's file list).
+// Every export file is then missing at once while the vault is there. That
+// is not the owner deleting every drawing: no note may go to the tablet's
+// Recently deleted, also once the hub, which makes its export folder when
+// it is not there, has made an empty one again.
+func TestRenamedExportFolderIsNotADeletion(t *testing.T) {
+	t.Run("hub restarted", func(t *testing.T) {
+		s := startDeletions(t)
+		s.draw("a1", "Plan", "r1")
+		s.draw("a2", "Other", "r1")
+		s.restart(func() { s.move(s.cfg.ExportDir, filepath.Join(s.vault, "Kobo notes")) })
+		s.stays("a1")
+		s.stays("a2")
+	})
+	t.Run("hub running, a picture exported", func(t *testing.T) {
+		s := startDeletions(t)
+		s.draw("a1", "Plan", "r1")
+		n := s.draw("a2", "Other", "r1")
+		s.move(s.cfg.ExportDir, filepath.Join(s.vault, "Kobo notes"))
+		// The tablet adds a picture to one note: the hub writes its image
+		// file, and makes the folder for it.
+		pic := testImage(t, "png", 4, 4)
+		id := fileIDOf(pic)
+		if _, _, err := s.files.put("a2", id, "", pic); err != nil {
+			t.Fatal(err)
+		}
+		putAll(t, n, `{"id":"i1","type":"image","x":0,"y":0,"width":4,"height":4,"fileId":"`+id+`","updated":100}`)
+		s.send(n)
+		s.stays("a1")
+		if _, err := os.Stat(filepath.Join(s.vault, "Kobo notes", "Plan.excalidraw.md")); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

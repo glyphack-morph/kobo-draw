@@ -780,7 +780,9 @@ function Note:reindex()
     for _, el in ipairs(self.elements) do
         self.by_id[el.id] = el
         local n = tonumber(el.id:match("(%d+)$"))
-        if n and n > seq then seq = n end
+        -- A longer run of digits is another program's, not a count: above
+        -- 2^53 adding 1 changes nothing and next_id would never end.
+        if n and n < 1e9 and n > seq then seq = n end
         if is_num(el.seed) and el.seed > seed then seed = el.seed end
     end
     self.unread_by_id = {}

@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -247,10 +249,14 @@ func (h *Hub) imageURLs(n *note.Note) map[string]string {
 // missingFiles returns the pictures the note shows whose bytes the hub
 // lacks.
 func (h *Hub) missingFiles(n *note.Note) []protocol.FileRef {
+	return h.missingOf(n.ID(), n.FileIDs())
+}
+
+func (h *Hub) missingOf(noteID string, ids []string) []protocol.FileRef {
 	var out []protocol.FileRef
-	for _, id := range n.FileIDs() {
-		if !h.files.has(n.ID(), id) {
-			out = append(out, protocol.FileRef{Note: n.ID(), File: id})
+	for _, id := range ids {
+		if !h.files.has(noteID, id) {
+			out = append(out, protocol.FileRef{Note: noteID, File: id})
 		}
 	}
 	return out
@@ -260,8 +266,9 @@ func (h *Hub) missingFiles(n *note.Note) []protocol.FileRef {
 // lacks, for the welcome.
 func (h *Hub) allMissingFiles() []protocol.FileRef {
 	var out []protocol.FileRef
-	for _, n := range h.allNotes() {
-		out = append(out, h.missingFiles(n)...)
+	ids := h.store.FileIDs()
+	for _, id := range slices.Sorted(maps.Keys(ids)) {
+		out = append(out, h.missingOf(id, ids[id])...)
 	}
 	return out
 }

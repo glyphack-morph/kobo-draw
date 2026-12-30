@@ -203,6 +203,7 @@ Delete a drawing's file, or move it out of the export folder, and the note goes 
 - Ink is never thrown away for it. The hub keeps the deleted note in its data folder, marked as deleted. A note with ink the deleted file did not show, drawn while the tablet was away for one, comes back on both sides. So does one you go on drawing on, one you restore on the tablet, and one whose file you put back under the name it had.
 - The file must be missing for 5 looks in a row, a second apart, since some apps and sync tools replace a file by deleting it first. A file iCloud Drive keeps only in the cloud is not missing.
 - An export folder that is empty all at once may be a disk that is not there. So when no file the hub wrote is left in it, that counts as deleting them only in an Obsidian vault (a .obsidian folder at or above it). Elsewhere the last note keeps its place until you delete it on the tablet.
+- An export folder that is gone itself, renamed or deleted, deletes no note. Until it is back the hub writes no files, and at its next start it makes the folder and writes every note there again. After renaming the folder, start the hub with -export and the new name.
 - When a file in the folder names the note but cannot be read as its drawing, the note stays.
 - Deleting a note on the tablet does not delete it on the Mac.
 

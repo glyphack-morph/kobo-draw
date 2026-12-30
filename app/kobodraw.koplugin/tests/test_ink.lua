@@ -597,6 +597,13 @@ T.case("note document round trip matches the spec", function()
     T.eq(back:next_id("freedraw"), "s3")
 end)
 
+T.case("an id of another program that ends in twenty digits does not stop the count of new ids", function()
+    local note = new_note()
+    note:apply(Ink.change({}, { X.box("made-elsewhere-0.12345678901234567890", "rectangle", "#1e1e1e", 2, 0, 0, 50, 50, 1, 5) }))
+    local back = assert(Ink.note_from_table(note:to_table()))
+    T.eq(back:next_id("freedraw"), "s1")
+end)
+
 T.case("frames load as readable elements, keep their names and stay untouchable", function()
     local frame = X.frame("f1", "Notes", 20, 30, 200, 80, 2, 10)
     frame.macField = "keep me"

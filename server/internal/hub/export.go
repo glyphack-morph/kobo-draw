@@ -2,6 +2,7 @@ package hub
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -197,6 +198,9 @@ type exporter struct {
 	// behind holds the canvases not written since a change of their
 	// notes, as their file was to be read first (see ExportBook).
 	behind map[string]bool
+	// remade says the export folder was gone from its vault when the hub
+	// started, with all its files (see loadState).
+	remade bool
 }
 
 // picturesDir is the subfolder of the export folder that holds the image
@@ -213,10 +217,12 @@ var errUpToDate = errors.New("the export file is up to date")
 var errUnread = errors.New("the export file changed since the hub last wrote or read it")
 
 func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error) {
+	_, err := os.Stat(dir)
+	remade := errors.Is(err, fs.ErrNotExist) && inVault(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("create export dir: %w", err)
 	}
-	e := &exporter{dir: dir, obsidian: obsidian, dailyLink: true, files: files, names: newNamer(), written: map[string]*written{},
+	e := &exporter{dir: dir, remade: remade, obsidian: obsidian, dailyLink: true, files: files, names: newNamer(), written: map[string]*written{},
 		seen: map[string]stamp{}, missing: map[string]int{}, warned: map[string]string{}, books: map[string]bool{},
 		ownNotes: map[string]string{}, behind: map[string]bool{}}
 	if obsidian {
@@ -436,6 +442,32 @@ func (e *exporter) erased(n *note.Note, prev *excalidraw.ObsidianFile) []excalid
 	if prev == nil || len(n.Kobodraw.Deleted) == 0 {
 		return nil
 	}
+	ids := noteIDs(n, e.written[n.ID()].els())
+	held := make(map[string]bool, len(n.Elements))
+	for _, el := range n.Elements {
+		held[el.ID] = true
+	}
+	deletedAt := func(shown string) int64 {
+		id := cmp.Or(ids[shown], shown)
+		if held[id] {
+			return 0
+		}
+		return n.Kobodraw.Deleted[id]
+	}
+	var out []excalidraw.Element
+	for _, el := range shownIn(prev, func(id string) bool { return deletedAt(id) != 0 }) {
+		if at := deletedAt(el.ID); at >= el.Updated {
+			el.IsDeleted, el.Version, el.Updated = true, el.Version+1, at
+			out = append(out, el)
+		}
+	}
+	return out
+}
+
+// shownIn returns the elements the file prev shows, of a type a note can
+// hold, whose id want says yes to. The rest is most of the file and is not
+// read in full.
+func shownIn(prev *excalidraw.ObsidianFile, want func(id string) bool) []excalidraw.Element {
 	b, err := prev.Scene()
 	if err != nil {
 		return nil
@@ -444,16 +476,17 @@ func (e *exporter) erased(n *note.Note, prev *excalidraw.ObsidianFile) []excalid
 	if err != nil {
 		return nil
 	}
-	els, _ := scene.DecodeElements()
-	ids := noteIDs(n, e.written[n.ID()].els())
 	var out []excalidraw.Element
-	for _, el := range els {
-		id := cmp.Or(ids[el.ID], el.ID)
-		at, deleted := n.Kobodraw.Deleted[id]
-		if _, held := n.Element(id); held || !deleted || at < el.Updated || el.IsDeleted || !el.Type.Known() {
+	for _, raw := range scene.Elements {
+		var head struct {
+			ID        string          `json:"id"`
+			Type      excalidraw.Kind `json:"type"`
+			IsDeleted bool            `json:"isDeleted"`
+		}
+		var el excalidraw.Element
+		if json.Unmarshal(raw, &head) != nil || head.IsDeleted || !head.Type.Known() || !want(head.ID) || json.Unmarshal(raw, &el) != nil {
 			continue
 		}
-		el.IsDeleted, el.Version, el.Updated = true, el.Version+1, at
 		out = append(out, el)
 	}
 	return out
