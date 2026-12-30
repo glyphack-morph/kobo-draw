@@ -16,6 +16,7 @@ receiver can move and resize them in Excalidraw; the note's own elements
 are not touched (the tablet keeps its pictures locked).
 ]]
 
+local DocJson = require("kobodraw.docjson")
 local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
 local ImageFiles = require("kobodraw.image_files")
@@ -200,7 +201,7 @@ end
 
 -- The Excalidraw document (JSON text) of the elements and files.
 function Share.document(elements, files)
-    return codec.encode({
+    return DocJson.encode({
         type = "excalidraw",
         version = 2,
         source = Excalidraw.SOURCE,

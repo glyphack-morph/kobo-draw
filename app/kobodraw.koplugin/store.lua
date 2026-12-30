@@ -409,7 +409,7 @@ function Store:export_document(id)
         end
     end
     t.files = codec.object(files)
-    return codec.encode(t), note
+    return DocJson.encode(t), note
 end
 
 -- How many file names Export tries for one note.
@@ -467,6 +467,10 @@ function Store:load(id, book)
     local t, err = codec.decode(data)
     if not t then
         return nil, tostring(err), "json"
+    end
+    if type(t) == "table" and t.type == "excalidraw" and t.kobodraw == nil then
+        self:_load_index()
+        t.kobodraw = Ink.block_of(id, self.summaries[id])
     end
     local note, derr = Ink.note_from_table(t, self.clock)
     if not note then
@@ -702,7 +706,7 @@ function Store:_save_index()
         t[id] = { name = s.name, created = s.created, updated = s.updated, size = s.size, modified = s.modified,
             files = codec.array(s.files or {}),
             book = s.book and codec.object({ id = s.book.id, file = s.book.file }) or nil,
-            page = s.page, layout = s.layout, picture = s.picture, empty = s.empty,
+            page = s.page, w = s.w, h = s.h, layout = s.layout, picture = s.picture, empty = s.empty,
             anchor = s.anchor, anchor_to = s.anchor_to, placed = s.placed, loose = s.loose,
             unplaced = s.unplaced, written = s.written, sum = s.sum }
     end

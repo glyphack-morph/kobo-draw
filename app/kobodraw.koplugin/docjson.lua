@@ -30,19 +30,37 @@ local kept = setmetatable({}, { __mode = "k" })
 local MARK = "kobodraw:docjson:elements:3b9f"
 local QUOTED = '"' .. MARK .. '"'
 
+-- The element as files hold it: itself, but a dot, a stroke of one point,
+-- with that point twice, as the hub writes it. Excalidraw drops a stroke of
+-- fewer than two points when it opens a file.
+local function for_file(el)
+    if el.type ~= "freedraw" or type(el.points) ~= "table" or #el.points ~= 1 then
+        return el
+    end
+    local out = {}
+    for k, v in pairs(el) do
+        out[k] = v
+    end
+    local pressure = type(el.pressures) == "table" and el.pressures[1]
+    out.points = codec.array({ el.points[1], el.points[1] })
+    out.pressures = codec.array(pressure and { pressure, pressure } or {})
+    return out
+end
+
 local function element_json(el)
     local k = kept[el]
     local version, nonce, updated, deleted = el.version, el.versionNonce, el.updated, el.isDeleted
     if k and k.version == version and k.nonce == nonce and k.updated == updated and k.deleted == deleted then
         return k.json
     end
-    local json = codec.encode(el)
+    local json = codec.encode(for_file(el))
     kept[el] = { json = json, version = version, nonce = nonce, updated = updated, deleted = deleted }
     return json
 end
 
 -- The JSON text of a document table whose `elements` is a list of
--- elements. The same text codec.encode gives, up to key order.
+-- elements. The same text codec.encode gives, up to key order, but for
+-- dots (for_file).
 function DocJson.encode(t)
     local elements = t.elements
     t.elements = MARK

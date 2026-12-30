@@ -44,13 +44,16 @@ type bookEdits struct {
 	// note's ids and coordinates; deletes the ids of the deleted ones.
 	updates map[string][]excalidraw.Element
 	deletes map[string][]string
+	// extra holds, by note id and in the note's ids, the elements of the
+	// file with fields the hub does not know (see addExtra).
+	extra map[string][]excalidraw.Element
 	// unplaced are the canvas ids of edits no note could take, ignored
 	// those of edits of the book's highlights.
 	unplaced, ignored []string
 	// els are the file's elements in the canvas's ids, as the record
 	// keeps them (see asHeld), seen the newest generation the file shows
-	// (see fileEdits) and left what else it holds, which the tablet does
-	// not have and the next write leaves out, as a note's does.
+	// (see fileEdits) and left what it holds that cannot be read, which
+	// the next write leaves out, as a note's does.
 	els  []excalidraw.Element
 	seen int64
 	left string
@@ -145,20 +148,25 @@ func (h *Hub) takeBookEdits(c fileChange) {
 		}
 		deleted += len(p.deletes[id])
 	}
+	if len(ids) > 0 {
+		log.Printf("export: took %d changed and %d deleted elements from %s", changed, deleted, c.path)
+	}
+	for id, els := range p.extra {
+		if h.addExtra(id, els) && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
 	h.mu.Unlock()
 	h.exporter.warnOnce(c.path, " left", p.left)
 	if len(p.ignored) > 0 {
 		log.Printf("export: %s: left out edits of the book's highlights, which the tablet makes: %s", c.path, strings.Join(p.ignored, ", "))
 	}
-	if len(ids) > 0 {
-		log.Printf("export: took %d changed and %d deleted elements from %s", changed, deleted, c.path)
-		// On disk before the file counts as read: a hub that dies now
-		// reads the file again at its next start.
-		for _, id := range ids {
-			if _, err := h.store.Save(id); err != nil {
-				log.Printf("export: %s is read again: save %s: %v", c.path, id, err)
-				return
-			}
+	// On disk before the file counts as read: a hub that dies now reads
+	// the file again at its next start.
+	for _, id := range ids {
+		if _, err := h.store.Save(id); err != nil {
+			log.Printf("export: %s is read again: save %s: %v", c.path, id, err)
+			return
 		}
 	}
 	if len(p.unplaced) > 0 {
@@ -345,7 +353,7 @@ func planBook(f *exportFile, rec *written, notes []*note.Note) *bookEdits {
 	cur := heldCanvas(f.id, notes, book.Layout, f.md != nil)
 	els, marked, left := f.elements(cur, rec.els())
 	updates, deletes, seen := fileEdits(els, marked, rec, cur)
-	p := &bookEdits{updates: map[string][]excalidraw.Element{}, deletes: map[string][]string{}, els: asHeld(els, cur), seen: seen, left: left}
+	p := &bookEdits{updates: map[string][]excalidraw.Element{}, deletes: map[string][]string{}, extra: map[string][]excalidraw.Element{}, els: asHeld(els, cur), seen: seen, left: left}
 
 	// owner returns the note and the note's own id of the element id of
 	// the canvas; direct when the note holds it under that id.
@@ -497,6 +505,15 @@ func planBook(f *exportFile, rec *written, notes []*note.Note) *bookEdits {
 			continue
 		}
 		p.deletes[n] = append(p.deletes[n], own)
+	}
+	for _, el := range els {
+		if len(el.Extra) == 0 {
+			continue
+		}
+		if n, own, _, ok := owner(el.ID); ok {
+			el.ID = own
+			p.extra[n] = append(p.extra[n], el)
+		}
 	}
 	return p
 }

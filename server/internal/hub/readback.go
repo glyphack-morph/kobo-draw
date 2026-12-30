@@ -247,14 +247,11 @@ func metaHash(n *note.Note) uint64 {
 	return h.Sum64()
 }
 
-// fingerprints returns the fingerprint of each element of a type a note
-// can hold, by id.
+// fingerprints returns the fingerprint of each element, by id.
 func fingerprints(els []excalidraw.Element) map[string]uint64 {
 	out := make(map[string]uint64, len(els))
 	for _, el := range els {
-		if el.Type.Known() {
-			out[el.ID] = el.Fingerprint()
-		}
+		out[el.ID] = el.Fingerprint()
 	}
 	return out
 }
@@ -596,36 +593,25 @@ func (e *exporter) readBack(c fileChange) (*exportFile, error) {
 	return f, nil
 }
 
-// elements returns the file's elements in the note's ids, of the types a
-// note can hold: els without the ones the file marks deleted, which come
-// in marked (the Obsidian plugin keeps an element deleted in the drawing
+// elements returns the file's elements in the note's ids: els without the
+// ones the file marks deleted, which come in marked (the Obsidian plugin keeps an element deleted in the drawing
 // in the file until the drawing is opened again). In a .excalidraw.md
 // file texts have their block ids, which are mapped back (see noteIDs).
-// left says what else the file holds, "" when nothing.
+// left says what of the file cannot be read, "" when nothing.
 func (f *exportFile) elements(n *note.Note, base map[string]uint64) (els, marked []excalidraw.Element, left string) {
 	all, failed := f.decoded()
 	if f.md != nil {
 		excalidraw.RenameIDs(all, noteIDs(n, base))
 	}
-	var other []string
 	for _, el := range all {
-		switch {
-		case !el.Type.Known():
-			if !el.IsDeleted {
-				other = append(other, string(el.Type))
-			}
-		case el.IsDeleted:
+		if el.IsDeleted {
 			marked = append(marked, el)
-		default:
+		} else {
 			els = append(els, el)
 		}
 	}
 	if failed > 0 {
-		other = append(other, fmt.Sprintf("%d that cannot be read", failed))
-	}
-	if len(other) > 0 {
-		slices.Sort(other)
-		left = "left out elements the tablet does not have: " + strings.Join(slices.Compact(other), ", ")
+		left = fmt.Sprintf("left out %d elements that cannot be read", failed)
 	}
 	return els, marked, left
 }
@@ -681,7 +667,9 @@ func noteIDs(n *note.Note, base map[string]uint64) map[string]string {
 // they differ only in what the Obsidian plugin works out again on its
 // own, see filePrint), or the note's copy changed since too (with no
 // record: differs) and is not older, or the note deleted it at or after
-// the element's updated time.
+// the element's updated time. Newer than the note's copy with another
+// value for a field the hub does not know (excalidraw.Element.ExtraChanged)
+// is a change too.
 // An element the file held last and lacks now is a deletion when the
 // note's copy is still that one and came into the file at seen or
 // before. Without a record nothing is deleted. Elements the note gained
@@ -702,17 +690,27 @@ func fileEdits(file, marked []excalidraw.Element, rec *written, n *note.Note) (u
 		}
 	}
 	base := rec.els()
+	held := make(map[string]excalidraw.Element, len(n.Elements))
+	for _, el := range n.Elements {
+		held[el.ID] = el
+	}
 	live := make(map[string]bool, len(file))
 	for i, el := range file {
 		live[el.ID] = true
+		if len(el.Extra) > 0 {
+			if cur, ok := held[el.ID]; ok && el.Updated > cur.Updated && el.ExtraChanged(cur) {
+				updates = append(updates, el)
+				continue
+			}
+		}
 		fp := fps[i]
 		was, inBase := base[el.ID]
 		if _, before := rec.gen(el.ID, fp); before || (inBase && was == fp) {
 			continue
 		}
-		if cur, ok := n.Element(el.ID); ok {
+		if cur, ok := held[el.ID]; ok {
 			now := cur.Fingerprint()
-			if now == fp || filePrint(*cur) == filePrint(el) || (!(inBase && was == now) && cur.Updated >= el.Updated) {
+			if now == fp || filePrint(cur) == filePrint(el) || (!(inBase && was == now) && cur.Updated >= el.Updated) {
 				continue
 			}
 		} else if at, ok := n.Kobodraw.Deleted[el.ID]; ok && at >= el.Updated {
@@ -724,7 +722,7 @@ func fileEdits(file, marked []excalidraw.Element, rec *written, n *note.Note) (u
 		if live[id] {
 			continue
 		}
-		cur, ok := n.Element(id)
+		cur, ok := held[id]
 		if !ok || cur.Fingerprint() != base[id] {
 			continue
 		}
@@ -788,10 +786,13 @@ func (h *Hub) takeEdits(c fileChange, keep bool) bool {
 			log.Printf("export: %s: %v", c.path, err)
 		}
 	}
+	added := h.addExtra(c.id, els)
 	meta := metaHash(n)
 	h.mu.Unlock()
 	if len(updates)+len(deletes) > 0 {
 		log.Printf("export: took %d changed and %d deleted elements from %s", len(updates), len(deletes), c.path)
+	}
+	if len(updates)+len(deletes) > 0 || added {
 		// On disk before the file counts as read: a hub that dies now
 		// reads the file again at its next start.
 		if _, err := h.store.Save(c.id); err != nil {
@@ -813,6 +814,21 @@ func (h *Hub) takeEdits(c fileChange, keep bool) bool {
 	if h.exporter.stale(n) {
 		h.saver.Touch(c.id)
 	}
+	return true
+}
+
+// addExtra is note.AddExtra for the stored note id, with els from its
+// export file. Neither the tablets nor the live page are told, which draw
+// the same with and without.
+func (h *Hub) addExtra(id string, els []excalidraw.Element) bool {
+	// On a copy first: a note Modify ran on counts as changed.
+	if n, ok := h.store.Get(id); !ok || !n.AddExtra(els) {
+		return false
+	}
+	h.store.Modify(id, nil, func(n *note.Note) error {
+		n.AddExtra(els)
+		return nil
+	})
 	return true
 }
 

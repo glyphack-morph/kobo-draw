@@ -520,7 +520,7 @@ function Ink.note_from_table(t, clock)
     local note = Ink.new_note{
         deleted = Ink.deleted_times(meta.deleted),
         id = meta.id,
-        name = type(app.name) == "string" and app.name or meta.id,
+        name = type(app.name) == "string" and app.name or meta.name or meta.id,
         created = tonumber(meta.created) or 0,
         updated = tonumber(meta.updated) or 0,
         restored = tonumber(meta.restored),
@@ -535,6 +535,27 @@ function Ink.note_from_table(t, clock)
         clock = clock,
     }
     return note, dropped
+end
+
+-- The kobodraw block of the note file `id` saved by Excalidraw's editor,
+-- which leaves it out: what the note's last summary `s` (Note:summary, nil
+-- for a file that was never read) says of it, with the note's name, which
+-- the editor leaves out of appState too. nil for a page note whose
+-- summary does not hold its page, which would turn into the note of the
+-- whole book.
+function Ink.block_of(id, s)
+    s = s or {}
+    local page
+    if s.page then
+        page = { n = s.page, w = s.w, h = s.h, layout = s.layout, picture = s.picture,
+            anchor = s.anchor and { from = s.anchor, to = s.anchor_to } }
+        if not Book.page(page) then
+            return nil
+        end
+    end
+    local title = s.page and Book.title_of_page_name(s.name) or s.name
+    return { id = id, name = s.name, created = s.created, updated = s.updated, page = page,
+        book = s.book and { title = title, id = s.book.id, file = s.book.file } }
 end
 
 -- The deleted map of a kobodraw block as a plain table of id to time.
@@ -699,8 +720,8 @@ end
 
 -- Short summary used for listings and the welcome comparison. files lists
 -- the file ids the note's pictures show; book is { id, file } of the book
--- of a book note or page note, page the page number of a page note,
--- layout its layout, picture the file id of the picture of its page and
+-- of a book note or page note, page the page number of a page note, w and h
+-- the page's size, layout its layout, picture the file id of the picture of its page and
 -- anchor the xpointer of where the page started in the text (from of
 -- Book.anchor, without the text, which the index need not hold; flowing
 -- books only) and anchor_to that of the next page's start, empty as
@@ -718,7 +739,7 @@ function Note:summary()
         placed, loose, unplaced = WordAnchor.counts(self)
     end
     return { id = self.id, name = self.name, created = self.created, updated = self.updated, files = self:file_ids(),
-        book = book, page = page.n, layout = page.layout, picture = page.picture, anchor = page.anchor and page.anchor.from,
+        book = book, page = page.n, w = page.w, h = page.h, layout = page.layout, picture = page.picture, anchor = page.anchor and page.anchor.from,
         anchor_to = page.anchor and page.anchor.to, placed = placed, loose = loose, unplaced = unplaced,
         written = self:written(), empty = self:is_empty(), sum = self:sum() }
 end

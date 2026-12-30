@@ -121,8 +121,22 @@ func nonNilPoints(p []Point) []Point {
 	return p
 }
 
-// MarshalJSON writes the base fields plus only the fields of the element's type.
+// MarshalJSON writes the base fields plus only the fields of the element's
+// type, then what Extra holds.
 func (e Element) MarshalJSON() ([]byte, error) {
+	b, err := e.marshalKnown()
+	if err != nil || len(e.Extra) == 0 {
+		return b, err
+	}
+	more, err := json.Marshal(e.Extra)
+	if err != nil {
+		return nil, err
+	}
+	b[len(b)-1] = ','
+	return append(b, more[1:]...), nil
+}
+
+func (e Element) marshalKnown() ([]byte, error) {
 	switch e.Type {
 	case Freedraw:
 		ps := e.Pressures

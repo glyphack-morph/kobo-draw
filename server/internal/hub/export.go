@@ -471,8 +471,7 @@ func (e *exporter) erased(n *note.Note, prev *excalidraw.ObsidianFile) []excalid
 	return out
 }
 
-// shownIn returns the elements the file prev shows, of a type a note can
-// hold, whose id want says yes to. The rest is most of the file and is not
+// shownIn returns the elements the file prev shows whose id want says yes to. The rest is most of the file and is not
 // read in full.
 func shownIn(prev *excalidraw.ObsidianFile, want func(id string) bool) []excalidraw.Element {
 	b, err := prev.Scene()
@@ -486,12 +485,11 @@ func shownIn(prev *excalidraw.ObsidianFile, want func(id string) bool) []excalid
 	var out []excalidraw.Element
 	for _, raw := range scene.Elements {
 		var head struct {
-			ID        string          `json:"id"`
-			Type      excalidraw.Kind `json:"type"`
-			IsDeleted bool            `json:"isDeleted"`
+			ID        string `json:"id"`
+			IsDeleted bool   `json:"isDeleted"`
 		}
 		var el excalidraw.Element
-		if json.Unmarshal(raw, &head) != nil || head.IsDeleted || !head.Type.Known() || !want(head.ID) || json.Unmarshal(raw, &el) != nil {
+		if json.Unmarshal(raw, &head) != nil || head.IsDeleted || !want(head.ID) || json.Unmarshal(raw, &el) != nil {
 			continue
 		}
 		out = append(out, el)
