@@ -83,7 +83,46 @@ for i = 1, 12 do
     MOVES[i] = { (i % 3 - 1) * 9, (i % 5 - 2) * 7 }
 end
 
+-- Holds the pen still beside the stroke with the pan key: the pen menu.
+local function open_menu(c)
+    Env.input.stylus_highlighter_active = true
+    Env.pen_down(400, 600, 1000)
+    Env.advance(0.7)
+    Env.pen_up(400, 600)
+    Env.input.stylus_highlighter_active = false
+end
+
 local FLOWS = {
+    { "the pen menu, Undo and a colour in it, a touch outside", function(c, m)
+        write(3)
+        local from = #m.updates
+        open_menu(c)
+        local menu = c.toolbar.menu
+        T.eq(#m.updates, from + 1, "one update opens it")
+        local u = m.updates[from + 1]
+        T.truthy(u.w * u.h < menu[3] * menu[4] * 1.5, "of its own rect: " .. u.w .. " by " .. u.h)
+        local function press(id)
+            for _, b in ipairs(c.toolbar.menu_cells) do
+                if b.def.id == id then
+                    pen_tap(menu[1] + 20, b.y + 20)
+                end
+            end
+        end
+        press("undo")
+        Env.advance(0.1)
+        press("redo")
+        Env.advance(0.1)
+        press("color")
+        T.eq(c.toolbar.popup, "color")
+        Env.advance(0.1)
+        pen_tap(500, 100)
+        T.eq(c.toolbar.menu, nil)
+        Env.advance(0.1)
+        open_menu(c)
+        press("pen")
+        T.eq(c.toolbar.menu, nil)
+        write()
+    end },
     { "write strokes then lift the pen away", function()
         write(0.1)
         write(1.5)

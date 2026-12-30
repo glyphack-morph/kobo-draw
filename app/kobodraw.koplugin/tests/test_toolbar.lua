@@ -505,3 +505,56 @@ T.case("a popup cell is hit only inside its own row", function()
     T.eq(tb:popup_hit(350, 300), nil)
     T.eq(tb:popup_hit(100, 100), nil)
 end)
+
+T.case("the pen menu holds the top bar's buttons, whole on the screen beside the pen, away from the hand", function()
+    local full = { tool = "eraser", can_highlight = true }
+    for __, c in ipairs({ { 1264, 1680, 76, 76 }, { 1680, 1264, 76, 74 } }) do
+        for __, right in ipairs({ false, true }) do
+            for __, f in ipairs({ {}, full, { top_open = true, side_open = true } }) do
+                local tb = Toolbar.new{ width = c[1], screen_height = c[2], right = right }
+                local s = state(f)
+                local top = tb:top_inset(s)
+                for x = 0, c[1] - 1, 97 do
+                    for y = top, c[2] - 1, 113 do
+                        tb:open_menu(x, y, s)
+                        local m = tb.menu
+                        local where = table.concat(m, ",") .. " for " .. x .. "," .. y
+                        -- The bars' edge column stays free, and a gap to the pen.
+                        local edge = tb:edge_x(m[1], m[3])
+                        T.truthy(edge >= 76 and edge + m[3] <= c[1] and m[2] >= top and m[2] + m[4] <= c[2], where)
+                        T.truthy(x < m[1] and m[1] - x >= Toolbar.MENU_GAP - 1
+                            or x >= m[1] + m[3] and x - m[1] - m[3] >= Toolbar.MENU_GAP - 1, where)
+                        if x > 200 and x < c[1] - 200 then
+                            T.eq(m[1] > x, right, "the side the bars are on, " .. where)
+                        end
+                    end
+                end
+                T.eq(#tb.menu_cells, f == full and #Toolbar.TOP_BUTTONS or 15)
+                T.eq(tb.menu_cells[1].h, f == full and c[4] or c[3], "cells as large as on the bar")
+            end
+        end
+    end
+end)
+
+T.case("while it is open only the pen menu answers; a popup shows in its place", function()
+    local tb, s = new_toolbar(), state{ top_open = true, side_open = true }
+    tb:layout(s)
+    tb:open_menu(600, 800, s)
+    T.same(tb.menu, { 484, 230, 76, 1140 })
+    T.same({ tb:hit(500, 235, s) }, { "pen" })
+    T.same({ tb:hit(500, 230 + 9 * 76 + 5, s) }, { "color", true }, "stays open")
+    T.eq(tb:hit(500, 229, s), nil)
+    T.eq(tb:hit(400, 235, s), nil)
+    T.eq(tb:hit(10, 10, s), nil, "a toggle")
+    -- The colours: at the height of the button, the edge toward the pen kept.
+    tb:open_popup("color", s)
+    T.same(tb.menu, { 560 - 5 * 76, 230 + 9 * 76, 5 * 76, 76 })
+    T.eq(tb:hit(500, 230 + 9 * 76 + 5, s), nil)
+    T.eq(tb:top_inset(s), 76, "not under the bar")
+    tb:close_popup()
+    T.truthy(tb.menu == nil and tb.popup == nil)
+    tb:open_menu(600, 1600, s)
+    tb:open_popup("style", s)
+    T.same(tb.menu, { 76, 1680 - tb:popup_height(), 1264 - 76, tb:popup_height() }, "whole on the screen")
+    tb:close_popup()
+end)

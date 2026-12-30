@@ -916,7 +916,7 @@ local function setup_modules(opts)
     preload("ui/font", {
         getFace = function(_, name, size)
             size = size or 12
-            return { name = name, size = size,
+            return { name = name, size = size, orig_size = size,
                 ftsize = { getHeightAndAscender = function() return size * 1.2, size * 0.8 end } }
         end,
     })

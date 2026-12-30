@@ -1564,12 +1564,14 @@ end
 -- the screen rect x, y, w, h, after something was drawn there, so a
 -- redraw, live ink, a lasso and a shape preview pass under them as under
 -- the open bars. With `to_screen` the canvas also goes to the screen
--- where those parts meet the rect. Allocates nothing unless a part is
--- met, so live ink asks at every segment.
+-- where those parts meet the rect. The open pen menu lies on top of all of
+-- them. Allocates nothing unless a part is met, so live ink asks at every
+-- segment.
 function Canvas:paint_chrome_over(x, y, w, h, to_screen)
     local tb, state, bb = self.toolbar, self.state, self.canvas_bb
     local first, last, done = tb:canvas_parts(x, y, w, h, state)
-    if not (first or done) then
+    local menu = tb.menu
+    if not (first or done or menu) then
         return
     end
     local c = Toolbar.CELL
@@ -1593,10 +1595,18 @@ function Canvas:paint_chrome_over(x, y, w, h, to_screen)
         local dx, dy = tb:done_xy(state)
         show(dx, dy, Toolbar.DONE_WIDTH, Toolbar.DONE_HEIGHT)
     end
+    if menu then
+        tb:paint_menu(bb, state)
+        show(menu[1], menu[2], menu[3], menu[4])
+    end
 end
 
--- True when a screen point lies on an open bar or on a toolbar toggle.
+-- True when a screen point lies on an open bar, on a toolbar toggle or on
+-- the open pen menu.
 function Canvas:on_chrome(sx, sy)
+    if self.toolbar:on_menu(sx, sy) then
+        return true
+    end
     for __, r in ipairs(self.toolbar:rects(self.state)) do
         if sx >= r[1] and sx < r[1] + r[3] and sy >= r[2] and sy < r[2] + r[4] then
             return true
@@ -1647,12 +1657,13 @@ end
 
 -- The space the open bars take: the top strip's height and the side
 -- strip's width, the rect of the Done button, which moves down with the
--- top bar, and the rect of the selection's menu button, which keeps clear
--- of the bars.
+-- top bar, the rect of the selection's menu button, which keeps clear of
+-- the bars, and the rect of the open pen menu.
 function Canvas:chrome_insets()
     local bx, by, bw, bh = self:selection_button()
     return { top = self:drawable_top(), side = self.toolbar:side_inset(self.state),
-        done = self.toolbar:done_rect(self.state), button = bx and { bx, by, bw, bh } or nil }
+        done = self.toolbar:done_rect(self.state), button = bx and { bx, by, bw, bh } or nil,
+        menu = self.toolbar.menu }
 end
 
 -- Repaints the toolbar after it changed: a bar opened or closed, a popup
@@ -1664,6 +1675,9 @@ function Canvas:chrome_changed(old)
     if self.card and (old.top ~= now.top or old.side ~= now.side) then
         self:card_chrome_changed()
         return
+    end
+    if old.menu or now.menu then
+        self:pen_menu_changed(old.menu)
     end
     local sw, sh, tb = self.sw, self.sh, self.toolbar
     local top, side = max(old.top, now.top), max(old.side, now.side)
@@ -1689,9 +1703,47 @@ function Canvas:chrome_changed(old)
     self:selection_button_moved(old.button)
     if side > 0 then
         self:refresh_chrome(tb:edge_x(0, side), 0, side, sh)
-        return
+    elseif top > 0 then
+        self:refresh_chrome(tb:edge_x(0, Toolbar.CELL), 0, Toolbar.CELL, tb:corner_height())
     end
-    self:refresh_chrome(tb:edge_x(0, Toolbar.CELL), 0, Toolbar.CELL, tb:corner_height())
+end
+
+-- Repaints the pen menu after it opened, closed or changed: one refresh of
+-- the rect it takes and of `old`, the rect it had before (nil when it was
+-- closed), where the note is rendered again when the menu left it.
+function Canvas:pen_menu_changed(old)
+    local none, r = { 0, 0, 0, 0 }, self.refresh
+    local a, b = old or none, self.toolbar.menu or none
+    if a ~= b and old and self:render(a[1], a[2], a[3], a[4]) then
+        -- The gentle refresh shows no colour; the clean one brings it back.
+        r.cx, r.cy, r.cw, r.ch = Geometry.rect_union(r.cx, r.cy, r.cw, r.ch, a[1], a[2], a[3], a[4])
+        r.color = true
+    end
+    self:paint_chrome(self.canvas_bb)
+    self:paint_diag()
+    self:refresh_chrome(Geometry.rect_union(a[1], a[2], a[3], a[4], b[1], b[2], b[3], b[4]))
+    -- The pen that opened or pressed it held back the clean refresh.
+    self:schedule_cleanup()
+end
+
+-- Opens the pen menu beside a screen point. A popup of the top bar closes
+-- first.
+function Canvas:open_pen_menu(sx, sy)
+    local tb = self.toolbar
+    if tb.popup then
+        self:on_button(tb.popup)
+    end
+    tb:open_menu(sx, sy, self:toolbar_state())
+    self:pen_menu_changed()
+end
+
+-- Closes the pen menu when it is open.
+function Canvas:close_pen_menu()
+    local old = self.toolbar.menu
+    if old then
+        self.toolbar:close_popup()
+        self:pen_menu_changed(old)
+    end
 end
 
 -- Renders a screen rect of the note into the canvas buffer, with the
@@ -1850,10 +1902,14 @@ function Canvas:box_has_color(box)
     return false
 end
 
--- Repaints the open bars, whose buttons show the undo and sync state.
+-- Repaints the open bars and the pen menu, whose buttons show the undo and
+-- sync state.
 function Canvas:repaint_toolbar()
     local tb = self.toolbar
     local top, side = self:drawable_top(), tb:side_inset(self.state)
+    if tb.menu then
+        self:pen_menu_changed(tb.menu)
+    end
     if top == 0 and side == 0 then
         return
     end
@@ -2505,12 +2561,22 @@ function Canvas:handle_stylus(input, slot)
     end
     local p = PenInput.pressure(slot_index)
     local wanted = self:button_mode(input, slot_index)
+    local menu = self.toolbar.menu
+    if menu and not pen.down and not self.toolbar:on_menu(sx, sy) then
+        -- A touch outside the pen menu closes it, like one that closes a
+        -- toast: nothing more until the pen lifts.
+        pen.dismissing = true
+        UIManager:nextTick(self.close_pen_menu, self)
+        return true
+    end
     if not pen.down then
         pen.slot = slot_index
         self:pen_down(sx, sy, p, wanted, now)
         return true
     end
-    if wanted == "pan" and pen.mode ~= "pan" and pen.mode ~= "scroll" then
+    -- On the pen menu the keys mean nothing: the pen that opened it still
+    -- holds one.
+    if wanted == "pan" and pen.mode ~= "pan" and pen.mode ~= "scroll" and not menu then
         self:pen_up(now)
         self:pen_down(sx, sy, p, wanted, now)
         -- The key came in the middle of a contact: a drag, never a tap
@@ -2598,8 +2664,10 @@ function Canvas:pen_down(sx, sy, p, wanted, now)
     UIManager:unschedule(self.hold_fn)
     -- Write in box mode never selects, so a resting pen keeps writing. A
     -- pen held on a toolbar button may still long press it, and a held
-    -- eraser may remove a picture (erase_hold).
-    if (HOLD_MODES[pen.mode] and not self.writing) or pen.mode == "toolbar" or pen.mode == "erase" then
+    -- eraser may remove a picture (erase_hold). The key that pans opens the
+    -- pen menu.
+    if (HOLD_MODES[pen.mode] and not self.writing) or pen.mode == "toolbar" or pen.mode == "erase"
+        or pen.mode == "pan" then
         UIManager:scheduleIn(HOLD_TIME, self.hold_fn)
     end
 end
@@ -2607,17 +2675,22 @@ end
 -- What a pen that touches down at a screen point does: "pan", "scroll",
 -- "erase", "toolbar", "none", "menu", "move", "resize", "deselect",
 -- "lasso", "highlight", "draw", "text" or "shape". `wanted` is what the
--- pen keys and the eraser end ask for. The key that pans selects with a
--- tap (key_tap), and works the computer's mouse instead while mouse mode
--- is on. The eraser end erases anywhere the pen draws (in_ink_area), never
--- under an open bar; the eraser tool leaves the toolbar and its dot alone
--- so they can still be tapped. In write in box mode the pen
--- always draws, whatever tool is picked. While elements are selected the
--- pen moves them from inside the frame, resizes them from a handle and
--- only drops the selection anywhere else; with the Select tool it draws a
--- new lasso there, and with the eraser tool it erases everywhere, as the
--- eraser end does. On the selection's menu button it acts as a button.
+-- pen keys and the eraser end ask for; on the open pen menu they ask for
+-- nothing. The key that pans selects with a tap (key_tap), opens the pen
+-- menu when held still (on_hold), and works the computer's mouse instead
+-- while mouse mode is on. The eraser end erases anywhere the pen draws
+-- (in_ink_area), never under an open bar; the eraser tool leaves the
+-- toolbar and its dot alone so they can still be tapped. In write in box
+-- mode the pen always draws, whatever tool is picked. While elements are
+-- selected the pen moves them from inside the frame, resizes them from a
+-- handle and only drops the selection anywhere else; with the Select tool
+-- it draws a new lasso there, and with the eraser tool it erases
+-- everywhere, as the eraser end does. On the selection's menu button it
+-- acts as a button.
 function Canvas:pen_mode_at(sx, sy, wanted)
+    if self.toolbar:on_menu(sx, sy) then
+        return "toolbar"
+    end
     if wanted == "pan" and self.state.mouse then
         return "scroll"
     end
@@ -3328,10 +3401,11 @@ function Canvas:paint_selection_button(bb, x, y, w, h)
 end
 
 -- Repaints the toolbar when it shows the style of the selection, or when
--- the Delete button on the open top bar turns on or off.
+-- the Delete button on the open top bar or pen menu turns on or off.
 function Canvas:selection_changed()
     local s = self.state
-    local delete_changed = s.top_open and self:selection_deletable() ~= (s.has_selection == true)
+    local delete_changed = (s.top_open or self.toolbar.menu)
+        and self:selection_deletable() ~= (s.has_selection == true)
     if self.toolbar.popup ~= "style" and not delete_changed then
         return
     end
@@ -3389,8 +3463,10 @@ end
 -- corner of a small selection. What the pen was doing until now is
 -- dropped. A pen resting on a toolbar button that has a long press (the
 -- sync cell) does that instead; lifting it then does nothing more. A
--- resting eraser removes the picture under it (erase_hold). The timer
--- fires even when the pen sends no samples while it rests.
+-- resting eraser removes the picture under it (erase_hold). A pen resting
+-- anywhere off the bars with the key that pans held opens the pen menu and
+-- goes on as on a toolbar button: slid onto one and lifted, it presses it.
+-- The timer fires even when the pen sends no samples while it rests.
 function Canvas:on_hold()
     local pen = self.pen
     if not pen.down or not pen.holdable then
@@ -3406,6 +3482,13 @@ function Canvas:on_hold()
     end
     if pen.mode == "erase" then
         self:erase_hold()
+        return
+    end
+    if pen.mode == "pan" then
+        if not pen.moved and not self:on_chrome(pen.last_sx, pen.last_sy) then
+            pen.mode = "toolbar"
+            self:open_pen_menu(pen.last_sx, pen.last_sy)
+        end
         return
     end
     if not HOLD_MODES[pen.mode] then
@@ -4058,6 +4141,10 @@ end
 -- (gesture_end).
 function Canvas:gesture_starts()
     local g = self.gesture
+    -- The pen menu goes with the first frame, which draws all of the note.
+    if self.toolbar.menu then
+        self.toolbar:close_popup()
+    end
     g.colour = g.colour or self:shows_pictures(0, 0, self.sw, self.sh)
 end
 
@@ -4337,8 +4424,9 @@ end
 -- A tap at a screen point, by a finger (`finger`) or by the pen on the
 -- toolbar. While Lock is on, a finger tap on the page does nothing at all:
 -- it neither drops the selection, nor closes a popup, nor opens a place
--- dialog. The bars, the toggles, an open popup and the Done button lie
--- on the toolbar's rects and still answer.
+-- dialog. The bars, the toggles, an open popup, the Done button and the pen
+-- menu lie on the toolbar's rects and still answer. While the pen menu is
+-- open a tap outside it only closes it.
 function Canvas:handle_tap(x, y, finger)
     if finger and self.state.pan_lock and not self:on_chrome(x, y) then
         return
@@ -4355,15 +4443,21 @@ function Canvas:handle_tap(x, y, finger)
             self:chrome_changed(old)
             return
         end
-        if value ~= nil or y >= tb.height then
+        if value ~= nil or tb.menu or y >= tb.height then
             tb:close_popup()
             self:chrome_changed(old)
             return
         end
     end
-    local id = tb:hit(x, y, self.state)
+    local id, stays = tb:hit(x, y, self.state)
+    local menu = tb.menu
+    if menu and not stays then
+        self:close_pen_menu()
+    end
     if id then
         self:on_button(id)
+    end
+    if id or menu then
         return
     end
     -- A finger on the selection's menu button; the pen opens the menu from
@@ -4413,7 +4507,7 @@ local CHROME_BUTTONS = {
         self.state.eraser_mode = self.state.eraser_mode == "pixel" and "stroke" or "pixel"
         self.settings:set("eraser_mode", self.state.eraser_mode)
     end,
-    color = function(self, id) self.toolbar:open_popup(id) end,
+    color = function(self, id) self.toolbar:open_popup(id, self.state) end,
     lock = function(self)
         self.state.pan_lock = not self.state.pan_lock
         self.settings:set("pan_lock", self.state.pan_lock)

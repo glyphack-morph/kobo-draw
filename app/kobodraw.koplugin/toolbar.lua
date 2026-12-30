@@ -22,6 +22,11 @@ glyph or label. Color and width open a popup row right under the top bar.
 Style opens a panel there with one row per style attribute. While write in
 box mode is on (`state.writing`), a Done button lies on the canvas in the
 other top corner, under the top bar.
+
+The pen menu (open_menu) shows the top bar's buttons in a column beside
+the pen, whether the bar is open or not. It lies on top of everything and
+takes every press while it is open. The popup of a button pressed there
+shows in its place instead of under the bar.
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -72,6 +77,10 @@ Toolbar.DONE_STRIP = Toolbar.DONE_HEIGHT + 2 * Toolbar.DONE_GAP
 -- button, which closes the canvas and goes back to reading.
 Toolbar.CORNER = { "top", "side", "book" }
 
+-- Space between the pen and the pen menu that opens beside it: a pen that
+-- wobbles as it lifts presses nothing.
+Toolbar.MENU_GAP = 40
+
 -- Buttons that do something else when held for half a second: the sync
 -- cell asks which paired Mac to use.
 Toolbar.LONG_PRESS = { sync = true }
@@ -85,7 +94,10 @@ Toolbar.DISABLED_LIGHTEN = 0.6
 -- only while that tool is selected. Delete removes the selection and is
 -- shown disabled while nothing is selected or the selection is locked
 -- (state.has_selection). The Highlighter shows only beside a page the
--- reader shows (state.can_highlight, canvas_highlight.lua).
+-- reader shows (state.can_highlight, canvas_highlight.lua). The pen menu
+-- holds the same buttons and closes when one is pressed, except a `stays`
+-- button: one with a popup, and Undo and Redo, pressed several times in a
+-- row.
 Toolbar.TOP_BUTTONS = {
     { id = "pen", label = "Pen", icon = "pen", tool = true },
     { id = "select", label = "Select", icon = "select", tool = true },
@@ -98,12 +110,12 @@ Toolbar.TOP_BUTTONS = {
     { id = "arrow", glyph = "arrow", icon = "arrow", tool = true },
     { id = "text", label = "Text", icon = "text", tool = true },
     { id = "highlighter", label = "Mark", icon = "highlighter", tool = true, only_if = "can_highlight" },
-    { id = "color", glyph = "color" },
-    { id = "width", glyph = "width" },
-    { id = "style", label = "Style", icon = "style" },
+    { id = "color", glyph = "color", stays = true },
+    { id = "width", glyph = "width", stays = true },
+    { id = "style", label = "Style", icon = "style", stays = true },
     { id = "delete", label = "Delete", icon = "delete" },
-    { id = "undo", label = "Undo", icon = "undo" },
-    { id = "redo", label = "Redo", icon = "redo" },
+    { id = "undo", label = "Undo", icon = "undo", stays = true },
+    { id = "redo", label = "Redo", icon = "redo", stays = true },
 }
 
 -- Buttons of the side bar under its toggle, top to bottom. `toggle` buttons
@@ -179,6 +191,10 @@ function Toolbar.new(opts)
         buttons = {},
         popup = nil,
         popup_cells = {},
+        -- The screen rect { x, y, w, h } of the open pen menu, or nil, and
+        -- its buttons (none while it shows a popup).
+        menu = nil,
+        menu_cells = {},
         -- Height of an extra strip under the toolbar and popup (diagnostics).
         extra_height = 0,
         face = Font:getFace("smallinfofont", 17),
@@ -226,12 +242,11 @@ function Toolbar:canvas_cells(state)
     return first, state.side_open and 1 or self:corner_cells()
 end
 
--- Height of each side bar cell for `count` buttons: CELL, or less when
--- that many cells would not fit under the corner column, as on a screen
--- lying on its side.
-function Toolbar:side_cell_height(count)
-    local room = self.screen_height - self:corner_height()
-    return max(1, min(Toolbar.CELL, floor(room / max(1, count))))
+-- Height of each of `count` cells under each other: CELL, or less when that
+-- many would not fit between `top` and the bottom of the screen, as on a
+-- screen lying on its side.
+function Toolbar:cell_height(count, top)
+    return max(1, min(Toolbar.CELL, floor((self.screen_height - top) / max(1, count))))
 end
 
 -- The screen x of a span `w` wide that starts `x` pixels from the edge the
@@ -264,7 +279,8 @@ function Toolbar:layout(state)
     self.side_cells = {}
     if state.side_open then
         local list = shown(Toolbar.SIDE_BUTTONS, state)
-        local h, y0 = self:side_cell_height(#list), self:corner_height()
+        local y0 = self:corner_height()
+        local h = self:cell_height(#list, y0)
         for i, b in ipairs(list) do
             self.side_cells[i] = { def = b, y = y0 + (i - 1) * h, h = h }
         end
@@ -284,12 +300,13 @@ function Toolbar:popup_height()
 end
 
 -- Height of the strip along the top that the open top bar covers, with its
--- popup and the extra strip; 0 while the top bar is closed.
+-- popup (unless that shows in the pen menu) and the extra strip; 0 while the
+-- top bar is closed.
 function Toolbar:top_inset(state)
     if not state.top_open then
         return 0
     end
-    return self.height + self.extra_height + self:popup_height()
+    return self.height + self.extra_height + (self.menu and 0 or self:popup_height())
 end
 
 -- Width of the strip along the bars' edge that the open side bar covers; 0
@@ -420,8 +437,17 @@ end
 
 -- Id of the button at (x, y), or nil: the CORNER ids for the corner
 -- column ("top" and "side" for the toggles, "book" for the Book button),
--- "done" for the Done button.
+-- "done" for the Done button. While the pen menu is open only its buttons
+-- answer; the second result is true for one that leaves it open.
 function Toolbar:hit(x, y, state)
+    if self.menu then
+        for __, b in ipairs(self:on_menu(x, y) and self.menu_cells or {}) do
+            if y >= b.y and y < b.y + b.h then
+                return b.def.id, b.def.stays
+            end
+        end
+        return nil
+    end
     local c = Toolbar.CELL
     if x < 0 or y < 0 then
         return nil
@@ -467,16 +493,60 @@ function Toolbar:long_press(x, y, state)
     return nil
 end
 
-function Toolbar:open_popup(kind)
+-- Opens the popup of a button, or closes it when it is open. In the pen
+-- menu its values take the place of the buttons, at the height of the one
+-- pressed and with the same edge toward the pen.
+function Toolbar:open_popup(kind, state)
     if self.popup == kind then
         self.popup = nil
         return
     end
     self.popup = kind
+    local m, c = self.menu, Toolbar.CELL
+    if not m then
+        return
+    end
+    local y = m[2]
+    for __, b in ipairs(self.menu_cells) do
+        y = b.def.id == kind and b.y or y
+    end
+    local w = kind == "style" and self.width - c or #self:popup_values(state) * c
+    self:place_menu(self:edge_x(m[1], m[3]) + m[3] - w, y, w, self:popup_height(), state)
 end
 
+-- Closes the open popup and the pen menu.
 function Toolbar:close_popup()
-    self.popup = nil
+    self.popup, self.menu = nil, nil
+end
+
+-- Opens the pen menu for a pen at the screen point x, y: the buttons of
+-- the top bar in a column beside it, on the side the bars are on, away from
+-- the hand that writes, or on the other side near that edge.
+function Toolbar:open_menu(x, y, state)
+    self:close_popup()
+    local list, c = shown(Toolbar.TOP_BUTTONS, state), Toolbar.CELL
+    local h = self:cell_height(#list, self:top_inset(state))
+    local lx = self:edge_x(x, 1)
+    local left = lx - Toolbar.MENU_GAP - c
+    self:place_menu(left >= c and left or lx + Toolbar.MENU_GAP, floor(y - #list * h / 2), c, #list * h, state)
+    for i, b in ipairs(list) do
+        self.menu_cells[i] = { def = b, y = self.menu[2] + (i - 1) * h, h = h }
+    end
+end
+
+-- Puts the pen menu, w by h, `lx` pixels from the bars' edge and at the
+-- height y, or as near as it lies whole on the screen, clear of the open
+-- bars and the corner column.
+function Toolbar:place_menu(lx, y, w, h, state)
+    local top = self:top_inset(state)
+    self.menu = { self:edge_x(max(Toolbar.CELL, lx), w), max(top, min(y, self.screen_height - h)), w, h }
+    self.menu_cells = {}
+end
+
+-- True when a screen point lies on the open pen menu.
+function Toolbar:on_menu(x, y)
+    local m = self.menu
+    return m ~= nil and x >= m[1] and x < m[1] + m[3] and y >= m[2] and y < m[2] + m[4]
 end
 
 -- Value picked in the popup at (x, y), or nil when outside its cells. The
@@ -583,13 +653,19 @@ function Toolbar:draw_icon(bb, icon, x, y, w, h, disabled)
     end
 end
 
--- Draws a label centred in a cell, in `face` or the toolbar's own face.
+-- Draws a label centred in a cell, in `face` or the toolbar's own face, in a
+-- smaller size when it is too wide.
 function Toolbar:draw_label(bb, text, x, w, y, h, fg, face)
     if not text or text == "" then
         return
     end
     face = face or self.face
     local size = RenderText:sizeUtf8Text(0, nil, face, text, true, false)
+    if size.x > w - 6 then
+        -- Smaller, so it stays whole and inside its cell.
+        face = Font:getFace("smallinfofont", floor(face.orig_size * (w - 6) / size.x))
+        size = RenderText:sizeUtf8Text(0, nil, face, text, true, false)
+    end
     local tx = x + max(0, floor((w - size.x) / 2))
     local baseline = y + floor((h + size.y_top - size.y_bottom) / 2)
     RenderText:renderUtf8Text(bb, tx, baseline, face, text, true, false, fg, w)
@@ -745,8 +821,10 @@ function Toolbar:paint(bb, state)
         -- A thin line sets the buttons apart from the toggle.
         bb:paintRect(self:edge_x(c, 1), 10, 1, self.height - 22, GRAY)
         bb:paintRect(0, self.height - 2, self.width, 2, BLACK)
-        if self.popup then
-            self:paint_popup(bb, state)
+        if self.popup and not self.menu then
+            local w = self.width - c
+            self:paint_popup(bb, state, self:edge_x(c, w), self.height, w)
+            bb:paintRect(0, self.height + self:popup_height() - 2, self.width, 2, BLACK)
         end
     end
     if state.side_open then
@@ -761,6 +839,23 @@ function Toolbar:paint(bb, state)
     end
     self:paint_toggles(bb, state)
     self:paint_done(bb, state)
+    self:paint_menu(bb, state)
+end
+
+-- Paints the open pen menu, its buttons or a popup, in a black frame.
+function Toolbar:paint_menu(bb, state)
+    if not self.menu then
+        return
+    end
+    local x, y, w, h = unpack(self.menu)
+    bb:paintRect(x, y, w, h, WHITE)
+    if self.popup then
+        self:paint_popup(bb, state, x, y, w)
+    end
+    for __, b in ipairs(self.menu_cells) do
+        self:draw_button(bb, b.def, x, b.y, w, b.h, state)
+    end
+    bb:paintBorder(x, y, w, h, 2, BLACK)
 end
 
 -- Draws the frame that marks the picked cell of a popup.
@@ -769,20 +864,18 @@ local function draw_picked(bb, x, y, w, h)
     bb:paintRect(x + 7, y + 7, w - 14, h - 16, WHITE)
 end
 
--- Paints the style panel beside the toggle column: one row per attribute
--- with its name on the left and its values in cells. The picked value of each row is framed; the
--- values come from `state.style_shown` when set, otherwise `state.style`,
--- and for the page pattern from `state.paper`.
-function Toolbar:paint_style(bb, state)
+-- Paints the style panel, w wide with its top left corner at left, y0: one
+-- row per attribute with its name on the left and its values in cells. The
+-- picked value of each row is framed; the values come from
+-- `state.style_shown` when set, otherwise `state.style`, and for the page
+-- pattern from `state.paper`.
+function Toolbar:paint_style(bb, state, left, y0, w)
     local rows = Toolbar.STYLE_ROWS
     local row_h = Toolbar.STYLE_ROW
-    local y0 = self.height
-    local left = self:edge_x(Toolbar.CELL, self.width - Toolbar.CELL)
-    local right = left + self.width - Toolbar.CELL
+    local right = left + w
     local label_w = Toolbar.STYLE_LABEL
     local picked = state.style_shown or state.style or {}
     local r = self.renderer
-    bb:paintRect(0, y0, self.width, #rows * row_h, WHITE)
     self.popup_cells = {}
     for i, row in ipairs(rows) do
         local y = y0 + (i - 1) * row_h
@@ -809,28 +902,28 @@ function Toolbar:paint_style(bb, state)
                 r:fill(bb, x + 14, y + 14, cell - 28, row_h - 30, r:color(v))
             end
         end
-        bb:paintRect(left, y + row_h - 1, right - left, 1, GRAY)
+        bb:paintRect(left, y + row_h - 1, w, 1, GRAY)
     end
-    bb:paintRect(0, y0 + #rows * row_h - 2, self.width, 2, BLACK)
 end
 
-function Toolbar:paint_popup(bb, state)
+-- The values of the open colour or width popup.
+function Toolbar:popup_values(state)
+    if self.popup == "color" then
+        return Ink.PALETTE
+    end
+    return state.tool == "text" and Ink.TEXT_SIZES or Ink.WIDTHS
+end
+
+-- Paints the values of the open popup on the white strip under the top bar
+-- or in the pen menu, w wide with its top left corner at left, y.
+function Toolbar:paint_popup(bb, state, left, y, w)
     if self.popup == "style" then
-        self:paint_style(bb, state)
+        self:paint_style(bb, state, left, y, w)
         return
     end
-    local y, h = self.height, self.height
-    bb:paintRect(0, y, self.width, h, WHITE)
-    local values
-    if self.popup == "color" then
-        values = Ink.PALETTE
-    elseif state.tool == "text" then
-        values = Ink.TEXT_SIZES
-    else
-        values = Ink.WIDTHS
-    end
-    local left = self:edge_x(Toolbar.CELL, self.width - Toolbar.CELL)
-    local cell = floor((self.width - Toolbar.CELL) / #values)
+    local h = self.height
+    local values = self:popup_values(state)
+    local cell = floor(w / #values)
     self.popup_cells = {}
     local r = self.renderer
     for i, v in ipairs(values) do
@@ -851,7 +944,6 @@ function Toolbar:paint_popup(bb, state)
             r:fill(bb, x + 16, y + floor((h - t) / 2), cell - 32, t, r:color("#000000"))
         end
     end
-    bb:paintRect(0, y + h - 2, self.width, 2, BLACK)
 end
 
 return Toolbar
