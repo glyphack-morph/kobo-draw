@@ -11,6 +11,11 @@ const $ = (id) => document.getElementById(id);
 // Tablet screen size in scene units at zoom 1, as the tablet is turned now.
 const TABLET = { w: 1264, h: 1680 };
 
+// The element types this page's Excalidraw draws; it stops with an error on
+// any other, such as a sticky note of a newer one.
+const DRAWN_TYPES = new Set(["freedraw", "rectangle", "diamond", "ellipse", "line", "arrow", "text", "image",
+  "frame", "magicframe", "embeddable", "iframe"]);
+
 // The longest side, in pixels, of a PNG drawn from a picture the hub does
 // not read, SVG for one. Excalidraw scales other pictures to this size.
 const DRAWN_SIDE = 1440;
@@ -182,7 +187,7 @@ class LiveScene {
     }
     this.dirty.clear();
     this.orderChanged = false;
-    const elements = this.order.map((id) => this.els.get(id));
+    const elements = this.order.map((id) => this.els.get(id)).filter((el) => DRAWN_TYPES.has(el.type));
     this.api.updateScene({ elements, captureUpdate: CaptureUpdateAction.NEVER });
     for (const el of this.api.getSceneElementsIncludingDeleted()) this.versions.set(el.id, el.version);
   }
