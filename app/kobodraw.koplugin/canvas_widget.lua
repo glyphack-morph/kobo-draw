@@ -1331,9 +1331,12 @@ function Canvas:save_now()
     return false
 end
 
--- Ends a stroke that is still open, as if the pen had lifted.
+-- Ends a stroke that is still open, as if the pen had lifted. A contact
+-- of the pen key cut short like this is no tap (key_tap).
 function Canvas:lift_pen()
-    if self.pen.down then
+    local pen = self.pen
+    if pen.down then
+        pen.moved = pen.moved or pen.mode == "pan"
         self:pen_up(now_s())
     end
 end
@@ -2513,6 +2516,9 @@ function Canvas:handle_stylus(input, slot)
     if wanted == "pan" and pen.mode ~= "pan" and pen.mode ~= "scroll" then
         self:pen_up(now)
         self:pen_down(sx, sy, p, wanted, now)
+        -- The key came in the middle of a contact: a drag, never a tap
+        -- that selects.
+        pen.moved = pen.mode == "pan"
         return true
     end
     self:pen_move(sx, sy, p, now)
@@ -2603,11 +2609,12 @@ end
 
 -- What a pen that touches down at a screen point does: "pan", "scroll",
 -- "erase", "toolbar", "none", "menu", "move", "resize", "deselect",
--- "lasso", "highlight", "draw", "text" or "shape". `wanted` is what the pen keys and the eraser end ask for. The
--- key that pans scrolls the computer instead while mouse mode is on. The
--- eraser end erases anywhere the pen draws (in_ink_area), never under an
--- open bar; the eraser tool leaves the toolbar and its
--- dot alone so they can still be tapped. In write in box mode the pen
+-- "lasso", "highlight", "draw", "text" or "shape". `wanted` is what the
+-- pen keys and the eraser end ask for. The key that pans selects with a
+-- tap (key_tap), and works the computer's mouse instead while mouse mode
+-- is on. The eraser end erases anywhere the pen draws (in_ink_area), never
+-- under an open bar; the eraser tool leaves the toolbar and its dot alone
+-- so they can still be tapped. In write in box mode the pen
 -- always draws, whatever tool is picked. While elements are selected the
 -- pen moves them from inside the frame, resizes them from a handle and
 -- only drops the selection anywhere else; with the Select tool it draws a
@@ -2672,10 +2679,7 @@ end
 function Canvas:begin_pen_mode(sx, sy, p, now)
     local pen = self.pen
     local mode = pen.mode
-    if mode == "pan" then
-        self:gesture_starts()
-        self.gesture.pan_start = self.gesture.pan_start or self.view:copy()
-    elseif mode == "scroll" then
+    if mode == "scroll" then
         pen.scroll_dx, pen.scroll_dy, pen.scroll_sent = 0, 0, now
     elseif mode == "erase" then
         -- The eraser end and the eraser key erase even while elements are
@@ -2763,6 +2767,13 @@ function Canvas:pen_move(sx, sy, p, now)
         end
         self:erase_along(sx, sy)
     elseif mode == "pan" then
+        -- Until the pen leaves the spot it may still be a tap that selects
+        -- (key_tap): the page stays, and then follows from where the pen
+        -- went down.
+        if not pen.moved then
+            return
+        end
+        self:pan_starts()
         self.view:pan_screen(sx - pen.last_sx, sy - pen.last_sy)
         self:request_frame()
     elseif mode == "scroll" then
@@ -2827,6 +2838,33 @@ function Canvas:click()
     self:send_mouse("click")
 end
 
+-- A tap with the pen key that pans held: selects what a tap with the
+-- Select tool selects there (Tools:tap_target), whatever tool is picked,
+-- and drops the selection on an empty spot. On the selection's menu
+-- button it opens the menu. Nothing happens where the drawing is hidden
+-- (in_ink_area) or in write in box mode, which never selects. In the
+-- column of pages the page under the pen becomes the active one first.
+function Canvas:key_tap()
+    local sx, sy = self.pen.start_sx, self.pen.start_sy
+    if self.writing or not self:in_ink_area(sx, sy) then
+        return
+    end
+    if self:on_selection_button(sx, sy) then
+        self.taps:reset()
+        UIManager:nextTick(self.open_selection_menu, self)
+        return
+    end
+    self:deselect()
+    if not (self:in_column() and self:column_pen_mode(sx, sy)) then
+        local cx, cy = self.view:to_canvas(sx, sy)
+        local el = self:tap_target(cx, cy, HOLD_REACH)
+        if el then
+            self:select({ el.id })
+        end
+    end
+    self:schedule_cleanup()
+end
+
 -- Drops the stroke of a pen that has not left the spot it went down on:
 -- takes it back from the hub and wipes its dot from the screen.
 function Canvas:cancel_stroke()
@@ -2864,8 +2902,12 @@ function Canvas:pen_up(now)
         self:after_change()
         self:schedule_cleanup()
     elseif mode == "pan" then
-        self.gesture.pan_start = nil
-        self:gesture_end()
+        if pen.moved then
+            self.gesture.pan_start = nil
+            self:gesture_end()
+        else
+            self:key_tap()
+        end
     elseif mode == "shape" then
         self:commit_shape(pen.last_sx, pen.last_sy)
         self:schedule_cleanup()
@@ -4022,6 +4064,18 @@ function Canvas:gesture_starts()
     g.colour = g.colour or self:shows_pictures(0, 0, self.sw, self.sh)
 end
 
+-- A finger or the pen moves the view: begins a drag unless one runs.
+-- Returns true when it did.
+function Canvas:pan_starts()
+    local g = self.gesture
+    if g.pan_start then
+        return false
+    end
+    self:gesture_starts()
+    g.pan_start = self.view:copy()
+    return true
+end
+
 -- Ends a drag or zoom: renders the note at the new view and refreshes the
 -- whole screen once the last drag frame is done (show_canvas), without
 -- blocking, so the pen can go on at once. The refresh flashes unless the
@@ -4168,9 +4222,7 @@ function Canvas:onPan(__, ges)
         return true
     end
     local g = self.gesture
-    if not g.pan_start then
-        self:gesture_starts()
-        g.pan_start = self.view:copy()
+    if self:pan_starts() then
         g.base_x, g.base_y = 0, 0
         if not g.fresh then
             g.base_x, g.base_y = rel.x, rel.y

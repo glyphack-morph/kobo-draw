@@ -98,9 +98,10 @@ end
 -- (Selection.picture), or nil; also nil when a card header lies on it
 -- there, which no tap goes through. With `reach` (canvas units), a locked
 -- element (Selection.locked) within reach of the point counts as well,
--- whichever of the two is on top: a tap with Select picks it, the only
--- way to select a locked element. The eraser held on a picture removes it
--- (canvas_pictures.lua) and never asks for locked elements.
+-- whichever of the two is on top: a tap that selects (tap_target) picks
+-- it, the only way to select a locked element. The eraser held on a
+-- picture removes it (canvas_pictures.lua) and never asks for locked
+-- elements.
 function Tools:picture_at(cx, cy, reach)
     local note = self.note
     local r = reach or 0
@@ -174,10 +175,16 @@ function Tools:lasso_cancel()
     return l
 end
 
+-- What a tap that selects picks at a canvas point: the element there,
+-- within `reach` screen pixels, else the picture or locked element, or nil.
+function Tools:tap_target(cx, cy, reach)
+    local r = reach / self.view.scale
+    return self:element_at(cx, cy, r) or self:picture_at(cx, cy, r)
+end
+
 -- Ends the lasso when the pen lifts: wipes it and selects what it went
--- around. A tap or a tiny loop selects the element under the pen, within
--- `reach` screen pixels, else the picture or locked element under it, or
--- nothing.
+-- around. A tap or a tiny loop selects what lies under the pen
+-- (tap_target), or nothing.
 function Tools:lasso_end(reach)
     self:flush_refresh(now_s())
     local l = self:lasso_cancel()
@@ -186,9 +193,7 @@ function Tools:lasso_end(reach)
     end
     local ids
     if l.x2 - l.x1 < LASSO_TINY and l.y2 - l.y1 < LASSO_TINY then
-        local cx, cy = l.xs[1], l.ys[1]
-        local r = reach / self.view.scale
-        local el = self:element_at(cx, cy, r) or self:picture_at(cx, cy, r)
+        local el = self:tap_target(l.xs[1], l.ys[1], reach)
         ids = el and { el.id } or {}
     else
         local view = self.view

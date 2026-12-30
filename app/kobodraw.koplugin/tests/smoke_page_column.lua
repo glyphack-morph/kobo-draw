@@ -211,6 +211,27 @@ T.case("a stroke on the second page lands in its note in its own units; the firs
     close(c)
 end)
 
+T.case("a tap with the pen key that pans selects on the page under it", function()
+    local c = open(3)
+    local function key_tap(x, y)
+        Env.input.stylus_highlighter_active = true
+        Env.pen_tap(x, y)
+        Env.input.stylus_highlighter_active = false
+        Env.advance(1)
+    end
+    key_tap(380, 320)
+    T.eq(c.note.page.n, 3)
+    T.truthy(c.selection, "page 3's stroke")
+    -- The selection of page 3 does not hold the tap back.
+    key_tap(380, 720)
+    T.eq(c.note.page.n, 4, "page 4 is the active page")
+    T.truthy(c.selection, "page 4's stroke")
+    key_tap(380, 600)
+    T.eq(c.selection, nil, "an empty spot drops it")
+    Env.shows_full_render(c, "after the taps")
+    close(c)
+end)
+
 T.case("eraser and undo act on the page they start on", function()
     local c = open(3)
     T.eq(#c.note.elements, 1, "page 3 has its stroke")
