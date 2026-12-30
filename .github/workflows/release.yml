@@ -16,15 +16,19 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# Only the jobs that publish may write, and what runs here from elsewhere is
+# named by its commit, which nobody can change afterwards.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: server/go.mod
       - name: Install LuaJIT
@@ -33,7 +37,11 @@ jobs:
         working-directory: server
         run: go test ./...
       - name: Fetch KOReader's sha2.lua for the pairing test
-        run: git clone --depth 1 https://github.com/koreader/koreader-base vendor/koreader/base
+        run: |
+          git init -q vendor/koreader/base
+          cd vendor/koreader/base
+          git fetch -q --depth 1 https://github.com/koreader/koreader-base 09de958b84dd760f01a81accb2890a4f9b7bba37
+          git checkout -q FETCH_HEAD
       - name: Plugin tests
         working-directory: app/kobodraw.koplugin
         run: luajit tests/run.lua
@@ -46,8 +54,12 @@ jobs:
   plugin:
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Zip the KOReader plugin without its tests, stamped with the tag, and its checksum
         run: |
           mkdir -p stage dist
@@ -73,7 +85,7 @@ jobs:
           (cd hammerspoon/build && zip -qr ../../dist/KoboDraw.spoon2.zip KoboDraw.spoon2)
       - name: Add the installer
         run: cp install.sh dist/install.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: kobo-draw-plugin
           path: dist/
@@ -86,9 +98,13 @@ jobs:
   hub:
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: server/go.mod
       - name: Cross-build the hub for Apple Silicon and Intel
@@ -103,7 +119,7 @@ jobs:
             rm ../dist/kobodraw-hub
           done
           echo "built $version"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: kobo-draw-hub
           path: dist/
@@ -117,8 +133,12 @@ jobs:
   reader:
     needs: test
     runs-on: macos-26
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Build the handwriting reader for Apple Silicon and Intel, and read a word with it
         run: |
           mkdir -p dist
