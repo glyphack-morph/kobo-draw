@@ -52,6 +52,7 @@ so the client also runs under plain luajit for protocol tests.
 local Book = require("kobodraw.book")
 local Discovery = require("kobodraw.discovery")
 local FileSync = require("kobodraw.file_sync")
+local Ink = require("kobodraw.ink")
 local PairedMacs = require("kobodraw.paired_macs")
 local Protocol = require("kobodraw.protocol")
 local Tls = require("kobodraw.tls")
@@ -970,7 +971,7 @@ function SyncClient:_on_note_change(msg)
     if msg.t == "note" then
         id = type(msg.note) == "table" and type(msg.note.kobodraw) == "table" and msg.note.kobodraw.id
     end
-    if type(id) ~= "string" then
+    if not Ink.valid_file_id(id) then
         return
     end
     if self.live_note(id) then

@@ -125,7 +125,7 @@ function Ink.touchable(el)
     return el.locked ~= true and el.type ~= "image" and Ink.DRAWN[el.type] == true
 end
 
--- True for a file id that can name a picture and its file on disk:
+-- True for an id that can name a file on disk, a picture's or a note's:
 -- letters, digits, dash and underscore, at most 128 of them.
 function Ink.valid_file_id(id)
     return type(id) == "string" and #id <= 128 and id:match("^[%w_%-]+$") ~= nil
