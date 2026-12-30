@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -321,6 +322,59 @@ func TestLivePageEditOutlivesACrash(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the live page's edit is still only in memory")
 		}
+	}
+}
+
+// TestFileEditsAreSavedOnce: edits read from an export file, a note's or a
+// book's, are on disk when the file counts as read, by one save after the
+// last of them and none before. What the hub takes out of a note on its own
+// is saved at once.
+func TestFileEditsAreSavedOnce(t *testing.T) {
+	own, page := note.New("own1", "Board", 1), pageInk("n3", 3, "r1", "r2")
+	putAll(t, own, rectJSON("r1", 10, 5), rectJSON("r2", 20, 5),
+		`{"id":"i1","type":"image","width":4,"height":4,"fileId":"f1","customData":{"kobodraw_role":"screen"},"updated":5}`)
+	h := bookHub(t, true, own, page)
+	var early atomic.Int64
+	h.flusher = newFlusher(func(string) { early.Add(1) })
+	for _, c := range []struct {
+		file string
+		n    *note.Note
+	}{{"own1", own}, {bookFile(page), page}} {
+		if err := h.export(c.file); err != nil {
+			t.Fatal(err)
+		}
+		editCanvas(t, h.exporter.written[c.file].Path, func(els []map[string]any) []map[string]any {
+			for _, el := range els {
+				if id := el["id"].(string); strings.HasSuffix(id, "r1") || strings.HasSuffix(id, "r2") {
+					el["x"] = el["x"].(float64) + 1
+					changedOnMac(el)
+				}
+			}
+			return els
+		})
+		if !readCanvas(h, c.file) {
+			t.Fatalf("%s was not read", c.file)
+		}
+		h.flusher.Wait()
+		if early.Load() != 0 {
+			t.Errorf("%s: %d saves while the edits came in", c.file, early.Load())
+		}
+		saved, err := note.Decode([]byte(readString(t, h.store.Path(c.n.ID()))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range 2 {
+			if got, want := saved.Elements[i].X, c.n.Elements[i].X+1; got != want {
+				t.Errorf("%s: %s on disk at %v, want %v", c.file, saved.Elements[i].ID, got, want)
+			}
+		}
+	}
+	if err := h.removeScreenPictures("own1"); err != nil {
+		t.Fatal(err)
+	}
+	h.flusher.Wait()
+	if early.Load() != 1 {
+		t.Errorf("a screen picture taken out: %d saves, want 1", early.Load())
 	}
 }
 
