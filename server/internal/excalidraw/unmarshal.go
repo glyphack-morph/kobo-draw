@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -18,23 +17,21 @@ type member struct {
 	key, raw []byte
 	// at is the place in Element of the field key names, -1 for none.
 	at int
-	// folded says key is the field's name but for upper and lower case.
-	folded bool
 }
 
 // writtenFor reports whether MarshalJSON writes the field for an element of
 // type k. The others go into Extra.
 func (m member) writtenFor(k Kind) bool {
-	return m.at >= 0 && !m.folded && (m.at <= lastBase || slices.Contains(typeFields[k], string(m.key)))
+	return m.at >= 0 && (m.at <= lastBase || slices.Contains(typeFields[k], string(m.key)))
 }
 
 // UnmarshalJSON reads an element that may hold only the fields the device
 // owns. Missing fields get the defaults for the element's type, and derived
 // fields are recomputed with Normalize. As for any UnmarshalJSON, b must be
-// valid JSON.
+// valid JSON. Of a field that is there twice the last one counts.
 func (e *Element) UnmarshalJSON(b []byte) error {
 	var room [48]member
-	fields, twice, err := members(b, room[:0])
+	fields, err := members(b, room[:0])
 	if err != nil {
 		return err
 	}
@@ -57,10 +54,6 @@ func (e *Element) UnmarshalJSON(b []byte) error {
 		}
 		e.Extra[string(m.key)] = bytes.Clone(m.raw)
 	}
-	mend := true
-	if twice {
-		fields, mend = settle(fields, !kind.Known() && e.Extra != nil)
-	}
 	v := reflect.ValueOf(e).Elem()
 	for _, m := range fields {
 		// A field of another type may have the name of one here, and be
@@ -68,7 +61,7 @@ func (e *Element) UnmarshalJSON(b []byte) error {
 		if m.at < 0 || !kind.Known() && !m.writtenFor(kind) {
 			continue
 		}
-		if whole, ok := wholeNumber(m); ok && mend {
+		if whole, ok := wholeNumber(m); ok {
 			m.raw = whole
 		}
 		if err := setField(v.Field(m.at).Addr().Interface(), m.raw); err != nil {
@@ -79,13 +72,11 @@ func (e *Element) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// members appends the fields of the JSON object b to out. twice reports
-// whether two of them name the same field of Element.
-func members(b []byte, out []member) (_ []member, twice bool, err error) {
+// members appends the fields of the JSON object b to out.
+func members(b []byte, out []member) ([]member, error) {
 	if string(b) == "null" {
-		return nil, false, nil
+		return nil, nil
 	}
-	var seen [64]bool // by place in Element, which has fewer fields
 	r := reader{b: b}
 	ok := r.take('{')
 	for ok && r.peek() == '"' {
@@ -99,13 +90,9 @@ func members(b []byte, out []member) (_ []member, twice bool, err error) {
 			ok = json.Unmarshal(name, &key) == nil
 			m.key = []byte(key)
 		}
-		var exact bool
-		if m.at, exact = fieldAt[string(m.key)]; !exact {
-			m.at, m.folded = foldedAt(string(m.key))
-		}
-		if m.at >= 0 {
-			twice = twice || seen[m.at]
-			seen[m.at] = true
+		var known bool
+		if m.at, known = fieldAt[string(m.key)]; !known {
+			m.at = -1
 		}
 		out = append(out, m)
 		if !r.take(',') {
@@ -113,44 +100,9 @@ func members(b []byte, out []member) (_ []member, twice bool, err error) {
 		}
 	}
 	if !ok || !r.take('}') {
-		return nil, false, errors.New("element: not a JSON object")
+		return nil, errors.New("element: not a JSON object")
 	}
-	return out, twice, nil
-}
-
-// foldedAt finds the field whose name is key but for upper and lower case,
-// which JSON in Go takes as that field too.
-func foldedAt(key string) (int, bool) {
-	for name, at := range fieldAt {
-		if strings.EqualFold(name, key) {
-			return at, true
-		}
-	}
-	return -1, false
-}
-
-// settle says what counts of fields that name a field of Element twice,
-// which no program writes: all of them in turn, or, with redo or when a
-// whole number needs mending, the last of each key, by key. mend says that
-// whole numbers may be mended.
-func settle(fields []member, redo bool) (_ []member, mend bool) {
-	last := slices.Clone(fields)
-	slices.SortStableFunc(last, func(a, b member) int { return bytes.Compare(a.key, b.key) })
-	n := 0
-	for i, m := range last {
-		if i+1 < len(last) && bytes.Equal(m.key, last[i+1].key) {
-			continue
-		}
-		if _, ok := wholeNumber(m); ok {
-			redo = true
-		}
-		last[n] = m
-		n++
-	}
-	if redo {
-		return last[:n], true
-	}
-	return fields, false
+	return out, nil
 }
 
 // wholeNumber returns the value of an integer field written as a float as a
