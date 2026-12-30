@@ -542,6 +542,7 @@ T.case("elements of the Mac the tablet cannot read stay in the open note's file,
     Env.shows_full_render(c, "after the unreadable copy came")
     Env.advance(3)
     T.falsy(c.autosaver.dirty, "saved")
+    T.truthy(c.autosaver:flush(), "and into the note file")
     local doc = codec.decode(store:read_raw(c.note.id))
     local ids = {}
     for _, el in ipairs(doc.elements) do

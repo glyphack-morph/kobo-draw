@@ -13,6 +13,16 @@ so a crash never leaves half a note. Directory listing and folder creation
 are passed in, so this module runs both inside KOReader and under plain
 luajit.
 
+While a note is open and the owner writes, the timed autosave does not write
+the whole file again: it appends what changed to a file of changes,
+<dir>/<id>.excalidraw.changes (save_changes, changes.lua). Every other save
+writes the note file whole and only then removes that file (save), so
+whenever another program can see a note (closed, sleep, USB mode, power off,
+KOReader ended) its file is whole and alone. Only a crash or an empty
+battery leaves a file of changes: load() puts it into the note file, and the
+first use of the folder in a session (_load_index) does that for every note
+that has one, before anything is listed. So nothing else knows of it.
+
 A note file that cannot be loaded (cut short, damaged, saved by a newer
 Draw, or not readable at all) is never written over, renamed over or
 deleted here, except by delete(): list() returns it apart with its last
@@ -24,6 +34,7 @@ A deleted note moves to a second Store in a folder of this one
 ]]
 
 local Book = require("kobodraw.book")
+local Changes = require("kobodraw.changes")
 local DocJson = require("kobodraw.docjson")
 local Excalidraw = require("kobodraw.excalidraw")
 local ImageFiles = require("kobodraw.image_files")
@@ -42,6 +53,10 @@ Store.__index = Store
 
 Store.EXT = ".excalidraw"
 Store.INDEX = ".index.json"
+-- What the name of a note's file of changes has after that of its file.
+Store.CHANGES = ".changes"
+-- The most bytes a file of changes gets before the note is written whole.
+Store.CHANGES_MAX = 1024 * 1024
 -- Extension of a picture's stored copy in the note's picture folder.
 Store.COPY_EXT = "copy"
 
@@ -80,6 +95,10 @@ function Store:path(id)
     return self.dir .. "/" .. id .. Store.EXT
 end
 
+function Store:changes_path(id)
+    return self:path(id) .. Store.CHANGES
+end
+
 -- Where 0.14.0 book.10 and before kept the picture of the page of a page
 -- note of a flowing book: beside the note. fill_page moves it into
 -- the note's pictures folder.
@@ -114,18 +133,21 @@ local function file_size(path)
     return size
 end
 
--- Writes `data` to `path` through a temporary file and a rename. The file
--- is synced to storage before the rename and the folder after it, so a
--- power loss leaves either the old or the new note, never a broken one.
-function Store.write_atomic(path, data)
-    local tmp = path .. ".tmp"
-    local f, err = io.open(tmp, "wb")
+-- Syncs the folder of the file `path`, whose name is new or gone there.
+local function sync_folder(path)
+    if ffi_util.fsyncDirectory then
+        pcall(ffi_util.fsyncDirectory, path)
+    end
+end
+
+-- Writes `data` to a file opened with `mode` and syncs it to storage. A full
+-- disk may only show when the buffered bytes go out, so the write, the
+-- flush and the close must all succeed.
+local function write_file(path, mode, data)
+    local f, err = io.open(path, mode)
     if not f then
         return false, err
     end
-    -- A full disk may only show when the buffered bytes go out, so the
-    -- write, the flush and the close must all succeed before the rename;
-    -- otherwise a cut off file would take the place of the whole note.
     local ok, werr = f:write(data)
     if ok then
         ok, werr = f:flush()
@@ -135,17 +157,28 @@ function Store.write_atomic(path, data)
     end
     local closed, cerr = f:close()
     if not (ok and closed) then
-        os.remove(tmp)
         return false, werr or cerr
+    end
+    return true
+end
+
+-- Writes `data` to `path` through a temporary file and a rename. The file
+-- is synced to storage before the rename and the folder after it, so a
+-- power loss leaves either the old or the new note, never a broken one: a
+-- file that was cut off never takes the place of the whole note.
+function Store.write_atomic(path, data)
+    local tmp = path .. ".tmp"
+    local ok, err = write_file(tmp, "wb", data)
+    if not ok then
+        os.remove(tmp)
+        return false, err
     end
     local renamed, rerr = os.rename(tmp, path)
     if not renamed then
         os.remove(tmp)
         return false, rerr
     end
-    if ffi_util.fsyncDirectory then
-        pcall(ffi_util.fsyncDirectory, path)
-    end
+    sync_folder(path)
     return true
 end
 
@@ -442,8 +475,10 @@ function Store:export(id, dir)
     return nil, "no free file name"
 end
 
--- Loads a note by id. Returns the note, or nil, an error and what kind of
--- failure it is (Messages.note_unreadable says it to the owner):
+-- Loads a note by id. What a crash left in its file of changes is part of it
+-- and goes into the note file at once. Returns the note, or nil, an error
+-- and what kind of failure it is (Messages.note_unreadable says it to the
+-- owner):
 --   missing  there is no such file
 --   open     the file is there but cannot be opened or read
 --   empty    the file is empty
@@ -468,11 +503,19 @@ function Store:load(id, book)
     if not t then
         return nil, tostring(err), "json"
     end
+    local lines, lerr = self:_changes(id)
+    if not lines then
+        return nil, tostring(lerr), "open"
+    end
+    local last = lines[#lines]
     if type(t) == "table" and t.type == "excalidraw" and t.kobodraw == nil then
         self:_load_index()
-        t.kobodraw = Ink.block_of(id, self.summaries[id])
+        t.kobodraw = Ink.block_of(id, self.summaries[id]) or last and last.kobodraw
     end
     local note, derr = Ink.note_from_table(t, self.clock)
+    if note and last then
+        note, derr = Changes.fold(note, t, lines, self.clock)
+    end
     if not note then
         local meta = type(t) == "table" and t.kobodraw
         local format = type(meta) == "table" and tonumber(meta.format)
@@ -482,10 +525,35 @@ function Store:load(id, book)
     if note.book and book and book.link then
         note.book.link = book.link
     end
+    if last then
+        self:save(note)
+    else
+        note.saved = Changes.saved(note, note:sum())
+    end
     return note
 end
 
--- Raw file content of a note, used for snapshots and exports.
+-- The lines of the file of changes of note `id` as documents, the oldest
+-- first; none when there is no such file. A line that a power cut left
+-- unfinished, which only the last can be, is left out. nil and an error when
+-- the file cannot be read.
+function Store:_changes(id)
+    local data, err, code = read_file(self:changes_path(id))
+    if not data and code ~= ENOENT then
+        return nil, err
+    end
+    local out = {}
+    for line in (data or ""):gmatch("[^\n]+") do
+        local t = codec.decode(line)
+        if type(t) == "table" and type(t.changes) == "table" then
+            out[#out + 1] = t
+        end
+    end
+    return out
+end
+
+-- The bytes of a note's file, as another program reads them: of an open note
+-- without its file of changes.
 function Store:read_raw(id)
     return read_file(self:path(id))
 end
@@ -494,10 +562,10 @@ function Store:encode(note)
     return DocJson.encode(note:to_table())
 end
 
--- Writes the note and its index entry. The first save of a note made by
--- new_page never writes over a file that took its id meanwhile from
--- outside Draw. on_save(note), when the owner of the store set it, hears of
--- every note written.
+-- Writes the note whole and its index entry, and removes its file of
+-- changes. The first save of a note made by new_page never writes over a
+-- file that took its id meanwhile from outside Draw. on_save(note), when
+-- the owner of the store set it, hears of every note written.
 function Store:save(note)
     if self.reserved[note.id] and self:exists(note.id) then
         return false, "note id taken"
@@ -509,19 +577,50 @@ function Store:save(note)
     local ok, err = Store.write_atomic(self:path(note.id), data)
     if ok then
         self.reserved[note.id] = nil
-    end
-    -- Before the index is read the first listing finds the note on disk.
-    if ok and self.summaries then
         local s = note:summary()
-        s.size = #data
-        s.modified = self.modified and self.modified(self:path(note.id))
-        self.summaries[note.id] = s
-        self.index_dirty = true
+        note.saved = Changes.saved(note, s.sum)
+        if os.remove(self:changes_path(note.id)) then
+            sync_folder(self:path(note.id))
+        end
+        -- Before the index is read the first listing finds the note on disk.
+        if self.summaries then
+            s.size = #data
+            s.modified = self.modified and self.modified(self:path(note.id))
+            self.summaries[note.id] = s
+            self.index_dirty = true
+        end
     end
     if ok and self.on_save then
         self.on_save(note)
     end
     return ok, err
+end
+
+-- Saves an open note while the owner writes: appends what changed since its
+-- last save to its file of changes. Writes it whole (save) when that file
+-- would pass CHANGES_MAX or is not as this note left it (a write that
+-- failed halfway), and when the note file is not there. The index
+-- entry stays as it is: who asks about an open note asks the note.
+function Store:save_changes(note)
+    local saved, path = note.saved, self:changes_path(note.id)
+    if saved and self:exists(note.id) and (file_size(path) or 0) == saved.bytes then
+        local t = note:to_table()
+        local list = t.elements
+        t.elements, t.changes = Changes.since(saved, list)
+        local line = DocJson.encode(t) .. "\n"
+        if saved.bytes + #line <= Store.CHANGES_MAX and write_file(path, "ab", line) then
+            if saved.bytes == 0 then
+                sync_folder(path)
+            end
+            Changes.remember(saved, list)
+            saved.bytes = saved.bytes + #line
+            if self.on_save then
+                self.on_save(note)
+            end
+            return true
+        end
+    end
+    return self:save(note)
 end
 
 -- Folds a decoded document from the hub into the stored note with the same
@@ -598,9 +697,10 @@ function Store:move(id, to)
     return true
 end
 
--- Moves what belongs to note `id` beside its file, its pictures and the old
--- picture of its page, into the store `to`. A picture that is there
--- already stays: the same file id is the same picture.
+-- Moves what belongs to note `id` beside its file, its pictures, the old
+-- picture of its page and the file of changes of a note that does not load,
+-- into the store `to`. A picture that is there already stays: the same file
+-- id is the same picture.
 function Store:move_parts(id, to)
     local function move(from, target)
         if file_size(target) then
@@ -610,6 +710,7 @@ function Store:move_parts(id, to)
         end
     end
     move(self:old_page_picture(id), to:old_page_picture(id))
+    move(self:changes_path(id), to:changes_path(id))
     local from, target = self:files_dir(id), to:files_dir(id)
     if os.rename(from, target) then
         return
@@ -625,6 +726,7 @@ end
 -- picture of its page.
 function Store:delete(id)
     os.remove(self:old_page_picture(id))
+    os.remove(self:changes_path(id))
     if self.summaries then
         self.summaries[id] = nil
         self.index_dirty = true
@@ -652,7 +754,8 @@ local function count(v)
     return type(v) == "number" and v >= 0 and v < math.huge and v == math.floor(v) and v or nil
 end
 
--- Loads the summary index kept next to the notes, once. A page note of a
+-- Loads the summary index kept next to the notes, once, after putting every
+-- file of changes a crash left into its note file (load). A page note of a
 -- flowing book whose entry is from before ink was tied to words has no
 -- placed, loose and unplaced: unknown until its own layout shows again
 -- (page_notes.lua), so the update costs no reading of every note.
@@ -663,10 +766,7 @@ function Store:_load_index()
     self.summaries = {}
     local data = read_file(self.dir .. "/" .. Store.INDEX)
     local t = data and codec.decode(data)
-    if type(t) ~= "table" then
-        return
-    end
-    for id, s in pairs(t) do
+    for id, s in pairs(type(t) == "table" and t or {}) do
         if type(s) == "table" and type(id) == "string" then
             s.id = id
             -- An entry from before pictures has no files list, one from
@@ -696,6 +796,12 @@ function Store:_load_index()
                 s.modified = nil
             end
             self.summaries[id] = s
+        end
+    end
+    for _, name in ipairs(self.list_dir and self.list_dir(self.dir) or {}) do
+        local id = name:match("^(.+)%.excalidraw%.changes$")
+        if id then
+            self:load(id)
         end
     end
 end
@@ -1081,14 +1187,17 @@ Autosaver writes a note a fixed delay after the last change, never while the
 pen is down, and on demand when the canvas closes. It waits while the pen is
 near, except that changes waiting longer than max_age are saved once the pen
 only hovers, so a pen held over the screen cannot hold off a save for ever.
-A moved view alone is no reason to write the whole note: it goes along with
-the next save or flush.
+These saves write only what changed (Store:save_changes); one on demand
+(flush) writes the note whole, also when nothing changed since the last of
+these. A moved view alone is no reason to write: it goes along with the
+next save or flush.
 ]]
 local Autosaver = {}
 Autosaver.__index = Autosaver
 Store.Autosaver = Autosaver
 
--- opts: store, note, delay (seconds), schedule(seconds, fn), unschedule(fn),
+-- opts: store (a Store; one without save_changes saves whole each time), note,
+-- delay (seconds), schedule(seconds, fn), unschedule(fn),
 -- busy() true while the pen is near, down() true while it touches (busy by
 -- default), max_age (seconds, or nil for no limit), now() seconds (os.time
 -- by default).
@@ -1133,7 +1242,7 @@ function Autosaver:run()
         self.schedule(0.5, self.task)
         return
     end
-    self:flush()
+    self:flush(true)
 end
 
 -- True when unsaved changes wait longer than max_age and the pen does not
@@ -1142,17 +1251,20 @@ function Autosaver:overdue()
     return self.dirty and self.max_age ~= nil and self.now() - self.dirty_since > self.max_age and not self.down()
 end
 
--- Saves now if anything changed or the view moved. Returns true when the
--- note is on disk, or has nothing to write (Store:unwritten), else nil and
--- why the save failed (Store:save).
-function Autosaver:flush()
+-- Saves now, whole, if anything changed or the view moved since the note was
+-- last written whole; with `changes_only`, for the timed saves, only what
+-- changed. Returns true when the note is on disk, or has nothing to write
+-- (Store:unwritten), else nil and why the save failed (Store:save).
+function Autosaver:flush(changes_only)
     self.unschedule(self.task)
-    if not (self.dirty or self.moved) then
+    local saved = self.note.saved
+    if not (self.dirty or self.moved or (not changes_only and saved and saved.bytes > 0)) then
         return true
     end
     local ok, err = true, nil
     if not (self.store.unwritten and self.store:unwritten(self.note)) then
-        ok, err = self.store:save(self.note)
+        local save = changes_only and self.store.save_changes or self.store.save
+        ok, err = save(self.store, self.note)
     end
     if ok then
         self.dirty, self.moved = false, false
@@ -1160,13 +1272,13 @@ function Autosaver:flush()
     return ok, err
 end
 
--- Saves at once, the pen near or not, when the save is overdue (see
--- overdue); the canvas asks when the pen lifts.
+-- Saves what changed at once, the pen near or not, when the save is overdue
+-- (see overdue); the canvas asks when the pen lifts.
 function Autosaver:flush_if_overdue()
     if not self:overdue() then
         return false
     end
-    return self:flush()
+    return self:flush(true)
 end
 
 return Store

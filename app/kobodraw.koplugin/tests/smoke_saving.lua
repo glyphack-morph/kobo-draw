@@ -24,6 +24,8 @@ local Canvas = require("kobodraw.canvas_widget")
 local Cards = require("kobodraw.cards")
 local Event = require("ui/event")
 local Ink = require("kobodraw.ink")
+local Store = require("kobodraw.store")
+local codec = require("kobodraw.jsoncodec")
 
 local plugin = KoboDraw:new{}
 local store = plugin.shared.store
@@ -32,11 +34,16 @@ local function canvas()
     return Canvas.current()
 end
 
--- The ids of the elements in the note's file, and whether each element of
--- the open note is among them.
-local function all_on_disk(c)
+-- True while the note has a file of changes beside its file.
+local function has_changes(c)
+    local f = io.open(store:changes_path(c.note.id), "rb")
+    return f ~= nil and f:close()
+end
+
+-- Whether each element of the open note is among `elements`.
+local function holds(elements, c)
     local saved = {}
-    for _, el in ipairs(assert(store:load(c.note.id)).elements) do
+    for _, el in ipairs(elements) do
         saved[el.id] = true
     end
     for _, el in ipairs(c.note.elements) do
@@ -45,6 +52,15 @@ local function all_on_disk(c)
         end
     end
     return true
+end
+
+-- Whether the note's file, as another program reads it, holds all of the
+-- open note, with no file of changes beside it.
+local function all_on_disk(c)
+    if has_changes(c) then
+        return false, "changes beside the note file"
+    end
+    return holds(codec.decode(store:read_raw(c.note.id)).elements, c)
 end
 
 -- What KOReader's poweroff and reboot actions send to every widget before
@@ -128,16 +144,80 @@ end)
 
 -- Runs fn and returns how often a note was written to disk meanwhile.
 local function saves(fn)
-    local store = plugin.shared.store
-    local save, n = store.save, 0
-    store.save = function(...)
-        n = n + 1
-        return save(...)
+    local n = 0
+    for _, name in ipairs({ "save", "save_changes" }) do
+        store[name] = function(...)
+            n = n + 1
+            return Store[name](...)
+        end
     end
     fn()
-    store.save = save
+    store.save, store.save_changes = nil, nil
     return n
 end
+
+T.case("a pause of the pen writes only what changed; whatever else saves leaves the note file whole and alone", function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    local y, synced = 100, 0
+    local ffi_util = require("ffi/util")
+    ffi_util.fsyncOpenedFile = function() synced = synced + 1 end
+    local function write_on()
+        local before = store:read_raw(c.note.id)
+        y, synced = y + 20, 0
+        Env.stroke({ 100, y, 150, y + 5, 200, y })
+        Env.advance(3)
+        T.falsy(c.autosaver.dirty, "saved")
+        T.eq(synced, 1, "synced to storage")
+        T.truthy(has_changes(c), "to the file of changes")
+        T.truthy(store:read_raw(c.note.id) == before, "and not to the note file")
+    end
+    local function send(name)
+        return function() Env.UIManager:broadcastEvent(Event:new(name)) end
+    end
+    for label, save in pairs({
+        ["USB mode, restart, KOReader's timer"] = send("FlushSettings"),
+        ["sleep"] = send("Suspend"),
+        ["the notes are sent"] = function() T.truthy(c:finish_notes()) end,
+        ["KOReader's menu"] = function() c:open_koreader_ui(function() end) end,
+        ["a text is typed"] = function()
+            c:open_text_dialog(10, 10)
+            Env.UIManager:close(Env.top())
+        end,
+    }) do
+        write_on()
+        write_on()
+        save()
+        T.truthy(all_on_disk(c), label)
+    end
+    write_on()
+    power_off()
+    ffi_util.fsyncOpenedFile = nil
+    T.truthy(all_on_disk(c), "power off")
+    close_all()
+    Env.check_errors()
+end)
+
+T.case("KOReader dies while the owner writes: the next session has all of it, and so has a canvas that goes on", function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    Env.stroke({ 100, 200, 150, 220 })
+    Env.advance(3)
+    Env.stroke({ 100, 300, 150, 320 })
+    Env.advance(3)
+    T.truthy(has_changes(c))
+    local later = Store.new{ dir = store.dir, list_dir = store.list_dir, clock = store.clock, modified = store.modified }
+    T.truthy(holds(assert(later:load(c.note.id)).elements, c))
+    T.truthy(all_on_disk(c), "its first look made the note file whole")
+    Env.stroke({ 100, 400, 150, 420 })
+    Env.advance(3)
+    T.truthy(holds(assert(store:load(c.note.id)).elements, c))
+    close_all()
+    T.truthy(all_on_disk(c))
+    Env.check_errors()
+end)
 
 T.case("the first stroke after a quiet minute is not saved under the pen", function()
     plugin:new_note()
@@ -218,8 +298,10 @@ T.case("a pen hovering after a stroke cannot hold off its save for ever", functi
     end
     T.truthy(saved_at, "saved while the pen hovered")
     T.truthy(saved_at < 35, "within the 30 seconds of a stale save: " .. tostring(saved_at))
-    T.truthy(all_on_disk(c))
+    T.truthy(has_changes(c), "as what changed")
+    T.truthy(holds(assert(store:load(c.note.id)).elements, c))
     close_all()
+    T.truthy(all_on_disk(c))
     Env.check_errors()
 end)
 
