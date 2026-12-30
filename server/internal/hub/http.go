@@ -75,10 +75,21 @@ func bearer(r *http.Request) string {
 	return strings.TrimSpace(token)
 }
 
+// contentPolicy is what the live page may use, which holds the local token:
+// scripts, fonts and connections of the hub only. Excalidraw needs the
+// rest: styles it makes, pictures as data, fonts cut down in a worker, and
+// frames for the web pages in a drawing, which cannot see the page. The
+// host of the WebSocket is added at the end: not every browser takes 'self'
+// for ws:.
+const contentPolicy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; frame-src https:; " +
+	"frame-ancestors 'none'; base-uri 'none'; object-src 'none'; connect-src 'self' data: blob: ws://"
+
 // guard checks every request before it reaches next: the Host must name
 // this Mac on the hub's port, an Origin must be a page of this hub, and
 // /api routes need the local token. Go's cross-origin protection also
-// rejects unsafe requests from other sites.
+// rejects unsafe requests from other sites. The browser is told to run and
+// load nothing but the hub's own files (contentPolicy).
 func (h *Hub) guard(next http.Handler) http.Handler {
 	inner := http.NewCrossOriginProtection().Handler(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -87,6 +98,8 @@ func (h *Hub) guard(next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, "host not allowed")
 			return
 		}
+		w.Header().Set("Content-Security-Policy", contentPolicy+r.Host)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if origin := r.Header.Get("Origin"); origin != "" && !isLocalOrigin(origin, port) {
 			writeError(w, http.StatusForbidden, "origin not allowed")
 			return

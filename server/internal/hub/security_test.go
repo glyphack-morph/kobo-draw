@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,6 +23,7 @@ import (
 
 	"kobodraw/internal/auth"
 	"kobodraw/internal/protocol"
+	"kobodraw/web"
 )
 
 // A web page can send a no-cors POST to the tablet port whose body holds
@@ -166,6 +170,50 @@ func TestHTTPChecksHostOriginAndToken(t *testing.T) {
 	resp.Body.Close()
 	if resp.Header.Get("Access-Control-Allow-Origin") != "" {
 		t.Error("CORS header sent")
+	}
+}
+
+// TestPageTakesNothingFromTheInternet reads the two pages, which hold the
+// local token: they name no other site, and the browser is told to allow
+// none, nor a script written into the page.
+func TestPageTakesNothingFromTheInternet(t *testing.T) {
+	h := startHub(t)
+	for path, holds := range map[string]string{
+		"/":                          `<script type="module" src="app.js"></script>`,
+		"/edit.html":                 `<script type="module" src="edit.js"></script>`,
+		"/app.js":                    `"./excalidraw/excalidraw.js"`,
+		"/edit.js":                   `"./excalidraw/excalidraw.js"`,
+		"/excalidraw/excalidraw.js":  "",
+		"/excalidraw/mermaid.js":     "",
+		"/excalidraw/excalidraw.css": "fonts/Assistant/Assistant-Regular.woff2",
+		"/excalidraw/fonts/Assistant/Assistant-Regular.woff2": "",
+	} {
+		code, header, body := h.get(t, h.base+path)
+		if code != http.StatusOK || !strings.Contains(string(body), holds) {
+			t.Errorf("%s: %d, does not hold %q", path, code, holds)
+		}
+		policy := header.Get("Content-Security-Policy")
+		if !strings.Contains(policy, "default-src 'self'; script-src 'self' 'wasm-unsafe-eval';") || header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: headers %v", path, header)
+		}
+		if !strings.HasPrefix(path, "/excalidraw/") && strings.Contains(string(body), "https://") {
+			t.Errorf("%s names another site", path)
+		}
+	}
+	// Each file the scripts load is there, but for the other languages.
+	imports := regexp.MustCompile(`(?:from|import)\s?\(?"(\.\.?/[^"]+)"`)
+	scripts, _ := fs.Glob(web.FS, "excalidraw/*.js")
+	for _, script := range scripts {
+		b, _ := fs.ReadFile(web.FS, script)
+		for _, m := range imports.FindAllStringSubmatch(string(b), -1) {
+			file := path.Join("excalidraw", m[1])
+			if strings.HasPrefix(file, "excalidraw/locales/") && !strings.HasPrefix(file, "excalidraw/locales/en-") {
+				continue
+			}
+			if _, err := fs.Stat(web.FS, file); err != nil {
+				t.Errorf("%s loads %s, which is not there", script, file)
+			}
+		}
 	}
 }
 

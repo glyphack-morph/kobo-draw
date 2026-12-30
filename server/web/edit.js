@@ -1,8 +1,6 @@
 // Edit copy: loads one note document from the hub into a normal,
 // editable Excalidraw. Nothing is sent back to the hub or the tablet.
-import React from "react";
-import { createRoot } from "react-dom/client";
-import { Excalidraw } from "@excalidraw/excalidraw";
+import { React, createRoot, Excalidraw } from "./excalidraw/excalidraw.js";
 import { readToken, replaceToken, askToken, api, TokenError } from "./token.js";
 
 const id = new URLSearchParams(location.search).get("note");

@@ -103,8 +103,15 @@ Rules that keep pairing from being abused:
 - Pairing must be opened on the Mac first, with kobodraw-hub pair or Pair a tablet in the KoboDraw panel. It then stays open for 3 minutes. A pairing, a decline or a request that times out closes it again. A request while it is not open is refused at once with the reason not_armed: no prompt on the Mac, no failed try, nothing else about the hub's state.
 - One request at a time, at most one prompt a minute.
 - After 3 requests in a row that are declined, time out, have the wrong code or whose tablet went away after the Mac was asked, pairing closes for 10 minutes. Opening pairing then fails and says how long it stays closed. Restarting the hub opens it again.
-- After 5 failed connections from one address within a minute, the hub ignores that address for a minute. Every failure is logged. A pair request refused before it opens (not_armed, busy, wait, closed) is logged too but does not count, so tapping Pair again on the tablet never gets it ignored; a request that opened and did not pair does count. Up to 0.12.4 those refusals counted, so 5 taps before pairing was opened on the Mac shut the tablet out for a minute, its stroke connection too.
+- After 5 failed connections from one address within a minute, the hub ignores that address for a minute. Every failure is logged, and the start of such a minute. A pair request refused before it opens (not_armed, busy, wait, closed) is logged at most once a minute and does not count, so tapping Pair again on the tablet never gets it ignored; a request that opened and did not pair does count. Up to 0.12.4 those refusals counted, so 5 taps before pairing was opened on the Mac shut the tablet out for a minute, its stroke connection too.
 - Deleting hub-cert.pem and hub-key.pem from the data folder makes a new certificate on the next start. Every tablet then has to pair again.
+
+### If the Kobo is lost
+
+The Kobo keeps its token, and the app password of the mail account when Share by email is set up, as plain text in koreader/settings/kobodraw.lua: anyone who plugs it into a computer can read them. The token works only on the network the Mac is on, and gives all notes and their pictures.
+
+1. Forget the tablet: Forget in the KoboDraw panel, or `kobodraw-hub forget NAME`. Its token stops working at once.
+2. Revoke the app password at your mail provider. An account that is only for these mails keeps your own mail out of reach.
 
 ## The live page
 
@@ -118,7 +125,7 @@ Open it with Live page in the KoboDraw panel, or start the hub with -open. Both 
 - Edit copy opens the note in a normal, editable Excalidraw. Changes there never go back to the tablet. Use the Excalidraw menu to save them as a file.
 - .excalidraw and .svg download the current note.
 
-The page loads Excalidraw from esm.sh, so the Mac needs internet access the first time the page opens. Code from esm.sh runs inside the page and could read its saved key, so this trusts esm.sh.
+Excalidraw and React come from the hub itself (web/excalidraw, made by excalidraw/build.sh), so the page works without internet, and the hub tells the browser to run nothing else: other code could read the saved key. Two things stay out for their size: the other languages of Excalidraw's menus, and its hand font for Chinese and Japanese, which the system's own font stands in for.
 
 The page only works on this Mac. Port 8787 is not on the network.
 

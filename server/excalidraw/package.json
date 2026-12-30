@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "description": "What the live page needs from npm; build.sh puts it in ../web/excalidraw",
+  "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

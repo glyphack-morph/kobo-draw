@@ -3,7 +3,8 @@ package web
 
 import "embed"
 
-// FS holds the page files.
+// FS holds the page files, with Excalidraw and React in the folder
+// excalidraw, which server/excalidraw/build.sh makes.
 //
-//go:embed *.html *.js *.css
+//go:embed *.html *.js *.css excalidraw
 var FS embed.FS
