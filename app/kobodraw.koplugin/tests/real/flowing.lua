@@ -299,6 +299,24 @@ local function main(ui)
         alone:free()
     end)
 
+    T.case("a page in a font nobody knows leaves the other pages their words, and a page's words are looked for once", function()
+        local PageBackdrop = require("kobodraw.page_backdrop")
+        local big = Blitbuffer.new(math.floor(SW * 1.5), math.floor(SH * 1.5), Screen.bb:getType())
+        local function words(n)
+            local b = PageBackdrop.new{ document = ui.document, page = n, w = SW, h = SH }
+            local t0 = time.monotonic()
+            b:render(1.5, 0, 0, big)
+            note(string.format("page %d: %d of %d words, %.1f ms", n, #b.words, b.words.all, ms(t0)))
+            return b.words
+        end
+        local last = words(ui.document:getPageCount())
+        T.truthy(last.all > 20 and #last < 0.1 * last.all, "the last chapter is in the reader's font")
+        local next_page = words(START + 1)
+        T.truthy(#next_page >= 0.95 * next_page.all, "words left a picture")
+        T.eq(words(START + 1), next_page, "looked for again")
+        big:free()
+    end)
+
     T.case("Sharp book text when zoomed, on Clean: stretched after a zoom, sharp with a tap on Clean", function()
         settings:set("page_notes", "column")
         settings:set("page_text", "clean")

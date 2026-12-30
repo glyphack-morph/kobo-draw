@@ -333,6 +333,7 @@ T.case("a flowing book: the highlights that reach onto the page, the part on it;
         return out
     end
     ui.document._document = cre
+    function ui.document:getPosFromXPointer(xp) return cre:getPosFromXPointer(xp) end
     local before = item("/y100", "/y140", { datetime = "a" })
     local over_break = item("/y760", "/y820", { datetime = "b" })
     local after = item("/y1700", "/y1720", { datetime = "c" })

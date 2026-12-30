@@ -6,13 +6,14 @@ picture and the XHTML are written by hand, stored without compression.
   MakeEpub.write(path, identifiers, css)   writes the file; identifiers:
                          the dc:identifier elements after its own, css:
                          rules after its own, if any
-  MakeEpub.CHAPTERS      the chapters: { title, paragraphs, linear }
+  MakeEpub.CHAPTERS      the chapters: { title, paragraphs, linear, font }
 
 Six chapters in the spine, a heading each and enough plain text for some
 50 screen pages on the Libra Colour at KOReader's default font size; the
 third holds one picture and a footnote link, the fifth is a long chapter
 (about a third of the book), the last is out of the reading order
-(linear="no", a hidden flow when KOReader hides those). Every paragraph
+(linear="no", a hidden flow when KOReader hides those) and in a font of its
+own, one KOReader has but the reader does not use. Every paragraph
 starts with its own words ("Chapter 2, paragraph 5.") so a test can tell
 where a word comes from. Deterministic: the same bytes every time.
 
@@ -40,7 +41,7 @@ MakeEpub.CHAPTERS = {
     { title = "A Picture of the Quay", paragraphs = 22, picture = true, footnote = true },
     { title = "Letters", paragraphs = 22 },
     { title = "The Long Winter", paragraphs = 70 },
-    { title = "Notes Outside the Reading Order", paragraphs = 6, linear = false },
+    { title = "Notes Outside the Reading Order", paragraphs = 6, linear = false, font = "Noto Sans" },
 }
 
 -- A fixed pseudo random sequence (LCG), so the text is the same each run.
@@ -82,7 +83,7 @@ local function chapter(c, ch)
     return '<?xml version="1.0" encoding="utf-8"?>\n'
         .. '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">\n'
         .. '<head><title>' .. ch.title .. '</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n'
-        .. '<body>\n' .. table.concat(body, "\n") .. '\n</body></html>\n'
+        .. (ch.font and '<body style="font-family: \'' .. ch.font .. '\'">\n' or '<body>\n') .. table.concat(body, "\n") .. '\n</body></html>\n'
 end
 
 -- CRC-32 (zip, PNG) and Adler-32 (zlib).

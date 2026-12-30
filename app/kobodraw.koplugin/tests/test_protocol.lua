@@ -51,7 +51,22 @@ T.case("line reader joins chunks and splits lines", function()
     T.same(r:feed('{"t":"wel'), {})
     T.same(r:feed('come"}\n{"t":"ack"}\r\n\n{"t'), { '{"t":"welcome"}', '{"t":"ack"}' })
     T.same(r:feed('":"x"}\n'), { '{"t":"x"}' })
-    T.eq(r.buf, "")
+    T.eq(r.size, 0)
+end)
+
+T.case("a line of a megabyte in small pieces is copied once, not at every piece", function()
+    local r, piece = P.LineReader.new(), string.rep("x", 4096)
+    collectgarbage()
+    collectgarbage("stop")
+    local before = collectgarbage("count")
+    for _ = 1, 256 do r:feed(piece) end
+    T.eq(r.size, 256 * 4096)
+    local lines = r:feed("\r\n")
+    local kb = collectgarbage("count") - before
+    collectgarbage("restart")
+    T.eq(#lines, 1)
+    T.eq(#lines[1], 256 * 4096)
+    T.truthy(kb < 5 * 1024, "garbage: " .. math.floor(kb) .. " KB")
 end)
 
 T.case("line reader rejects a runaway line", function()

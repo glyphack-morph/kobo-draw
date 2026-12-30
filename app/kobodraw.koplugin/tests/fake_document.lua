@@ -337,6 +337,7 @@ function FakeDocument.flowing(opts)
         local r = FakeDocument.flowing_rects(n, book().size, screen:getWidth(), screen:getHeight())[2 * i + j - 2]
         return n * 1000 + r[2], r[1], n * 1000 + r[2] + r[4]
     end
+    function doc:getPosFromXPointer(p) return cre:getPosFromXPointer(p) end
     -- CreDocument:getPageFromXPointer: the page an xpointer is on.
     function doc:getPageFromXPointer(p)
         return (parse(p))

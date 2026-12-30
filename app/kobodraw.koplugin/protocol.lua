@@ -8,6 +8,7 @@ time is always passed in as seconds.
 
 local Excalidraw = require("kobodraw.excalidraw")
 local Geometry = require("kobodraw.geometry")
+local DocJson = require("kobodraw.docjson")
 local codec = require("kobodraw.jsoncodec")
 
 local round = Geometry.round
@@ -78,51 +79,61 @@ function Protocol.put_file_line(note_id, file_id, mime, size, token)
         token = token }) .. "\n"
 end
 
--- One message as a single NDJSON line, newline included.
+-- One message as a single NDJSON line, newline included. A whole note goes out
+-- with the JSON its elements were saved with (docjson.lua).
 function Protocol.encode_line(msg)
+    if msg.t == "note" then
+        return '{"t":"note","note":' .. DocJson.encode(msg.note) .. "}\n"
+    end
     return codec.encode(msg) .. "\n"
 end
 
 --[[
-LineReader collects received bytes and hands back complete lines.
+LineReader collects received bytes and hands back complete lines. A whole
+note is one line of some MB that comes in hundreds of pieces, so the pieces
+are kept apart until its end is there (size: their bytes together): joining
+each to the ones before copies the line every time, and that garbage grows
+faster than LuaJIT collects it.
 ]]
 local LineReader = {}
 LineReader.__index = LineReader
 Protocol.LineReader = LineReader
 
 function LineReader.new(max_line)
-    return setmetatable({ buf = "", max_line = max_line or Protocol.MAX_LINE }, LineReader)
+    return setmetatable({ pieces = {}, size = 0, max_line = max_line or Protocol.MAX_LINE }, LineReader)
 end
 
 -- Adds a chunk and returns the list of complete non empty lines. Returns
 -- nil and an error when a line grows past the limit.
 function LineReader:feed(chunk)
-    local lines = {}
-    if chunk and chunk ~= "" then
-        self.buf = self.buf .. chunk
-    end
-    local start = 1
-    while true do
-        local nl = self.buf:find("\n", start, true)
+    local lines, start = {}, 1
+    chunk = chunk or ""
+    while start <= #chunk do
+        local nl = chunk:find("\n", start, true)
+        local piece = chunk:sub(start, nl and nl - 1)
+        self.pieces[#self.pieces + 1], self.size = piece, self.size + #piece
         if not nl then
             break
         end
-        local line = self.buf:sub(start, nl - 1):gsub("\r$", "")
+        local line = table.concat(self.pieces)
+        self:reset()
+        if line:sub(-1) == "\r" then
+            line = line:sub(1, -2)
+        end
         if line ~= "" then
             lines[#lines + 1] = line
         end
         start = nl + 1
     end
-    self.buf = self.buf:sub(start)
-    if #self.buf > self.max_line then
-        self.buf = ""
+    if self.size > self.max_line then
+        self:reset()
         return nil, "line too long"
     end
     return lines
 end
 
 function LineReader:reset()
-    self.buf = ""
+    self.pieces, self.size = {}, 0
 end
 
 --[[

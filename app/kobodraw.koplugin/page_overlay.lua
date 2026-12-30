@@ -29,7 +29,8 @@ A flowing book (flowing_page.lua) shows one page in page mode, drawn at
 its place has zoom 1 and its page is the view's size. Only the notes of
 the layout shown are painted (Store:book_pages); in scroll mode, with two
 pages side by side and while KOReader lays the book out again no page
-shows (FlowingPage.unready), so no ink is painted then.
+shows (FlowingPage.unready), so no ink is painted then, nor on a PDF shown
+reflowed.
 
 Notes of another layout. A note of another layout whose page block has
 an anchor (where its page was in the text, book.lua) is placed on the
@@ -359,7 +360,7 @@ end
 
 function Overlay:paint(bb, x, y)
     local book = self.book()
-    local places = book and PageOverlay.places(self.view, x, y) or {}
+    local places = book and not Highlights.reflowed(self.ui.document) and PageOverlay.places(self.view, x, y) or {}
     local keep = {}
     if places[1] then
         local document = self.ui.document

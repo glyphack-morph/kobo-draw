@@ -1284,7 +1284,7 @@ function SyncClient:_run_round(open_timeout)
         local now, connector = self.now(), self.connector
         -- What changes when the round gets on. Other lines of the hub, such as
         -- changes being made on the Mac, do not count: they may never end.
-        round.longest = math.max(round.longest, #self.reader.buf)
+        round.longest = math.max(round.longest, self.reader.size)
         local seen = table.concat({ self.state, connector and connector.stage or "", self.out.bytes, round.answers,
             round.longest, self.files:pending() }, " ")
         if seen ~= before or self.welcome and not self.busy() then

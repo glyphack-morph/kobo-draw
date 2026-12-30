@@ -290,10 +290,10 @@ function PageBackdrop:draw_words(page, zoom, x, y, bb)
         return false
     end
     local ok, err = pcall(function()
-        self.words = self.words or PageWords.find(self.document, self.page, page())
+        self.words = self.words or PageWords.find(self.document, self.page, page)
         bb:fill(Blitbuffer.COLOR_WHITE)
-        if self.words.rest then
-            PageBackdrop.scale_part(page(), zoom, x, y, bb, self.words.rest)
+        for _, part in ipairs(self.words.rest) do
+            PageBackdrop.scale_part(page(), zoom, x, y, bb, part)
         end
         PageWords.paint(self.words, zoom, x, y, bb)
     end)

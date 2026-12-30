@@ -25,15 +25,15 @@ Finding them (find), once per page:
   line; the box's height itself grows with the line spacing.
 - With a heavier weight, other kerning or a font of the book, letters stand
   elsewhere than HarfBuzz puts them: crengine is asked where each one is.
-- What is left of the page without these words (rest) says how much of the
-  picture is needed: none of it on a page of text.
+- What is left of the page without these words (rest) says which parts of the
+  picture are needed: next to none on a page of text.
 
 Drawing them (paint), once per zoom: every letter from FreeType at the
 size nearest to the zoom's, as far apart as on the page.
 
 crengine calls run inside FlowingPage.on_page, which goes to the page and
-back. The fonts are kept for the book open, the words by the caller, with
-their page.
+back. The fonts and the words of the last pages are kept for the book open, as
+long as its layout stays.
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -48,7 +48,8 @@ local PageWords = {}
 -- The most a word may differ from the reader's page to be drawn: 0 is the
 -- same pixels, 1 no ink in common. Under SURE nothing better is looked for.
 local LIMIT, SURE = 0.1, 0.06
--- The limit where letters stand between two pixels: here they never do.
+-- The limit where letters stand between two pixels, which here they never do,
+-- and for a word whose font is known: one of two letters has little ink.
 local LIMIT_BETWEEN = 0.14
 -- The size words are laid out at; positions are in parts of the font size.
 local EM = 1000
@@ -59,8 +60,17 @@ local SHIFT = 2
 -- How far right of its box's edge a word may start: crengine moves one whose
 -- first letter leans out to the left.
 local STARTS = { 0, 1, 2, 3, -1 }
--- How many words of one box height are tried for the size of a font.
+-- How many words of a text node, all in one font as they are, are tried before
+-- the node is left a picture; and how many of one box height and page for the
+-- size of a font the tags do not speak for.
 local TRIES = 3
+-- After this many pages in a row with next to no word in a font known here, no
+-- more are looked for in this layout: looking in vain takes the longest.
+local MOST_VAIN = 3
+-- The words of this many pages are kept.
+local MOST_PAGES = 12
+-- What is left of the page this close together, in rows, is scaled in one go.
+local BAND_GAP = 8
 -- The pictures of letters of this many sizes are kept, all fonts together.
 local MOST_SIZES = 60
 -- A word that differs this much where it should look best is not in this font.
@@ -126,8 +136,10 @@ function Fonts.new(document)
     local cre = require("libs/libkoreader-cre")
     local c = document.configurable or {}
     -- known: the size and the line, { size, base }, of the words of one font
-    -- and box height; was: the font the last word with a guess was in, by it.
-    local self = setmetatable({ files = {}, laid = {}, sizes = {}, count = 0, known = {}, was = {} }, Fonts)
+    -- and box height; was: the font the last word with a guess was in, by it;
+    -- pages: what find gave, the last page last; vain: see MOST_VAIN.
+    local self = setmetatable({ files = {}, laid = {}, sizes = {}, count = 0, known = {}, was = {}, pages = {},
+        vain = 0 }, Fonts)
     local heavier = 100 * (tonumber(c.font_base_weight) or 0)
     for f, family in ipairs({ document:getFontFace(), document.monospace_font }) do
         local weights = cre.getFontFaceAvailableWeights and cre.getFontFaceAvailableWeights(family) or {}
@@ -373,20 +385,19 @@ local function mismatch(fonts, page, w, i, glyphs, size, base, start)
 end
 
 -- Finds the words of page n that can be drawn sharp, crengine on it.
-local function find(cre, document, n, page)
-    local fonts = Fonts.of(document)
+local function find(cre, fonts, n, page)
     local known, was = fonts.known, fonts.was
-    local words = fonts.useless and {} or words_of(cre, n)
+    local words = fonts.vain >= MOST_VAIN and {} or words_of(cre, n)
     -- How many words of one font and box height were tried for their size.
     local out, tried = {}, {}
 
     -- Word w in font i when it looks there as on the page: true, with what
-    -- paint needs written into it.
-    local function fits(w, i, glyphs, width)
+    -- paint needs written into it. `sure`: its text node is in that font.
+    local function fits(w, i, glyphs, width, sure)
         local key = i .. ":" .. w.h
         local font, near = fonts.laid[i], floor(w.w / width + 0.5)
         local at = known[key]
-        if not at and (tried[key] or 0) >= TRIES or near < 1
+        if not at and i ~= w.guess and (tried[key] or 0) >= TRIES or near < 1
                 or at and i ~= w.guess and abs(width * at.size - w.w) > max(8, 0.1 * w.w) then
             return false
         end
@@ -420,7 +431,7 @@ local function find(cre, document, n, page)
                     try(best.size, best.base, start)
                 end
             end
-            return best.score <= fonts.limit
+            return best.score <= (sure and LIMIT_BETWEEN or fonts.limit)
         end
         local good = look()
         if not good and (i == w.guess or i > BOOKS_OWN) then
@@ -451,33 +462,53 @@ local function find(cre, document, n, page)
         return good
     end
 
-    -- The widest first: they say the size best.
-    table.sort(words, function(a, b) return a.w > b.w end)
-    for _, w in ipairs(words) do
+    -- The font of each text node, or how many of its words fit none.
+    local font_of, missed = {}, {}
+    local function in_font(w, i, sure)
+        local glyphs, width
+        if fonts.files[i] then
+            glyphs, width = fonts:lay(i, w.text)
+        end
+        if glyphs and fits(w, i, glyphs, width, sure) then
+            font_of[w.node] = i
+            out[#out + 1] = w
+            return true
+        end
+    end
+    local function in_any(w)
         -- What the last word with this guess turned out to be in, the guess,
         -- then the others.
-        for i = -1, #fonts.files do
-            i = i == -1 and (was[w.guess] or w.guess) or i == 0 and w.guess or i
-            local glyphs, width
-            if fonts.files[i] then
-                glyphs, width = fonts:lay(i, w.text)
-            end
-            if glyphs and fits(w, i, glyphs, width) then
-                out[#out + 1] = w
-                break
+        local last, first = was[w.guess], w.guess
+        if last and in_font(w, last) or first ~= last and in_font(w, first) then
+            return true
+        end
+        for i = 1, #fonts.files do
+            if i ~= last and i ~= first and in_font(w, i) then
+                return true
             end
         end
     end
+    -- The widest first: they say font and size best.
+    table.sort(words, function(a, b) return a.w > b.w end)
+    for _, w in ipairs(words) do
+        local i, misses = font_of[w.node], missed[w.node] or 0
+        if i then
+            in_font(w, i, true)
+        elseif misses < TRIES and not in_any(w) then
+            missed[w.node] = misses + 1
+        end
+    end
     fonts.scratch = nil
-    -- Looking for words in vain takes the longest: once for this layout.
-    fonts.useless = fonts.useless or #words > 20 and #out < #words / 2
+    if #words > 20 then
+        fonts.vain = #out < #words / 10 and fonts.vain + 1 or 0
+    end
     out.fonts, out.all = fonts, #words
     return out
 end
 
--- What is left of the page (8 bit) without the words: the rect { x1, y1, x2,
--- y2 } round it, or nil. The words go from the page. A letter may lean a
--- little out of its word's box.
+-- What is left of the page (8 bit) without the words: rects { x1, y1, x2, y2 }
+-- from top to bottom, BAND_GAP or more apart. The words go from the page. A
+-- letter may lean a little out of its word's box.
 local function rest_of(page, words)
     local W, H = page:getWidth(), page:getHeight()
     for _, w in ipairs(words) do
@@ -486,28 +517,48 @@ local function rest_of(page, words)
         page:paintRect(x, y, min(W, w.x + w.w + lean) - x, min(H, w.y + w.h) - y, Blitbuffer.COLOR_WHITE)
     end
     -- Four pixels at a time.
-    local x1, y1, x2, y2 = W, nil, 0, 0
+    local rest = {}
     for y = 0, H - 1 do
         local row = ffi.cast(uint32pt, ffi.cast(uint8pt, page.data) + y * tonumber(page.stride))
+        local x1, x2 = W, 0
         for x = 0, floor(W / 4) - 1 do
             if row[x] ~= 0xFFFFFFFF then
-                x1, x2, y1, y2 = min(x1, 4 * x), max(x2, 4 * x + 4), y1 or y, y + 1
+                x1, x2 = min(x1, 4 * x), 4 * x + 4
             end
         end
+        if x2 > 0 then
+            local last = rest[#rest]
+            if not last or y - last[4] >= BAND_GAP then
+                last = { W, y, 0, 0 }
+                rest[#rest + 1] = last
+            end
+            last[1], last[3], last[4] = min(last[1], x1), max(last[3], x2), y + 1
+        end
     end
-    return y1 and { x1, y1, x2, y2 } or nil
+    return rest
 end
 
 -- The words of page n of the document that can be drawn sharp: { font,
 -- glyphs, size, x, y, w, h, base, start }, with the fonts to draw them in,
 -- the rest of the page (rest_of) and how many words it has (all). `page` is
--- the page as the reader shows it (FlowingPage.bitmap).
+-- the page as the reader shows it (FlowingPage.bitmap), given by a function.
 function PageWords.find(document, n, page)
+    local fonts = Fonts.of(document)
+    for _, words in ipairs(fonts.pages) do
+        if words.n == n then
+            return words
+        end
+    end
+    page = page()
     local grey = Blitbuffer.new(page:getWidth(), page:getHeight(), Blitbuffer.TYPE_BB8)
     grey:blitFrom(page, 0, 0, 0, 0, page:getWidth(), page:getHeight())
-    local ok, out = FlowingPage.on_page(document, n, find, document, n, grey)
+    local ok, out = FlowingPage.on_page(document, n, find, fonts, n, grey)
     if ok then
-        out.rest = rest_of(grey, out)
+        out.n, out.rest = n, rest_of(grey, out)
+        if #fonts.pages >= MOST_PAGES then
+            table.remove(fonts.pages, 1)
+        end
+        table.insert(fonts.pages, out)
     end
     grey:free()
     if not ok then

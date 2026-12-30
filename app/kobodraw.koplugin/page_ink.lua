@@ -372,8 +372,7 @@ function PageInk:unready()
     if FlowingPage.is(ui.document) then
         return FlowingPage.unready(ui) and true or false
     end
-    local c = ui.document.configurable
-    return c ~= nil and c.text_wrap == 1
+    return Highlights.reflowed(ui.document)
 end
 
 -- The page a contact at (sx, sy) writes on, or nil when it is KOReader's:

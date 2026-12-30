@@ -27,6 +27,7 @@ local logger = require("logger")
 local BookPictures = require("kobodraw.book_pictures")
 local BookUI = require("kobodraw.book_ui")
 local Cards = require("kobodraw.cards")
+local Highlights = require("kobodraw.highlights")
 local ImageFiles = require("kobodraw.image_files")
 
 local BookPicturesUI = {}
@@ -225,7 +226,7 @@ function BookPicturesUI.find(ui, hl, ges)
         if hl.panel_zoom_enabled or not is_mupdf(doc) then
             return nil
         end
-        if doc.configurable and doc.configurable.text_wrap == 1 then
+        if Highlights.reflowed(doc) then
             return nil
         end
         local pos = hl.view:screenToPageTransform({ x = ges.pos.x, y = ges.pos.y })

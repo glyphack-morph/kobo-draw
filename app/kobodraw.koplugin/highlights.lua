@@ -440,6 +440,13 @@ end
 
 -- KOReader.
 
+-- True for a PDF that KOReader shows reflowed: its words lie elsewhere than on
+-- the document's own page, where notes and highlights have them.
+function Highlights.reflowed(document)
+    local c = document.configurable
+    return c ~= nil and c.text_wrap == 1
+end
+
 -- True when the reader `ui` keeps highlights the canvas can show and
 -- make: it has KOReader's highlight and annotation modules, and its pages
 -- are the document's own (not a reflowed PDF).
@@ -451,7 +458,7 @@ function Highlights.supported(ui)
     if ui.rolling then
         return true
     end
-    return ui.paging ~= nil and not (doc.configurable and doc.configurable.text_wrap == 1)
+    return ui.paging ~= nil and not Highlights.reflowed(doc)
 end
 
 -- The colour of a highlight in the reader `ui`.
@@ -494,17 +501,19 @@ end
 -- in book order), on the raw document turned to page n and back. Only the
 -- part of a highlight on this page shows.
 local function flowing_highlights(ui, cre, page)
+    -- Asked for every highlight up to the page: the document remembers.
+    local doc = ui.document
     local top = cre:getCurrentPos()
     local bottom = top + page.h
     local out = {}
     for _, item in ipairs(ui.annotation.annotations) do
         if item.drawer and item.pos0 and item.pos1 then
-            if cre:getPosFromXPointer(item.pos0) > bottom then
+            if doc:getPosFromXPointer(item.pos0) > bottom then
                 break
             end
             -- The bottom of pos1's line; KOReader 2026.07.1 and .2 give
             -- only its top, which their reader goes by too.
-            local end_top, __, end_bottom = cre:getPosFromXPointer(item.pos1)
+            local end_top, __, end_bottom = doc:getPosFromXPointer(item.pos1)
             if (end_bottom or end_top) >= top then
                 local boxes = {}
                 for _, b in ipairs(cre:getWordBoxesFromPositions(item.pos0, item.pos1, true) or {}) do

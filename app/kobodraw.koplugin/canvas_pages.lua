@@ -171,8 +171,13 @@ function CanvasPages.install(Canvas)
         end
     end
 
-    -- The page a page canvas shows, the one in the middle of a column.
+    -- The page a page canvas shows, the one in the middle of a column; 0 for
+    -- the free sheet and for a drawing of it on its card screen, whose view
+    -- says nothing about the pages.
     function Canvas:shown_page()
+        if self.card then
+            return 0
+        end
         return self.column and self:middle_page() or self.note.page.n
     end
 

@@ -267,6 +267,9 @@ T.case("the page buttons go from page 1 to the sheet and back", function()
 end)
 
 T.case("Draw note makes the card in the sheet and opens its card screen in the book canvas", function()
+    reader:handleEvent(Event:new("GotoPage", 7))
+    reader.view.state.page = 7
+    local at = reader:getCurrentPage()
     local hl = reader.highlight
     hl.selected_text = {
         pos0 = { x = 10, y = 20, page = 3 }, pos1 = { x = 200, y = 40, page = 3 },
@@ -278,6 +281,9 @@ T.case("Draw note makes the card in the sheet and opens its card screen in the b
     T.truthy(c and c.column and c.card, "the card screen in the book canvas")
     T.eq(c.note.id, own.id)
     T.eq(#Cards.list(c.note), 2, "the new card is in the book's note")
+    -- The card is no page of the book, whatever its view says.
+    c:onFlushSettings()
+    T.eq(reader:getCurrentPage(), at, "a save sent the reader to another page")
     -- Pens and keys on the card screen stay in the card.
     Env.stroke({ 300, 500, 350, 520 }, { after = 0.1 })
     T.eq(c.column.active, 0)
