@@ -101,9 +101,9 @@ func IsHighlight(el excalidraw.Element) bool {
 	return custom.Highlight != nil
 }
 
-// Noted reports whether the page holds more than copies of highlights.
-func (p *CanvasPage) Noted() bool {
-	return slices.ContainsFunc(p.Notes, func(n *Note) bool {
+// HasInk reports whether the notes hold more than copies of highlights.
+func HasInk(notes []*Note) bool {
+	return slices.ContainsFunc(notes, func(n *Note) bool {
 		return slices.ContainsFunc(n.Elements, func(el excalidraw.Element) bool { return !el.IsDeleted && !IsHighlight(el) })
 	})
 }

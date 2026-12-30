@@ -7,17 +7,18 @@ package hub
 // in the store with its content (note.Meta.DeletedAt), so nothing is lost,
 // and comes back when its file does, when the tablet sends ink the deleted
 // copy did not hold, or when the owner restores it on the tablet
-// (staysDeleted).
+// (staysDeleted). A copy of a highlight of the book is no ink: highlighting
+// in a book whose drawing is deleted brings nothing back.
 //
 // A file that is not there says little by itself, so before a note goes:
 //   - the file was missing for goneLooks looks in a row, since an app or a
 //     sync tool may replace a file by deleting it first;
 //   - the export folder is really there (folderThere), not an empty stand-in
-//     for a disk or vault that is not mounted;
+//     for a disk that is not mounted;
 //   - no other file in the export folder is the note's: one renamed or moved
 //     within the folder is followed, and keeps the owner's name (follow);
-//   - the file showed everything the note holds. A note that changed since is
-//     written again instead.
+//   - the file showed all ink the note holds (showed). A note that got more
+//     since is written again instead.
 
 import (
 	"bytes"
@@ -25,9 +26,11 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"kobodraw/internal/excalidraw"
 	"kobodraw/internal/note"
 	"kobodraw/internal/protocol"
 )
@@ -37,15 +40,42 @@ import (
 const goneLooks = 5
 
 // staysDeleted reports whether the deleted note gone stays deleted now that
-// a tablet sent snap: it was not restored there since, and snap brings
-// nothing the deleted copy did not draw.
+// a tablet sent snap: it was not restored there since, and snap brings no ink
+// the deleted copy lacks or drew otherwise. What the tablet keeps beside an
+// element (customData), such as the word it belongs to, is not drawn.
 func staysDeleted(gone, snap *note.Note) bool {
 	if snap.Kobodraw.Restored > gone.Kobodraw.DeletedAt {
 		return false
 	}
 	merged := gone.Clone()
-	_, err := merged.Merge(snap)
-	return err == nil && merged.SameElements(gone)
+	if _, err := merged.Merge(snap); err != nil {
+		return false
+	}
+	return !slices.ContainsFunc(merged.Elements, func(el excalidraw.Element) bool {
+		old, ok := gone.Element(el.ID)
+		if ok {
+			el.CustomData = old.CustomData
+		}
+		return !isHighlight(el) && (!ok || !el.SameDrawing(*old))
+	})
+}
+
+// inkless reports whether a line from the tablet changes no ink of the
+// deleted note gone, which then stays deleted.
+func inkless(ev protocol.NoteEvent, gone *note.Note) bool {
+	switch m := ev.(type) {
+	case protocol.View, protocol.Rename:
+		return true
+	case protocol.Add:
+		return isHighlight(m.El)
+	case protocol.Update:
+		return isHighlight(m.El)
+	case protocol.Delete:
+		return !slices.ContainsFunc(gone.Elements, func(el excalidraw.Element) bool {
+			return !isHighlight(el) && slices.Contains(m.IDs, el.ID)
+		})
+	}
+	return false
 }
 
 // deletedNotes lists deleted notes the way tablets get them.
@@ -93,8 +123,24 @@ func (h *Hub) follow(ids ...string) ([]string, error) {
 	return h.exporter.follow(names)
 }
 
+// removed reports whether the owner took the export file id away and it had
+// shown all ink of its notes. It is not written then: takeDeletions deletes
+// the notes once the file was gone long enough. The caller holds exportMu.
+func (h *Hub) removed(id string) bool {
+	if h.exporter == nil || !h.exporter.deleted(id) {
+		return false
+	}
+	// Renamed just now, before takeDeletions looked for it: without this a
+	// second file would appear under the old name.
+	if _, err := h.follow(id); err != nil {
+		log.Printf("export: not looking for the renamed file of %s: %v", id, err)
+	}
+	_, shown := h.exporter.showed(id, h.notesOf(id))
+	return shown && h.exporter.deleted(id) && h.exporter.hasFolder()
+}
+
 // deleteNotesOf deletes the notes of the export file id, which is gone, or
-// has the file written again when it did not show all they hold. The caller
+// has the file written again when it did not show all their ink. The caller
 // holds exportMu.
 func (h *Hub) deleteNotesOf(id string) {
 	notes := h.notesOf(id)
@@ -171,6 +217,7 @@ func (h *Hub) notesOf(id string) []*note.Note {
 func (e *exporter) gone() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	there := e.folderThere()
 	var out []string
 	for id := range e.names.byID {
 		w := e.written[id]
@@ -183,10 +230,10 @@ func (e *exporter) gone() []string {
 			out = append(out, id)
 		}
 	}
-	if len(out) > 0 && !e.folderThere() {
+	if len(out) > 0 && !there {
 		if e.warned[e.dir] != "empty" {
 			e.warned[e.dir] = "empty"
-			log.Printf("export: every file is gone from %s, and so is the folder, or it is in no Obsidian vault; not taking that as deleting the notes", e.dir)
+			log.Printf("export: every file is gone from %s, and so is the folder, or another one is in its place; not taking that as deleting the notes", e.dir)
 		}
 		return nil
 	}
@@ -206,17 +253,28 @@ func isMissing(path string) bool {
 	return true
 }
 
+// hasFolder is folderThere for a caller that does not hold mu.
+func (e *exporter) hasFolder() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.folderThere()
+}
+
 // folderThere reports whether the export folder is the one the hub wrote
-// to: it holds a file the hub knows, or is there in an Obsidian vault. The
-// caller holds mu.
+// to: it holds a file the hub knows, held one at an earlier look, or is
+// there in an Obsidian vault. The caller holds mu.
 func (e *exporter) folderThere() bool {
+	info, err := os.Stat(e.dir)
+	if err != nil {
+		return false
+	}
 	for _, w := range e.written {
 		if _, ok := statFile(w.Path); ok {
+			e.folder = info
 			return true
 		}
 	}
-	_, err := os.Stat(e.dir)
-	return err == nil && inVault(e.dir)
+	return os.SameFile(info, e.folder) || inVault(e.dir)
 }
 
 // inVault reports whether dir is in an Obsidian vault that is there.
@@ -303,20 +361,29 @@ func (e *exporter) keepGiven(id string) {
 }
 
 // showed returns the path of the export file id, and whether the file, as
-// the hub knows it, showed everything its notes hold now.
+// the hub knows it, held every element of its notes but copies of
+// highlights. An element that changed since counts as shown, and so does
+// what the hub or the Obsidian plugin makes of the notes in a book's file
+// (places, page pictures, labels): only new ink keeps a note.
 func (e *exporter) showed(id string, notes []*note.Note) (string, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	w := e.written[id]
-	switch {
-	case w == nil:
+	if w == nil {
 		return "", false
-	case len(notes) == 0:
-		return w.Path, true
-	case e.isCanvas(id):
-		return w.Path, w.shows(e.renderBook(id, notes).canvas)
 	}
-	return w.Path, w.shows(notes[0])
+	for _, n := range notes {
+		prefix := ""
+		if e.isCanvas(id) {
+			prefix = note.CanvasPrefix(n.ID())
+		}
+		for _, el := range n.Elements {
+			if _, ok := w.Els[prefix+el.ID]; !ok && !el.IsDeleted && !isHighlight(el) {
+				return w.Path, false
+			}
+		}
+	}
+	return w.Path, true
 }
 
 // markGone records that the notes of the export file id are deleted at the

@@ -507,7 +507,7 @@ func (e *exporter) renderBook(id string, notes []*note.Note) bookRender {
 			p.Anchor = note.PageAnchor(p.Notes)
 			// A page of a flowing book comes with its picture: until that
 			// is here only ink shows without it, never an empty page.
-			if ns[0].PageOf().Layout != "" && p.Picture == "" && !e.allPages && !p.Noted() {
+			if ns[0].PageOf().Layout != "" && p.Picture == "" && !e.allPages && !note.HasInk(p.Notes) {
 				continue
 			}
 			r.shown = append(r.shown, p.Notes...)
@@ -570,7 +570,11 @@ func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
 		return "", errUpToDate
 	}
 	r := e.renderBook(id, notes)
-	if len(r.shown) == 0 && e.written[id] == nil {
+	switch w := e.written[id]; {
+	case w == nil && len(r.shown) == 0:
+		return "", errUpToDate
+	case w != nil && w.Gone != 0 && !note.HasInk(notes):
+		// The owner deleted the book's file, and only highlighted since.
 		return "", errUpToDate
 	}
 	own, _ := splitBook(notes)

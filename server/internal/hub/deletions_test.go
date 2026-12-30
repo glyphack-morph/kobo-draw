@@ -224,6 +224,91 @@ func TestDeletingABookFileDeletesItsNotes(t *testing.T) {
 	waitFor(t, func() bool { return s.store.Has("n5") })
 }
 
+// TestHighlightKeepsABookDeleted: once the owner deleted a book's file,
+// highlighting in the book brings neither the file nor a note back, whether
+// the tablet sends the highlight before the file counts as deleted, on a page
+// that had ink or on a new page, as a note or as a line. The same when the
+// Obsidian plugin had the file open and saved its own pictures into it.
+func TestHighlightKeepsABookDeleted(t *testing.T) {
+	for _, opened := range []bool{false, true} {
+		t.Run(fmt.Sprintf("opened in Obsidian %v", opened), func(t *testing.T) {
+			s := startDeletions(t)
+			p2, p5 := pageInk("n2", 2, "r1"), pageInk("n5", 5, "r1")
+			s.send(p2)
+			s.send(p5)
+			s.written("Classical Mechanics", "n2_r1", "n5_r1")
+			if opened {
+				pluginSave(t, s.file("Classical Mechanics"))
+				time.Sleep(4 * s.Hub.cfg.Quiet)
+			}
+			mark := func(id string) string {
+				return strings.Replace(rectJSON(id, 30, 1000), `{`, `{"customData":{"kobodraw_highlight":{"id":"h","text":"a line"}},`, 1)
+			}
+			away := func(when string) {
+				t.Helper()
+				time.Sleep(4 * s.Hub.cfg.Quiet)
+				if exists(s.file("Classical Mechanics")) {
+					t.Fatalf("a highlight %s wrote the file again", when)
+				}
+			}
+			os.Remove(s.file("Classical Mechanics"))
+			putAll(t, p2, mark("h1"))
+			s.send(p2)
+			s.told("n2", "n5")
+			away("made at once")
+
+			putAll(t, p5, mark("h2"))
+			if a, ok := s.send(p5).(protocol.Ack); !ok || a.Deleted == 0 {
+				t.Fatalf("a highlight on a deleted page was answered with %+v", a)
+			}
+			s.d.send(`{"t":"add","note":"n2","el":`+mark("h3")+`}`, `{"t":"update","note":"n2","el":`+mark("h1")+`}`,
+				`{"t":"delete","note":"n2","ids":["h1"]}`)
+			p8 := pageNoteOf("n8", 8)
+			putAll(t, p8, mark("h4"))
+			s.send(p8)
+			away("on another page")
+			if s.store.Has("n2") || s.store.Has("n5") {
+				t.Error("a highlight brought a deleted page back")
+			}
+
+			putAll(t, p8, rectJSON("r1", 0, 1000))
+			s.send(p8)
+			s.written("Classical Mechanics", "n8_r1")
+			if strings.Contains(readString(t, s.file("Classical Mechanics")), "n2_r1") {
+				t.Error("ink on a new page brought the others back")
+			}
+		})
+	}
+}
+
+// TestDeletingEveryFile: select all and delete takes every note off the
+// tablet, in a vault, through a link into one and in a folder of no vault.
+func TestDeletingEveryFile(t *testing.T) {
+	for _, where := range []string{"vault", "link", "no vault"} {
+		t.Run(where, func(t *testing.T) {
+			s := startDeletions(t)
+			switch dir := filepath.Join(t.TempDir(), "drawings"); where {
+			case "link":
+				if err := os.Symlink(s.cfg.ExportDir, dir); err != nil {
+					t.Fatal(err)
+				}
+				s.cfg.ExportDir = dir
+			case "no vault":
+				s.cfg.ExportDir = dir
+			}
+			s.restart()
+			s.draw("a1", "Plan", "r1")
+			s.draw("a2", "Other", "r1")
+			s.send(pageInk("n5", 5, "r1"))
+			s.written("Classical Mechanics", "n5_r1")
+			for _, name := range []string{"Plan", "Other", "Classical Mechanics"} {
+				os.Remove(s.file(name))
+			}
+			waitFor(t, func() bool { return len(s.store.List()) == 0 })
+		})
+	}
+}
+
 // TestDeletedNoteComesBack: a deleted note is there again when its file is
 // put back, when it is restored on the tablet and when the tablet has ink
 // the deleted copy lacked, with everything it held. Anything else the
@@ -439,8 +524,7 @@ func TestNameOfADeletedNoteIsFree(t *testing.T) {
 }
 
 // TestDeletingPlainFiles: the same in a folder of .excalidraw files that is
-// in no vault, except that the last file gone does not count: the folder
-// may as well be another one.
+// in no vault.
 func TestDeletingPlainFiles(t *testing.T) {
 	s := startDeletions(t)
 	s.cfg.Obsidian, s.cfg.ExportDir = false, t.TempDir()
@@ -463,7 +547,7 @@ func TestDeletingPlainFiles(t *testing.T) {
 	os.Remove(s.file("Plan"))
 	s.told("a3")
 	os.Remove(s.file("Other"))
-	s.stays("a2")
+	s.told("a2")
 }
 
 // TestRenamedFileDrawnOnAtOnce: the owner renames a drawing's file in

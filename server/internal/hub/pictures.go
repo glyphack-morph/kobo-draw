@@ -289,7 +289,7 @@ func (e *exporter) writePictures(n *note.Note, f *excalidraw.ObsidianFile) {
 
 // deleted reports whether the export file the hub knows for id is not
 // there: the owner deleted or moved it. It is written again when the note
-// or the book changes, not before.
+// or the book gets new ink (removed), not before.
 func (e *exporter) deleted(id string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()

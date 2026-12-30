@@ -632,10 +632,10 @@ func TestUnchangedSnapshotIsNotWrittenAgain(t *testing.T) {
 	}
 	d.send(snapshotLine("Quiet", 101))
 	d.read()
-	waitFile(t, exported)
-	if _, err := os.Stat(stored); err != nil {
-		t.Errorf("a changed note was not stored: %v", err)
-	}
+	waitFile(t, stored)
+	d.send(strings.Replace(snapshotLine("Quiet", 102), `"elements":[]`, `"elements":[`+rectJSON("r1", 0, 100)+`]`, 1))
+	d.read()
+	waitFile(t, exported) // the owner took it away: only new ink writes it again
 }
 
 // TestPageChangesOnlyWhatItSaw is the live page's side of the reported

@@ -548,18 +548,16 @@ func (h *Hub) persist(id string) {
 // pictures no element shows any more and writes its export file. An
 // export file the user changed is read first (watchExports), which then
 // exports the note again when it still holds more than the file; until
-// then the export is left out without an error.
+// then the export is left out without an error. So is that of a file the
+// owner took away (removed).
 func (h *Hub) save(id string) error {
 	h.exportMu.Lock()
 	defer h.exportMu.Unlock()
-	if h.exporter != nil && h.exporter.deleted(id) {
-		// Renamed just now, before takeDeletions looked for it: without
-		// this a second file would appear under the old name.
-		if _, err := h.follow(id); err != nil {
-			log.Printf("export: not looking for the renamed file of %s: %v", id, err)
-		}
-	}
+	removed := h.removed(id)
 	if !h.store.Has(id) && strings.HasPrefix(id, canvasPrefix) && h.exporter != nil {
+		if removed {
+			return nil
+		}
 		return h.saveCanvas(id)
 	}
 	if _, err := h.store.Save(id); err != nil {
@@ -569,7 +567,7 @@ func (h *Hub) save(id string) error {
 	// takes it.
 	defer h.pruneFiles(id)
 	n, ok := h.store.Get(id)
-	if !ok || h.exporter == nil {
+	if !ok || h.exporter == nil || removed {
 		return nil
 	}
 	if n.Kobodraw.Updated == 0 {
