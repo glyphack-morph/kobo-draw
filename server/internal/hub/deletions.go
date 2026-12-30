@@ -82,11 +82,11 @@ func (h *Hub) takeDeletions() {
 func (h *Hub) follow(ids ...string) ([]string, error) {
 	names := map[string]string{}
 	for _, id := range ids {
-		if notes := h.notesOf(id); len(notes) == 0 {
-			continue
-		} else if h.isBook(id) {
+		switch notes := h.notesOf(id); {
+		case len(notes) == 0:
+		case h.isBook(id):
 			names[id] = bookName(notes)
-		} else {
+		default:
 			names[id] = notes[0].Name()
 		}
 	}

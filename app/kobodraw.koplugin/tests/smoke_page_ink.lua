@@ -155,7 +155,9 @@ end)
 local first_id
 T.case("a pen stroke on the page: kept from KOReader, drawn at once, saved in page units once the pen is away", function()
     local refreshes = #Screen.refreshes
+    T.eq(Env.hooks.InputEvent, nil)
     T.truthy(draw({ 200, 300, 260, 320, 320, 300, 380, 310 }), "kept from KOReader")
+    T.eq(Env.hooks.InputEvent, 1, "but its timers count it as a use of the tablet")
     T.truthy(dark(Screen.bb, 290, 310), "the live ink is in the screen buffer")
     T.truthy(#Screen.refreshes > refreshes, "refreshed while the pen moves")
     T.eq(Screen.refreshes[#Screen.refreshes].kind, "Fast", "with the live ink refresh (DU by default)")

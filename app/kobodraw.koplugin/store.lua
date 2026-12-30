@@ -1075,9 +1075,10 @@ end
 --[[
 Autosaver writes a note a fixed delay after the last change, never while the
 pen is down, and on demand when the canvas closes. It waits while the pen is
-near, except that changes waiting longer than max_age since the last save
-are saved once the pen only hovers, so a pen held over the screen cannot hold
-off a save for ever.
+near, except that changes waiting longer than max_age are saved once the pen
+only hovers, so a pen held over the screen cannot hold off a save for ever.
+A moved view alone is no reason to write the whole note: it goes along with
+the next save or flush.
 ]]
 local Autosaver = {}
 Autosaver.__index = Autosaver
@@ -1099,17 +1100,25 @@ function Autosaver.new(opts)
         down = opts.down or busy,
         max_age = opts.max_age,
         now = opts.now or os.time,
+        -- Changes wait to be saved, since dirty_since; the view moved.
         dirty = false,
+        moved = false,
     }, Autosaver)
-    self.last_save = self.now()
     self.task = function() self:run() end
     return self
 end
 
 function Autosaver:mark_dirty()
-    self.dirty = true
+    if not self.dirty then
+        self.dirty = true
+        self.dirty_since = self.now()
+    end
     self.unschedule(self.task)
     self.schedule(self.delay, self.task)
+end
+
+function Autosaver:mark_moved()
+    self.moved = true
 end
 
 function Autosaver:run()
@@ -1123,27 +1132,26 @@ function Autosaver:run()
     self:flush()
 end
 
--- True when unsaved changes wait longer than max_age since the last save
--- and the pen does not touch the screen.
+-- True when unsaved changes wait longer than max_age and the pen does not
+-- touch the screen.
 function Autosaver:overdue()
-    return self.dirty and self.max_age ~= nil and self.now() - self.last_save > self.max_age and not self.down()
+    return self.dirty and self.max_age ~= nil and self.now() - self.dirty_since > self.max_age and not self.down()
 end
 
--- Saves now if anything changed. Returns true when the note is on disk,
--- or has nothing to write (Store:unwritten), else nil and why the save
--- failed (Store:save).
+-- Saves now if anything changed or the view moved. Returns true when the
+-- note is on disk, or has nothing to write (Store:unwritten), else nil and
+-- why the save failed (Store:save).
 function Autosaver:flush()
     self.unschedule(self.task)
-    if self.dirty and self.store.unwritten and self.store:unwritten(self.note) then
-        self.dirty = false
-    end
-    if not self.dirty then
+    if not (self.dirty or self.moved) then
         return true
     end
-    local ok, err = self.store:save(self.note)
+    local ok, err = true, nil
+    if not (self.store.unwritten and self.store:unwritten(self.note)) then
+        ok, err = self.store:save(self.note)
+    end
     if ok then
-        self.dirty = false
-        self.last_save = self.now()
+        self.dirty, self.moved = false, false
     end
     return ok, err
 end

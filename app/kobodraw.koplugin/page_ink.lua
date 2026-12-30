@@ -502,6 +502,7 @@ end
 function PageInk:pen_down(h, place, mode, sx, sy, now)
     local pen = self.pen
     UIManager:unschedule(self.cleanup_fn)
+    PenInput.used()
     pen.down, pen.mode, pen.place, pen.layout = true, mode, place, h.layout
     pen.points:clear()
     pen.points:push(sx, sy, 0.5)

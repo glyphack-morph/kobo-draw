@@ -334,6 +334,13 @@ function UIManager:unschedule(fn)
 end
 function UIManager:preventStandby() self.standby_held = (self.standby_held or 0) + 1 end
 function UIManager:allowStandby() self.standby_held = (self.standby_held or 0) - 1 end
+-- KOReader's timers listen here (auto suspend): how often each hook ran.
+Env.hooks = {}
+UIManager.event_hook = {
+    execute = function(_, name)
+        Env.hooks[name] = (Env.hooks[name] or 0) + 1
+    end,
+}
 function UIManager:insertZMQ(z) self.zmq[z] = true return z end
 function UIManager:removeZMQ(z) self.zmq[z] = nil end
 function UIManager:broadcastEvent(event)

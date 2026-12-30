@@ -1031,9 +1031,14 @@ local function place_key(self, pos)
     keys[list[pos]] = key
 end
 
--- Puts `el` into the drawing order at `pos` (default: on top). A copy of
--- it the tablet could not read goes: never two elements with one id.
+-- Puts `el` into the drawing order at `pos` (default: on top). Never two
+-- elements with one id: a copy of it the tablet could not read goes, and
+-- one the note already shows stays instead of `el` (an undo of an erase
+-- after the hub brought back a later copy). Returns the place.
 local function insert_element(self, el, pos)
+    if self.by_id[el.id] then
+        return self:index_of(el.id)
+    end
     local n = #self.elements + 1
     if not pos or pos > n then pos = n end
     if pos < 1 then pos = 1 end

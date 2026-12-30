@@ -126,11 +126,84 @@ T.case("the back key on the card screen still only leaves it, saved", function()
     Env.check_errors()
 end)
 
+-- Runs fn and returns how often a note was written to disk meanwhile.
+local function saves(fn)
+    local store = plugin.shared.store
+    local save, n = store.save, 0
+    store.save = function(...)
+        n = n + 1
+        return save(...)
+    end
+    fn()
+    store.save = save
+    return n
+end
+
+T.case("the first stroke after a quiet minute is not saved under the pen", function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    Env.stroke({ 100, 200, 150, 220 })
+    Env.advance(60)
+    T.falsy(c.autosaver.dirty, "nothing waits to be saved")
+    T.eq(saves(function()
+        Env.stroke({ 200, 300, 240, 320, 280, 300 }, { after = 0.05 })
+        for _ = 1, 50 do
+            Env.advance(0.1)
+            Env.pen_sample(300, 320, 0)
+        end
+    end), 0, "saves as the pen lifts and hovers on")
+    close_all()
+    T.truthy(all_on_disk(c))
+    Env.check_errors()
+end)
+
+T.case("a pan, a zoom and a page key write nothing, and the view is kept", function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    Env.stroke({ 100, 200, 150, 220 })
+    Env.advance(5)
+    T.eq(saves(function()
+        c:onTouch()
+        for i = 1, 5 do
+            Env.advance(0.05)
+            c:onPan(nil, { relative = { x = 10 * i, y = 20 * i } })
+        end
+        c:onPanRelease()
+        c:zoom_by(1.25)
+        c:onPageKeyFwd()
+        Env.advance(40)
+    end), 0, "saves for a moved view")
+    T.eq(saves(function() Env.stroke({ 300, 300, 350, 320 }, { after = 0.05 }) end), 0, "nor as the pen lifts")
+    local view = c.view:copy()
+    close_all()
+    local saved = plugin.shared.store:load(c.note.id).view
+    T.near(saved.x, view.x, 0.01)
+    T.near(saved.y, view.y, 0.01)
+    T.near(saved.scale, view.scale, 1e-6)
+    Env.check_errors()
+end)
+
+T.case("a note left open lets the tablet sleep, and the pen counts as a use of it", function()
+    local PluginShare = require("pluginshare")
+    plugin:new_note()
+    Env.tick()
+    T.falsy(PluginShare.pause_auto_suspend, "KOReader's auto suspend goes on")
+    local before = Env.hooks.InputEvent or 0
+    Env.pen_sample(300, 320, 0)
+    T.eq(Env.hooks.InputEvent or 0, before, "not a hover")
+    Env.stroke({ 100, 200, 150, 220 })
+    Env.stroke({ 200, 200, 250, 220 })
+    T.eq(Env.hooks.InputEvent, before + 2, "once for each touch")
+    close_all()
+    Env.check_errors()
+end)
+
 T.case("a pen hovering after a stroke cannot hold off its save for ever", function()
     plugin:new_note()
     Env.tick()
     local c = canvas()
-    -- A save a while ago, so the next one is due 30 seconds after it.
     Env.stroke({ 150, 200, 200, 220, 260, 230 })
     Env.advance(3)
     T.falsy(c.autosaver.dirty)

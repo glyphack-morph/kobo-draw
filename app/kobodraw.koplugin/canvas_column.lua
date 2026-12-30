@@ -468,7 +468,7 @@ function CanvasColumn.install(Canvas)
         if self.sync then
             self.sync:send_view(self.note, true)
         end
-        self.autosaver:mark_dirty()
+        self.autosaver:mark_moved()
     end
 
     -- The page buttons: the next or previous page's top where this page's

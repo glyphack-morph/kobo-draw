@@ -26,6 +26,7 @@ raw input event and fills one state shared by everyone (raw).
 ]]
 
 local Device = require("device")
+local UIManager = require("ui/uimanager")
 local ffi = require("ffi")
 require("ffi/linux_input_h")
 
@@ -112,6 +113,13 @@ function PenInput.listen(input)
             raw.tool[slot] = tool
         end
     end
+end
+
+-- The pen touched the screen: for KOReader's timers (auto suspend, dimming)
+-- that is a use of the tablet like a finger's. They hear of input from
+-- UIManager, which a pen taken in the stylus callback never reaches.
+function PenInput.used()
+    UIManager.event_hook:execute("InputEvent")
 end
 
 -- True when touch is told from hover by the contact id: the setting Pen

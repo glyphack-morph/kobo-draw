@@ -102,6 +102,25 @@ T.case("a busy pen cannot hold off a save for more than the limit", function()
     T.falsy(a:flush_if_overdue()); T.eq(saved, 1)
 end)
 
+T.case("the limit counts from the change, and a moved view alone waits for a flush", function()
+    local t, saved = 1000, 0
+    local a = Store.Autosaver.new{
+        store = { save = function() saved = saved + 1; return true end },
+        note = store:create(1762700255, function() return 9 end), delay = 2, max_age = 30,
+        now = function() return t end, schedule = function() end, unschedule = function() end,
+    }
+    t = t + 60
+    a:mark_dirty()
+    T.falsy(a:flush_if_overdue()); T.eq(saved, 0)
+    T.truthy(a:flush()); T.eq(saved, 1)
+    a:mark_moved()
+    t = t + 60
+    a:run()
+    T.falsy(a:flush_if_overdue()); T.eq(saved, 1)
+    T.truthy(a:flush()); T.eq(saved, 2)
+    T.truthy(a:flush()); T.eq(saved, 2)
+end)
+
 T.case("a hovering pen cannot hold off a save for ever, a touching one can", function()
     local t = 1000
     local saved, tasks = 0, {}

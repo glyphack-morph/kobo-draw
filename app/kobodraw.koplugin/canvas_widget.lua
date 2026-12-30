@@ -23,7 +23,6 @@ local InfoMessage = require("ui/widget/infomessage")
 local ConfirmBox = require("ui/widget/confirmbox")
 local InputDialog = require("ui/widget/inputdialog")
 local Notification = require("ui/widget/notification")
-local PluginShare = require("pluginshare")
 local UIManager = require("ui/uimanager")
 local bit = require("bit")
 local ffi = require("ffi")
@@ -998,10 +997,10 @@ function Canvas:unhook_input()
     self.previous_stylus_callback = nil
 end
 
--- Keeps the device awake and fast while the canvas is open.
+-- Keeps the device fast while the canvas is open: no light standby between
+-- strokes. A note left open still lets KOReader's auto suspend put the
+-- tablet to sleep, counted from the last touch (PenInput.used).
 function Canvas:hold_power()
-    self.saved_pause_auto_suspend = PluginShare.pause_auto_suspend
-    PluginShare.pause_auto_suspend = true
     UIManager:preventStandby()
     self.standby_prevented = true
     self:boost_cpu(self.settings:get("cpu_boost"))
@@ -1009,7 +1008,6 @@ function Canvas:hold_power()
 end
 
 function Canvas:release_power()
-    PluginShare.pause_auto_suspend = self.saved_pause_auto_suspend
     if self.standby_prevented then
         UIManager:allowStandby()
         self.standby_prevented = false
@@ -2578,6 +2576,7 @@ function Canvas:pen_down(sx, sy, p, wanted, now)
     self:end_hover()
     self:raise_powerdown_delay()
     self:wake_display(now, WAKE_MIN_GAP)
+    PenInput.used()
     pen.down = true
     pen.moved = false
     pen.holdable = true
@@ -3687,7 +3686,7 @@ function Canvas:leave_write_mode(show)
     if self.sync then
         self.sync:send_view(self.note, true)
     end
-    self.autosaver:mark_dirty()
+    self.autosaver:mark_moved()
     return true
 end
 
@@ -4048,7 +4047,7 @@ function Canvas:gesture_end()
     if self.sync then
         self.sync:send_view(self.note, true)
     end
-    self.autosaver:mark_dirty()
+    self.autosaver:mark_moved()
 end
 
 -- Forgets the fast frames of a drag or zoom: what gesture_end does before
