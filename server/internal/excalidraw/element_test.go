@@ -78,7 +78,7 @@ func TestTextNormalize(t *testing.T) {
 func TestValidate(t *testing.T) {
 	cases := map[string]string{
 		"bad id":        `{"id":"a b","type":"rectangle","width":1,"height":1}`,
-		"unknown type":  `{"id":"x","type":"magicframe","width":1,"height":1}`,
+		"no type":       `{"id":"x","width":1,"height":1}`,
 		"zero rect":     `{"id":"x","type":"rectangle","width":0,"height":1}`,
 		"one point":     `{"id":"x","type":"line","points":[[0,0]]}`,
 		"bad pressure":  `{"id":"x","type":"freedraw","points":[[0,0]],"pressures":[1.5]}`,

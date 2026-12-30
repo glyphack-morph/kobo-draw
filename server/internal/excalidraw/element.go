@@ -104,6 +104,12 @@ type Element struct {
 	Scale  [2]float64      `json:"scale"`
 	Crop   json.RawMessage `json:"crop"`
 
+	// Extra holds what this package does not know: fields that newer
+	// Excalidraws and other apps add to an element, and for a type that is
+	// not Known all but the base fields. Written back as it came. Never
+	// changed in place, so copies of an element may share it.
+	Extra map[string]json.RawMessage `json:"-"`
+
 	// padded says the second point of a freedraw is a copy of its only
 	// point, added by Normalize. It is not part of the JSON form.
 	padded bool
@@ -116,7 +122,9 @@ func ValidID(s string) bool {
 	return idPattern.MatchString(s)
 }
 
-// Known reports whether k is one of the element types a note may hold.
+// Known reports whether k is one of the element types this package knows
+// the fields of. Elements of other types (an embedded web page, what a newer
+// Excalidraw adds) are kept as they are and drawn by nobody but Excalidraw.
 func (k Kind) Known() bool {
 	switch k {
 	case Freedraw, Rectangle, Ellipse, Diamond, Line, Arrow, Text, Image, Frame:
@@ -129,14 +137,30 @@ func (k Kind) Known() bool {
 // owns. Missing fields get the defaults for the element's type, and derived
 // fields are recomputed with Normalize.
 func (e *Element) UnmarshalJSON(b []byte) error {
-	var head struct {
-		Type Kind `json:"type"`
-	}
-	if err := json.Unmarshal(b, &head); err != nil {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
 		return err
 	}
-	*e = Defaults(head.Type)
-	b, err := wholeNumbers(b)
+	var kind Kind
+	if raw, ok := fields["type"]; ok {
+		if err := json.Unmarshal(raw, &kind); err != nil {
+			return err
+		}
+	}
+	*e = Defaults(kind)
+	more := extra(kind, fields)
+	if !kind.Known() && len(more) > 0 {
+		// A field of another type may have the name of one here, and be
+		// something else.
+		for key := range more {
+			delete(fields, key)
+		}
+		var err error
+		if b, err = json.Marshal(fields); err != nil {
+			return err
+		}
+	}
+	b, err := wholeNumbers(b, fields)
 	if err != nil {
 		return fmt.Errorf("element: %w", err)
 	}
@@ -144,6 +168,7 @@ func (e *Element) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, (*plain)(e)); err != nil {
 		return fmt.Errorf("element: %w", err)
 	}
+	e.Extra = more
 	e.Normalize()
 	return nil
 }
@@ -154,12 +179,8 @@ func (e *Element) UnmarshalJSON(b []byte) error {
 var wholeNumberFields = []string{"seed", "version", "versionNonce", "updated", "fontFamily"}
 
 // wholeNumbers rewrites integer fields written as floats into plain integers
-// and returns the input unchanged when nothing needed rewriting.
-func wholeNumbers(b []byte) ([]byte, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(b, &fields); err != nil {
-		return nil, err
-	}
+// and returns b, whose fields are given, unchanged when nothing needed it.
+func wholeNumbers(b []byte, fields map[string]json.RawMessage) ([]byte, error) {
 	changed := false
 	for _, key := range wholeNumberFields {
 		raw, ok := fields[key]
@@ -216,8 +237,11 @@ func (e *Element) Validate() error {
 	if !ValidID(e.ID) {
 		return fmt.Errorf("element id %q is not valid", e.ID)
 	}
+	if e.Type == "" {
+		return fmt.Errorf("element %s: has no type", e.ID)
+	}
 	if !e.Type.Known() {
-		return fmt.Errorf("element %s: unsupported type %q", e.ID, e.Type)
+		return nil
 	}
 	if e.StrokeWidth <= 0 && e.Type != Text {
 		return fmt.Errorf("%s %s: strokeWidth must be positive", e.Type, e.ID)
@@ -290,8 +314,9 @@ func ValidatePressures(ps []float64) error {
 // bumps them on its own copy, and neither is seed, which the device does not
 // send on the wire. Empty and missing lists count as equal, raw JSON values
 // are compared without their whitespace, and a missing raw value equals null.
+// A field in Extra counts where both have it (see ExtraChanged).
 func (e Element) SameDrawing(o Element) bool {
-	if !slices.Equal(e.Points, o.Points) || !slices.Equal(e.Pressures, o.Pressures) || !slices.Equal(e.GroupIDs, o.GroupIDs) {
+	if e.ExtraChanged(o) || !slices.Equal(e.Points, o.Points) || !slices.Equal(e.Pressures, o.Pressures) || !slices.Equal(e.GroupIDs, o.GroupIDs) {
 		return false
 	}
 	raws := [][2]json.RawMessage{
@@ -305,8 +330,8 @@ func (e Element) SameDrawing(o Element) bool {
 	}
 	e.Version, e.VersionNonce, e.Updated, e.Seed, e.padded = 0, 0, 0, 0, false
 	o.Version, o.VersionNonce, o.Updated, o.Seed, o.padded = 0, 0, 0, 0, false
-	e.Points, e.Pressures, e.GroupIDs = nil, nil, nil
-	o.Points, o.Pressures, o.GroupIDs = nil, nil, nil
+	e.Points, e.Pressures, e.GroupIDs, e.Extra = nil, nil, nil, nil
+	o.Points, o.Pressures, o.GroupIDs, o.Extra = nil, nil, nil, nil
 	e.BoundElements, e.CustomData, e.LastCommittedPoint, e.StartBinding, e.EndBinding, e.Crop = nil, nil, nil, nil, nil, nil
 	o.BoundElements, o.CustomData, o.LastCommittedPoint, o.StartBinding, o.EndBinding, o.Crop = nil, nil, nil, nil, nil, nil
 	return reflect.DeepEqual(e, o)

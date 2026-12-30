@@ -142,6 +142,8 @@ T.case("the document is a plain Excalidraw file with the pictures inside", funct
     T.eq(doc.files.file1.lastRetrieved, 12)
     T.eq(doc.files.file2, nil)
     -- An empty files map is still an object.
+    local dot = codec.decode(Share.document({ X.freedraw("p", "#1e1e1e", 2, { 1 }, { 2 }, { 0.5 }, 1, NOW) }, {}))
+    T.eq(#dot.elements[1].points, 2, "Excalidraw drops a stroke of one point")
     local empty = Share.document({}, {})
     T.truthy(empty:find('"files":{}', 1, true), empty)
     T.truthy(empty:find('"elements":[]', 1, true), empty)

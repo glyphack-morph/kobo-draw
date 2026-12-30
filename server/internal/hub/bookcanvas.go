@@ -177,7 +177,7 @@ func (e *exporter) isCanvas(id string) bool {
 func drawingHash(els []excalidraw.Element) uint64 {
 	fps := make([]string, 0, len(els))
 	for _, el := range els {
-		if el.Type.Known() && !el.IsDeleted && !strings.HasPrefix(el.ID, "page_") {
+		if !el.IsDeleted && !strings.HasPrefix(el.ID, "page_") {
 			fps = append(fps, fmt.Sprintf("%s %x", el.ID, unmeasured(el).Fingerprint()))
 		}
 	}

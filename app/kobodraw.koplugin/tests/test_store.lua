@@ -790,3 +790,75 @@ T.case("the index keeps what ink of a flowing page follows a word; an entry from
     T.same(listed(new()), { 2, 1, "/body/p[1]", "/body/p[2]", 0, 1 }, "also in the index file")
     os.execute('rm -rf "' .. idir .. '"')
 end)
+
+-- The note's file as Excalidraw's editor saves it: without the kobodraw
+-- block and the name, one element moved, one added.
+local function saved_by_editor(s, id)
+    local t = codec.decode(s:read_raw(id))
+    t.kobodraw = nil
+    t.source = "https://excalidraw.com"
+    t.appState = codec.object({ gridSize = 20, viewBackgroundColor = "#ffffff" })
+    t.elements[1].x = 77
+    t.elements[1].updated = t.elements[1].updated + 1000
+    t.elements[#t.elements + 1] = { id = "web1", type = "embeddable", x = 1, y = 2, width = 30, height = 40,
+        link = "https://example.com", updated = 5 }
+    Store.write_atomic(s:path(id), codec.encode(t))
+end
+
+T.case("a note file saved by Excalidraw's editor is still the note", function()
+    local fresh_dir = dir .. "-editor"
+    local function open()
+        return Store.new{ dir = fresh_dir, list_dir = list_dir, make_dir = make_dir, clock = function() return 1762700000000 end }
+    end
+    local s = open()
+    local function with_ink(note)
+        note:apply(Ink.change({}, { X.box("r1", "rectangle", "#1e1e1e", 2, 0, 0, 9, 9, 1, 1762700000000) }))
+        assert(s:save(note))
+        return note.id
+    end
+    local free = assert(s:create(1762700000, function() return 1 end))
+    free.name = "Plans"
+    with_ink(free)
+    local book = { title = "Dune", id = "md5dune", file = "/books/dune.epub", authors = { "Frank Herbert" } }
+    local page = assert(s:new_page(1762700001, book, { n = 12, w = 600, h = 800, of = 300, layout = "L1",
+        anchor = { from = "/body/p[1]", to = "/body/p[9]" } }, function() return 2 end))
+    with_ink(page)
+    s:list()
+    saved_by_editor(s, free.id)
+    saved_by_editor(s, page.id)
+
+    -- As after a restart: the index still says what the file lost.
+    s = open()
+    local notes, broken = s:list()
+    T.eq(#broken, 0)
+    T.eq(#notes, 2)
+    local back = assert(s:load(free.id))
+    T.eq(back.name, "Plans")
+    T.eq(back.created, free.created)
+    T.eq(back.book, nil)
+    T.eq(back.by_id.r1.x, 77)
+    T.eq(#back:document_elements(), 2, "what the editor added is there")
+    -- Saved again it has its block back.
+    assert(s:save(back))
+    T.eq(codec.decode(s:read_raw(free.id)).kobodraw.id, free.id)
+
+    local p = assert(s:load(page.id))
+    T.eq(p.page.n, 12)
+    T.eq(p.page.w, 600)
+    T.eq(p.page.layout, "L1")
+    T.eq(p.page.anchor.from, "/body/p[1]")
+    T.eq(p.book.title, "Dune")
+    T.eq(s:find_book(book), nil, "not the note of the whole book")
+
+    -- A page note whose index entry does not know the page's size would
+    -- turn into the note of the whole book: it stays apart instead.
+    saved_by_editor(s, page.id)
+    s.summaries[page.id].w = nil
+    s:_save_index()
+    s = open()
+    notes, broken = s:list()
+    T.eq(#notes, 1)
+    T.eq(#broken, 1)
+    T.eq(broken[1].id, page.id)
+    os.execute('rm -rf "' .. fresh_dir .. '"')
+end)

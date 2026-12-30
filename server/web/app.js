@@ -11,9 +11,6 @@ const $ = (id) => document.getElementById(id);
 // Tablet screen size in scene units at zoom 1, as the tablet is turned now.
 const TABLET = { w: 1264, h: 1680 };
 
-// Element types the hub and the tablet understand. Others stay on this page.
-const SYNCED_TYPES = new Set(["freedraw", "rectangle", "diamond", "ellipse", "line", "arrow", "text", "image"]);
-
 // The longest side, in pixels, of a PNG drawn from a picture the hub does
 // not read, SVG for one. Excalidraw scales other pictures to this size.
 const DRAWN_SIDE = 1440;
@@ -437,7 +434,7 @@ class Viewer {
     }
     for (const id of changed) {
       const el = this.scene.els.get(id);
-      if (!el || !SYNCED_TYPES.has(el.type)) continue;
+      if (!el) continue;
       if (el.type === "text" && el.text === "") continue;
       if (el.type === "image") {
         this.sendImage(note, id, PICTURE_TRIES, bases.get(id));

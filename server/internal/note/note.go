@@ -467,6 +467,7 @@ func (n *Note) PutAbove(el excalidraw.Element, after *string) error {
 	}
 	if i := n.index(el.ID); i >= 0 {
 		bump(&el, n.Elements[i].Version)
+		el.AddExtra(n.Elements[i])
 		n.Elements[i] = el
 		return nil
 	}
@@ -481,6 +482,26 @@ func (n *Note) PutAbove(el excalidraw.Element, after *string) error {
 	}
 	n.Elements = slices.Insert(n.Elements, pos, el)
 	return nil
+}
+
+// AddExtra gives the note's elements the fields that els, copies of them
+// from a file an app saved, have and they lack (excalidraw.Element.AddExtra),
+// and reports whether there were any. That changes nothing of the drawing,
+// so no version or time.
+func (n *Note) AddExtra(els []excalidraw.Element) bool {
+	from := map[string]excalidraw.Element{}
+	for _, el := range els {
+		if len(el.Extra) > 0 {
+			from[el.ID] = el
+		}
+	}
+	added := false
+	for i := range n.Elements {
+		if el, ok := from[n.Elements[i].ID]; ok && n.Elements[i].AddExtra(el) {
+			added = true
+		}
+	}
+	return added
 }
 
 // AppendPoints adds points and pressures to the end of a freedraw element and
@@ -627,6 +648,7 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 			pick = own
 		} else if ok {
 			pick.Version = keptVersion(own, pick)
+			pick.AddExtra(own)
 		}
 		if gone(pick) && !IsHighlight(pick) {
 			continue

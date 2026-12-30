@@ -74,7 +74,9 @@ func (s *Scene) DecodeElements() ([]Element, int) {
 // versionNonce, updated and seed, which apps set on their own, the
 // fractional index Excalidraw gives elements that have none, an image's
 // status and isDeleted. An empty boundElements list counts as none, and
-// raw JSON fields count by their values, not by how they are written.
+// raw JSON fields count by their values, not by how they are written. Extra
+// counts only for a type that is not Known: apps add fields to the others
+// when they open them (see ExtraChanged).
 func (e Element) Fingerprint() uint64 {
 	e.Version, e.VersionNonce, e.Updated, e.Seed, e.Index, e.Status, e.IsDeleted = 0, 0, 0, 0, nil, "", false
 	e.BoundElements = canonical(e.BoundElements, true)
@@ -83,6 +85,14 @@ func (e Element) Fingerprint() uint64 {
 	e.StartBinding = canonical(e.StartBinding, false)
 	e.EndBinding = canonical(e.EndBinding, false)
 	e.Crop = canonical(e.Crop, false)
+	more := e.Extra
+	e.Extra = nil
+	if !e.Type.Known() && len(more) > 0 {
+		e.Extra = make(map[string]json.RawMessage, len(more))
+		for key, raw := range more {
+			e.Extra[key] = canonical(raw, false)
+		}
+	}
 	b, _ := json.Marshal(e)
 	h := fnv.New64a()
 	h.Write(b)
