@@ -522,7 +522,7 @@ KOReader 2026.07 stops ("button.lua:415: attempt to index field 'dimen'") when a
 - Pictures: koreader/kobodraw/notes/<id>.files/<file id>.png or .jpg, next to their note, and <file id>.copy, the stored copy of a picture larger than the screen (see Pictures). Deleting a .copy file is harmless: it is made again.
 - A small .index.json in the same folder caches note names, dates and picture ids so the notes list opens quickly, with the size and modification time of each note file: a file whose size or time changed is read again. Deleting it is harmless.
 - Recently deleted: koreader/kobodraw/notes/deleted, a second notes folder like the first, with an index of its own. A small .deleted.json in it says when each note was deleted and by which Mac (the fingerprint of its certificate); without it the 30 days of every note start again. To take a note out by hand, move its .excalidraw file and its .files folder one folder up. A note moves by renames, its .excalidraw file first, so a power loss leaves that file whole on one side or the other; its pictures follow it the next time Draw starts.
-- Settings: koreader/settings/kobodraw.lua. It also holds the email app password, in plain text like every KOReader setting.
+- Settings: koreader/settings/kobodraw.lua. It also holds the email app password and the keys of the paired Macs, in plain text like every KOReader setting; what to do when the Kobo is lost is in ../server/README.md.
 
 ## Run the tests on a Mac
 

@@ -221,7 +221,7 @@ func ObsidianMarkdown(p ObsidianPage, prev *ObsidianFile) []byte {
 	}
 	b.WriteString("# Excalidraw Data\n\n## Text Elements\n")
 	for _, t := range p.Texts {
-		b.WriteString(t.Text + " ^" + t.ID + "\n\n")
+		b.WriteString(reHeadings.ReplaceAllString(t.Text, "$0 ") + " ^" + t.ID + "\n\n")
 	}
 	if len(p.Files) > 0 {
 		b.WriteString("## Embedded Files\n")
@@ -433,6 +433,11 @@ var (
 	reEmbeddedHead = regexp.MustCompile(`(?m)^(?:## Embedded Files|# Embedded files)\n`)
 	reEmbedded     = regexp.MustCompile(`(?m)^([A-Za-z0-9_-]+):[ \t]*(\S.*)$`)
 	reWikiLink     = regexp.MustCompile(`^!?\[\[([^\]]*)\]\]`)
+	// reHeadings is a line of a text that reads as one of the headings
+	// above. The hub writes it with a space after it, which no pattern
+	// takes for the heading: a drawing of nothing in a text would else be
+	// read as the file's, and the note's ink deleted.
+	reHeadings = regexp.MustCompile(`(?m)^(?:.*# Excalidraw Data|##? Drawing|## Embedded Files|# Embedded files)$`)
 )
 
 // ParseObsidian splits a .excalidraw.md file. It finds the end of the back

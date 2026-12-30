@@ -1,9 +1,7 @@
 // Live page: mirrors the note the tablet shows into an Excalidraw canvas,
 // applying pen events as they arrive from the hub's WebSocket. While Edit
 // is on, changes made here go to the hub, which passes them to the tablet.
-import React from "react";
-import { createRoot } from "react-dom/client";
-import { Excalidraw, CaptureUpdateAction } from "@excalidraw/excalidraw";
+import { React, createRoot, Excalidraw, CaptureUpdateAction } from "./excalidraw/excalidraw.js";
 import { readToken, replaceToken, askToken, api, download, TokenError } from "./token.js";
 
 const $ = (id) => document.getElementById(id);

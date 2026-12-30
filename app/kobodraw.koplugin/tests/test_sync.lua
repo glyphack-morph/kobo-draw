@@ -490,6 +490,9 @@ T.case("changes from the hub to notes that are not open go to the store, one wri
         .. '{"t":"update","note":"other","el":{"id":"m0","type":"rectangle"}}\n'
         .. '{"t":"update","note":"shelved","el":{"id":"m1","type":"rectangle"}}\n'
         .. '{"t":"delete","note":"shelved","ids":["m1"]}\n'
+        -- An id is a file name: one that leaves the notes folder is not.
+        .. '{"t":"update","note":"../other","el":{"id":"m2","type":"rectangle"}}\n'
+        .. '{"t":"note","note":{"type":"excalidraw","kobodraw":{"id":"a/b"}}}\n'
     advance(0.01); c:waitEvent()
     T.eq(table.concat(writes, ","), "shelved:note+update+delete,other:update")
 end)

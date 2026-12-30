@@ -101,6 +101,9 @@ T.case("missing pictures are downloaded, stored and announced", function()
     -- Known now: asking again queues nothing.
     files:download("n1", A)
     T.eq(files:pending(), 0)
+    -- Nor does a note whose id leaves the notes folder.
+    files:download("../n1", A)
+    T.eq(files:pending(), 0)
 end)
 
 T.case("bytes that are not a picture are refused and not asked for again", function()

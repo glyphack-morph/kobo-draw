@@ -191,7 +191,7 @@ func (p *pairing) serve(c *tabletConn, m protocol.Pair) {
 	req, refusal := p.admit(tabletName(m.Name), c.ip, m.Nonce)
 	if req == nil {
 		c.writeLine(refusal)
-		log.Printf("tablet port: %s: pairing refused: %s", c.ip, refusal.Reason)
+		p.h.refusals.printf(refusal.Reason, "tablet port: %s: pairing refused: %s", c.ip, refusal.Reason)
 		return
 	}
 	log.Printf("pairing: %q at %s asks to pair", req.name, c.ip)

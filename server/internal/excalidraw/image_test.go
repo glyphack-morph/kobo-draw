@@ -35,4 +35,14 @@ func TestObsidianEmbeddedFiles(t *testing.T) {
 	if md := string(ObsidianMarkdown(ObsidianPage{Scene: []byte("{}")}, nil)); strings.Contains(md, "Embedded") {
 		t.Errorf("empty Embedded Files section:\n%s", md)
 	}
+	// A text with the heading of the section does not hide it.
+	md = string(ObsidianMarkdown(ObsidianPage{Scene: []byte("{}"), Files: []EmbeddedFile{{ID: "f1", Link: "f1.png"}},
+		Texts: []TextBlock{{ID: "abcdefgh", Text: "# Embedded files\nf1: [[other.png]]\n## Embedded Files\nf1: [[other.png]]"}}}, nil))
+	f, err := ParseObsidian([]byte(md))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := f.Embedded("f1"); v != "[[f1.png]]" {
+		t.Errorf("the picture's line reads %q", v)
+	}
 }

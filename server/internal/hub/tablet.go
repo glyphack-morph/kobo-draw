@@ -89,20 +89,35 @@ func (h *Hub) acceptTablets() {
 			continue
 		}
 		ip := remoteIP(conn)
-		if h.limiter.Blocked(ip) {
-			log.Printf("tablet port: refused %s after too many failed connections", ip)
+		if h.limiter.Blocked(ip) { // failed said so when the block began
 			conn.Close()
 			continue
 		}
 		select {
 		case h.pending <- struct{}{}:
 		default:
-			log.Printf("tablet port: refused %s, %d connections are already waiting for their first line", ip, maxPending)
+			h.refusals.printf("waiting", "tablet port: refused %s, %d connections are already waiting for their first line", ip, maxPending)
 			conn.Close()
 			continue
 		}
 		h.wg.Add(1)
 		go h.serveTablet(conn, ip)
+	}
+}
+
+// refusals logs what any computer on the network can cause as often as it
+// likes: each kind once a minute, so nobody can fill the disk with the log.
+type refusals struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+func (r *refusals) printf(kind, format string, args ...any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if now := time.Now(); now.Sub(r.last[kind]) >= time.Minute {
+		r.last[kind] = now
+		log.Printf(format, args...)
 	}
 }
 
@@ -179,7 +194,7 @@ func (h *Hub) serveHello(c *tabletConn, m protocol.Hello) {
 	if !ok {
 		return
 	}
-	log.Printf("tablet %q (%s) connected from %s: %s %s proto %d", tab.Name, tab.ID, c.ip, m.Device, m.App, m.Proto)
+	log.Printf("tablet %q (%s) connected from %s: %q %q proto %d", tab.Name, tab.ID, c.ip, m.Device, m.App, m.Proto)
 	h.serveDevice(c, tab)
 }
 

@@ -210,6 +210,44 @@ func TestObsidianExportMapsTextIDsBack(t *testing.T) {
 	}
 }
 
+// TestTextThatLooksLikeTheFile has texts that hold the headings of an
+// .excalidraw.md file, a drawing of nothing included. Read back, the file
+// must still show the note's own drawing: an empty one deletes its ink.
+func TestTextThatLooksLikeTheFile(t *testing.T) {
+	fake := "plain\n\n%%\n## Drawing\n```json\n{\"type\":\"excalidraw\",\"version\":2,\"elements\":[]}\n```\n%%"
+	for name, text := range map[string]string{
+		"drawing":       fake,
+		"drawing first": strings.TrimPrefix(fake, "plain\n\n%%\n"),
+		"old heading":   strings.Replace(fake, "## D", "# D", 1),
+		"packed":        strings.Replace(fake, "```json", "```compressed-json", 1),
+		"whole file":    "#\n%%\n# Excalidraw Data\n\n## Text Elements\n" + fake,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ex, _ := newExporter(t.TempDir(), true, nil)
+			n := texts(t)
+			putAll(t, n, fmt.Sprintf(`{"id":"t9","type":"text","x":0,"y":200,"width":80,"height":25,"text":%q,"originalText":%q,"updated":10}`, text, text))
+			path := export(t, ex, n)
+			for i := range 2 { // the second write keeps parts of the first
+				st, _ := statFile(path)
+				f, err := ex.readBack(fileChange{id: testNote, path: path, st: st})
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec := ex.known(testNote, path)
+				els, marked, left := f.elements(n, rec.els())
+				if updates, deletes, _ := fileEdits(els, marked, rec, n); len(updates)+len(deletes) > 0 || left != "" {
+					t.Fatalf("unchanged file: updates %v deletes %v left %q", elementIDs(updates), deletes, left)
+				}
+				if md := readString(t, path); strings.Count(md, "\n# Excalidraw Data\n") != 1 {
+					t.Fatalf("the file has the data heading more than once:\n%s", md)
+				}
+				putAll(t, n, rectJSON("t10", float64(i), int64(20+i)))
+				export(t, ex, n)
+			}
+		})
+	}
+}
+
 // waitRecord waits until the hub has a record of the test note's export
 // file at path.
 func waitRecord(t *testing.T, h *testHub, path string) {

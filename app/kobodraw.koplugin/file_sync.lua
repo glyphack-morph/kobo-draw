@@ -73,7 +73,7 @@ end
 
 local function valid(note_id, file_id)
     local Ink = require("kobodraw.ink")
-    return type(note_id) == "string" and note_id ~= "" and Ink.valid_file_id(file_id)
+    return Ink.valid_file_id(note_id) and Ink.valid_file_id(file_id)
 end
 
 function FileSync:_push(kind, note_id, file_id)

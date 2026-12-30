@@ -15,3 +15,4 @@ fakedevice-pairing.json
 .env
 hammerspoon/build/
 hammerspoon/types/
+node_modules/

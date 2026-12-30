@@ -438,7 +438,7 @@ func TestHTTPAPI(t *testing.T) {
 	}
 	page, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(string(page), "@excalidraw/excalidraw@0.18.1") {
+	if resp.StatusCode != 200 || !strings.Contains(string(page), "excalidraw/excalidraw.css") {
 		t.Errorf("page without a token: %d", resp.StatusCode)
 	}
 }
