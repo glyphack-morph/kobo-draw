@@ -207,7 +207,7 @@ func TestNewLocalTokenClosesViewers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*tokenCheckEvery+time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for {
 		if _, _, err := v.conn.Read(ctx); err != nil {
@@ -826,7 +826,7 @@ func TestEditedTabletsFileCutsTabletOff(t *testing.T) {
 	if _, ok, err := outside.Remove(tabs[0].ID); !ok || err != nil {
 		t.Fatalf("remove: %v %v", ok, err)
 	}
-	d.conn.SetReadDeadline(time.Now().Add(2*tokenCheckEvery + time.Second))
+	d.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	line, err := d.r.ReadBytes('\n')
 	if err != nil {
 		t.Fatalf("no denied after the file changed: %v", err)

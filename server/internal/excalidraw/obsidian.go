@@ -93,7 +93,8 @@ func (f EmbeddedFile) value() string {
 }
 
 // Property is a front matter property the hub owns. A list is written as a
-// block list, the way Obsidian writes lists.
+// block list, the way Obsidian writes lists. One without values is taken out
+// of a file that has it.
 type Property struct {
 	Key    string
 	Values []string
@@ -102,12 +103,11 @@ type Property struct {
 
 // lines returns the property as front matter lines.
 func (p Property) lines() []string {
+	if len(p.Values) == 0 {
+		return nil
+	}
 	if !p.List {
-		v := ""
-		if len(p.Values) > 0 {
-			v = p.Values[0]
-		}
-		return []string{p.Key + ": " + yamlScalar(v)}
+		return []string{p.Key + ": " + yamlScalar(p.Values[0])}
 	}
 	out := []string{p.Key + ":"}
 	for _, v := range p.Values {

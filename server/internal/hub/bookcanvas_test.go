@@ -515,7 +515,7 @@ func TestHubPagePictureArrivesLater(t *testing.T) {
 		if !touched(h, "n1") {
 			t.Fatalf("obsidian %v: the bytes did not save the note again", obsidian)
 		}
-		h.persist("n1")
+		h.save("n1")
 		if !touched(h, id) {
 			t.Fatalf("obsidian %v: the note did not ask for its canvas", obsidian)
 		}

@@ -133,13 +133,13 @@ func TestFailedExportIsTriedAgain(t *testing.T) {
 	d.sync()
 	writeString(t, path, `{"type":"excalidraw","elements":[`+rectJSON("r1", 0, 100)+`,`+rectJSON("u1", 7, time.Now().UnixMilli())+`]}`)
 	time.Sleep(10 * h.cfg.Quiet)
-	h.retryMu.Lock()
-	r := h.retries[testNote]
+	h.exports.mu.Lock()
+	r := h.exports.retries[testNote]
 	tries := 0
 	if r != nil {
 		tries = r.tries
 	}
-	h.retryMu.Unlock()
+	h.exports.mu.Unlock()
 	if tries == 0 || tries > 6 {
 		t.Fatalf("%d failed exports in %v", tries, 10*h.cfg.Quiet)
 	}
@@ -157,9 +157,9 @@ func TestFailedExportIsTriedAgain(t *testing.T) {
 		}
 	}
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		h.retryMu.Lock()
-		left := len(h.retries)
-		h.retryMu.Unlock()
+		h.exports.mu.Lock()
+		left := len(h.exports.retries)
+		h.exports.mu.Unlock()
 		if left == 0 {
 			break
 		}
@@ -221,9 +221,9 @@ func TestLastingExportFailureIsLoggedOnce(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(h.exportDir, 0o755) })
 	d.send(`{"t":"add","note":"` + testNote + `","el":` + rectJSON("t2", 5, time.Now().UnixMilli()) + `}`)
 	tries := func() int {
-		h.retryMu.Lock()
-		defer h.retryMu.Unlock()
-		if r := h.retries[testNote]; r != nil {
+		h.exports.mu.Lock()
+		defer h.exports.mu.Unlock()
+		if r := h.exports.retries[testNote]; r != nil {
 			return r.tries
 		}
 		return 0
@@ -245,9 +245,8 @@ func TestLastingExportFailureIsLoggedOnce(t *testing.T) {
 	}
 }
 
-// TestFailureLogSaysTheSameOnceAnHour is the rule of which failures of a
-// note persist logs while it keeps trying: the first one, another cause,
-// and the same cause again an hour after it was logged. The temporary
+// TestFailureLogSaysTheSameOnceAnHour is the rule of which failures a
+// debouncer logs while it keeps trying: the first one, another cause, and the same cause again an hour after it was logged. The temporary
 // file in an error differs on every try, so the cause leaves it out.
 func TestFailureLogSaysTheSameOnceAnHour(t *testing.T) {
 	denied := func(tmp string) error {

@@ -92,7 +92,7 @@ export KOBODRAW_REAL="$plugin" KOBODRAW_REAL_OUT="$out"
 cd "$build" || exit 2
 show='^  (ok|FAIL)|^       |passed, |DRIVER ERROR'
 launch_timeout=300
-[ "${KOBODRAW_REAL_CLOCK:-}" = skip ] && launch_timeout=60
+[ "${KOBODRAW_REAL_CLOCK:-}" = skip ] && launch_timeout=120
 
 # The real reader on a book with a driver: reader <driver> <book> <log name> <title>.
 reader() {

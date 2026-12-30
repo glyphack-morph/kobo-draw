@@ -72,6 +72,10 @@ func bookFile(n *note.Note) string {
 	return bookFileOf(n.Kobodraw.Book.Key())
 }
 
+// fileOf returns the id of the export file a note shows in: the canvas of its
+// book, or the note's own.
+func fileOf(n *note.Note) string { return cmp.Or(bookFile(n), n.ID()) }
+
 // bookFileOf returns the id of the canvas of the book of key (Book.Key):
 // canvasPrefix and a hash of the key.
 func bookFileOf(key string) string {
@@ -582,6 +586,7 @@ func (e *exporter) writeBook(id string, notes []*note.Note) (string, error) {
 		e.ownNotes[n.ID()] = id
 	}
 	c := r.canvas
+	c.Words = e.words.in(r.shown...)
 	e.keepGiven(id)
 	want, previous := e.names.Assign(id, r.name)
 	base, target, err := e.place(id, SafeName(r.name), want)

@@ -12,10 +12,11 @@ type recorder struct {
 	runs map[string]int
 }
 
-func (r *recorder) run(key string) {
+func (r *recorder) run(key string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.runs[key]++
+	return nil
 }
 
 func (r *recorder) count(key string) int {
@@ -76,9 +77,10 @@ func TestDebouncerFlush(t *testing.T) {
 // hub that shuts down never exits in the middle of saving a note.
 func TestDebouncerFlushWaitsForARun(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
-	d := newDebouncer(time.Millisecond, time.Second, func(string) {
+	d := newDebouncer(time.Millisecond, time.Second, func(string) error {
 		close(started)
 		<-release
+		return nil
 	})
 	d.Touch("a")
 	<-started

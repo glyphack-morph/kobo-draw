@@ -52,6 +52,10 @@ set -euo pipefail
 bin_dir="${KOBODRAW_BIN_DIR:-$HOME/.local/bin}"
 GOBIN="$bin_dir" go install ./cmd/kobodraw-hub
 echo "Installed $bin_dir/kobodraw-hub"
+if xcrun -f swiftc > /dev/null 2>&1; then
+  swiftc -O ../mac/reader.swift -o "$bin_dir/kobodraw-reader"
+  echo "Installed $bin_dir/kobodraw-reader"
+fi
 if [ -d "$HOME/.config/Hammerspoon2" ]; then
   echo "A hub that is already running keeps the old version until you pick Restart hub in the KoboDraw panel or reload the Hammerspoon 2 config."
 else

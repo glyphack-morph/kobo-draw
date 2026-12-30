@@ -112,3 +112,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/publish-release.sh
+
+  # The reader of handwriting uses macOS's own, so it needs a Mac to build.
+  reader:
+    needs: test
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the handwriting reader for Apple Silicon and Intel, and read a word with it
+        run: |
+          mkdir -p dist
+          for arch in arm64 x86_64; do
+            swiftc -O -target "$arch-apple-macos15.0" mac/reader.swift -o "reader-$arch"
+          done
+          lipo -create reader-* -output kobodraw-reader
+          mac/test.sh ./kobodraw-reader
+          zip -q dist/kobodraw-reader-macos.zip kobodraw-reader
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/publish-release.sh

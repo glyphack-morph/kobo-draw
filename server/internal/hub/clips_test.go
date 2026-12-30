@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -298,7 +299,7 @@ func fmtSscanViewBox(svg string, x, y, w, h *float64) (int, error) {
 // startHubWith starts a hub with cfg on free local ports.
 func startHubWith(t *testing.T, cfg Config) *testHub {
 	t.Helper()
-	cfg.HTTPAddr, cfg.TCPAddr, cfg.Quiet = "127.0.0.1:0", "127.0.0.1:0", 100*time.Millisecond
+	cfg.HTTPAddr, cfg.TCPAddr, cfg.Quiet = "127.0.0.1:0", "127.0.0.1:0", cmp.Or(cfg.Quiet, 100*time.Millisecond)
 	h, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)

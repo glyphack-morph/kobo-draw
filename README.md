@@ -109,11 +109,12 @@ reports          <data>/reports           folder for reports received from the t
 obsidian         true                     write notes and clips as name.excalidraw.md for the Obsidian Excalidraw plugin (the default; at start the hub replaces its own .excalidraw exports); -obsidian=false writes plain .excalidraw files
 no-daily-link    false                    with -obsidian, do not link a new note's file to the daily note of its creation day
 book-pages       noted                    pages a book canvas shows: noted (the pages with ink on them or highlights) or all (every page of the book; slow in Obsidian for a long book)
+no-handwriting   false                    with -obsidian, do not read handwriting, which makes it searchable in Obsidian (property kobodraw-words), and take the words out of the files again
 no-discovery     false                    do not answer the tablet's search for hubs on the network (UDP on the -tcp port number); the tablet then needs the address typed
 ```
 <!-- hub-help:end -->
 
-In an Obsidian vault each note becomes a drawing note with properties on top (created, updated, source, kobodraw-id, and book, author and link for a note written in a book), your own text in the middle, starting with links to the day's daily note and the book, and the drawing data below. The hub only replaces its own properties and the drawing: text and properties you add in Obsidian are kept, and it never writes over a file that is not the note's. Edits to the drawing itself in Obsidian, or in the live page on the Mac, go to the tablet too, pictures included. A book gets one file of its own, its canvas: the book's note on top and the pages you wrote on below. Edits made in it on the Mac go to the tablet too, each to the note it belongs to. Clips sent from the tablet are .excalidraw.md files too, and at start the hub replaces the plain .excalidraw note exports it wrote before. Clips saved earlier stay as they are. See Obsidian in server/README.md.
+In an Obsidian vault each note becomes a drawing note with properties on top (created, updated, source, kobodraw-id, kobodraw-words, and book, author and link for a note written in a book), your own text in the middle, starting with links to the day's daily note and the book, and the drawing data below. The hub only replaces its own properties and the drawing: text and properties you add in Obsidian are kept, and it never writes over a file that is not the note's. Edits to the drawing itself in Obsidian, or in the live page on the Mac, go to the tablet too, pictures included. A book gets one file of its own, its canvas: the book's note on top and the pages you wrote on below. Edits made in it on the Mac go to the tablet too, each to the note it belongs to. Clips sent from the tablet are .excalidraw.md files too, and at start the hub replaces the plain .excalidraw note exports it wrote before. Clips saved earlier stay as they are. See Obsidian in server/README.md.
 
 ## Install
 
@@ -138,6 +139,7 @@ To do it by hand, take the files from the [latest release](https://github.com/gl
 - kobodraw.koplugin.zip: unzip it into .adds/koreader/plugins on the Kobo and restart KOReader. Its version.lua holds the release's tag, which Draw > Update compares with the latest release.
 - kobodraw.koplugin.zip.sha256: the SHA-256 of that zip (shasum -a 256 -c kobodraw.koplugin.zip.sha256 checks it). Draw > Update checks the download against it.
 - kobodraw-hub-macos-arm64.zip: the hub for Apple Silicon Macs. `kobodraw-hub-macos-amd64.zip` is for Intel Macs. Neither is notarized, so a copy downloaded with a browser needs `xattr -d com.apple.quarantine kobodraw-hub` once. The installer above chooses the right one and does not have this problem.
+- kobodraw-reader-macos.zip: the program that reads handwriting for the search in Obsidian (macOS 15 or later). Put it beside kobodraw-hub; without it no handwriting is read.
 - KoboDraw.spoon2.zip: unzip it and double-click KoboDraw.spoon2 to install it in Hammerspoon 2. Up to 0.20.0 the Spoon was KoboDraw.spoon.zip, for Hammerspoon 1.
 
 Then continue with "Hammerspoon" and "On the Kobo" below.
@@ -158,7 +160,7 @@ mise run install
 
 This does three things in order:
 
-1. Installs the hub from this folder with go install and puts it at ~/.local/bin/kobodraw-hub.
+1. Installs the hub from this folder with go install and puts it at ~/.local/bin/kobodraw-hub, with the handwriting reader beside it when swiftc is there (xcode-select --install).
 2. Compiles the Spoon and copies it to ~/.config/Hammerspoon2/Spoons/KoboDraw. It skips this when there is no ~/.config/Hammerspoon2 folder.
 3. Copies the plugin to /Volumes/KOBOeReader/.adds/koreader/plugins. It skips this when no Kobo is connected over USB.
 

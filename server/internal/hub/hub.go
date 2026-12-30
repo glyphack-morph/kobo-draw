@@ -4,6 +4,7 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -24,9 +26,6 @@ import (
 	"kobodraw/internal/protocol"
 	"kobodraw/internal/store"
 )
-
-// tokenCheckEvery is how often the hub looks for a new local token file.
-const tokenCheckEvery = 2 * time.Second
 
 // Config holds the hub settings.
 type Config struct {
@@ -53,12 +52,22 @@ type Config struct {
 	// BookPages says which pages a book canvas shows: BookPagesNoted (the
 	// default when empty), the pages with notes, or BookPagesAll.
 	BookPages string
-	// Quiet is how long a note must stay unchanged before it is saved and
-	// exported. Zero means one second.
+	// Quiet is how long a note must stay unchanged before it is saved, and
+	// the time between two looks at files that changed (watcher). Zero means
+	// one second.
 	Quiet time.Duration
-	// MaxWait is the longest a changed note waits to be saved and exported
-	// while it keeps changing. Zero means ten seconds.
+	// MaxWait is the longest a changed note waits to be saved while it keeps
+	// changing. Zero means ten seconds.
 	MaxWait time.Duration
+	// FileQuiet and FileMaxWait are the same for the export file of notes
+	// that were saved. Zero means Quiet and MaxWait when those are set, else
+	// five and thirty seconds.
+	FileQuiet, FileMaxWait time.Duration
+	// Reader is the program that reads handwriting for the Obsidian files
+	// (words.go). When it is not there none is read, and with NoHandwriting
+	// neither; the words read before leave the files.
+	Reader        string
+	NoHandwriting bool
 	// NoDiscovery turns off the UDP listener that answers the tablet's
 	// search for hubs on its network (discovery.go).
 	NoDiscovery bool
@@ -70,7 +79,9 @@ type Hub struct {
 	cfg      Config
 	store    *store.Store
 	exporter *exporter
-	saver    *debouncer
+	// saver saves changed notes, by note id, and exports writes the files
+	// they show in, by the id of the file (fileOf).
+	saver, exports *debouncer
 	// flusher saves a note changed on the Mac at once (see applyMacEdit).
 	flusher *flusher
 	bg      *backgrounds
@@ -88,15 +99,16 @@ type Hub struct {
 	// macName is the name the hub gives itself when a tablet pairs.
 	macName string
 
-	// exportMu keeps the export of a note (persist) and the reading of a
-	// changed export file (readExport) apart. Without it persist could
+	// exportMu keeps the export of a note (export) and the reading of a
+	// changed export file (readExport) apart. Without it export could
 	// take the note just before readExport applied an edit from the file
 	// and recorded the file as read, and then write over that edit.
 	exportMu sync.Mutex
-	// retries holds the notes whose save or export failed, until it
-	// works (see persist).
-	retryMu sync.Mutex
-	retries map[string]*retry
+
+	// words are the words read in the handwriting, nil when none is read.
+	// drawn holds a value when a note was saved since they were last read.
+	words *words
+	drawn chan struct{}
 
 	mu     sync.Mutex
 	active string
@@ -136,12 +148,10 @@ func New(cfg Config) (*Hub, error) {
 	if cfg.ReportsDir == "" {
 		cfg.ReportsDir = filepath.Join(cfg.DataDir, reportsDir)
 	}
-	if cfg.Quiet == 0 {
-		cfg.Quiet = time.Second
-	}
-	if cfg.MaxWait == 0 {
-		cfg.MaxWait = 10 * time.Second
-	}
+	cfg.FileQuiet = cmp.Or(cfg.FileQuiet, cfg.Quiet, 5*time.Second)
+	cfg.FileMaxWait = cmp.Or(cfg.FileMaxWait, cfg.MaxWait, 30*time.Second)
+	cfg.Quiet = cmp.Or(cfg.Quiet, time.Second)
+	cfg.MaxWait = cmp.Or(cfg.MaxWait, 10*time.Second)
 	switch cfg.BookPages {
 	case "":
 		cfg.BookPages = BookPagesNoted
@@ -178,8 +188,8 @@ func open(cfg Config, lock *os.File) (*Hub, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &Hub{cfg: cfg, store: st, bg: bg, files: files, lock: lock, hover: true, devices: map[*deviceConn]bool{}, viewers: map[*viewer]bool{}, retries: map[string]*retry{},
-		limiter: auth.NewLimiter(), pending: make(chan struct{}, maxPending), macName: macName(), ctx: ctx, cancel: cancel}
+	h := &Hub{cfg: cfg, store: st, bg: bg, files: files, lock: lock, hover: true, devices: map[*deviceConn]bool{}, viewers: map[*viewer]bool{},
+		drawn: make(chan struct{}, 1), limiter: auth.NewLimiter(), pending: make(chan struct{}, maxPending), macName: macName(), ctx: ctx, cancel: cancel}
 	if err := h.openSecrets(); err != nil {
 		cancel()
 		return nil, err
@@ -189,9 +199,10 @@ func open(cfg Config, lock *os.File) (*Hub, error) {
 		h.clipsDir = DefaultClipsDir(cfg.ExportDir)
 	}
 	h.pairing = newPairing(h)
-	h.saver = newDebouncer(cfg.Quiet, cfg.MaxWait, h.persist)
-	// A save that fails here is tried again, and logged, by persist: the
-	// note stays unsaved in the store.
+	h.saver = newDebouncer(cfg.Quiet, cfg.MaxWait, h.save)
+	h.exports = newDebouncer(cfg.FileQuiet, cfg.FileMaxWait, h.export)
+	// A save that fails here is tried again, and logged, by saver: the note
+	// stays unsaved in the store.
 	h.flusher = newFlusher(func(id string) { h.store.Save(id) })
 	if cfg.ExportDir == "" {
 		return h, nil
@@ -202,10 +213,14 @@ func open(cfg Config, lock *os.File) (*Hub, error) {
 	}
 	h.exporter.dailyLink = !cfg.NoDailyLink
 	h.exporter.allPages = cfg.BookPages == BookPagesAll
+	if cfg.Obsidian && !cfg.NoHandwriting {
+		h.words = openWords(cfg.DataDir, cfg.Reader)
+		h.exporter.words = h.words
+	}
 	if err := h.exporter.loadState(filepath.Join(cfg.DataDir, "exported")); err != nil {
 		log.Printf("export: %v", err)
 	}
-	h.exporter.Reserve(h.allNotes())
+	h.exporter.Reserve(h.store.Heads())
 	return h, nil
 }
 
@@ -246,8 +261,9 @@ func (h *Hub) openSecrets() error {
 }
 
 // macName is the computer name shown in System Settings, or the host name
-// when that is not available.
-func macName() string {
+// when that is not available. It is asked for once: hubs in one process, as in
+// the tests, would else hand their locks to each other's scutil for a moment.
+var macName = sync.OnceValue(func() string {
 	if out, err := exec.Command("scutil", "--get", "ComputerName").Output(); err == nil {
 		if name := strings.TrimSpace(string(out)); name != "" {
 			return name
@@ -258,7 +274,7 @@ func macName() string {
 		return "Mac"
 	}
 	return strings.TrimSuffix(host, ".local")
-}
+})
 
 // Fingerprint is the SHA-256 of the hub's certificate that tablets pin.
 func (h *Hub) Fingerprint() string { return h.identity.Fingerprint }
@@ -284,16 +300,6 @@ func (h *Hub) LivePageOpener() (string, error) {
 	return path, nil
 }
 
-func (h *Hub) allNotes() []*note.Note {
-	var out []*note.Note
-	for _, s := range h.store.List() {
-		if n, ok := h.store.Get(s.ID); ok {
-			out = append(out, n)
-		}
-	}
-	return out
-}
-
 // Start opens the tablet and HTTP listeners and serves in the background.
 // A hub that cannot start lets go of the data folder; do not use it
 // further.
@@ -317,21 +323,20 @@ func (h *Hub) Start() error {
 			h.readExport(c)
 		}
 		h.exportMu.Lock()
-		h.exporter.ReplacePlainFiles(h.allNotes(), func(c fileChange, keep bool) (*note.Note, bool) {
+		h.exporter.ReplacePlainFiles(h.withPlainFiles(), func(c fileChange, keep bool) (*note.Note, bool) {
 			ok := h.takeEdits(c, keep)
 			n, _ := h.store.Get(c.id)
 			return n, ok
 		})
 		h.exportMu.Unlock()
-		for _, n := range h.allNotes() {
-			switch id := bookFile(n); {
-			case id != "":
+		for _, n := range h.store.Heads() {
+			if id := bookFile(n); id != "" {
 				// Rebuilt at every start; written only when it changed.
 				if !h.exporter.deleted(id) {
-					h.saver.Touch(id)
+					h.exports.Touch(id)
 				}
-			case h.exporter.fellBehind(n):
-				h.saver.Touch(n.ID())
+			} else if n, ok := h.store.Get(n.ID()); ok && h.exporter.fellBehind(n) {
+				h.exports.Touch(n.ID())
 			}
 		}
 	}
@@ -339,10 +344,17 @@ func (h *Hub) Start() error {
 	h.httpSrv = &http.Server{Handler: h.guard(h.routes()), ReadHeaderTimeout: 10 * time.Second}
 	h.wg.Add(2 + len(h.httpLns))
 	go h.acceptTablets()
-	go h.watchFiles()
+	go func() {
+		defer h.wg.Done()
+		w := watcher{quiet: h.cfg.Quiet, folders: h.folders, ignore: h.ignored, look: h.look}
+		w.run(h.ctx)
+	}()
+	if h.words != nil {
+		h.wg.Add(1)
+		go h.readHandwriting()
+	}
 	if h.exporter != nil {
-		h.wg.Add(2)
-		go h.watchExports()
+		h.wg.Add(1)
 		go func() {
 			defer h.wg.Done()
 			if _, err := h.exporter.CleanPictures(h.ctx); err != nil {
@@ -359,6 +371,20 @@ func (h *Hub) Start() error {
 		}()
 	}
 	return nil
+}
+
+// withPlainFiles returns the notes that ReplacePlainFiles has files to
+// replace of, nearly always none.
+func (h *Hub) withPlainFiles() []*note.Note {
+	var out []*note.Note
+	for _, n := range h.store.Heads() {
+		if h.cfg.Obsidian && bookFile(n) == "" && len(h.exporter.plainFiles(n)) > 0 {
+			if n, ok := h.store.Get(n.ID()); ok {
+				out = append(out, n)
+			}
+		}
+	}
+	return out
 }
 
 // listenLocal listens on a loopback address. localhost listens on
@@ -403,24 +429,41 @@ func closeAll(lns []net.Listener) {
 	}
 }
 
-// watchFiles reads the local token and the paired tablets list again every
-// few seconds. A new token disconnects every viewer, so each one has to log
-// in again with it. A tablet removed from the list, for example by
-// kobodraw-hub forget while the API was not reachable, loses its
-// connections.
-func (h *Hub) watchFiles() {
-	defer h.wg.Done()
-	tick := time.NewTicker(tokenCheckEvery)
-	defer tick.Stop()
-	for {
-		select {
-		case <-h.ctx.Done():
-			return
-		case <-tick.C:
-		}
-		h.reloadLocalToken()
-		h.dropUnpaired()
+// folders returns the folders of the files look looks at.
+func (h *Hub) folders() []string {
+	dirs := []string{h.cfg.DataDir}
+	if h.exporter != nil {
+		dirs = append(dirs, h.exporter.folders()...)
 	}
+	return dirs
+}
+
+// ignored reports whether the file at path is one of the data folder that
+// look does not read, such as a log kept there.
+func (h *Hub) ignored(path string) bool {
+	return filepath.Dir(path) == filepath.Clean(h.cfg.DataDir) && !slices.Contains(auth.SharedFiles(h.cfg.DataDir), path)
+}
+
+// look takes what others changed in the files the hub shares with them, and
+// reports whether a file needs another look (exporter.unsure).
+//
+// A new local token disconnects every viewer, so each one has to log in
+// again with it. A tablet removed from the list, for example by kobodraw-hub
+// forget while the API was not reachable, loses its connections. The export
+// files the user changed are read, and the ones deleted or put back taken as
+// such (deletions.go).
+func (h *Hub) look() bool {
+	h.reloadLocalToken()
+	h.dropUnpaired()
+	if h.exporter == nil {
+		return false
+	}
+	for _, c := range h.exporter.changed(false) {
+		h.readExport(c)
+	}
+	h.takeReturns()
+	h.takeDeletions()
+	return h.exporter.unsure()
 }
 
 func (h *Hub) reloadLocalToken() {
@@ -456,130 +499,64 @@ func (h *Hub) Close() error {
 	h.closeViewers()
 	h.wg.Wait()
 	h.flusher.Wait()
-	h.retryMu.Lock()
-	for id, r := range h.retries {
-		r.timer.Stop()
-		h.saver.Touch(id)
-	}
-	h.retryMu.Unlock()
-	h.saver.Flush()
+	h.saver.Close()
+	h.exports.Close()
 	h.lock.Close()
 	return err
 }
 
-// retry is a note whose save or export failed: how often in a row, the
-// timer of the next try, and the cause of the failure last logged and
-// when.
-type retry struct {
-	tries  int
-	timer  *time.Timer
-	logged string
-	at     time.Time
-}
-
-// relogAfter is how long a failure that keeps its cause waits before it
-// is logged again.
-const relogAfter = time.Hour
-
-// report says whether the failure err at now goes to the log: the first,
-// one with another cause than the one last logged, and the same cause
-// again relogAfter after it was logged. The cause is how the error begins
-// (save or export, and the note) and the error at the bottom of its
-// chain, like permission denied, without the temporary file in between,
-// which differs on every try.
-func (r *retry) report(err error, now time.Time) bool {
-	root := err
-	for u := errors.Unwrap(root); u != nil; u = errors.Unwrap(root) {
-		root = u
-	}
-	op, _, _ := strings.Cut(err.Error(), ":")
-	cause := op + ": " + root.Error()
-	if cause == r.logged && now.Sub(r.at) < relogAfter {
-		return false
-	}
-	r.logged, r.at = cause, now
-	return true
-}
-
-// persist saves and exports a note (see save). When that fails it is
-// tried again after Quiet, and twice as long after each failure that
-// follows, up to a minute, until it works or the hub stops. Close tries
-// once more. A failure is logged when its cause changes, once an hour
-// while it stays, and at the last try when the hub stops; the log says
-// when it works again. The export never writes over a file changed
-// meanwhile: the hub reads that first.
-func (h *Hub) persist(id string) {
-	err := h.save(id)
-	h.retryMu.Lock()
-	defer h.retryMu.Unlock()
-	r := h.retries[id]
-	if r != nil {
-		r.timer.Stop()
-	}
-	if err == nil {
-		if r != nil {
-			log.Printf("saving and exporting %s works again after %d failed tries", id, r.tries)
-		}
-		delete(h.retries, id)
-		return
-	}
-	if r == nil {
-		r = &retry{}
-		h.retries[id] = r
-	}
-	r.tries++
-	if r.report(err, time.Now()) || h.ctx.Err() != nil {
-		log.Printf("%v (try %d)", err, r.tries)
-	}
-	if h.ctx.Err() != nil {
-		delete(h.retries, id)
-		return
-	}
-	r.timer = time.AfterFunc(min(h.cfg.Quiet<<min(r.tries-1, 16), time.Minute), func() {
-		h.retryMu.Lock()
-		defer h.retryMu.Unlock()
-		if h.ctx.Err() == nil {
-			h.saver.Touch(id)
-		}
-	})
-}
-
-// save saves a note to disk when it is not there yet, deletes old
-// pictures no element shows any more and writes its export file. An
-// export file the user changed is read first (watchExports), which then
-// exports the note again when it still holds more than the file; until
-// then the export is left out without an error. So is that of a file the
-// owner took away (removed).
+// save writes a changed note to disk when it is not there yet, deletes old
+// pictures no element shows any more, and has its export file written once
+// the note rests longer (export).
 func (h *Hub) save(id string) error {
-	h.exportMu.Lock()
-	defer h.exportMu.Unlock()
-	removed := h.removed(id)
-	if !h.store.Has(id) && strings.HasPrefix(id, canvasPrefix) && h.exporter != nil {
-		if removed {
-			return nil
-		}
-		return h.saveCanvas(id)
-	}
 	if _, err := h.store.Save(id); err != nil {
 		return fmt.Errorf("save %s: %w", id, err)
 	}
-	// After the export, which copies the pictures of the note as it
-	// takes it.
-	defer h.pruneFiles(id)
+	h.exportMu.Lock() // an export may copy them now
+	h.pruneFiles(id)
+	h.exportMu.Unlock()
+	if n, ok := h.store.Get(id); ok {
+		h.exports.Touch(fileOf(n))
+	}
+	select {
+	case h.drawn <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+// export writes the export file id, a note's or a book's. A file is
+// megabytes and Obsidian loads it again each time, so it follows the pen at
+// a distance (Config.FileQuiet), and the pages of a book share one write. A
+// file the user changed is read first (look), which then exports the note
+// again when it still holds more than the file; until then the export is
+// left out without an error. So is that of a file the owner took away
+// (removed). The export never writes over a file changed meanwhile.
+func (h *Hub) export(id string) error {
+	if h.exporter == nil {
+		return nil
+	}
+	h.exportMu.Lock()
+	defer h.exportMu.Unlock()
+	if h.removed(id) {
+		return nil
+	}
+	if h.isBook(id) {
+		return h.saveCanvas(id)
+	}
+	// The note first: the hub must not know ink from its file only.
+	if _, err := h.store.Save(id); err != nil {
+		return fmt.Errorf("save %s: %w", id, err)
+	}
 	n, ok := h.store.Get(id)
-	if !ok || h.exporter == nil || removed {
+	if !ok || n.Kobodraw.Updated == 0 {
+		// With 0 only strokes came so far (placeholder). The note itself,
+		// which says its name and whether it belongs in a book's file,
+		// follows once the pen is away, and is exported then.
 		return nil
 	}
-	if n.Kobodraw.Updated == 0 {
-		// Only strokes came so far (placeholder). The note itself, which
-		// says its name and whether it belongs in a book's file, follows
-		// once the pen is away, and is exported then.
-		return nil
-	}
-	if id := bookFile(n); id != "" {
-		// A book's note shows in its book's canvas only, after the quiet
-		// time, so a burst of changes on many pages costs one write.
-		h.saver.Touch(id)
+	if file := fileOf(n); file != id { // it got its book just now
+		h.exports.Touch(file)
 		return nil
 	}
 	path, err := h.exporter.Export(n)

@@ -140,7 +140,7 @@ func TestPictureSentAgainIsNotPruned(t *testing.T) {
 	if code := h.do(t, http.MethodPut, url, "image/png", pic); code != http.StatusNoContent {
 		t.Fatalf("PUT again: %d", code)
 	}
-	h.persist(testNote)
+	h.export(testNote)
 	if !h.files.has(testNote, id) {
 		t.Fatal("the picture was deleted between its bytes and its element")
 	}
@@ -229,7 +229,7 @@ func TestEditReadFromAFileOutlivesACrash(t *testing.T) {
 	if _, err := h.applySnapshot(protocol.Snapshot{Note: n}); err != nil {
 		t.Fatal(err)
 	}
-	h.persist(testNote)
+	h.export(testNote)
 	path := filepath.Join(cfg.ExportDir, "Board.excalidraw")
 	writeString(t, path, `{"type":"excalidraw","elements":[`+rectJSON("r1", 0, 100)+`,`+rectJSON("u1", 7, time.Now().UnixMilli())+`]}`)
 	st, _ := statFile(path)

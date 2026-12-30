@@ -34,6 +34,12 @@ func LocalTokenPath(dir string) string {
 	return filepath.Join(dir, localTokenFile)
 }
 
+// SharedFiles are the files of a data folder that kobodraw-hub commands
+// change while the hub runs: the local token and the list of tablets.
+func SharedFiles(dir string) []string {
+	return []string{LocalTokenPath(dir), filepath.Join(dir, tabletsFile)}
+}
+
 // ReadLocalToken returns the local token of a data folder, making one when
 // the file does not exist yet.
 func ReadLocalToken(dir string) (string, error) {

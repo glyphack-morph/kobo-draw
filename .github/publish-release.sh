@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Attaches the files in dist/ to the GitHub release of the tag being built.
-# Both build jobs of the release workflow run it: whichever comes first
-# makes the release, the other adds its files. A tag with a pre-release
+# The build jobs of the release workflow run it: whichever comes first
+# makes the release, the others add their files. A tag with a pre-release
 # part (v0.14.0-book.1) is published as a pre-release.
 set -eo pipefail
 

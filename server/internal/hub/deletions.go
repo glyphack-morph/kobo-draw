@@ -146,7 +146,7 @@ func (h *Hub) deleteNotesOf(id string) {
 	notes := h.notesOf(id)
 	path, shown := h.exporter.showed(id, notes)
 	if !shown {
-		h.saver.Touch(id)
+		h.exports.Touch(id)
 		return
 	}
 	at := time.Now().UnixMilli()
@@ -230,11 +230,12 @@ func (e *exporter) gone() []string {
 			out = append(out, id)
 		}
 	}
-	if len(out) > 0 && !there {
-		if e.warned[e.dir] != "empty" {
+	if !there {
+		if len(e.missing) > 0 && e.warned[e.dir] != "empty" {
 			e.warned[e.dir] = "empty"
 			log.Printf("export: every file is gone from %s, and so is the folder, or another one is in its place; not taking that as deleting the notes", e.dir)
 		}
+		clear(e.missing)
 		return nil
 	}
 	return out

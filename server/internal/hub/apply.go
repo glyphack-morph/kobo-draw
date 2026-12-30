@@ -349,12 +349,12 @@ func (h *Hub) applyEvent(ev protocol.NoteEvent) error {
 		created = true
 		return placeholder(id, id, time.Now().Unix())
 	}
-	out := ev
+	out, file := ev, ""
 	err := h.store.Modify(id, stub, func(n *note.Note) error {
 		if err := n.Apply(ev); err != nil {
 			return err
 		}
-		out = withStored(ev, n)
+		out, file = withStored(ev, n), fileOf(n)
 		return nil
 	})
 	if err != nil {
@@ -369,6 +369,7 @@ func (h *Hub) applyEvent(ev protocol.NoteEvent) error {
 		// Where the owner looks is written with the next change: a note and
 		// its export file are megabytes, and every pan sends a view.
 		h.saver.Touch(id)
+		h.exports.Touch(file) // save does so too, but the pen may write past a save
 	}
 	if _, renamed := ev.(protocol.Rename); created || deleted || renamed {
 		h.broadcastAll(protocol.Notes{Notes: h.store.List()})

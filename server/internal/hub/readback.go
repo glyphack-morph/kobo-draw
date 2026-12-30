@@ -44,7 +44,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"kobodraw/internal/excalidraw"
 	"kobodraw/internal/note"
@@ -99,6 +98,9 @@ type written struct {
 	// Gone is when the hub deleted the notes of the file, since the owner
 	// took it out of the export folder, 0 otherwise; see deletions.go.
 	Gone int64 `json:"gone,omitempty"`
+	// Words are the words of the handwriting the hub wrote into the file
+	// (words.go).
+	Words string `json:"words,omitempty"`
 }
 
 // bookRecord is what the record of a book's canvas knows of its layout:
@@ -343,7 +345,7 @@ func (e *exporter) wrote(n *note.Note, path string, files []string, layout *note
 		prev = &old
 	}
 	w := &written{Path: path, Size: st.size, Mod: st.mod, Meta: metaHash(n), Els: fingerprints(n.Elements), Gen: 1, First: 1,
-		Files: fileList(files)}
+		Files: fileList(files), Words: n.Words}
 	if prev != nil {
 		w.Gen, w.First, w.Named = prev.Gen+1, prev.First, prev.Named
 	}
@@ -372,7 +374,7 @@ func (e *exporter) read(id, path string, st stamp, els []excalidraw.Element, met
 		if old.Meta != 0 {
 			w.Meta = old.Meta
 		}
-		w.Gen, w.First, w.Book, w.Named = old.Gen, old.First, old.Book, old.Named
+		w.Gen, w.First, w.Book, w.Named, w.Words = old.Gen, old.First, old.Book, old.Named, old.Words
 	} else {
 		old = nil
 	}
@@ -453,18 +455,18 @@ func (e *exporter) upToDate(n *note.Note, path string) bool {
 		return false
 	}
 	st, ok := statFile(path)
-	return ok && st == w.stamp() && !w.behind(n)
+	return ok && st == w.stamp() && !w.behind(n) && w.Words == n.Words
 }
 
 // fellBehind reports whether the note's export file, which held the
 // note's drawing when the hub last wrote or read it, lacks something the
 // note holds now, or is gone while the note is not: its export failed or
-// was cut short.
+// was cut short, or its handwriting was read, or is not to be read any more.
 func (e *exporter) fellBehind(n *note.Note) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	w := e.written[n.ID()]
-	return w != nil && w.Els != nil && (w.Gone != 0 || w.behind(n))
+	return w != nil && w.Els != nil && (w.Gone != 0 || w.behind(n) || w.Words != e.words.in(n))
 }
 
 // stale reports whether the note holds something its export file does not.
@@ -504,6 +506,26 @@ func (e *exporter) changed(all bool) []fileChange {
 		e.seen[id] = c.st
 	}
 	return out
+}
+
+// folders returns the export folder and the folders in it that hold export
+// files.
+func (e *exporter) folders() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	dirs := map[string]bool{e.dir: true}
+	for _, w := range e.written {
+		dirs[filepath.Dir(w.Path)] = true
+	}
+	return slices.Collect(maps.Keys(dirs))
+}
+
+// unsure reports whether a file changed or is missing and was not looked at
+// often enough yet to take that as final (changed, gone, returned).
+func (e *exporter) unsure() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.seen) > 0 || len(e.missing) > 0
 }
 
 // exportFile is a note's export file read back.
@@ -711,26 +733,6 @@ func fileEdits(file, marked []excalidraw.Element, rec *written, n *note.Note) (u
 		}
 	}
 	return updates, deletes, seen
-}
-
-// watchExports reads the export files the user changed, once per quiet
-// time, and takes the ones deleted or put back (deletions.go).
-func (h *Hub) watchExports() {
-	defer h.wg.Done()
-	tick := time.NewTicker(h.cfg.Quiet)
-	defer tick.Stop()
-	for {
-		select {
-		case <-h.ctx.Done():
-			return
-		case <-tick.C:
-		}
-		for _, c := range h.exporter.changed(false) {
-			h.readExport(c)
-		}
-		h.takeReturns()
-		h.takeDeletions()
-	}
 }
 
 // readExport takes what the user changed in a note's export file into the

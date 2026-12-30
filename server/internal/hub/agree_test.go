@@ -144,6 +144,7 @@ func TestTouch(t *testing.T) {
 	}
 	path := filepath.Join(h.exportDir, "Board.excalidraw")
 	h.saver.Flush()
+	h.exports.Flush()
 	if !strings.Contains(readString(t, path), `"updated":200,"device"`) {
 		t.Error("the export file does not have the new time")
 	}

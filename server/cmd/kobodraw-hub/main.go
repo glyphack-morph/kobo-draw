@@ -88,6 +88,9 @@ func serve(args []string) error {
 	if len(rest) != 0 {
 		return fmt.Errorf("unexpected argument %q", rest[0])
 	}
+	if self, err := os.Executable(); err == nil {
+		cfg.Reader = filepath.Join(filepath.Dir(self), "kobodraw-reader") // installed beside the hub, or not
+	}
 	h, err := hub.New(cfg)
 	if err != nil {
 		return err

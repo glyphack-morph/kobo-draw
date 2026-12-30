@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Installs the latest kobo-draw release on a Mac:
-#   - the hub, kobodraw-hub, into ~/.local/bin (or KOBODRAW_BIN_DIR)
+#   - the hub, kobodraw-hub, into ~/.local/bin (or KOBODRAW_BIN_DIR), and
+#     kobodraw-reader beside it, which reads handwriting for the search in
+#     Obsidian
 #   - the Hammerspoon 2 Spoon, when ~/.config/Hammerspoon2 exists
 #   - the KOReader plugin, when a Kobo is connected over USB
 # Run it again to update. Nothing here needs sudo.
@@ -55,6 +57,12 @@ fi
 mkdir -p "$bin_dir"
 unzip -qo "$tmp/$hub_asset" -d "$tmp/hub"
 install -m 755 "$tmp/hub/kobodraw-hub" "$bin_dir/kobodraw-hub"
+if fetch kobodraw-reader-macos.zip 2>/dev/null; then
+  unzip -qo "$tmp/kobodraw-reader-macos.zip" -d "$tmp/hub"
+  install -m 755 "$tmp/hub/kobodraw-reader" "$bin_dir/kobodraw-reader"
+else
+  echo "This release has no handwriting reader (yet); an installed one stays. Run this again later to get it."
+fi
 
 config="$HOME/.config/Hammerspoon2"
 if [ -d "$config" ]; then

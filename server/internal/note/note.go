@@ -244,6 +244,9 @@ type Note struct {
 	AppState AppState             `json:"appState"`
 	Files    Files                `json:"files"`
 	Kobodraw Meta                 `json:"kobodraw"`
+	// Words is what the hub read in the handwriting. It goes into the
+	// Obsidian file only (obsidianProps).
+	Words string `json:"-"`
 }
 
 // Summary is the short form of a note used in listings. Page is the page
@@ -882,7 +885,9 @@ func (n *Note) obsidianLinks(loc *time.Location, daily bool) []string {
 }
 
 // hubKeys are the properties obsidianProps can write.
-var hubKeys = []string{"book", "author", "link", "created", "updated", "source", excalidraw.IDKey}
+var hubKeys = []string{"book", "author", "link", "created", "updated", "source", excalidraw.IDKey, wordsKey}
+
+const wordsKey = "kobodraw-words"
 
 // HubText reports whether f, a file the hub wrote for the note, with a link
 // to the daily note or without (daily), holds no text of the owner's beside
@@ -896,7 +901,8 @@ func (n *Note) HubText(f *excalidraw.ObsidianFile, daily bool) bool {
 // then created, updated, source and kobodraw-id. book and author are
 // links, the way Obsidian links notes from properties; link is the book's
 // web link as it is. A note without a book leaves the three alone, and one
-// whose book has no link leaves link alone, so the user may set them.
+// whose book has no link leaves link alone, so the user may set them. The
+// words of the handwriting come last; without any their property goes.
 func (n *Note) obsidianProps(loc *time.Location) []excalidraw.Property {
 	var props []excalidraw.Property
 	if book := n.Kobodraw.Book; book != nil {
@@ -926,9 +932,13 @@ func (n *Note) obsidianProps(loc *time.Location) []excalidraw.Property {
 	if updated > 0 {
 		props = append(props, excalidraw.Property{Key: "updated", Values: []string{time.Unix(updated, 0).In(loc).Format(obsidianTime)}})
 	}
+	words := excalidraw.Property{Key: wordsKey}
+	if n.Words != "" {
+		words.Values = []string{n.Words}
+	}
 	return append(props,
 		excalidraw.Property{Key: "source", Values: []string{DefaultSource}},
-		excalidraw.Property{Key: excalidraw.IDKey, Values: []string{n.ID()}})
+		excalidraw.Property{Key: excalidraw.IDKey, Values: []string{n.ID()}}, words)
 }
 
 // SVG renders the note as a simple SVG preview. images maps file ids to

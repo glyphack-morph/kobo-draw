@@ -84,7 +84,7 @@ func (h *Hub) takeBookEdits(c fileChange) {
 		if err := h.exporter.keepMacEdits(c); err != nil {
 			log.Printf("export: %v", err)
 		}
-		h.saver.Touch(c.id)
+		h.exports.Touch(c.id)
 		return
 	}
 	f, err := h.exporter.readBack(c)
@@ -94,7 +94,7 @@ func (h *Hub) takeBookEdits(c fileChange) {
 		// leaves this one as it is (see keepMacEdits).
 		log.Printf("export: not reading %s: %v", c.path, err)
 		h.exporter.oneWay(c.id)
-		h.saver.Touch(c.id)
+		h.exports.Touch(c.id)
 		return
 	case err != nil:
 		// Half written, say: read once it can be. Until then the canvas
@@ -178,7 +178,7 @@ func (h *Hub) takeBookEdits(c fileChange) {
 	// which the plugin, holding the file open, would load and save again. A
 	// file that came back (awaitReturn) is, for its pictures.
 	if h.exporter.isBehind(c.id) || rec.stamp() == (stamp{}) || (!known && h.exporter.drawingOf(c.id, h.bookNotes(c.id)) != drawingHash(p.els)) {
-		h.saver.Touch(c.id)
+		h.exports.Touch(c.id)
 	}
 }
 

@@ -73,6 +73,9 @@ func (s *Store) Dir() string {
 	return s.dir
 }
 
+// Path returns the file of the note id.
+func (s *Store) Path(id string) string { return filepath.Join(s.dir, id+".excalidraw") }
+
 // Get returns a deep copy of the note with the given id. A deleted note is
 // not there, as for Has and List.
 func (s *Store) Get(id string) (*note.Note, bool) { return s.get(id, false) }
@@ -174,6 +177,22 @@ func (s *Store) List() []note.Summary {
 	return out
 }
 
+// Heads returns copies of all notes without their elements, which are nearly
+// all of a note's size.
+func (s *Store) Heads() []*note.Note {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*note.Note
+	for _, n := range s.notes {
+		if !isDeleted(n) {
+			head := *n
+			head.Elements = nil
+			out = append(out, head.Clone())
+		}
+	}
+	return out
+}
+
 // FileIDs returns the ids of the pictures each note shows, by note id.
 func (s *Store) FileIDs() map[string][]string {
 	s.mu.Lock()
@@ -221,7 +240,7 @@ func (s *Store) Save(id string) ([]byte, error) {
 	if !unsaved {
 		return b, nil
 	}
-	if err := WriteFileAtomic(filepath.Join(s.dir, id+".excalidraw"), b); err != nil {
+	if err := WriteFileAtomic(s.Path(id), b); err != nil {
 		s.mu.Lock()
 		s.unsaved[id] = true
 		s.mu.Unlock()

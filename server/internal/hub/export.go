@@ -198,6 +198,8 @@ type exporter struct {
 	// behind holds the canvases not written since a change of their
 	// notes, as their file was to be read first (see ExportBook).
 	behind map[string]bool
+	// words are the words of the handwriting, nil when none is read.
+	words *words
 	// folder is the export folder when a file the hub knows was last seen in
 	// it (see folderThere).
 	folder os.FileInfo
@@ -238,6 +240,8 @@ func newExporter(dir string, obsidian bool, files *fileStore) (*exporter, error)
 // stable across restarts. The notes of a book have no file of their own; the
 // canvas of each book gets its name after the other notes' (see
 // bookcanvas.go).
+//
+// It needs no more of the notes than store.Heads gives.
 func (e *exporter) Reserve(notes []*note.Note) {
 	oldestFirst(notes)
 	e.mu.Lock()
@@ -511,6 +515,7 @@ func (e *exporter) Export(n *note.Note) (string, error) {
 	if _, unread := e.unread(id); unread {
 		return "", errUnread
 	}
+	n.Words = e.words.in(n)
 	e.keepGiven(id)
 	before, had := e.names.byID[id]
 	want, previous := e.names.Assign(id, n.Name())

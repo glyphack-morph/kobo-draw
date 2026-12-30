@@ -75,11 +75,14 @@ func PageAnchor(notes []*Note) Anchor {
 	return Anchor{}
 }
 
+// PageName is what page n of a book is called: "p. 5".
+func PageName(n int) string { return "p. " + strconv.Itoa(n) }
+
 // pageLabel is the text of the label above page p: "p. N", and its
 // chapter after a comma when its anchor names one, so the Mac shows and
 // finds the chapter of a page.
 func pageLabel(p CanvasPage) string {
-	label := "p. " + strconv.Itoa(p.N)
+	label := PageName(p.N)
 	if ch := strings.Join(strings.Fields(p.Anchor.Chapter), " "); ch != "" {
 		label += ", " + ch
 	}

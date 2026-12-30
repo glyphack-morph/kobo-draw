@@ -242,17 +242,20 @@ func macEdits(t *testing.T, dir string) []string {
 	return m
 }
 
-// touched reports whether the hub is to write key after its quiet time,
-// and forgets it.
+// touched reports whether the hub is to save the note key or write the file
+// key after its quiet time, and forgets it.
 func touched(h *Hub, key string) bool {
-	h.saver.mu.Lock()
-	defer h.saver.mu.Unlock()
-	p, ok := h.saver.pending[key]
-	if ok {
-		p.timer.Stop()
-		delete(h.saver.pending, key)
+	any := false
+	for _, d := range []*debouncer{h.saver, h.exports} {
+		d.mu.Lock()
+		if p, ok := d.pending[key]; ok {
+			p.timer.Stop()
+			delete(d.pending, key)
+			any = true
+		}
+		d.mu.Unlock()
 	}
-	return ok
+	return any
 }
 
 // TestBookCanvasSurvivesPluginSave opens and saves the canvas the way the

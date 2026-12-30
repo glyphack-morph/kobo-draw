@@ -292,6 +292,7 @@ func TestHubTakesObsidianEdits(t *testing.T) {
 	// No echo: the file holds what the note holds.
 	time.Sleep(5 * h.cfg.Quiet)
 	h.saver.Flush()
+	h.exports.Flush()
 	if readString(t, path) != edited {
 		t.Fatal("the hub wrote the file it took the edits from")
 	}
@@ -348,6 +349,7 @@ func TestHubTakesEditsMadeWhileOff(t *testing.T) {
 	}
 	time.Sleep(5 * h.cfg.Quiet)
 	h.saver.Flush()
+	h.exports.Flush()
 	if readString(t, path) != scene {
 		t.Fatal("the hub wrote the file it took the edits from")
 	}
