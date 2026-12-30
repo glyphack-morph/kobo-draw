@@ -54,8 +54,10 @@ import (
 // errNotTheNotes says an export file names another note than its own.
 var errNotTheNotes = errors.New("it is not the note's file")
 
-// maxExportFile is the largest export file the hub reads back.
-const maxExportFile = 64 << 20
+// maxExportFile is the largest export file the hub reads back. An Obsidian
+// file is a bit more than twice as big as the note, as each number of a point
+// has a line of its own, and a book's canvas holds many notes.
+const maxExportFile = 4 * maxLine
 
 // written is what the hub knows of a note's own export file.
 type written struct {

@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -91,6 +92,31 @@ func TestFileEdits(t *testing.T) {
 	updates, deletes, _ = fileEdits(file, nil, nil, n)
 	if got := elementIDs(updates); !slices.Equal(got, []string{"a2", "a6", "f1"}) || deletes != nil {
 		t.Errorf("without a record: updates %v deletes %v", got, deletes)
+	}
+}
+
+// TestReadsTheBiggestFileItWrites: the largest note a tablet can send in a
+// line makes an Obsidian file the hub still reads, or edits in it would be
+// lost with the next write.
+func TestReadsTheBiggestFileItWrites(t *testing.T) {
+	n := note.New(testNote, "Big", 1)
+	points := make([]string, 60)
+	for i := range points {
+		points[i] = fmt.Sprintf("[%.2f,%.2f]", float64(i)*1.71, 9*math.Sin(float64(i)))
+	}
+	for i := range 20 {
+		putAll(t, n, fmt.Sprintf(`{"id":"s%d","type":"freedraw","strokeWidth":2,"points":[%s],"updated":5}`, i, strings.Join(points, ",")))
+	}
+	line, err := protocol.Encode(protocol.Snapshot{Note: n})
+	if err != nil {
+		t.Fatal(err)
+	}
+	md, err := n.Obsidian(nil, note.ObsidianOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if biggest := maxLine / len(line) * len(md); biggest > maxExportFile {
+		t.Errorf("a note of %d MB makes a file of %d MB, and the hub reads %d", maxLine>>20, biggest>>20, maxExportFile>>20)
 	}
 }
 
