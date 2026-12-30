@@ -79,7 +79,7 @@ function Store.new(opts)
         -- Ids handed to notes not written yet (new_page), so no other new
         -- note takes them; an id leaves once its note is on disk.
         reserved = {},
-        -- True once list() ran in this session (book_pages).
+        -- True while the index knows every note file (_look).
         listed = false,
         -- The notes deleted here (deleted_notes.lua), which sets it; nil
         -- for a store without a Recently deleted.
@@ -694,6 +694,7 @@ function Store:move(id, to)
     -- is known nowhere else.
     to.summaries[id], self.summaries[id] = self.summaries[id], nil
     to.index_dirty, self.index_dirty = true, true
+    to.listed = false
     return true
 end
 
@@ -818,6 +819,15 @@ function Store:_save_index()
     end
     if Store.write_atomic(self.dir .. "/" .. Store.INDEX, codec.encode(codec.object(t))) then
         self.index_dirty = false
+    end
+end
+
+-- Writes the index when it changed: list() does, and the plugin when it
+-- goes (main.lua), so what is on disk tells the book and page of each note
+-- before another program writes over it (Ink.block_of).
+function Store:save_index()
+    if self.index_dirty then
+        self:_save_index()
     end
 end
 
@@ -960,9 +970,7 @@ function Store:list()
             self.index_dirty = true
         end
     end
-    if self.index_dirty then
-        self:_save_index()
-    end
+    self:save_index()
     self.listed = true
     table.sort(out, newest_first)
     table.sort(broken, newest_first)
@@ -1008,13 +1016,33 @@ function Store:create(now, random)
     return note
 end
 
+-- Lists the notes folder when another program may have put a note there
+-- since the last time: once in a session (USB mode ends it), after the
+-- device slept (main.lua) and after a move from another folder. The notes
+-- list and each sync list it themselves. In between, save, move and delete
+-- keep the index right, and who looks for the notes of a book only walks
+-- it. The one place that decides this.
+function Store:_look()
+    if not self.listed then
+        self:list()
+    end
+end
+
 -- The id of the note of a book (book.lua), found by the book's id first
 -- and then by its file, or nil. A note that loads comes first; else one
 -- that does not load but whose book the index knew, so a note of the book
 -- that cannot be read is never replaced by a second one.
 -- Page notes never count.
 function Store:find_book(book)
-    local notes, broken = self:list()
+    self:_look()
+    local notes, broken = {}, {}
+    for id, s in pairs(self.summaries) do
+        if Book.match(s.book, book) then
+            table.insert(self.bad_files[id] and broken or notes, s)
+        end
+    end
+    table.sort(notes, newest_first)
+    table.sort(broken, newest_first)
     return Book.find_note(notes, book) or Book.find_note(broken, book)
 end
 
@@ -1025,18 +1053,13 @@ end
 -- the xpointer of where the page started in the text (Note:summary),
 -- updated = when the note last changed, anchor_to, written, placed, loose
 -- and unplaced as in Note:summary (nil: not known) } } }. The reader asks at
--- every page turn, so only the first
--- call of a session lists the notes folder (list(): notes changed, added
--- or removed while Draw did not watch); from then on save, merge_document,
--- move and delete keep the index right and this only walks it. Of two notes
--- of one page the one find_page gives: a note that loads first, then one
--- that is not empty (a note put back after its page got an empty one for
--- its highlights shows again), then by the book's id before its file, then
--- the newest; a page note that does not load counts as not empty.
+-- every page turn. Of two notes of one page the one find_page gives: a note
+-- that loads first, then one that is not empty (a note put back after its
+-- page got an empty one for its highlights shows again), then by the book's
+-- id before its file, then the newest; a page note that does not load counts
+-- as not empty.
 function Store:page_notes(book)
-    if not self.listed then
-        self:list()
-    end
+    self:_look()
     local best = {}
     for id, s in pairs(self.summaries) do
         local how = s.page and Book.match(s.book, book)
@@ -1067,9 +1090,7 @@ end
 -- or a page note holding something of the owner's (Note:is_empty; one
 -- that cannot be read counts). From the index, as page_notes.
 function Store:has_book_notes(book)
-    if not self.listed then
-        self:list()
-    end
+    self:_look()
     for id, s in pairs(self.summaries) do
         if Book.match(s.book, book) and (not s.page or s.empty ~= true or self.bad_files[id]) then
             return true
@@ -1084,11 +1105,10 @@ function Store:book_pages(book, layout)
     return self:page_notes(book)[layout or ""] or {}
 end
 
--- The id of the note of page n of a book shown with `layout`, or nil;
--- like find_book it lists the folder first, and a page note that cannot
--- be read still counts, so it is never replaced by a second one.
+-- The id of the note of page n of a book shown with `layout`, or nil; a
+-- page note that cannot be read still counts, so it is never replaced by a
+-- second one.
 function Store:find_page(book, n, layout)
-    self:list()
     local p = self:book_pages(book, layout)[n]
     return p and p.id
 end
@@ -1164,11 +1184,11 @@ end
 
 -- The ids of every page note of a book, of every layout, also those that
 -- cannot be read and a second note of one page: all the files Delete of
--- the book's note removes. Lists the notes folder first. Second: how many
--- of them hold something of the owner's (not empty, as Note:is_empty; a
--- note that cannot be read counts), the pages the owner wrote on.
+-- the book's note removes. Second: how many of them hold something of the
+-- owner's (not empty, as Note:is_empty; a note that cannot be read counts),
+-- the pages the owner wrote on.
 function Store:book_page_ids(book)
-    self:list()
+    self:_look()
     local out, written = {}, 0
     for id, s in pairs(self.summaries) do
         if s.page and Book.match(s.book, book) then

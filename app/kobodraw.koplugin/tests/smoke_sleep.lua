@@ -266,6 +266,54 @@ T.case("Sync notes now, sleep and opening a note put the same lines on the wire 
     end), sleep, "opening a note")
 end)
 
+T.case("a note file another program put in the folder is found after a sleep, a sync, in the notes list and in a new session", function()
+    local Store, Event = require("kobodraw.store"), require("ui/event")
+    local book = { title = "Dune", authors = {}, file = "/b/dune.epub", id = "md5-dune" }
+    local function new_store(dir)
+        return Store.new{ dir = dir, list_dir = store.list_dir, make_dir = store.make_dir, clock = store.clock,
+            modified = store.modified }
+    end
+    local elsewhere, n = new_store(store.dir .. "/elsewhere"), 0
+    local function put_in()
+        n = n + 1
+        local page = assert(elsewhere:new_page(1762800000 + n, book, { n = n, w = 600, h = 800 }))
+        page:put_remote(X.box("r" .. n, "rectangle", "#1e1e1e", 2, 0, 0, 50, 50, 1, 1762700000000))
+        assert(elsewhere:save(page))
+        assert(os.rename(elsewhere:path(page.id), store:path(page.id)))
+        return page.id
+    end
+    local function found(how, run)
+        T.eq(store:find_page(book, n + 1), nil)
+        local id = put_in()
+        T.eq(store:find_page(book, n), nil, "nobody looks at the folder for each page")
+        run()
+        while Env.top() do UIManager:close(Env.top()) end
+        T.eq(store:find_page(book, n), id, how)
+    end
+    found("after a sleep", function() plugin:handleEvent(Event:new("Resume")) end)
+    found("after a sync", function()
+        plugin:sync_notes()
+        Env.tick()
+    end)
+    found("in the notes list", function()
+        plugin:show_browser()
+        Env.tick()
+    end)
+    -- USB mode ends the session: the index is on disk by then, so a note
+    -- that another program saves without its block is still the page's.
+    local own = assert(store:new_page(1762900000, book, { n = 90, w = 600, h = 800 }))
+    assert(store:save(own))
+    first:handleEvent(Event:new("CloseWidget"))
+    local t = codec.decode(store:read_raw(own.id))
+    t.kobodraw = nil
+    assert(Store.write_atomic(store:path(own.id), codec.encode(t)))
+    local id, new = put_in(), new_store(store.dir)
+    T.eq(new:find_page(book, n), id, "in a new session")
+    T.eq(new:find_page(book, 90), own.id)
+    for _, one in ipairs(new:book_page_ids(book)) do new:delete(one) end
+    store:list()
+end)
+
 T.case("a fault in the sending, or before it, still sleeps once", function()
     local next_note = store.read_next
     store.read_next = function() error("a fault") end

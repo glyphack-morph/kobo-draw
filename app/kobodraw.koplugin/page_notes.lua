@@ -369,7 +369,7 @@ function PageNotes.attach(plugin)
                 end
                 local pages = Pages.new(plugin, book)
                 pages.layout = layout
-                return pages:note(n, true)
+                return pages:note(n)
             end,
             -- As after the canvas closed (Pages:closed).
             saved = function()
@@ -500,22 +500,14 @@ end
 
 -- The note of page n: the one the canvas holds, the stored one, or a new
 -- one that is not on disk until it gets ink. nil when it cannot be read or
--- made, and the owner is told. `listed` asks the store's index only (a
--- page turn); otherwise the notes folder is listed first, so a note copied
--- in shows.
-function Pages:note(n, listed)
+-- made, and the owner is told.
+function Pages:note(n)
     local held = self:held(n)
     if held then
         return held
     end
     local store = self.store
-    local id
-    if listed then
-        local p = self:listed(n)
-        id = p and p.id
-    else
-        id = store:find_page(self.book, n, self.layout)
-    end
+    local id = store:find_page(self.book, n, self.layout)
     if id then
         local note, err, kind = store:load(id, self.book)
         if not note then
@@ -645,7 +637,7 @@ end
 function Pages:mark_reached()
     for n, inks in pairs(self.reached) do
         local listed = self:listed(n)
-        local note = (not listed or inks[1]) and self:note(n, true)
+        local note = (not listed or inks[1]) and self:note(n)
         if note then
             local names, had = {}, {}
             for name in (note.page.reached or ""):gmatch("%S+") do

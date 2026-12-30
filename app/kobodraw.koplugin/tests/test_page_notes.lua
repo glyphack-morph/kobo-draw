@@ -275,6 +275,66 @@ T.case("find_page with two books and notes that cannot be read", function()
     os.execute('rm -rf "' .. dir .. '"')
 end)
 
+T.case("without a look at the folder the notes of a book are the ones a look finds", function()
+    for seed = 1, 6 do
+        math.randomseed(seed)
+        local dir = fresh("looks")
+        local s, other = new_store(dir), new_store(dir .. "/other")
+        local random, ids, away = letters(), {}, {}
+        -- Two notes the index knows and that do not load.
+        for i, book in ipairs({ BOOK, OTHER }) do
+            local note = i == 1 and s:new_book(1762700000, book, random)
+                or s:new_page(1762700000, book, { n = 1, w = 1, h = 1 }, random)
+            assert(s:save(note))
+            s:list()
+            write(s:path(note.id), "{ broken")
+        end
+        s = new_store(dir)
+        local looks, look = 0, s.list
+        s.list = function(self) looks = looks + 1; return look(self) end
+        for step = 1, 60 do
+            local r, i = math.random(10), math.random(math.max(1, #ids))
+            local book = ({ BOOK, OTHER, { title = "Moved", file = "/new.pdf", id = BOOK.id },
+                { title = "Same file", file = BOOK.file, id = "md5-new" } })[math.random(4)]
+            if r <= 5 or #ids == 0 then
+                local t = 1762700000 + math.random(20)
+                local note = r <= 2 and s:new_book(t, book, random)
+                    or s:new_page(t, book, { n = math.random(3), w = 1, h = 1 }, random)
+                if math.random(2) == 1 then
+                    note:apply(Ink.change({}, { box("r") }))
+                end
+                assert(s:save(note))
+                ids[#ids + 1] = note.id
+            elseif r <= 7 then
+                local note = assert(s:load(ids[i]))
+                note:apply(Ink.change({}, { box("s" .. step) }))
+                assert(s:save(note))
+            elseif r == 8 then
+                s:delete(table.remove(ids, i))
+            elseif r == 9 then
+                away[#away + 1] = table.remove(ids, i)
+                assert(s:move(away[#away], other))
+            elseif #away > 0 then
+                -- As a store of a new session, whose index has no entry.
+                other = new_store(dir .. "/other")
+                ids[#ids + 1] = table.remove(away)
+                assert(other:move(ids[#ids], s))
+            end
+            local new = new_store(dir)
+            local notes, broken = new:list()
+            for _, b in ipairs({ BOOK, OTHER, { file = BOOK.file }, { id = "nobody" } }) do
+                local at = "seed " .. seed .. " step " .. step
+                T.eq(s:find_book(b), Book.find_note(notes, b) or Book.find_note(broken, b), at)
+                for n = 1, 3 do T.eq(s:find_page(b, n), new:find_page(b, n), at) end
+                T.same({ s:book_page_ids(b) }, { new:book_page_ids(b) }, at)
+                T.eq(s:has_book_notes(b), new:has_book_notes(b), at)
+            end
+        end
+        T.truthy(looks < 12, "looked " .. looks .. " times")
+        os.execute('rm -rf "' .. dir .. '"')
+    end
+end)
+
 T.case("an index entry from before page notes is read again once", function()
     local dir = fresh("upgrade")
     local s = new_store(dir)

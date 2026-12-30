@@ -110,7 +110,7 @@ function CanvasPages.install(Canvas)
         if not self:save_now() then
             return
         end
-        local note = pages:note(n, true)
+        local note = pages:note(n)
         if not note then
             return
         end
