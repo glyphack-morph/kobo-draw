@@ -196,21 +196,173 @@ T.case("after the clean refresh delay the reader repaints the stroke's rect: exa
     dirty = {}
 end)
 
+-- Fingers as KOReader's gesture detector has them: `contacts` are those
+-- that rest on the screen, by slot. land() is a finger coming down, lift_off()
+-- one leaving with the gesture `ges` (nil for none), gesture() any other.
+-- Each says whether the reader got the gesture.
+local contacts = {}
+Env.input.gesture_detector = { active_contacts = contacts }
+local function gesture(ges, at)
+    local before = #reader.events
+    reader:handleEvent(Event:new("Gesture", { ges = ges, pos = { x = 500, y = 700 }, time = at or Env.clock }))
+    return #reader.events > before
+end
+local function land(slot)
+    contacts[slot] = { initial_tev = { timev = Env.clock } }
+    return gesture("touch")
+end
+local function lift_off(slot, ges)
+    contacts[slot] = nil
+    return gesture(ges)
+end
+local function finger_taps()
+    land(0)
+    Env.advance(0.05)
+    return lift_off(0, "tap")
+end
+
 T.case("a finger gesture while the pen writes, or just after it lifted, is dropped; later it reaches the reader", function()
-    local function finger()
-        local before = #reader.events
-        reader:handleEvent(Event:new("Gesture", { ges = "tap", pos = { x = 500, y = 700 } }))
-        return #reader.events > before
-    end
     draw({ 100, 500, 140, 520 })
-    T.falsy(finger(), "dropped while the pen writes")
+    T.falsy(finger_taps(), "dropped while the pen writes")
     lift(140, 520)
     Env.advance(0.1)
-    T.falsy(finger(), "dropped just after")
-    Env.advance(0.5)
-    T.truthy(finger(), "a finger later reaches the reader")
+    T.falsy(finger_taps(), "dropped just after")
+    Env.advance(1.5)
+    T.truthy(finger_taps(), "a finger later reaches the reader")
     Env.advance(3)
     T.eq(#store:load(first_id).elements, 2, "the second stroke went into the same note")
+end)
+
+-- A stroke that leaves no ink behind, so the cases after these count on
+-- the same strokes: the eraser end on an empty part of the page.
+local function pen_works()
+    Env.pen_tool = 2
+    draw({ 420, 100, 440, 100 })
+    lift(440, 100)
+    Env.pen_tool = 1
+end
+
+T.case("without a palm a finger is heard as soon as the pen was away for a moment", function()
+    pen_works()
+    Env.advance(0.4)
+    T.truthy(finger_taps())
+    Env.advance(3)
+end)
+
+T.case("a palm that rests on after the pen left is dropped when it lifts at last, the next finger is not", function()
+    T.truthy(land(0), "the hand came first: nobody knows yet")
+    Env.advance(0.6)
+    pen_works()
+    Env.advance(2)
+    T.falsy(lift_off(0, "hold_release"), "the hand that wrote")
+    T.truthy(finger_taps(), "a finger")
+    Env.advance(3)
+end)
+
+T.case("a palm that rolls over the screen as it leaves turns no page", function()
+    land(0)
+    pen_works()
+    Env.advance(2)
+    T.falsy(land(1), "another part of the hand comes down")
+    Env.advance(0.05)
+    T.falsy(lift_off(1, "tap"))
+    T.falsy(lift_off(0, "swipe"))
+    T.truthy(finger_taps(), "a finger")
+    Env.advance(3)
+end)
+
+T.case("a hand that moves on to the next word is still the palm", function()
+    land(0)
+    pen_works()
+    Env.advance(0.1)
+    T.falsy(lift_off(0, "pan_release"))
+    Env.advance(0.6)
+    T.falsy(finger_taps(), "the hand lands before the pen does")
+    Env.advance(1.2)
+    T.truthy(finger_taps(), "a finger")
+    Env.advance(3)
+end)
+
+T.case("a palm under a pen that only hovers selects no word", function()
+    T.truthy(land(0))
+    Env.advance(0.3)
+    Env.pen_sample(300, 300, 0)
+    Env.advance(0.2)
+    T.falsy(gesture("hold"))
+    Env.advance(2)
+    T.falsy(lift_off(0, "hold_release"))
+    T.truthy(finger_taps(), "a finger")
+    Env.advance(3)
+end)
+
+T.case("a hand left on the screen long after the pen is a finger again", function()
+    land(0)
+    pen_works()
+    Env.advance(11)
+    T.truthy(gesture("pan"))
+    lift_off(0, "pan_release")
+end)
+
+T.case("two fingers that land in one go long after the pen reach the reader", function()
+    pen_works()
+    Env.advance(2)
+    contacts[0] = { initial_tev = { timev = Env.clock } }
+    contacts[1] = { initial_tev = { timev = Env.clock } }
+    T.truthy(gesture("touch"))
+    T.truthy(gesture("touch"))
+    T.truthy(gesture("two_finger_pan"))
+    contacts[0], contacts[1] = nil, nil
+    Env.advance(3)
+end)
+
+T.case("what the pen does with the key that pans held is KOReader's, also over a resting palm", function()
+    land(0)
+    pen_works()
+    Env.advance(0.4)
+    Env.input.stylus_highlighter_active = true
+    T.eq(settings:get("pan_button"), "btn332", "the key that pans")
+    T.falsy(Env.pen_down(300, 300), "left to KOReader")
+    contacts[4] = { initial_tev = { timev = Env.clock } }
+    T.truthy(gesture("touch"))
+    T.falsy(Env.pen_move(340, 300))
+    T.truthy(gesture("pan"))
+    T.falsy(Env.pen_up(340, 300))
+    local lifted = Env.clock
+    Env.input.stylus_highlighter_active = false
+    -- The slow tablet: the pen is seen again before the swipe is handled.
+    Env.advance(0.05)
+    Env.pen_sample(340, 300, 0)
+    contacts[4] = nil
+    T.truthy(gesture("swipe", lifted))
+    T.falsy(lift_off(0, "hold_release"), "the hand still is the palm")
+    Env.advance(3)
+    Env.advance(3)
+end)
+
+T.case("a word the palm selected before the pen came is let go once the stroke is done", function()
+    local hl = reader.highlight
+    local real_clear, cleared, timer = hl.clear, 0, 0
+    hl.hold_pos = { page = 3, x = 1, y = 1 }
+    hl.clear = function(self) cleared, self.hold_pos = cleared + 1, nil end
+    hl._resetHoldTimer = function(__, clear) timer = timer + (clear and 1 or 0) end
+    land(0)
+    draw({ 100, 500, 140, 520 })
+    T.eq(cleared, 0, "nothing is painted under the pen")
+    lift(140, 520)
+    Env.advance(3)
+    T.eq(cleared, 1)
+    T.eq(timer, 1, "nor does a long hold come")
+    T.falsy(lift_off(0, "hold_release"), "and no dictionary opens")
+    hl.clear, hl._resetHoldTimer = real_clear, nil
+    Env.pen_tool = 2
+    draw({ 120, 490, 120, 530 })
+    lift(120, 530)
+    Env.pen_tool = 1
+    Env.advance(3)
+    T.eq(#store:load(first_id).elements, 1, "erased again with the short stroke before it")
+    draw({ 100, 500, 140, 520 })
+    lift(140, 520)
+    Env.advance(3)
 end)
 
 T.case("the eraser end erases the strokes it touches", function()

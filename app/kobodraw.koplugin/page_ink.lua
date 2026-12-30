@@ -98,11 +98,13 @@ note again (attach), so its ink shows at its words in the new layout too
 (PageOverlay). While no pen ink of a reader holds it, retry() saves it, every
 RETRY seconds and at every flush.
 
-The palm. A finger gesture while the pen writes, or within
-PenInput.FINGER_BLOCK (0.3 s) after it lifted, is dropped before the
-reader sees it (PageInk:attach wraps the reader's handleEvent), as the
-canvas drops one. A palm that stays down longer than that after the pen
-lifted still reaches the reader.
+The palm. The gestures of the hand that writes are dropped before the
+reader sees them (PageInk:attach wraps the reader's handleEvent), by the
+canvas's rule (PenInput.palm). What the pen does in a contact left to
+KOReader comes as the same kind of gesture; its time tells it apart
+(pen.left). A hand that rested half a second before the pen came near has
+selected a word by then, which cleanup() lets go of; one that rested on a
+picture has opened it.
 
 Cost. Without a pen contact nothing runs; the overlay's paint looks at
 an empty table of held notes.
@@ -177,14 +179,15 @@ function PageInk.new(opts)
         saved = opts.saved,
         -- The pen: down, its slot, its mode ("draw" or "erase"), whether a
         -- stroke highlights, the page it writes on, the screen points of the contact.
-        -- last_seen: the last sample of a contact the ink took (the
-        -- palm); near: the last pen sample of any kind (saving waits).
-        pen = { down = false, slot = nil, mode = nil, place = nil, last_seen = -math.huge, near = -math.huge,
+        -- last_seen: the last pen sample, hovering too.
+        pen = { down = false, slot = nil, mode = nil, place = nil, last_seen = -math.huge,
             lx = 0, ly = 0, points = Protocol.PointBuffer.new(4096),
-            -- The contact id of a contact left to KOReader, and of one
-            -- whose stroke was ended early (flush) or failed, whose rest
-            -- is dropped: until that contact lifts.
-            koreader = nil, ended = nil },
+            -- The last contact left to KOReader: its id, and the times it
+            -- began (from) and lifted (to, nil while it is down).
+            left = nil,
+            -- The id of a contact whose stroke was ended early (flush),
+            -- whose rest is dropped until it lifts.
+            ended = nil },
         -- Strokes and erasures that lifted and wait for the next tick.
         finished = {},
         -- The held notes by PageOverlay.held_key: { n, layout, key, note,
@@ -228,7 +231,7 @@ function PageInk:attach()
     self.own_handle = own
     local ink = self
     ui.handleEvent = function(widget, ev)
-        if ev.handler == "onGesture" and ink:palm() then
+        if ev.handler == "onGesture" and ink:palm(ev.args[1]) then
             return true
         end
         if own then
@@ -334,11 +337,15 @@ function PageInk:detach()
     self.wrapped = nil
 end
 
--- True while a finger gesture is the palm: the pen writes or lifted
--- less than PenInput.FINGER_BLOCK ago.
-function PageInk:palm()
-    local pen = self.pen
-    return pen.down or now_s() - pen.last_seen < PenInput.FINGER_BLOCK
+-- True when the gesture `ges` is the palm's (PenInput.palm), not a
+-- finger's or the pen's own in a contact left to KOReader.
+function PageInk:palm(ges)
+    local pen, at = self.pen, ges.time
+    local left = pen.left
+    if left and at and at >= left.from and at <= (left.to or math.huge) then
+        return false
+    end
+    return PenInput.palm(pen, now_s(), ges.ges == "touch" and ges or nil)
 end
 
 -- True while the pen writes or is near, or a held note waits to be saved:
@@ -346,7 +353,7 @@ end
 -- (PageNotes.pen_busy). `asked`: the pen being near does not count.
 function PageInk:busy(asked)
     local pen = self.pen
-    return pen.down or not asked and now_s() - pen.near < PEN_NEAR or next(self.held) ~= nil
+    return pen.down or not asked and now_s() - pen.last_seen < PEN_NEAR or next(self.held) ~= nil
 end
 
 -- True when the reader is the topmost widget shown, under toasts (the
@@ -410,7 +417,7 @@ function PageInk:sample(input, slot)
         logger.err("kobodraw: the pen on the page failed:", taken)
         local pen = self.pen
         pen.down, pen.mode, pen.ended = false, nil, nil
-        pen.koreader = slot.id ~= nil and slot.id >= 0 and slot.id or nil
+        pen.left = { id = slot.id, from = slot.timev }
         -- The live ink of the stroke given up is wiped by the clean repaint.
         pcall(self.flush_refresh, self, now_s())
         UIManager:scheduleIn(self.refresh.cleanup_delay, self.cleanup_fn)
@@ -444,12 +451,11 @@ function PageInk:handle(input, slot)
     PenInput.repair_tool(slot, index, input)
     local contact = PenInput.touches(slot, index, by_id)
     local now = now_s()
-    pen.near = now
+    pen.last_seen = now
     if pen.down then
         if index ~= pen.slot then
             return true
         end
-        pen.last_seen = now
         if not contact then
             self:pen_up(now)
             return true
@@ -464,11 +470,12 @@ function PageInk:handle(input, slot)
         end
         pen.ended = nil
     end
-    if pen.koreader ~= nil then
-        if same_contact(pen.koreader, slot, contact) then
+    local left = pen.left
+    if left and not left.to then
+        if same_contact(left.id, slot, contact) then
             return false
         end
-        pen.koreader = nil
+        left.to = slot.timev
     end
     if not contact then
         return false
@@ -480,10 +487,10 @@ function PageInk:handle(input, slot)
     -- nowhere to go: a note that cannot be read leaves the pen to KOReader.
     local h = place and self:hold(place.page, FlowingPage.layout(self.ui.document))
     if not h then
-        pen.koreader = slot.id
+        pen.left = { id = slot.id, from = slot.timev }
         return false
     end
-    pen.slot, pen.contact, pen.last_seen = index, slot.id, now
+    pen.slot, pen.contact = index, slot.id
     self:pen_down(h, place, wanted == "erase" and "erase" or "draw", sx, sy, now)
     return true
 end
@@ -636,7 +643,7 @@ function PageInk:hold_note(n, layout, note)
         delay = PageInk.SAVE_DELAY,
         schedule = function(sec, fn) UIManager:scheduleIn(sec, fn) end,
         unschedule = function(fn) UIManager:unschedule(fn) end,
-        busy = function() return ink.pen.down or now_s() - ink.pen.near < PEN_NEAR end,
+        busy = function() return ink.pen.down or now_s() - ink.pen.last_seen < PEN_NEAR end,
         down = function() return ink.pen.down end,
         max_age = STALE_SAVE,
     }
@@ -685,11 +692,8 @@ function PageInk:commit()
     if left[1] then
         UIManager:scheduleIn(PageInk.SAVE_DELAY, self.commit_fn)
     end
-    local c = self.clean
-    if c.w > 0 then
-        UIManager:unschedule(self.cleanup_fn)
-        UIManager:scheduleIn(self.refresh.cleanup_delay, self.cleanup_fn)
-    end
+    UIManager:unschedule(self.cleanup_fn)
+    UIManager:scheduleIn(self.refresh.cleanup_delay, self.cleanup_fn)
 end
 
 function PageInk:page_view(h, place)
@@ -857,8 +861,16 @@ end
 -- The reader paints the rect of the strokes again, with the page and the
 -- stored ink, which wipes the live ink.
 function PageInk:cleanup()
-    local c = self.clean
-    if c.w <= 0 or self.pen.down then
+    local pen, c, hl = self.pen, self.clean, self.ui.highlight
+    if pen.down then
+        return
+    end
+    -- The word under the palm, whose release was or will be dropped.
+    if hl and hl.hold_pos and PenInput.palm(pen, now_s()) then
+        hl:_resetHoldTimer(true)
+        hl:clear()
+    end
+    if c.w <= 0 then
         return
     end
     local x, y, w, h, color = c.x, c.y, c.w, c.h, c.color

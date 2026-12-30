@@ -69,7 +69,6 @@ local Screen = Device.screen
 local abs, ceil, floor, max, min, sqrt = math.abs, math.ceil, math.floor, math.max, math.min, math.sqrt
 local rotate_touch = Geometry.rotate_touch
 
-local FINGER_BLOCK_AFTER_PEN = PenInput.FINGER_BLOCK
 local PEN_NEAR = 1
 local WAKE_AFTER_IDLE = 0.4
 local WAKE_MIN_GAP = 0.1
@@ -78,7 +77,6 @@ local HOVER_WAKE_GAP = 0.4
 -- ended once no pen sample came for HOVER_END seconds.
 local HOVER_INTERVAL = 0.033
 local HOVER_END = 0.15
-local GESTURE_GAP = 1
 -- Seconds a two finger tap waits for the pen before it undoes; the pen
 -- seen in that time cancels the undo (onTwoFingerTap).
 local TAP_UNDO_DELAY = 0.5
@@ -454,7 +452,6 @@ end
 local function new_gesture_state()
     return {
         pan_start = nil, zoom_start = nil, anchor_x = 0, anchor_y = 0,
-        blocked = false, last_event = -math.huge,
         -- True from touch down until the finger first drags the canvas.
         fresh = false,
         -- Finger travel since touch down at the moment the current pan
@@ -2470,7 +2467,7 @@ function Canvas:handle_stylus(input, slot)
     end
     -- KOReader also routes its pen slot number, which a finger can occupy.
     if PenInput.is_finger(slot_index) then
-        return now - pen.last_seen < FINGER_BLOCK_AFTER_PEN
+        return now - pen.last_seen < PenInput.FINGER_BLOCK
     end
     if not self.use_slot_id then
         self:watch_for_missing_pressure(slot, slot_index)
@@ -4122,34 +4119,10 @@ function Canvas:stop_gesture()
     end
 end
 
--- Finger gestures are judged once per gesture: a contact that starts while
--- the pen is near (or was seen in the last 300 ms) stays ignored until it
--- ends, so a resting palm never starts panning after the pen leaves.
-
-function Canvas:pen_recent()
-    return self.pen.down or now_s() - self.pen.last_seen < FINGER_BLOCK_AFTER_PEN
-end
-
--- Called for every finger gesture event. `starts` marks the first event of
--- a contact, `ends` the last. Returns true when the event must be ignored.
-function Canvas:finger_blocked(starts, ends)
-    local g = self.gesture
-    local now = now_s()
-    if starts then
-        if self:pen_recent() then
-            g.blocked = true
-        elseif now - g.last_event > GESTURE_GAP then
-            g.blocked = false
-        end
-    elseif self:pen_recent() then
-        g.blocked = true
-    end
-    g.last_event = now
-    local blocked = g.blocked
-    if ends and not self:pen_recent() then
-        g.blocked = false
-    end
-    return blocked
+-- Called for every finger gesture event, `touch` for a finger coming down.
+-- Returns true when it is the palm's and must be ignored.
+function Canvas:finger_blocked(touch)
+    return PenInput.palm(self.pen, now_s(), touch)
 end
 
 -- Gestures that end a contact without doing anything on the canvas, and
@@ -4173,7 +4146,7 @@ Canvas.GESTURE_MOVES = {
 
 for event in pairs(Canvas.GESTURE_ENDS) do
     Canvas["on" .. event] = function(self)
-        self:finger_blocked(false, true)
+        self:finger_blocked()
         self:finish_pan()
         self:finish_zoom()
         return true
@@ -4182,14 +4155,14 @@ end
 
 for event in pairs(Canvas.GESTURE_MOVES) do
     Canvas["on" .. event] = function(self)
-        self:finger_blocked(false, false)
+        self:finger_blocked()
         return true
     end
 end
 
-function Canvas:onTouch()
+function Canvas:onTouch(__, ges)
     self:rearm_modal()
-    self:finger_blocked(true, false)
+    self:finger_blocked(ges or {})
     self.gesture.fresh = true
     return true
 end
@@ -4197,7 +4170,7 @@ end
 -- A finger held still for half a second: a long press when it rests on a
 -- toolbar button that has one.
 function Canvas:onHold(__, ges)
-    if self:finger_blocked(false, false) then
+    if self:finger_blocked() then
         return true
     end
     local id = ges and ges.pos and self.toolbar:long_press(ges.pos.x, ges.pos.y, self.state)
@@ -4208,7 +4181,7 @@ function Canvas:onHold(__, ges)
 end
 
 function Canvas:onHoldRelease()
-    self:finger_blocked(false, true)
+    self:finger_blocked()
     return true
 end
 
@@ -4218,7 +4191,7 @@ end
 -- finger stayed down, starts where the finger is now.
 function Canvas:onPan(__, ges)
     local rel = ges.relative
-    if self:finger_blocked(false, false) or self.state.pan_lock or not rel then
+    if self:finger_blocked() or self.state.pan_lock or not rel then
         return true
     end
     local g = self.gesture
@@ -4247,7 +4220,7 @@ function Canvas:finish_pan()
 end
 
 function Canvas:onPanRelease()
-    self:finger_blocked(false, true)
+    self:finger_blocked()
     self:finish_pan()
     return true
 end
@@ -4262,7 +4235,7 @@ local SWIPE_DIRECTIONS = {
 -- A quick flick ends a pan, or pans by the flick when this finger has not
 -- dragged the canvas yet.
 function Canvas:onSwipe(__, ges)
-    local blocked = self:finger_blocked(false, true)
+    local blocked = self:finger_blocked()
     if self:finish_pan() or blocked or self.state.pan_lock or not self.gesture.fresh then
         return true
     end
@@ -4279,7 +4252,7 @@ end
 -- Live zoom while two fingers move apart or together. The canvas point
 -- under the first midpoint follows the current midpoint.
 function Canvas:zoom_to(ges)
-    if self:finger_blocked(false, false) or self.state.pan_lock or self.card then
+    if self:finger_blocked() or self.state.pan_lock or self.card then
         return true
     end
     if not ges.span or not ges.start_span or ges.start_span <= 0 then
@@ -4320,7 +4293,7 @@ Canvas.onZoomMoveOut = Canvas.onZoomMove
 
 function Canvas:onPinch(__, ges)
     self:zoom_to(ges)
-    self:finger_blocked(false, true)
+    self:finger_blocked()
     self:finish_pan()
     self:finish_zoom()
     return true
@@ -4334,7 +4307,7 @@ Canvas.onSpread = Canvas.onPinch
 -- (hovering or touching) in that time means it was the palm, so nothing
 -- is undone. Each tap waits on its own.
 function Canvas:onTwoFingerTap()
-    if self:finger_blocked(false, true) or self.state.pan_lock then
+    if self:finger_blocked() or self.state.pan_lock then
         return true
     end
     local at = now_s()
@@ -4352,7 +4325,7 @@ function Canvas:tap_undo(at)
 end
 
 function Canvas:onTap(__, ges)
-    if self:finger_blocked(false, true) then
+    if self:finger_blocked() then
         return true
     end
     self:handle_tap(ges.pos.x, ges.pos.y, true)

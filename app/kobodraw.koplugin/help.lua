@@ -106,7 +106,7 @@ Every highlight of the page shows beside it, also the ones you made in the book 
     {
         "Pen writes on the page",
         [[
-Test version. While you read, the pen writes straight on the page: underline, circle, a few words in the margin. No note opens. What you write goes into the note of that page, the same note Draw on this page opens, where you can see it and change it like any other ink. The eraser end of the pen erases the strokes it touches when you lift it. A finger still turns pages and opens the menus.
+Test version. While you read, the pen writes straight on the page: underline, circle, a few words in the margin. No note opens. What you write goes into the note of that page, the same note Draw on this page opens, where you can see it and change it like any other ink. The eraser end of the pen erases the strokes it touches when you lift it. A finger still turns pages and opens the menus. You can rest your palm on the page: hands are ignored while the pen is near, and a resting hand until it lifts.
 
 It is on from the start. Turn it off or on in the Draw menu of a book (Pen writes on the page), in Draw > Settings > Notes and books, or with "Draw: pen writes on the page on or off" on a tap or gesture in the gesture manager (Reader).
 

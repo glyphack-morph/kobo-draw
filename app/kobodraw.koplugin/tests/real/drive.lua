@@ -215,54 +215,54 @@ local function feed(events)
 end
 
 local next_id = 100
--- Contacts that touch together: each { tool, slot, path } (path a list
--- of { x, y }, all of the same length), one frame 15 ms apart per point,
--- then one frame that lifts them all. Returns the gestures. With
--- `after(i)`, it runs after frame i (the lift is frame #path + 1), for
--- example to let the UIManager loop run (D.wait) between frames, as on
--- the device; the frames after it are timed from then on.
+-- Contacts, each { tool, slot, path, start } (path a list of { x, y },
+-- start the frame it touches in, the first when nil), one frame 15 ms
+-- apart per point; each lifts in the frame after its last point. Returns
+-- the gestures. With `after(i)`, it runs after frame i, for example to let
+-- the UIManager loop run (D.wait) between frames, as on the device; the
+-- frames after it are timed from then on.
 function D.contacts(list, after)
     local gestures = {}
     -- From now on: the detector's timers (hold) count from these times.
     clock = math.max(clock, time.now())
-    local n = 0
-    local function frame(events)
+    local frames = 0
+    for _, c in ipairs(list) do
+        next_id = next_id + 1
+        c.id, c.start = next_id, c[4] or 1
+        frames = math.max(frames, c.start + #c[3])
+    end
+    for n = 1, frames do
+        local events = {}
+        local function add(code, value)
+            events[#events + 1] = ev(C.EV_ABS, code, value)
+        end
         clock = clock + 15000
+        for _, c in ipairs(list) do
+            local i = n - c.start + 1
+            local pt = c[3][i]
+            if pt then
+                add(C.ABS_MT_SLOT, c[2])
+                if i == 1 then
+                    add(C.ABS_MT_TRACKING_ID, c.id)
+                    add(C.ABS_MT_TOOL_TYPE, c[1])
+                end
+                add(C.ABS_MT_PRESSURE, 2000)
+                add(C.ABS_MT_POSITION_X, math.floor(pt[1]))
+                add(C.ABS_MT_POSITION_Y, math.floor(pt[2]))
+            elseif i == #c[3] + 1 then
+                add(C.ABS_MT_SLOT, c[2])
+                add(C.ABS_MT_TRACKING_ID, -1)
+            end
+        end
         events[#events + 1] = ev(C.EV_SYN, C.SYN_REPORT, 0)
         for _, g in ipairs(feed(events)) do
             gestures[#gestures + 1] = g
         end
-        n = n + 1
         if after then
             after(n)
             clock = math.max(clock, time.now())
         end
     end
-    for _, c in ipairs(list) do
-        next_id = next_id + 1
-        c.id = next_id
-    end
-    for i = 1, #list[1][3] do
-        local events = {}
-        for _, c in ipairs(list) do
-            local pt = c[3][i]
-            events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_SLOT, c[2])
-            if i == 1 then
-                events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_TRACKING_ID, c.id)
-                events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_TOOL_TYPE, c[1])
-            end
-            events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_PRESSURE, 2000)
-            events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_POSITION_X, math.floor(pt[1]))
-            events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_POSITION_Y, math.floor(pt[2]))
-        end
-        frame(events)
-    end
-    local events = {}
-    for _, c in ipairs(list) do
-        events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_SLOT, c[2])
-        events[#events + 1] = ev(C.EV_ABS, C.ABS_MT_TRACKING_ID, -1)
-    end
-    frame(events)
     return gestures
 end
 
@@ -279,6 +279,7 @@ local function line(x1, y1, x2, y2, steps)
     end
     return path
 end
+D.line = line
 
 -- A straight contact from (x1, y1) to (x2, y2) in `steps` frames.
 function D.contact(tool, slot, x1, y1, x2, y2, steps)

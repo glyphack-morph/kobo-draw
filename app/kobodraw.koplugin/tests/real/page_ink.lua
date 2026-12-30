@@ -7,7 +7,7 @@ stroke keeps no gesture for KOReader, shows at once, lands in the page's
 note at the right page coordinates, and after the clean refresh the
 screen is exactly the reader's own repaint; the ink shows after a full
 repaint and after a page turn and back, where it belongs and nowhere
-else; a finger swipe still turns the page; a page turn during a stroke
+else; a finger swipe still turns the page, a resting palm does not; a page turn during a stroke
 saves the stroke on its own page first. Then with the setting off (the
 Draw book menu entry) a pen swipe opens the page canvas as before, with
 the ink in it. Parentheses around words make a highlight and leave the
@@ -186,6 +186,35 @@ local function main(ui)
         T.eq(#store:load(pages()[START].id).elements, 1)
     end)
 
+    -- The hand rests in slot 0 while the pen writes in slot 1 and for two
+    -- seconds after; then another part of it (slot 2) sweeps over the page
+    -- as a swipe would, and the hand lifts.
+    T.case("the palm turns no page and opens nothing, however long it rests after the pen; the next finger turns the page", function()
+        local before = #store:load(pages()[START].id).elements
+        local windows = #UIManager._window_stack
+        local gs = D.contacts({
+            { TOOL_FINGER, 0, D.line(SW * 0.7, SH * 0.6, SW * 0.7, SH * 0.6, 30) },
+            { TOOL_PEN, 1, path_on(place_of(START), SH * 0.55, 10), 3 },
+            { TOOL_FINGER, 2, D.line(SW * 0.8, SH * 0.7, SW * 0.2, SH * 0.7, 6), 18 },
+        }, function(i)
+            if i == 15 then wait(2) end
+        end)
+        wait(1)
+        shot("ink-" .. kind .. "-palm")
+        note("what KOReader made of the hand:", D.names(gs))
+        T.truthy(D.names(gs):find("swipe"), "no swipe was made of it, so this shows nothing")
+        T.eq(ui:getCurrentPage(), START, "the palm turned the page")
+        T.eq(#UIManager._window_stack, windows, "the palm opened something")
+        T.eq(ui.highlight.hold_pos, nil, "a word is still selected")
+        wait(3)
+        T.eq(#store:load(pages()[START].id).elements, before + 1, "the stroke written over the palm")
+        contact(TOOL_FINGER, 0, SW * 0.8, SH / 2, SW * 0.2, SH / 2)
+        wait(0.5)
+        T.eq(ui:getCurrentPage(), START + 1, "the finger after it did not turn the page")
+        ui:handleEvent(Event:new("GotoPage", START))
+        wait(0.5)
+    end)
+
     T.case("a page turn during a stroke: the stroke is saved on its own page first, the rest of the contact is no stroke", function()
         local p2 = path_on(place_of(START), SH * 0.6, 12)
         D.stroke_path(TOOL_PEN, 1, p2, function(i)
@@ -193,7 +222,7 @@ local function main(ui)
                 ui:handleEvent(Event:new("GotoPage", START + 1))
             end
         end)
-        T.eq(#store:load(pages()[START].id).elements, 2, "the stroke is not on disk at once")
+        T.eq(#store:load(pages()[START].id).elements, 3, "the stroke is not on disk at once")
         wait(3.5)
         T.eq(pages()[START + 1], nil, "the rest of the contact made a note on the next page")
         ui:handleEvent(Event:new("GotoPage", START))
@@ -212,7 +241,7 @@ local function main(ui)
         local c = Canvas.current()
         T.truthy(c and c.pages, "no page canvas")
         T.eq(c and c.note.page.n, START)
-        T.eq(c and #c.note.elements, 2, "the canvas lacks the ink")
+        T.eq(c and #c.note.elements, 3, "the canvas lacks the ink")
         shot("ink-" .. kind .. "-canvas")
         if c then
             c:onClose()
@@ -236,8 +265,8 @@ local function main(ui)
             D.stroke_path(TOOL_PEN, 1, p3)
             T.truthy(PageNotes.flush_ink(plugin) == nil)
             local n = store:load(pages()[START].id)
-            T.eq(#n.elements, 3)
-            local el = n.elements[3]
+            T.eq(#n.elements, 4)
+            local el = n.elements[4]
             local px, py = PagePoint.view(zpl, native_w(START), n.page):to_canvas(p3[1][1], p3[1][2])
             note("first point in page units:", el.x, el.y, "want", px, py)
             T.near(el.x, px, 1, "first point x")

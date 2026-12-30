@@ -169,6 +169,42 @@ local function palm_drag_then_write(c)
     Env.pen_up(pts[#pts - 1], pts[#pts])
 end
 
+-- The palm rests while the pen writes, and part of it lifts or lands a while
+-- after the pen left. Every contact as KOReader's gesture detector has it.
+T.case("a palm that lifts bit by bit long after the pen neither moves the page nor presses a button", function()
+    local c = note_with_picture()
+    local contacts = {}
+    Env.input.gesture_detector = { active_contacts = contacts }
+    local function land(slot)
+        contacts[slot] = { initial_tev = { timev = Env.clock } }
+        c:onTouch(nil, { time = Env.clock })
+    end
+    local function drag()
+        c:onPan(nil, { relative = { x = 0, y = 60 } })
+        c:onPanRelease()
+    end
+    land(0)
+    land(1)
+    Env.stroke(word(100, 300), { after = 2 })
+    local y0 = c.view.y
+    contacts[1] = nil
+    c:onHoldRelease()
+    drag()
+    T.near(c.view.y, y0, 1e-9, "the part still resting")
+    Env.advance(1.5)
+    land(1)
+    drag()
+    T.near(c.view.y, y0, 1e-9, "a part that came down again")
+    contacts[0], contacts[1] = nil, nil
+    Env.advance(0.2)
+    land(0)
+    drag()
+    T.truthy(math.abs(c.view.y - y0) > 1, "a finger after that")
+    contacts[0] = nil
+    Env.input.gesture_detector = nil
+    close(c)
+end)
+
 T.case("a palm drag just before the pen leaves the new stroke on the screen", function()
     local c = note_with_picture()
     Env.stroke(word(100, 300), { after = 2 })

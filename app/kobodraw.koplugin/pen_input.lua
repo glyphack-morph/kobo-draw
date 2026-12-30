@@ -23,6 +23,10 @@ The keys are read from KOReader's key states, which it resets on release
 The raw values come from an event adjust hook, installed once (hooks
 cannot be removed) by the first listen(); it costs a few comparisons per
 raw input event and fills one state shared by everyone (raw).
+
+It is also the one place that tells the palm from a finger (palm).
+KOReader has no such rule: without this a hand resting on the page turns
+it or selects words.
 ]]
 
 local Device = require("device")
@@ -42,8 +46,13 @@ local PenInput = {}
 PenInput.TOOL_FINGER = 0
 PenInput.TOOL_PEN = 1
 PenInput.TOOL_ERASER = 2
--- A finger gesture this soon after the pen is the palm, dropped.
+-- Seconds, for telling the palm from a finger (palm): a hand that comes
+-- down this soon after the pen was seen is the palm; so is one that comes
+-- back this soon after the palm; and a palm that stays this long after the
+-- pen left is a finger again.
 PenInput.FINGER_BLOCK = 0.3
+PenInput.PALM_BACK = 1
+PenInput.PALM_REST = 10
 -- Samples with a contact id and no pressure after which touch is told
 -- from hover by the contact id.
 PenInput.NO_PRESSURE_SAMPLES = 40
@@ -192,6 +201,40 @@ function PenInput.button_mode(pan_button, input, index)
         return "erase"
     end
     return nil
+end
+
+-- When the hand now on the screen came down, and the last gesture of a hand
+-- while the pen was there.
+local hand = { since = -math.huge, palm = -math.huge }
+
+-- True when a finger that came down before time `t` still rests on the
+-- screen, as KOReader's gesture detector knows it.
+local function rests_since_before(t)
+    local detector = Device.input.gesture_detector
+    for __, contact in pairs(detector and detector.active_contacts or {}) do
+        local first = contact.initial_tev
+        if t and first and first.timev < t then
+            return true
+        end
+    end
+    return false
+end
+
+-- Asked for every finger gesture, in order: true when it is the palm of the
+-- hand that writes, to be ignored. `pen` is { down, last_seen }, last_seen
+-- the time of the last pen sample, hovering too; `touch` the gesture when it
+-- is a finger coming down. A hand is the palm when the pen was seen while it
+-- was on the screen or just before, and stays it until it lifts, whatever
+-- part of it touches meanwhile.
+function PenInput.palm(pen, now, touch)
+    if touch and now - hand.palm > PenInput.PALM_BACK and not rests_since_before(touch.time) then
+        hand.since = now
+    end
+    local away = pen.down and 0 or now - pen.last_seen
+    if away < PenInput.FINGER_BLOCK then
+        hand.palm = now
+    end
+    return pen.down or away < PenInput.PALM_REST and pen.last_seen > hand.since - PenInput.FINGER_BLOCK
 end
 
 -- Pen pressure of slot `index` as 0..1 from the raw value and the highest
