@@ -146,6 +146,16 @@ T.case("Wi-Fi that comes on sends what was written without it", function()
     rests()
 end)
 
+T.case("Wi-Fi that was gone for a moment, with nobody saying that it is back", function()
+    hub.notes = {}
+    NetworkMgr.wifi = false
+    T.eq(connections(function() write_on_page(130) end, 8), 0)
+    NetworkMgr.wifi = true
+    T.eq(connections(function() end, 15), 1)
+    T.same(hub.notes, { page_note().id })
+    rests()
+end)
+
 T.case("a book that opens gets what changed on the Mac, and its page is painted anew", function()
     local id = page_note().id
     local mac = Ink.note_from_table(codec.decode(codec.encode(page_note():to_table())))

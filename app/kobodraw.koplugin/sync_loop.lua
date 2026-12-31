@@ -15,8 +15,8 @@ may differ when
   - Wi-Fi came on, which after sleep is also how changes made on the Mac
     meanwhile come,
   - a book opened.
-A Mac that does not answer is tried again after AGAIN, then at the next of
-these. Nothing here turns Wi-Fi on. The connection is not kept while the
+With no Wi-Fi or a Mac that does not answer it looks again after AGAIN, then
+at the next of these. Nothing here turns Wi-Fi on. The connection is not kept while the
 owner reads: KOReader turns Wi-Fi off by itself only when it is quiet.
 ]]
 
@@ -28,7 +28,7 @@ local SyncLoop = {}
 -- Seconds from the last change to the comparison, so a line of writing goes
 -- as one.
 SyncLoop.WAIT = 3
--- Seconds from a comparison that failed to the next.
+-- Seconds from a comparison that failed, or had no Wi-Fi, to the next.
 SyncLoop.AGAIN = { 10, 30, 90 }
 
 local running
@@ -78,12 +78,18 @@ local shared
 local failed = 0
 local try
 
+local function again()
+    failed = failed + 1
+    if SyncLoop.AGAIN[failed] then
+        UIManager:scheduleIn(SyncLoop.AGAIN[failed], try)
+    end
+end
+
 local function agree(sync)
     sync:agree(function(result)
         SyncLoop.halt()
-        if not result.ok and SyncLoop.AGAIN[failed + 1] then
-            failed = failed + 1
-            UIManager:scheduleIn(SyncLoop.AGAIN[failed], try)
+        if not result.ok then
+            again()
         end
     end)
     SyncLoop.run(sync)
@@ -92,8 +98,12 @@ end
 function try()
     local sync, settings = shared.sync, shared.settings
     -- An open note agrees by itself, and goes on when it closes (leave).
-    if sync.enabled or not NetworkMgr:isConnected() then
+    if sync.enabled then
         return
+    end
+    -- KOReader does not always say when Wi-Fi that was gone is back.
+    if not NetworkMgr:isConnected() then
+        return again()
     end
     if shared.pair_run or sync.busy() then
         return SyncLoop.soon()

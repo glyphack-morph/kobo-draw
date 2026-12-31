@@ -370,7 +370,7 @@ While a note or the canvas of a book is open the tablet stays connected and ever
 - Wi-Fi came on, which is also how the Mac's changes come after the tablet slept,
 - a book opened.
 
-You see nothing of it but a page painted anew when something on it changed on the Mac. The pen comes first: nothing starts while it writes. A Mac that does not answer is tried again after 10, 30 and 90 seconds, then at the next of these moments. Wi-Fi is never turned on for it. The connection does not stay open while you read, because KOReader turns an unused Wi-Fi off to save the battery and a connection would keep it on. So a change made on the Mac while you read, with no note open, comes at the next of these moments or with Sync notes now.
+You see nothing of it but a page painted anew when something on it changed on the Mac. The pen comes first: nothing starts while it writes. With no Wi-Fi, or a Mac that does not answer, it looks again after 10, 30 and 90 seconds, then at the next of these moments. Wi-Fi is never turned on for it. The connection does not stay open while you read, because KOReader turns an unused Wi-Fi off to save the battery and a connection would keep it on. So a change made on the Mac while you read, with no note open, comes at the next of these moments or with Sync notes now.
 
 ### Sync notes now
 
