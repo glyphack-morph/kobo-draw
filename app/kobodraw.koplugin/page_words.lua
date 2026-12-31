@@ -363,7 +363,8 @@ function PageWords.of(cre, n, page)
             end
             if b[1] and not b[2] then
                 -- Cut short by the end of the page it goes on after it.
-                add(node, font, b[1], chars, i + 1, j, chars[j + 1] and hyphenated(chars[j]) and hyphenated(chars[j + 1]))
+                add(node, font, b[1], chars, i + 1, j,
+                    chars[j + 1] and hyphenated(chars[j]) and hyphenated(chars[j + 1]))
             end
             i = j
         end
