@@ -83,7 +83,7 @@ Every page of a book can have a note of its own, with the page under the ink. Sw
 
 To open it with a corner tap or a gesture: in the book, open the top menu, Settings, Taps and gestures, Gesture manager, pick a corner tap or a gesture, then Reader and choose "Draw: draw on this page". It does the same as the menu entry.
 
-In an EPUB in scroll mode the canvas shows pages too: it opens with the line at the top of the screen at the top. Close puts the book back exactly where it was, or, when you went to another page, at the first line of that page. The ink does not show over the text while the book scrolls.
+In an EPUB in scroll mode the canvas shows pages too: it opens with the lines where the book shows them. Close puts the book back exactly where it was, or, when you went to another page, at the first line of that page. The ink does not show over the text while the book scrolls.
 
 In an EPUB with two pages side by side, the page cannot show beside the note. Draw on this page then says so and offers Free sheet (the book's note alone, without its pages), Picture of this page, or Cancel. To write beside the page, set Two Columns to off (bottom menu, first tab). For a few seconds after a change of font or margins, while KOReader lays the book out again, it asks you to wait.
 

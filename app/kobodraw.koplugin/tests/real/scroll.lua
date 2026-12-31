@@ -199,6 +199,19 @@ local function main(ui)
             wait(0.5)
             T.same(here(), at(starts[shown + 1]), kind .. ": not the page's start")
         end
+        -- One page at a time: a pen swipe opens the page it started on, here
+        -- the one that ends at the top of the screen.
+        local was, pos = settings:get("page_notes"), starts[PAGE + 1] - 60
+        settings:set("page_notes", "page")
+        go(pos)
+        contact(TOOL_PEN, 1, SW * 0.8, 30, SW * 0.2, 30)
+        wait(1.5)
+        local c = Canvas.current()
+        T.eq(c and c.note.page.n, PAGE, "the page under the swipe")
+        c:onClose()
+        wait(0.5)
+        T.same(here(), at(pos), "not where it was after the swipe")
+        settings:set("page_notes", was)
     end)
 
     T.case("the book set to pages while the canvas is open: closed on the page it opened on, the reader shows that page", D.guarded(function()

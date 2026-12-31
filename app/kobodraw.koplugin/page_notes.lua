@@ -1036,13 +1036,13 @@ end
 -- `how` says (open). In scroll mode the column opens at the page at the top
 -- of the screen instead, as the pages after it follow there.
 local function open_place(plugin, how)
-    local ui, middle = plugin.ui, Device.screen:getHeight() / 2
+    local ui, down = plugin.ui, how.y or Device.screen:getHeight() / 2
     if FlowingPage.scrolls(ui.document) then
         local column = plugin.shared.settings:get("page_notes") == "column"
-        local n, y = FlowingPage.place_at(ui.document, column and 0 or middle)
+        local n, y = FlowingPage.place_at(ui.document, column and 0 or down)
         return { page = how.page or n, zoom = 1, ox = 0, oy = how.whole and 0 or y }
     end
-    return PageNotes.place_at(PageOverlay.places(ui.view, 0, 0), how.y or middle, how.page)
+    return PageNotes.place_at(PageOverlay.places(ui.view, 0, 0), down, how.page)
 end
 
 -- Opens the canvas beside the page the reader shows in the middle of the
