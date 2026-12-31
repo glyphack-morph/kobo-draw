@@ -376,6 +376,10 @@ T.case("a flowing book: the highlights that reach onto the page, the part on it;
     -- Removing it from either page removes it from KOReader: both copies
     -- carry the same identity.
     T.eq(Highlights.id(p1[2].data), Highlights.id(p2[1].data))
+    -- Only a bookmark left: nothing to turn to the page for.
+    ui.annotation.annotations = { { pos0 = "/y900", page = "/y900" } }
+    function cre:gotoPage() error("a trip to the page") end
+    T.same(Highlights.on_page(ui, { n = 2, w = 600, h = 800 }), {})
 end)
 
 T.case("PDF: the words from the first point on a word to the last, in reading order, from the text layer", function()

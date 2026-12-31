@@ -469,6 +469,11 @@ function Highlights.fill(ui, item)
     return Highlights.hex(name, item.drawer, code)
 end
 
+-- True for an annotation of KOReader's that is a highlight, no bookmark.
+local function is_highlight(item)
+    return item.drawer and item.pos0 and item.pos1
+end
+
 local function wanted_of(ui, item, boxes)
     if not boxes[1] then
         return nil
@@ -507,7 +512,7 @@ local function flowing_highlights(ui, cre, page)
     local bottom = top + page.h
     local out = {}
     for _, item in ipairs(ui.annotation.annotations) do
-        if item.drawer and item.pos0 and item.pos1 then
+        if is_highlight(item) then
             if doc:getPosFromXPointer(item.pos0) > bottom then
                 break
             end
@@ -575,7 +580,15 @@ function Highlights.with_page(document, n, fn, ...)
     return ok, out
 end
 
+-- Without a highlight in the book there is no trip to the page.
 local function flowing_page(ui, page)
+    local any
+    for _, item in ipairs(ui.annotation.annotations) do
+        any = any or is_highlight(item)
+    end
+    if not any then
+        return {}
+    end
     local ok, out = Highlights.with_page(ui.document, page.n, function(cre)
         return flowing_highlights(ui, cre, page)
     end)
@@ -605,7 +618,7 @@ end
 -- The index of KOReader's annotation with this id, or nil.
 function Highlights.index(ui, id)
     for i, item in ipairs(ui.annotation.annotations) do
-        if item.drawer and item.pos0 and item.pos1 and Highlights.id(item) == id then
+        if is_highlight(item) and Highlights.id(item) == id then
             return i
         end
     end
@@ -617,7 +630,7 @@ end
 function Highlights.taken(ui, pos0, pos1)
     local key = Highlights.key(pos0, pos1)
     for _, item in ipairs(ui.annotation.annotations) do
-        if item.drawer and item.pos0 and item.pos1 and Highlights.key(item.pos0, item.pos1) == key then
+        if is_highlight(item) and Highlights.key(item.pos0, item.pos1) == key then
             return true
         end
     end
