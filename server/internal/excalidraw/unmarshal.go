@@ -28,7 +28,8 @@ func (m member) writtenFor(k Kind) bool {
 // UnmarshalJSON reads an element that may hold only the fields the device
 // owns. Missing fields get the defaults for the element's type, and derived
 // fields are recomputed with Normalize. As for any UnmarshalJSON, b must be
-// valid JSON. Of a field that is there twice the last one counts.
+// valid JSON. Names count only in their own upper and lower case, and of a
+// field that is there twice the last one counts.
 func (e *Element) UnmarshalJSON(b []byte) error {
 	var room [48]member
 	fields, err := members(b, room[:0])

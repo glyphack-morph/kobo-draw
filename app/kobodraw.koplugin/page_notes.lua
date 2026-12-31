@@ -834,7 +834,7 @@ function Pages:anchor_of(n)
 end
 
 -- True when ink of the page note listed as `p` has no word of the text yet,
--- or moved away from it, or the index cannot tell (Store:_load_index).
+-- or moved away from it, or the index cannot tell (Store:load_index).
 local function lacks_words(p)
     if p.loose == nil and p.placed == nil then
         return not p.empty

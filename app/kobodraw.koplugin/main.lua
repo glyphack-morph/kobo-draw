@@ -143,6 +143,9 @@ local function shared()
             PageNotes.wake(reader, note.id)
         end
     end
+    -- What a crash left beside a note goes into its file now, before the
+    -- owner may look at it from a computer.
+    store:load_index()
     DeletedNotes.attach(store, {
         settings = settings,
         holds = PageNotes.holds,

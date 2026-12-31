@@ -243,7 +243,9 @@ T.case("a pan, a zoom and a page key write nothing, and the view is kept", funct
     Env.tick()
     local c = canvas()
     Env.stroke({ 100, 200, 150, 220 })
-    Env.advance(5)
+    -- Past the whole save after a long rest of the pen.
+    Env.advance(40)
+    T.truthy(all_on_disk(c))
     T.eq(saves(function()
         c:onTouch()
         for i = 1, 5 do

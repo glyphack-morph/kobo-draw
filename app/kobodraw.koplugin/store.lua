@@ -19,9 +19,9 @@ the whole file again: it appends what changed to a file of changes,
 writes the note file whole and only then removes that file (save), so
 whenever another program can see a note (closed, sleep, USB mode, power off,
 KOReader ended) its file is whole and alone. Only a crash or an empty
-battery leaves a file of changes: load() puts it into the note file, and the
-first use of the folder in a session (_load_index) does that for every note
-that has one, before anything is listed. So nothing else knows of it.
+battery leaves a file of changes: load() puts it into the note file, and
+load_index, which main.lua calls when KOReader starts, does that for every
+note that has one. So nothing else knows of it.
 
 A note file that cannot be loaded (cut short, damaged, saved by a newer
 Draw, or not readable at all) is never written over, renamed over or
@@ -509,7 +509,7 @@ function Store:load(id, book)
     end
     local last = lines[#lines]
     if type(t) == "table" and t.type == "excalidraw" and t.kobodraw == nil then
-        self:_load_index()
+        self:load_index()
         t.kobodraw = Ink.block_of(id, self.summaries[id]) or last and last.kobodraw
     end
     local note, derr = Ink.note_from_table(t, self.clock)
@@ -676,8 +676,8 @@ function Store:move(id, to)
     if to:exists(id) then
         return false, "note id taken"
     end
-    self:_load_index()
-    to:_load_index()
+    self:load_index()
+    to:load_index()
     if to.make_dir then
         to.make_dir(to.dir)
     end
@@ -760,7 +760,7 @@ end
 -- flowing book whose entry is from before ink was tied to words has no
 -- placed, loose and unplaced: unknown until its own layout shows again
 -- (page_notes.lua), so the update costs no reading of every note.
-function Store:_load_index()
+function Store:load_index()
     if self.summaries then
         return
     end
@@ -879,7 +879,7 @@ end
 -- Note:summary says today, for a note that was looked at and needed no
 -- change: its file stays as it is.
 function Store:refresh_summary(note)
-    self:_load_index()
+    self:load_index()
     local old = self.summaries[note.id]
     if not old then
         return
@@ -894,7 +894,7 @@ end
 -- list last found it: the file is decoded again only when its size or
 -- modification time changed since. nil when it does not load.
 function Store:summary(id)
-    self:_load_index()
+    self:load_index()
     return (self:_summary(id))
 end
 
@@ -907,7 +907,7 @@ end
 -- after enough of these: an index from an older version lacks something of
 -- every note. Returns true when it read one, false when none is left.
 function Store:read_next()
-    self:_load_index()
+    self:load_index()
     for _, name in ipairs(self.list_dir(self.dir)) do
         local id = name:match("^(.+)%.excalidraw$")
         if id then
@@ -942,7 +942,7 @@ end
 -- none) and kind as for load. Everything that sends, merges or finds pictures uses only
 -- the first list, so it never touches them.
 function Store:list()
-    self:_load_index()
+    self:load_index()
     local out, broken, present = {}, {}, {}
     for _, name in ipairs(self.list_dir(self.dir)) do
         local id = name:match("^(.+)%.excalidraw$")
@@ -1208,13 +1208,16 @@ pen is down, and on demand when the canvas closes. It waits while the pen is
 near, except that changes waiting longer than max_age are saved once the pen
 only hovers, so a pen held over the screen cannot hold off a save for ever.
 These saves write only what changed (Store:save_changes); one on demand
-(flush) writes the note whole, also when nothing changed since the last of
-these. A moved view alone is no reason to write: it goes along with the
-next save or flush.
+(flush), and one once the pen rested for REST seconds, writes the note whole,
+also when nothing changed since the last of these. So closing a note seldom
+waits for that, and a crash leaves little beside the note file. A moved view
+alone is no reason to write: it goes along with the next save or flush.
 ]]
 local Autosaver = {}
 Autosaver.__index = Autosaver
 Store.Autosaver = Autosaver
+
+local REST = 30
 
 -- opts: store (a Store; one without save_changes saves whole each time), note,
 -- delay (seconds), schedule(seconds, fn), unschedule(fn),
@@ -1254,15 +1257,21 @@ function Autosaver:mark_moved()
     self.moved = true
 end
 
+-- True when the note has a file of changes beside its own file.
+function Autosaver:behind()
+    local saved = self.note.saved
+    return saved ~= nil and saved.bytes > 0
+end
+
 function Autosaver:run()
-    if not self.dirty then
+    if not (self.dirty or self:behind()) then
         return
     end
     if self.busy() and not self:overdue() then
         self.schedule(0.5, self.task)
         return
     end
-    self:flush(true)
+    self:flush(self.dirty)
 end
 
 -- True when unsaved changes wait longer than max_age and the pen does not
@@ -1277,8 +1286,7 @@ end
 -- (Store:unwritten), else nil and why the save failed (Store:save).
 function Autosaver:flush(changes_only)
     self.unschedule(self.task)
-    local saved = self.note.saved
-    if not (self.dirty or self.moved or (not changes_only and saved and saved.bytes > 0)) then
+    if not (self.dirty or self.moved or (not changes_only and self:behind())) then
         return true
     end
     local ok, err = true, nil
@@ -1288,6 +1296,9 @@ function Autosaver:flush(changes_only)
     end
     if ok then
         self.dirty, self.moved = false, false
+        if self:behind() then
+            self.schedule(REST, self.task)
+        end
     end
     return ok, err
 end

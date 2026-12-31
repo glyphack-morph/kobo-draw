@@ -402,4 +402,35 @@ T.case("the autosaver appends on its timer and writes whole when asked", functio
     store:delete(note.id)
 end)
 
+T.case("the note file is whole again once the pen rests a while, and a note let go of is not written later", function()
+    local note, task, wait, near = new_note(1), nil, nil, false
+    local a = Store.Autosaver.new{ store = store, note = note, busy = function() return near end,
+        schedule = function(s, fn) wait, task = s, fn end, unschedule = function() task = nil end }
+    note:apply(Ink.change({}, { stroke(note) }))
+    a:mark_dirty()
+    task()
+    T.truthy(select(2, files(note)), "changes on the timer")
+    T.eq(wait, 30)
+    near = true
+    task()
+    T.eq(wait, 0.5, "it waits while the pen is near")
+    T.truthy(select(2, files(note)))
+    near = false
+    task()
+    local whole, changes = files(note)
+    T.eq(changes, nil)
+    T.same(codec.decode(whole), doc_of(note))
+    T.eq(task, nil, "and then rests itself")
+    -- A new stroke goes on the short timer again, and what closes or deletes
+    -- a note saves it first: no timer is left.
+    note:apply(Ink.change({}, { stroke(note) }))
+    a:mark_dirty()
+    T.eq(wait, 2)
+    task()
+    T.truthy(task)
+    T.eq(a:flush(), true)
+    T.eq(task, nil)
+    store:delete(note.id)
+end)
+
 os.execute('rm -rf "' .. base .. '"')

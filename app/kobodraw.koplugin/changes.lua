@@ -110,8 +110,10 @@ local HEAD = { "name", "view", "app_state", "book", "page", "restored" }
 -- written for (another program wrote it, or a power cut came between a
 -- whole save and the removal of the lines) the file is merged in after that
 -- as a copy from the hub is (Note:merge_document): the later copy of each
--- element stays, so no ink of either is lost. nil and an error when the
--- lines make no note.
+-- element stays, so no ink of either is lost. The price is that a change
+-- undone right before such a power cut is back: nothing tells an undone
+-- stroke from one an older Draw did not see. nil and an error when the lines
+-- make no note.
 function Changes.fold(note, t, lines, clock)
     local last, list = lines[#lines], note:document_elements()
     for _, line in ipairs(lines) do
