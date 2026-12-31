@@ -10,8 +10,8 @@ page, line for line, and ink stays on its words.
 Finding them (find), once per page:
 - crengine gives the text of each text node and the box of any part of it
   (getTextFromXPointer, getWordBoxesFromPositions). A word here is what
-  stands between two spaces, its punctuation with it; one broken over two
-  lines is two, the first with its hyphen.
+  stands between two spaces, its punctuation with it; one broken over
+  lines is one per line, with the hyphen crengine draws.
 - It does not say which font a word is in. The tags give a first guess
   (bold, italic, monospace), HarfBuzz lays the word out in that font as
   crengine does (libs/libkoreader-xtext, which KOReader's own text uses),
@@ -77,8 +77,8 @@ local MOST_SIZES = 60
 local HOPELESS = 0.4
 -- How much of what is left to a bolder weight FreeType adds, as crengine does.
 local BOLDER = 0.15
--- Ink lighter than this is not black text.
-local BLACK = 0x30
+-- Ink lighter than this is not black text, and lighter than LIGHT none.
+local BLACK, LIGHT = 0x30, 0xC0
 
 local uint8pt = ffi.typeof("uint8_t *")
 local uint32pt = ffi.typeof("uint32_t *")
@@ -265,10 +265,35 @@ local function hyphenated(char)
     return char:find("^[%a\195-\223\225]") or char == "\194\173"
 end
 
+-- True when the word with the box b on the page (8 bit) ends in a hyphen: a
+-- short bar halfway up the small letters, and nothing over or under it. Not
+-- looked at are the rows a line under the text may be in.
+local function ends_in_bar(page, b)
+    local h = b.y1 - b.y0
+    local y1, y2 = max(0, b.y0 + floor(h / 4)), min(page:getHeight(), b.y0 + floor(3 * h / 4)) - 1
+    local bar = 0
+    for x = min(page:getWidth() - 1, b.x1), max(0, b.x0), -1 do
+        local top, bottom
+        for y = y1, y2 do
+            if ffi.cast(uint8pt, page.data)[y * tonumber(page.stride) + x] < LIGHT then
+                top, bottom = top or y, y
+            end
+        end
+        local middle = top and ((top + bottom) / 2 - b.y0) / h
+        if top and bottom - top < h / 6 and middle > 0.45 and middle < 0.74 then
+            bar = bar + 1
+        elseif top or bar > 0 then
+            break
+        end
+    end
+    return bar >= h / 10
+end
+
 -- The words of page n, crengine on it: { text, x, y, w, h, guess (a font), node,
 -- at (where the text starts in the node), before, after (true when its node has a
--- space there) }.
-function PageWords.of(cre, n)
+-- space there) }. page() gives the page as it is drawn (8 bit): a word too long
+-- for a line is broken anywhere, without a hyphen, and only that tells.
+function PageWords.of(cre, n, page)
     local split = require("util").splitToChars
     local out = {}
     local function boxes(node, i, j)
@@ -277,7 +302,10 @@ function PageWords.of(cre, n)
     local function add(node, font, b, chars, i, j, hyphen)
         if b.x1 > b.x0 and b.y1 > b.y0 then
             -- A soft hyphen shows only where the word is broken.
-            local text = table.concat(chars, "", i, j):gsub("\194\173", "")
+            local text, last = table.concat(chars, "", i, j):gsub("\194\173", ""), out[#out]
+            if hyphen and not (last and last.y == b.y0 and last.x < b.x0) then
+                hyphen = ends_in_bar(page(), b)
+            end
             out[#out + 1] = { text = text .. (hyphen and not text:find("-$") and "-" or ""),
                 x = b.x0, y = b.y0, w = b.x1 - b.x0, h = b.y1 - b.y0, guess = font,
                 node = node, at = i - 1, before = SPACE[chars[i - 1]], after = SPACE[chars[j + 1]] }
@@ -310,7 +338,7 @@ function PageWords.of(cre, n)
     while node do
         local chars, font = split(cre:getTextFromXPointer(node .. at) or ""), guess(node)
         local last = node == stop_node and stop_at or #chars
-        local i, seen = at, nil
+        local i = at
         while true do
             while i < last and SPACE[chars[i + 1]] do i = i + 1 end
             local j = i
@@ -319,21 +347,25 @@ function PageWords.of(cre, n)
             if not b[1] then
                 break
             end
-            if b[2] and not b[3] then
-                -- Broken over two lines: the first letter on the second.
+            while b[2] do
+                -- Broken over lines: a is the first letter on the second.
                 local a, z = i + 1, j
                 while a < z do
                     local m = floor((a + z) / 2)
                     if boxes(node, i, m)[2] then z = m else a = m + 1 end
                 end
                 local first = boxes(node, i, a - 1)[1]
-                if first then add(node, font, first, chars, i + 1, a - 1, hyphenated(chars[a - 1]) and hyphenated(chars[a])) end
-                add(node, font, b[2], chars, a, j)
-            elseif not b[2] then
+                if not first then
+                    break
+                end
+                add(node, font, first, chars, i + 1, a - 1, hyphenated(chars[a - 1]) and hyphenated(chars[a]))
+                i, b = a - 1, boxes(node, a - 1, j)
+            end
+            if b[1] and not b[2] then
                 -- Cut short by the end of the page it goes on after it.
                 add(node, font, b[1], chars, i + 1, j, chars[j + 1] and hyphenated(chars[j]) and hyphenated(chars[j + 1]))
             end
-            i, seen = j, j
+            i = j
         end
         local after = next_node(node .. #chars)
         node, at = after ~= node and after or nil, 0
@@ -403,7 +435,7 @@ end
 -- Finds the words of page n that can be drawn sharp, crengine on it.
 local function find(cre, fonts, n, page)
     local known, was = fonts.known, fonts.was
-    local words = fonts.vain >= MOST_VAIN and {} or PageWords.of(cre, n)
+    local words = fonts.vain >= MOST_VAIN and {} or PageWords.of(cre, n, function() return page end)
     -- How many words of one font and box height were tried for their size.
     local out, tried = {}, {}
 

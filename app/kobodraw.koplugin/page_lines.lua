@@ -14,14 +14,13 @@ word. A page is more than text, and gets a picture as before, when
   line would say something else than the page;
 - two texts stand side by side in one line: two tags far apart, or a gap much
   wider than another in the line, where justifying widens all of them alike;
+- a line is mostly gaps;
 - a line lies over another: a small block of lines inside a line;
 - it lies far into a tag of very many texts, an index: that takes too long;
-- it has Chinese, Japanese or Korean letters, for which the Mac has no widths;
 - something is left of the page, drawn in grey, once the words are taken from
   it (only_words): a picture, a rule, a border, the bullet or number crengine
-  draws before a list item, a footnote shown at the foot of the page, a text
-  whose words are not found (one over more than two lines without a space).
-  The line under a link counts as its text.
+  draws before a list item, a footnote shown at the foot of the page. The line
+  under a link counts as its text.
 In doubt it is a picture.
 
 Drawing them (bitmap): in the reader's font as it is now, not the one the page
@@ -56,8 +55,9 @@ local TOUCH, APART = 1 / 20, 2
 -- second a page on a fast computer.
 local MANY = 300
 -- So are two sides of a gap this wide, in heights of the box, when it is
--- UNEVEN times as wide as the narrowest of its line.
-local WIDE, UNEVEN = 1, 3
+-- UNEVEN times as wide as the narrowest of its line, or its line is more gap
+-- than word (a row of stars, which stands close together as one text).
+local WIDE, UNEVEN, SPARSE = 1, 3, 1 / 2
 -- Lines that share more than this part of the lower one's height, and any of
 -- their width, lie over each other.
 local OVER = 1 / 4
@@ -66,11 +66,10 @@ local uint8pt = ffi.typeof("uint8_t *")
 local uint32pt = ffi.typeof("uint32_t *")
 
 -- True when a word cannot be part of a plain line. The bytes are the first
--- of a Hebrew, Arabic, Syriac or Thaana letter, then of those from U+3000 to
--- U+DFFF, Chinese, Japanese and Korean.
+-- of a Hebrew, Arabic, Syriac or Thaana letter.
 local function not_plain(w)
     return w.node:find("/t[dh][%[/]") or w.node:find("/su[bp][%[/]") and not w.node:find("/a[%[/]")
-        or w.text:find("[\214-\223\227-\237]")
+        or w.text:find("[\214-\223]")
 end
 
 -- The words of a page (PageWords.of) as its lines { x, y, w, h, text, words },
@@ -91,7 +90,7 @@ function PageLines.join(words)
     end
     for _, line in ipairs(lines) do
         table.sort(line.words, function(a, b) return a.x < b.x end)
-        local text, last, narrow, wide = {}, nil, math.huge, 0
+        local text, last, narrow, wide, filled = {}, nil, math.huge, 0, 0
         for _, w in ipairs(line.words) do
             local gap = last and w.x - last.x - last.w
             if gap and w.node ~= last.node and gap > APART * w.h then
@@ -103,12 +102,12 @@ function PageLines.join(words)
             -- A slanted letter may reach over the space before it.
             text[#text + 1] = gap and (last.after or w.before or gap > TOUCH * w.h) and " " or ""
             text[#text + 1] = w.text
-            last = w
-        end
-        if wide > WIDE * line.h and wide >= UNEVEN * narrow then
-            return nil
+            last, filled = w, filled + w.w
         end
         line.x, line.w, line.text = line.words[1].x, last.x + last.w - line.words[1].x, table.concat(text)
+        if wide > WIDE * line.h and (wide >= UNEVEN * narrow or filled < SPARSE * line.w) then
+            return nil
+        end
     end
     table.sort(lines, function(a, b)
         if a.y ~= b.y then
@@ -131,9 +130,9 @@ function PageLines.join(words)
     return lines[1] and lines
 end
 
--- True when page n shows nothing but these lines (join).
-local function only_words(document, n, lines)
-    local bb = FlowingPage.bitmap(document, n, Blitbuffer.TYPE_BB8)
+-- True when the page drawn in bb (8 bit) shows nothing but these lines (join),
+-- which go from it.
+local function only_words(document, bb, lines)
     local W, H = bb:getWidth(), bb:getHeight()
     local function clear(x1, y1, x2, y2)
         x1, y1 = max(0, floor(x1)), max(0, floor(y1))
@@ -144,7 +143,8 @@ local function only_words(document, n, lines)
     for _, l in ipairs(lines) do
         local lean = l.h * LEAN
         for _, w in ipairs(l.words) do
-            clear(w.x - lean, l.y - lean, w.x + w.w + lean, l.y + l.h + lean)
+            -- Twice as far up and down: tight lines are lower than their letters.
+            clear(w.x - lean, l.y - 2 * lean, w.x + w.w + lean, l.y + l.h + 2 * lean)
         end
         clear(l.x, l.y + l.h * (1 - UNDER), l.x + l.w, l.y + l.h)
     end
@@ -163,7 +163,6 @@ local function only_words(document, n, lines)
             break
         end
     end
-    bb:free()
     return left <= PageLines.LIMIT
 end
 
@@ -174,14 +173,22 @@ function PageLines.of(document, n)
     if (tonumber(start:match("text%(%)%[(%d+)%]")) or 0) > MANY then
         return nil
     end
-    local ok, words = FlowingPage.on_page(document, n, PageWords.of, n)
+    local bb
+    local function page()
+        bb = bb or FlowingPage.bitmap(document, n, Blitbuffer.TYPE_BB8)
+        return bb
+    end
+    local ok, words = FlowingPage.on_page(document, n, PageWords.of, n, page)
     local lines = ok and PageLines.join(words)
     local kept = lines and Book.lines(lines)
-    if not kept or #kept < #lines then
-        return nil
+    local plain
+    if kept and #kept == #lines then
+        ok, plain = pcall(function() return only_words(document, page(), lines) end)
     end
-    local drawn, plain = pcall(only_words, document, n, lines)
-    return drawn and plain and kept or nil
+    if bb then
+        bb:free()
+    end
+    return ok and plain and kept or nil
 end
 
 -- The size of the letters the widgets are first laid out at, in pixels.
