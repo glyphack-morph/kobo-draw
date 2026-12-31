@@ -375,12 +375,12 @@ end
 
 -- True when the book shows no page the ink can go on: a flowing book in
 -- scroll mode, with two pages or being laid out again
--- (FlowingPage.unready), or a PDF reflowed (its text no longer where the
+-- (FlowingPage.no_page), or a PDF reflowed (its text no longer where the
 -- page note's page has it).
 function PageInk:unready()
     local ui = self.ui
     if FlowingPage.is(ui.document) then
-        return FlowingPage.unready(ui) and true or false
+        return FlowingPage.no_page(ui)
     end
     return Highlights.reflowed(ui.document)
 end
@@ -401,7 +401,8 @@ function PageInk:page_at(sx, sy)
         if not self.told then
             self.told = true
             UIManager:nextTick(function()
-                UIManager:show(InfoMessage:new{ text = Messages.page_ink_unready(), timeout = 4 })
+                UIManager:show(InfoMessage:new{ text = Messages.page_ink_unready(FlowingPage.scrolls(ui.document)),
+                    timeout = 4 })
             end)
         end
         return nil

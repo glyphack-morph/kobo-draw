@@ -314,6 +314,33 @@ T.case("fixed pages: the page's highlights as the reader draws them; a part of o
     T.eq(out[2].fill, "#0066FF")
 end)
 
+T.case("with_page in scroll mode: page mode and one page wide for the call, calls inside it too, and all back at the same place, also after an error", function()
+    local calls, mode, pos, columns = {}, 0, 777, 2
+    local cre = {}
+    function cre:getCurrentPos() return pos end
+    function cre:gotoPage(n) calls[#calls + 1] = "page" pos = mode * n * 100 end
+    function cre:gotoPos(p) calls[#calls + 1] = "pos" pos = p end
+    function cre:setViewMode(m) calls[#calls + 1] = "mode" .. m mode = m end
+    function cre:renderDocument() calls[#calls + 1] = "render" end
+    function cre:getVisiblePageCount() return mode == 1 and columns or 1 end
+    function cre:setVisiblePageCount(n) calls[#calls + 1] = "columns" .. n columns = n end
+    local doc = { _document = cre, _view_mode = 0, SCROLL_VIEW_MODE = 0, PAGE_VIEW_MODE = 1 }
+    local ok, out = Highlights.with_page(doc, 3, function(c, extra)
+        T.same({ mode, pos, columns, extra }, { 1, 300, 1, "more" })
+        Highlights.with_page(doc, 5, function() T.eq(pos, 500) end)
+        T.same({ mode, pos }, { 1, 300 }, "a call inside goes back to the page")
+        return "found"
+    end, "more")
+    T.same({ ok, out }, { true, "found" })
+    T.same({ mode, pos, columns, doc._view_mode }, { 0, 777, 2, 0 })
+    T.same(calls, { "mode1", "columns1", "render", "page", "page", "pos", "mode0", "columns2", "render", "pos" },
+        "rendered before every goto")
+    ok, out = Highlights.with_page(doc, 3, function() error("broken", 0) end)
+    T.same({ ok, out }, { false, "broken" })
+    T.same({ mode, pos, columns, doc._view_mode }, { 0, 777, 2, 0 })
+    T.falsy(Highlights.scrolls({}), "a book with fixed pages")
+end)
+
 T.case("a flowing book: the highlights that reach onto the page, the part on it; one over a page break shows on both", function()
     local ui = reader(true)
     -- Pages of 800 units; the raw document turns to page n at y 800 * (n - 1).

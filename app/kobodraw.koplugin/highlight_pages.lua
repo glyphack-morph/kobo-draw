@@ -32,7 +32,7 @@ closed (Pages:closed), after KOReader reports a change of its highlights
 short moment when the book closes and when KOReader saves the book's
 settings while it is open (going to sleep, its timer). Never while a canvas is open, never in a
 paint, and not while the pages of a flowing book cannot show
-(FlowingPage.unready: scroll mode, two pages, being laid out again): it
+(FlowingPage.unready: two pages side by side, being laid out again): it
 waits for the next of those moments, and the new layout or view mode is
 one. Only when the owner sends the notes does it run with the canvas open
 (ready). Notes written while no canvas is open reach the hub at the next

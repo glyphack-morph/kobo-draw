@@ -406,11 +406,11 @@ function Messages.not_deleted(done, total, err, name)
         done, total, tostring(err))
 end
 
--- Draw on this page, asked for in a flowing book in scroll mode or with
--- two pages side by side (flowing_page.lua): the title of the window that
+-- Draw on this page, asked for in a flowing book with two pages side by
+-- side (flowing_page.lua): the title of the window that
 -- offers the free sheet or a picture of the page instead.
 function Messages.page_notes_mode()
-    return _("This book is set to scroll, or to two pages side by side, so the page cannot show beside your note. To change that: bottom menu, first tab, View Mode page, Two Columns off.")
+    return _("This book is set to two pages side by side, so the page cannot show beside your note. To change that: bottom menu, first tab, Two Columns off.")
 end
 
 -- Draw on this page, asked for while KOReader lays a flowing book out
@@ -427,13 +427,13 @@ end
 
 -- A book opened from the notes list (PageNotes.open_written) whose free
 -- sheet is empty while pages have ink that cannot show now: KOReader is
--- laying the book out again; scroll mode or two pages side by side.
+-- laying the book out again; two pages side by side.
 function Messages.book_pages_rendering()
     return _("The book is being laid out again after a change. The pages you wrote on show here once that is done, in a few seconds.")
 end
 
 function Messages.book_pages_mode()
-    return _("You wrote on pages of this book, and this is its empty free sheet. The pages cannot show here while the book is set to scroll or to two pages side by side. To change that: bottom menu, first tab, View Mode page, Two Columns off.")
+    return _("You wrote on pages of this book, and this is its empty free sheet. The pages cannot show here while the book is set to two pages side by side. To change that: bottom menu, first tab, Two Columns off.")
 end
 
 -- The pen on the page switched by a gesture, to `mode` ("write" or
@@ -453,8 +453,12 @@ end
 
 -- Pen writes on the page, while the book shows no page the ink can go
 -- on (scroll mode, two pages side by side, laid out again, a PDF
--- reflowed): said once, and the pen does what it does in KOReader.
-function Messages.page_ink_unready()
+-- reflowed): said once, and the pen does what it does in KOReader. In
+-- scroll mode (`scrolls`) the canvas is the way to write.
+function Messages.page_ink_unready(scrolls)
+    if scrolls then
+        return _("The pen does not write on the page while the book is set to scroll. Draw on this page in the Draw menu opens the note of the page.")
+    end
     return _("The pen writes on the page only with one page on the screen in page mode, and not on a reflowed PDF. Until then it does what it does in KOReader.")
 end
 
