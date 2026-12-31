@@ -87,22 +87,19 @@ func PageLines(notes []*Note) []Line {
 }
 
 // lineElements returns the locked texts that show the lines of a page over
-// its page element page, one per line. All of the page is set in one size,
-// that of its body text (bodySize), and a line higher or lower than the body
-// lines (a heading) in a size larger or smaller by as much. A line no app
-// could show (without any width) is left out.
+// its page element page, one per line, in the sizes of lineSizes. A line no
+// app could show (without any width) is left out.
 func lineElements(page excalidraw.Element, lines []Line) []excalidraw.Element {
-	size, body := bodySize(lines)
+	sizes := lineSizes(lines)
 	var out []excalidraw.Element
 	for i, l := range lines {
-		font := math.Round(size*l.H/body*100) / 100
-		width := advances(l.Text) * font / 1000
-		if !(font > 0 && width > 0) || math.IsInf(width, 0) {
+		font := sizes[i]
+		if font == 0 {
 			continue
 		}
 		el := excalidraw.Defaults(excalidraw.Text)
 		el.ID = page.ID + "_line_" + strconv.Itoa(i)
-		el.X, el.Y, el.Width, el.Height = page.X+l.X, page.Y+l.Y, width, l.H
+		el.X, el.Y, el.Width, el.Height = page.X+l.X, page.Y+l.Y, advances(l.Text)*font/1000, l.H
 		el.FontFamily, el.FontSize, el.LineHeight = fontHelvetica, font, l.H/font
 		// A line end or the like inside the text would break the Text
 		// Elements section of an Obsidian file.
@@ -120,36 +117,31 @@ func lineElements(page excalidraw.Element, lines []Line) []excalidraw.Element {
 	return out
 }
 
-// bodySize returns the font size at which the body lines of a page are as
-// wide as on the tablet, the median of what each of them asks for, and the
-// height of a body line: the height most lines have, the smaller one on a
-// tie. Lines without any width do not count.
-func bodySize(lines []Line) (size, body float64) {
-	count := map[float64]int{}
-	for _, l := range lines {
-		if advances(l.Text) == 0 {
-			continue
-		}
-		count[l.H]++
-		if c, most := count[l.H], count[body]; c > most || (c == most && l.H < body) {
-			body = l.H
-		}
-	}
-	var sizes []float64
-	for _, l := range lines {
-		if a := advances(l.Text); a > 0 && l.H == body {
-			sizes = append(sizes, l.W*1000/a)
+// lineSizes returns the font size of each line, by the rule the tablet draws
+// a page's lines by (PageLines.bitmap in page_lines.lua). A line fits at the
+// size its text is as wide as its box, at most the height of the line, or
+// the letters would reach into the next. Justified lines are stretched, so
+// what they fit at is more than the size they are set in: all lines of one
+// height take the size a quarter of them fit at, and a line that fits only
+// at a smaller one (in slanted letters, say) takes that. So no line ends
+// right of its box, over what is written in the margin.
+func lineSizes(lines []Line) []float64 {
+	sizes, byHeight := make([]float64, len(lines)), map[float64][]float64{}
+	for i, l := range lines {
+		if a := advances(l.Text); a > 0 {
+			sizes[i] = math.Floor(min(l.H, l.W*1000/a)*100) / 100
+			byHeight[l.H] = append(byHeight[l.H], sizes[i])
 		}
 	}
-	if len(sizes) == 0 {
-		return 0, 1
+	for _, fits := range byHeight {
+		slices.Sort(fits)
 	}
-	slices.Sort(sizes)
-	mid := len(sizes) / 2
-	if len(sizes)%2 == 0 {
-		return (sizes[mid-1] + sizes[mid]) / 2, body
+	for i, l := range lines {
+		if fits := byHeight[l.H]; len(fits) > 0 {
+			sizes[i] = min(sizes[i], fits[(len(fits)-1)/4])
+		}
 	}
-	return sizes[mid], body
+	return sizes
 }
 
 // advances returns the width of s in Helvetica, in thousandths of the font
@@ -162,13 +154,17 @@ func advances(s string) float64 {
 	return float64(sum)
 }
 
-// advance returns the width of one character; one the table lacks counts
-// as wide as a digit.
+// advance returns the width of one character. One the table lacks counts as
+// wide as a digit, and from U+2100 on, where the signs, the fractions and the
+// scripts of East Asia are, as wide as the font is high.
 func advance(r rune) int {
 	for _, run := range helvetica {
 		if i := int(r - run.first); i >= 0 && i < len(run.widths) {
 			return run.widths[i]
 		}
+	}
+	if r >= 0x2100 {
+		return 1000
 	}
 	return 556
 }
