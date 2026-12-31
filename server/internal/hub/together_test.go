@@ -60,7 +60,7 @@ type done struct {
 	Errors            string
 }
 
-// tabletNote is a note as the tablet holds it.
+// tabletNote is a note as the tablet holds it, its elements as "id:updated".
 type tabletNote struct {
 	ID, Sum, Name string
 	Updated       int64
@@ -69,9 +69,11 @@ type tabletNote struct {
 
 func newTogether(t *testing.T, seed uint64) *together {
 	t.Helper()
+	plugin, _ := filepath.Abs(cmp.Or(os.Getenv("KOBODRAW_PLUGIN_DIR"), "../../../app/kobodraw.koplugin"))
+	_, missing := os.Stat(filepath.Join(plugin, "../../vendor/koreader/base/ffi/blitbuffer.lua"))
 	luajit, err := exec.LookPath("luajit")
-	if err != nil || runtime.GOOS != "linux" {
-		t.Skip("this test needs luajit and Linux's socket calls")
+	if err != nil || missing != nil || runtime.GOOS != "linux" {
+		t.Skip("this test needs luajit, KOReader in vendor/ and Linux's socket calls")
 	}
 	s := &together{t: t, r: rand.New(rand.NewPCG(seed, 1)), err: &bytes.Buffer{}, conns: map[net.Conn]bool{},
 		made: map[string]bool{}, gone: map[string]bool{}, moved: map[string]bool{}}
@@ -89,7 +91,6 @@ func newTogether(t *testing.T, seed uint64) *together {
 	if s.r.IntN(4) == 0 {
 		skew += time.Duration(s.r.IntN(3)-1) * time.Hour
 	}
-	plugin, _ := filepath.Abs(cmp.Or(os.Getenv("KOBODRAW_PLUGIN_DIR"), "../../../app/kobodraw.koplugin"))
 	cmd := exec.Command(luajit, "testdata/together.lua", plugin, strconv.Itoa(s.ln.Addr().(*net.TCPAddr).Port), token,
 		s.h.Fingerprint(), strconv.FormatInt(time.Now().Add(skew).Unix(), 10), strconv.FormatUint(seed, 10))
 	cmd.Stderr = s.err
@@ -224,8 +225,16 @@ func (s *together) mac(what string) {
 			s.moved[elementKey(n.ID()+"/"+el.ID)] = true
 			ev = protocol.Update{Note: n.ID(), El: el}
 		default:
-			id := n.Elements[s.r.IntN(len(n.Elements))].ID
+			el := n.Elements[s.r.IntN(len(n.Elements))]
+			id := el.ID
 			s.gone[elementKey(n.ID()+"/"+id)] = true
+			// The Mac holds half of a stroke the network was cut in: the whole
+			// one comes back, since nobody saw it there.
+			held := s.tablet()[n.ID()].Els
+			if i := slices.IndexFunc(held, func(e string) bool { return strings.HasPrefix(e, id+":") }); i >= 0 &&
+				held[i] != fmt.Sprintf("%s:%d", id, el.Updated) {
+				s.moved[elementKey(n.ID()+"/"+id)] = true
+			}
 			ev = protocol.Delete{Note: n.ID(), IDs: []string{id}, At: note.Time(now)}
 		}
 		s.trace = append(s.trace, fmt.Sprintf("mac %s %s", what, mustEncode(ev)))
@@ -395,16 +404,22 @@ func (s *together) step() {
 	}
 }
 
-// notes returns the notes of both sides, by id, as "id:updated ..." lines.
-func (s *together) notes() (tablet map[string]tabletNote, hub map[string]*note.Note) {
+// tablet returns the notes on the tablet, by id.
+func (s *together) tablet() map[string]tabletNote {
 	var list []tabletNote
 	if err := json.Unmarshal(s.tell("state").Told, &list); err != nil {
 		s.fail("%v", err)
 	}
-	tablet, hub = map[string]tabletNote{}, map[string]*note.Note{}
+	notes := map[string]tabletNote{}
 	for _, n := range list {
-		tablet[n.ID] = n
+		notes[n.ID] = n
 	}
+	return notes
+}
+
+// notes returns the notes of both sides, by id.
+func (s *together) notes() (tablet map[string]tabletNote, hub map[string]*note.Note) {
+	tablet, hub = s.tablet(), map[string]*note.Note{}
 	for _, n := range s.h.store.Heads() {
 		hub[n.ID()], _ = s.h.store.Get(n.ID())
 	}

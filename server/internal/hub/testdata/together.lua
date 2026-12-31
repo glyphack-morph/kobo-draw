@@ -335,7 +335,7 @@ function Do.state()
     for id, note in pairs(notes()) do
         local els = {}
         for i, el in ipairs(note.elements) do
-            els[i] = el.id .. ":" .. tostring(el.updated)
+            els[i] = string.format("%s:%.0f", el.id, el.updated or 0)
         end
         out[#out + 1] = { id = id, sum = note:sum(), updated = note.updated, name = note.name, els = codec.array(els) }
     end
