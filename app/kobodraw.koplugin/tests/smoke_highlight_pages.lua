@@ -321,22 +321,25 @@ T.case("EPUB: a page highlighted just now has its note and its picture before th
     settle(plugin)
 end)
 
-T.case("EPUB: nothing runs in scroll mode; switching back runs it", function()
+T.case("EPUB: nothing runs with two pages side by side; it runs in scroll mode", function()
     local layout = FlowingPage.layout(doc)
     table.insert(reader.annotation.annotations, { pos0 = "/p[9]/l[2]/w[1].0", pos1 = "/p[9]/l[2]/w[2].1",
         text = "more", page = "/p[9]/l[2]/w[1].0", drawer = "lighten", color = "yellow",
         datetime = "2026-12-20 12:30:00" })
-    reader.view.view_mode = "scroll"
+    doc.visible = 2
     settle(plugin)
     plugin:onSaveSettings()
-    T.eq(store:book_pages(book, layout)[9], nil, "not in scroll mode")
-    reader.view.view_mode = "page"
+    T.eq(store:book_pages(book, layout)[9], nil, "not with two pages")
+    doc.visible = 1
+    PageReader.scroll(reader, 4200)
     plugin:onChangeViewMode()
     Env.advance(HighlightPages.WAIT)
     for _ = 1, 20 do
         Env.advance(HighlightPages.STEP)
     end
-    T.truthy(store:book_pages(book, layout)[9], "after the switch back")
+    T.truthy(store:book_pages(book, layout)[9], "while the book scrolls")
+    T.eq(doc._document:getCurrentPos(), 4200, "at the same place")
+    PageReader.scroll(reader, nil)
 end)
 
 T.case("EPUB: a new layout takes the old layout's highlight-only pages out and makes the new ones", function()

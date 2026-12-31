@@ -714,18 +714,18 @@ T.case("a flowing book in scroll mode: said once, the pen is KOReader's, nothing
     local p = KoboDraw:new{ ui = r }
     UIManager:show(r)
     p:onReaderReady()
-    r.view.view_mode = "scroll"
+    PageReader.scroll(r, 3200)
     T.eq(Env.pen_down(300, 300), false)
     Env.pen_up(300, 300)
     Env.tick()
-    T.truthy(PageReader.has_text(Messages.page_ink_unready()), "said")
+    T.truthy(PageReader.has_text(Messages.page_ink_unready(true)), "said")
     Env.dismiss("info")
     local infos = #Env.widgets_of("info")
     T.eq(Env.pen_down(300, 300), false)
     Env.pen_up(300, 300)
     Env.tick()
     T.eq(#Env.widgets_of("info"), infos, "said once")
-    r.view.view_mode = "page"
+    PageReader.scroll(r, nil)
     T.truthy(draw({ 100, 300, 200, 300 }), "in page mode the pen writes")
     lift(200, 300)
     p:onCloseDocument()

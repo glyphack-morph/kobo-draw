@@ -108,6 +108,9 @@ function PageReader.new_reader(Env, o)
         local r = handle(self, ev)
         if ev.name == "GotoPage" then
             self.view.state.page = ev.args[1]
+            if self.view.view_mode == "scroll" then
+                self.document._document:gotoPage(ev.args[1])
+            end
         end
         return r
     end
@@ -133,6 +136,28 @@ function PageReader.new_reader(Env, o)
         end
     end
     return reader
+end
+
+-- The flowing book of `reader` in scroll mode, at pixel `pos` of the fake
+-- document (page n starts at n * 1000); back in page mode without one.
+function PageReader.scroll(reader, pos)
+    local doc, rolling = reader.document, reader.rolling
+    local cre = doc._document
+    reader.view.view_mode = pos and "scroll" or "page"
+    doc._view_mode = pos and 0 or 1
+    cre:setViewMode(doc._view_mode)
+    cre:getCurrentPos()
+    -- readerrolling.lua: _gotoPos.
+    function rolling:_gotoPos(to)
+        cre:gotoPos(to)
+        reader.page = cre:getCurrentPage()
+    end
+    function doc:getXPointer() return "/at" .. cre:getCurrentPos() end
+    if pos then
+        rolling:_gotoPos(pos)
+    else
+        cre:gotoPage(1)
+    end
 end
 
 function PageReader.close(c)

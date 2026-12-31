@@ -12,10 +12,10 @@ pixels on that page, the page at x 0..w, y 0..h, the footer and margins
 included.
 
 Drawing page n. crengine draws only the page it is on: draw() goes there
-with the raw document's gotoPage, draws with drawCurrentPage into the
+and back (on_page) and draws with drawCurrentPage into the
 caller's buffer of the view's size (it lays the view out to the buffer's
 size, base/cre.cpp drawCurrentPage, so a buffer of another size would
-move the text) and goes back with gotoPos to the position it was at. This
+move the text). This
 is what CreDocument:drawCurrentView does for the reader, without its call
 cache and its shared buffer, with the same night mode, smooth scaling and
 dithering. Checked against a real KOReader (tests/real/epub.lua): the
@@ -72,9 +72,16 @@ is cleared all the same.
 While KOReader is still laying the book out again after a change (partial
 rerendering, on by default: the hash is a temporary one and the page
 numbers are not final until it reloads the book, readerrolling.lua
-handleRenderingDelayed and _stepRerenderingAutomation) and in the modes
-this version does not support (scroll mode, two pages side by side),
-unready() says why and nothing of the page notes shows or opens.
+handleRenderingDelayed and _stepRerenderingAutomation) and with two pages
+side by side, which this version does not support, unready() says why and
+nothing of the page notes shows or opens.
+
+Scroll mode. The book keeps its pages there: crengine's page list, the
+layout's name and the place of every line of text are the same in both
+modes. So the canvas opens, and all work on pages goes on, through
+on_page(), which puts crengine in page mode for the call. Only the reader
+itself shows no page then: no_page() keeps the ink off it
+(page_overlay.lua) and the pen from writing on it (page_ink.lua).
 ]]
 
 local ffi = require("ffi")
@@ -113,18 +120,27 @@ function FlowingPage.layout(document)
         document:getPageCount(), size.w, size.h)
 end
 
--- Why page notes cannot show in this reader of a flowing book now: nil
--- when they can, "mode" in scroll mode or with two pages side by side,
+-- True while the reader shows the book as one long strip.
+FlowingPage.scrolls = Highlights.scrolls
+
+-- Why nothing can be done with the pages of this reader's flowing book now:
+-- nil when it can, also in scroll mode, "mode" with two pages side by side,
 -- "rendering" while KOReader is still laying the book out again.
 function FlowingPage.unready(ui)
     local document = ui.document
-    if ui.view.view_mode ~= "page" or document:getVisiblePageCount() ~= 1 then
+    if document:getVisiblePageCount() ~= 1 then
         return "mode"
     end
     if (ui.rolling and ui.rolling.rendering_state ~= nil) or document:isRerenderingDelayed() then
         return "rendering"
     end
     return nil
+end
+
+-- True while the reader of a flowing book does not itself show one page, for
+-- what needs that: the ink over the page and the pen writing on it.
+function FlowingPage.no_page(ui)
+    return FlowingPage.scrolls(ui.document) or FlowingPage.unready(ui) ~= nil
 end
 
 -- Where page n of the layout shown is in the book's text: { from = the
@@ -195,6 +211,19 @@ end
 -- Runs fn(cre, ...) with the raw document turned to page n, and turns it
 -- back whatever happens. Returns pcall's results.
 FlowingPage.on_page = Highlights.with_page
+
+-- What is at the top of the screen in scroll mode: the page, and how far
+-- down that page, in its note units. 0 for a page at its very start, which
+-- then shows whole, its top margin too.
+function FlowingPage.at_top(document)
+    local cre = document._document
+    local n, pos = cre:getCurrentPage(), cre:getCurrentPos()
+    local ok, start = FlowingPage.on_page(document, n, cre.getCurrentPos)
+    if not ok or pos <= start then
+        return n, 0
+    end
+    return n, pos - start + document:getPageMargins().top + document:getHeaderHeight()
+end
 
 -- The boxes { x, y, w, h } on the page crengine is on of the word from the
 -- xpointer `from` to `to`, one per line it is on; nil when crengine gives
@@ -404,12 +433,9 @@ end
 -- Draws page n into bb, a buffer of the view's size, 32 bit for colour
 -- or 8 bit for grey, and puts crengine back where it was.
 function FlowingPage.draw(document, n, bb)
-    local cre = document._document
-    local pos = cre:getCurrentPos()
-    cre:gotoPage(n)
-    local ok, err = pcall(cre.drawCurrentPage, cre, bb, bb:getType() == Blitbuffer.TYPE_BBRGB32,
-        Device.screen.night_mode and document._nightmode_images, document._smooth_scaling, Device.screen.sw_dithering)
-    cre:gotoPos(pos)
+    local ok, err = FlowingPage.on_page(document, n, document._document.drawCurrentPage, bb,
+        bb:getType() == Blitbuffer.TYPE_BBRGB32, Device.screen.night_mode and document._nightmode_images,
+        document._smooth_scaling, Device.screen.sw_dithering)
     if not ok then
         error(err, 0)
     end

@@ -384,7 +384,7 @@ local function main(ui)
             local said
             for i = #UIManager._window_stack, 1, -1 do
                 local w = UIManager._window_stack[i].widget
-                if w.text == Messages.page_ink_unready() then
+                if w.text == Messages.page_ink_unready(true) then
                     said = true
                     UIManager:close(w)
                 end

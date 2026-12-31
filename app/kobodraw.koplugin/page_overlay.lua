@@ -29,7 +29,7 @@ A flowing book (flowing_page.lua) shows one page in page mode, drawn at
 its place has zoom 1 and its page is the view's size. Only the notes of
 the layout shown are painted (Store:book_pages); in scroll mode, with two
 pages side by side and while KOReader lays the book out again no page
-shows (FlowingPage.unready), so no ink is painted then, nor on a PDF shown
+shows (FlowingPage.no_page), so no ink is painted then, nor on a PDF shown
 reflowed.
 
 Notes of another layout. A note of another layout whose page block has
@@ -42,7 +42,8 @@ be changed. Notes in this book lists it at that page. The ink itself shows
 at the words it was drawn at, on the pages that hold them now
 (placed_ink.lua), under the page's own note. Ink that does not know its
 word (written before Draw kept them, its layout not shown since) is not
-painted: it would lie over other text. The first paint of each layout tells the plugin (opts.layout_shown) so the
+painted: it would lie over other text. The first paint of each layout, also
+in scroll mode, tells the plugin (opts.layout_shown) so the
 notes of that layout get what they lack (PageNotes.wake).
 
 A page note's page lies at x 0..page.w, y 0..page.h in note units, so the
@@ -113,7 +114,7 @@ end
 function PageOverlay.places(view, x0, y0)
     local out = {}
     if FlowingPage.is(view.document) then
-        if not FlowingPage.unready(view.ui) then
+        if not FlowingPage.no_page(view.ui) then
             local x, y = x0 + view.state.offset.x, y0 + view.state.offset.y
             local size = FlowingPage.size()
             out[1] = { page = view.state.page, zoom = 1, ox = x, oy = y, x = x, y = y, w = size.w, h = size.h }
@@ -358,8 +359,24 @@ function Overlay:paintTo(bb, x, y)
     end
 end
 
+-- Tells the plugin of a layout the first time it shows.
+function Overlay:tell_layout()
+    local document = self.ui.document
+    if not self.layout_shown or not FlowingPage.is(document) or FlowingPage.unready(self.ui) then
+        return
+    end
+    local layout = FlowingPage.layout(document)
+    if layout ~= self.layout_told then
+        self.layout_told = layout
+        self.layout_shown(layout)
+    end
+end
+
 function Overlay:paint(bb, x, y)
     local book = self.book()
+    if book then
+        self:tell_layout()
+    end
     local places = book and not Highlights.reflowed(self.ui.document) and PageOverlay.places(self.view, x, y) or {}
     local keep = {}
     if places[1] then
@@ -368,10 +385,6 @@ function Overlay:paint(bb, x, y)
         local notes = self.store:page_notes(book)
         local pages = notes[layout or ""] or {}
         local moved = layout and PageOverlay.moved(document, layout, notes) or {}
-        if layout and layout ~= self.layout_told and self.layout_shown then
-            self.layout_told = layout
-            self.layout_shown(layout)
-        end
         for __, place in ipairs(places) do
             local p = pages[place.page]
             local h = self.held[PageOverlay.held_key(layout, place.page)]

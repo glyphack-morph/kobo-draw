@@ -529,15 +529,48 @@ local function flowing_highlights(ui, cre, page)
     return out
 end
 
+-- True for a flowing book crengine shows as one long strip (KOReader's
+-- scroll mode); false for a book with fixed pages.
+function Highlights.scrolls(document)
+    return document._view_mode ~= nil and document._view_mode == document.SCROLL_VIEW_MODE
+end
+
+-- Puts the raw document in a view mode, `columns` pages side by side, and
+-- returns how many there were. Asking for the position settles the switch:
+-- crengine renders (it finds the same layout) and goes to the text it last
+-- stood at. Left undone, the next gotoPage does that and ends there, on
+-- another page than the one asked for.
+local function view_as(document, mode, columns)
+    local cre = document._document
+    cre:setViewMode(mode)
+    document._view_mode = mode
+    local before = cre:getVisiblePageCount()
+    if before ~= columns then
+        cre:setVisiblePageCount(columns, false)
+    end
+    cre:getCurrentPos()
+    return before
+end
+
 -- Runs fn(cre, ...) with the raw document of a flowing book turned to page
--- n, and turns it back whatever happens. Returns pcall's results.
+-- n, and turns it back whatever happens. Returns pcall's results. The one
+-- place that does so: in scroll mode, where crengine places nothing by
+-- pages, it is in page mode for the call, one page wide, and back in scroll
+-- mode at the same pixel after it. KOReader hears nothing of either; its
+-- own switch (SetViewMode) loses the place and changes the book's settings.
 -- flowing_page.lua has it as FlowingPage.on_page; it is here so that this
 -- module needs nothing of KOReader's to load.
 function Highlights.with_page(document, n, fn, ...)
     local cre = document._document
     local pos = cre:getCurrentPos()
-    cre:gotoPage(n)
-    local ok, out = pcall(fn, cre, ...)
+    local columns = Highlights.scrolls(document) and view_as(document, document.PAGE_VIEW_MODE, 1)
+    local ok, out = pcall(cre.gotoPage, cre, n)
+    if ok then
+        ok, out = pcall(fn, cre, ...)
+    end
+    if columns then
+        view_as(document, document.SCROLL_VIEW_MODE, columns)
+    end
     cre:gotoPos(pos)
     return ok, out
 end

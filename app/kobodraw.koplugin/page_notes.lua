@@ -14,7 +14,9 @@ direction, put it on the side away from the bars (PageNotes.side).
 PageNotes.open takes the side it is given, else PageNotes.side.
 
 A flowing book (flowing_page.lua) has a note of each page of each layout:
-the notes of the layout shown open and turn here. In scroll mode and with
+the notes of the layout shown open and turn here. From scroll mode the canvas
+opens at the line at the top of the screen and closes to that very place, or
+to the start of the page it was moved to (open_place, Pages:follow). With
 two pages side by side the pen swipe is left to the reader, and the menu
 entry and the action say what to switch and offer the free sheet or a picture of the page (ask_instead); while
 KOReader lays the book out again they say to wait. A note of another
@@ -56,7 +58,7 @@ canvas is the book canvas: the book's own note lies above page 1 as a
 free sheet (canvas_column.lua), so the Free sheet of Notes in this book,
 a drawing of a highlight, the notes list and Open last note open the same
 canvas as "Draw on this page", at the sheet (open_sheet). Where the column
-cannot show (one page at a time, a flowing book in scroll mode, two
+cannot show (one page at a time, a flowing book with two
 pages side by side or being laid out again) the sheet opens alone, as
 the ordinary note it is. Nothing is moved or rewritten: the book's note
 and its page notes stay the files they were. From the notes list a book
@@ -687,13 +689,24 @@ end
 -- The canvas shows page n: the reader goes there when the canvas turned to
 -- it. On the free sheet (0) the reader stays where it is. Called as the
 -- canvas closes and whenever KOReader saves (Canvas:onFlushSettings), so the
--- place read to in the canvas is kept however KOReader ends.
+-- place read to in the canvas is kept however KOReader ends. In scroll mode
+-- it goes to the page's first line, and back on the page the canvas opened
+-- on to the very place the reader was at (from).
 function Pages:follow(n)
     local ui = self.ui
-    if n >= 1 and n ~= self.first and ui.document and ui:getCurrentPage() ~= n then
-        BookUI.go_to({ page = n, file = ui.document.file }, self.book)
-        self.first = n
+    if n < 1 or n == self.first or not ui.document then
+        return
     end
+    local from = self.from
+    if from and n == from.n then
+        ui.rolling:_gotoPos(from.pos)
+        ui.rolling.xpointer = ui.document:getXPointer()
+    elseif from or ui:getCurrentPage() ~= n then
+        BookUI.go_to({ page = n, file = ui.document.file }, self.book)
+    else
+        return
+    end
+    self.first = n
 end
 
 -- The canvas closed on page n: the reader follows it there (follow), then
@@ -1012,8 +1025,20 @@ function PageNotes.tell_gained(plugin, id, hub)
     end
 end
 
+-- Where the page the canvas opens beside lies on the reader's screen, as
+-- PageOverlay.places gives it: the page in the middle of the screen, or as
+-- `how` says (open); in scroll mode the page at the top of the screen, whose
+-- line there shows at the top, or the whole page.
+local function open_place(ui, how)
+    if FlowingPage.scrolls(ui.document) then
+        local n, y = FlowingPage.at_top(ui.document)
+        return { page = how.page or n, zoom = 1, ox = 0, oy = how.whole and 0 or -y }
+    end
+    return PageNotes.place_at(PageOverlay.places(ui.view, 0, 0), how.y or Device.screen:getHeight() / 2, how.page)
+end
+
 -- Opens the canvas beside the page the reader shows in the middle of the
--- screen. how (optional): sheet (open at the free sheet instead: the
+-- screen (open_place). how (optional): sheet (open at the free sheet instead: the
 -- canvas is placed for that page first, so the sheet shows at the zoom
 -- the page would, then jumps there), asked (the owner already chose the
 -- page's own note over notes of another layout lying there, ask_moved), card (the id of a drawing of a
@@ -1045,8 +1070,7 @@ function PageNotes.open(plugin, how)
         UIManager:close(open)
     end
     PageNotes.flush_ink(plugin)
-    local screen = Device.screen
-    local place = PageNotes.place_at(PageOverlay.places(ui.view, 0, 0), how.y or screen:getHeight() / 2, how.page)
+    local place = open_place(ui, how)
     if not place then
         return
     end
@@ -1067,10 +1091,16 @@ function PageNotes.open(plugin, how)
     pages.at_sheet = how.sheet
     local native_w = PageBackdrop.size(ui.document, place.page).w
     note.view:set(how.whole and PagePoint.view(place, native_w, note.page)
-        or PageNotes.view_for(place, native_w, note.page, screen:getWidth(),
+        or PageNotes.view_for(place, native_w, note.page, Device.screen:getWidth(),
             how.side or PageNotes.side(plugin.shared.settings)))
     plugin:open_note(note.id, { note = note, backdrop = pages:backdrop(note), pages = pages, from_book = true,
         card = how.card, stamp_ref = how.stamp_ref })
+    if FlowingPage.scrolls(ui.document) then
+        -- The page in the middle of the canvas can be the one below.
+        local shown = Canvas.current():shown_page()
+        pages.first = shown > 0 and shown or place.page
+        pages.from = { n = pages.first, pos = ui.document:getCurrentPos() }
+    end
 end
 
 -- Draw on this page on a page where notes written in another layout now
@@ -1098,8 +1128,8 @@ function PageNotes.ask_moved(plugin, moved, how)
     UIManager:show(dialog)
 end
 
--- Draw on this page in a reading mode where the page cannot show (scroll
--- mode, two pages side by side): says why and offers the free sheet
+-- Draw on this page in a reading mode where the page cannot show (two
+-- pages side by side): says why and offers the free sheet
 -- alone or a picture of the page instead. Modal, so it shows above a
 -- canvas when asked for from the menu over one; each choice closes that
 -- canvas itself (open_note, picture_of_page).
@@ -1128,8 +1158,7 @@ end
 
 -- True when the book canvas, with the free sheet above page 1, can show
 -- in this reader now: all pages on one canvas, a reader view that places
--- pages, and a flowing book in page mode with one page on the screen,
--- laid out.
+-- pages, and a flowing book not with two pages side by side, laid out.
 function PageNotes.can_show_book(plugin)
     local ui = plugin.ui
     return plugin.shared.settings:get("page_notes") == "column" and ui.view ~= nil

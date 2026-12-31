@@ -83,7 +83,9 @@ Every page of a book can have a note of its own, with the page under the ink. Sw
 
 To open it with a corner tap or a gesture: in the book, open the top menu, Settings, Taps and gestures, Gesture manager, pick a corner tap or a gesture, then Reader and choose "Draw: draw on this page". It does the same as the menu entry.
 
-In an EPUB in scroll mode or with two pages side by side, the page cannot show beside the note. Draw on this page then says so and offers Free sheet (the book's note alone, without its pages), Picture of this page, or Cancel. To write beside the page, set View Mode to page and Two Columns to off (bottom menu, first tab). For a few seconds after a change of font or margins, while KOReader lays the book out again, it asks you to wait.
+In an EPUB in scroll mode the canvas shows pages too: it opens with the line at the top of the screen at the top. Close puts the book back exactly where it was, or, when you went to another page, at the first line of that page. The ink does not show over the text while the book scrolls.
+
+In an EPUB with two pages side by side, the page cannot show beside the note. Draw on this page then says so and offers Free sheet (the book's note alone, without its pages), Picture of this page, or Cancel. To write beside the page, set Two Columns to off (bottom menu, first tab). For a few seconds after a change of font or margins, while KOReader lays the book out again, it asks you to wait.
 
 Notes beside a page, in Draw > Settings > Notes and books, picks how the book shows there:
 - All pages on one canvas (the default): the pages lie one under the other in one column, with free space left and right of every page. Drag and pinch with your fingers across the whole book. The pen writes anywhere; what you draw belongs to the page it starts beside (from half the gap above that page to half the gap below it), and undo, selection and the eraser act on the page they start on. The page buttons move the view by one page. A page that is still being drawn shows as a thin outline for a moment after a pan or zoom. Close goes back to the book at the page in the middle of the screen, and the book also opens there when the tablet went to sleep or restarted with the canvas open.
@@ -114,7 +116,7 @@ It is on from the start. Turn it off or on in the Draw menu of a book (Pen write
 
 While it is on, the pen does not select text, follow links or open the menu: use a finger for those. A pen swipe does not open the canvas then; hold the pen key that pans in notes (Draw > Settings > Pen and tools, Pen key that pans) while you swipe, or use Draw on this page in the Draw menu. With that key held the pen does what it does in KOReader.
 
-In an EPUB in scroll mode, with two pages side by side, or while the book is laid out again after a change, and in a PDF shown reflowed, the pen cannot write on the page: it says so once and does what it does in KOReader.
+In an EPUB in scroll mode, with two pages side by side, or while the book is laid out again after a change, and in a PDF shown reflowed, the pen cannot write on the page: it says so once and does what it does in KOReader. In scroll mode, Draw on this page opens the note of the page to write in.
 
 Pen highlights on the page, under it in the Draw menu of a book (or "Draw: pen writes or highlights on the page" on a tap or gesture), makes the pen a highlighter: draw over the words, from the first to the last, and when you lift the pen they get a KOReader highlight in the colour of the pen (red, blue or green; black and grey give yellow). No ink is written then. It stays on its words through every change of the font. Change or delete it as any highlight in KOReader, with a finger. The eraser end still erases ink. Tap the entry again to write. While the pen writes, parentheses around the words highlight them too (see Parentheses make a highlight).
 
@@ -138,7 +140,7 @@ From the free sheet, scroll down to reach page 1 and the pages after it, or tap 
 
 The notes list has one line for the book. Rename there or on the side bar renames the book's note. Delete there or on the side bar deletes the whole note of the book from this tablet: the free sheet and the notes of every page of the book. It asks first and says how many pages have notes. The book is then one line in Recently deleted and comes back from there as a whole. Highlights stay in the book. Nothing else deletes the notes of pages.
 
-With Notes beside a page set to One page at a time, in an EPUB in scroll mode or with two pages side by side, and for a few seconds while KOReader lays the book out again, Free sheet opens the free sheet alone, as an ordinary note.
+With Notes beside a page set to One page at a time, in an EPUB with two pages side by side, and for a few seconds while KOReader lays the book out again, Free sheet opens the free sheet alone, as an ordinary note.
 
 A corner tap or gesture set to "Draw: note for this book" in an older version still works: the gesture manager now shows it as "Draw: free sheet of this book", and it opens the free sheet. For a new one, use "Draw: draw on this page".
 

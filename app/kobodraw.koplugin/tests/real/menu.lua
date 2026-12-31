@@ -5,7 +5,7 @@ and a user patch that loads this file). Opens the real top menu, the tools
 tab, Draw, Notes in this book and Settings in the real TouchMenu, upright
 and sideways, notes how many entries each page shows and takes
 screenshots. run.sh runs it on Alice.pdf and on the EPUB; on the EPUB it
-also puts the book in scroll mode and takes Draw on this page from the
+also puts two pages side by side and takes Draw on this page from the
 real menu, which shows the window that offers the free sheet or a
 picture of the page.
 ]]
@@ -116,10 +116,11 @@ local function main(ui)
     end)
 
     if kind == "epub" then
-        T.case("epub in scroll mode: Draw on this page from the real menu shows the window, Cancel closes it", function()
+        T.case("epub with two pages side by side: Draw on this page from the real menu shows the window, Cancel closes it", function()
             local Messages = require("kobodraw.messages")
-            ui:handleEvent(Event:new("SetViewMode", "scroll"))
+            ui:handleEvent(Event:new("SetVisiblePages", 2))
             wait(2)
+            D.clear_popups(ui)
             local menu, draw = open_tools(ui)
             menu:onMenuSelect(draw)
             wait(0.5)
@@ -128,7 +129,7 @@ local function main(ui)
             local stack = UIManager._window_stack
             local dialog = stack[#stack].widget
             T.eq(dialog.title, Messages.page_notes_mode(), "the window says why")
-            shot("menu-scroll-dialog-epub")
+            shot("menu-two-pages-dialog-epub")
             local cancel
             for _, row in ipairs(dialog.buttons or {}) do
                 for _, b in ipairs(row) do
@@ -140,7 +141,7 @@ local function main(ui)
             if cancel then cancel.callback() end
             wait(0.5)
             T.truthy(stack[#stack].widget ~= dialog, "Cancel closed it")
-            ui:handleEvent(Event:new("SetViewMode", "page"))
+            ui:handleEvent(Event:new("SetVisiblePages", 1))
             wait(2)
         end)
     end

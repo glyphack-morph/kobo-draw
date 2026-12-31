@@ -7,7 +7,8 @@ tests/fake_document.lua in page mode.
 
 The pen swipe, the menu entry and the action open the page under the ink;
 the page keys turn pages in both ways of the setting; ink shows over the
-page in the reader; in scroll mode and with two pages a window offers the
+page in the reader; from scroll mode it opens at the line at the top
+of the screen and closes to the same pixel; with two pages a window offers the
 free sheet or a picture of the page, and a book being laid out again is
 refused; after a layout change the old notes are not drawn, are
 listed as of another layout and open on the picture of their page (or on
@@ -198,36 +199,30 @@ T.case("the menu entry and the action open it too", function()
     close(Canvas.current())
 end)
 
-T.case("scroll mode and two pages: the pen swipe is the reader's; Draw on this page says why and offers the free sheet or a picture", function()
-    for _, mode in ipairs({ "scroll", "two" }) do
-        if mode == "scroll" then
-            view.view_mode = "scroll"
-        else
-            doc.visible = 2
-        end
-        T.eq(pen_swipe(500, 100, 400, "west"), "rolling_swipe", mode)
-        T.eq(Canvas.current(), nil)
-        menu_entry().callback()
-        Env.tick()
-        T.eq(Canvas.current(), nil)
-        local dialog = Env.top()
-        T.eq(dialog.kind, "buttons", mode .. ": a window of buttons")
-        T.eq(dialog.title, Messages.page_notes_mode(), mode .. ": says why")
-        T.truthy(dialog.modal, "above a canvas the menu was opened over")
-        local texts = {}
-        for _, row in ipairs(dialog.buttons) do
-            for _, b in ipairs(row) do texts[#texts + 1] = b.text end
-        end
-        T.same(texts, { "Free sheet", "Picture of this page", "Cancel" })
-        Env.press_top("Cancel")
-        T.falsy(Env.shown(dialog), "Cancel closes it")
-        T.eq(Canvas.current(), nil, "and opens nothing")
-        view.view_mode, doc.visible = "page", 1
+T.case("two pages side by side: the pen swipe is the reader's; Draw on this page says why and offers the free sheet or a picture", function()
+    doc.visible = 2
+    T.eq(pen_swipe(500, 100, 400, "west"), "rolling_swipe")
+    T.eq(Canvas.current(), nil)
+    menu_entry().callback()
+    Env.tick()
+    T.eq(Canvas.current(), nil)
+    local dialog = Env.top()
+    T.eq(dialog.kind, "buttons", "a window of buttons")
+    T.eq(dialog.title, Messages.page_notes_mode(), "says why")
+    T.truthy(dialog.modal, "above a canvas the menu was opened over")
+    local texts = {}
+    for _, row in ipairs(dialog.buttons) do
+        for _, b in ipairs(row) do texts[#texts + 1] = b.text end
     end
+    T.same(texts, { "Free sheet", "Picture of this page", "Cancel" })
+    Env.press_top("Cancel")
+    T.falsy(Env.shown(dialog), "Cancel closes it")
+    T.eq(Canvas.current(), nil, "and opens nothing")
+    doc.visible = 1
 end)
 
-T.case("in scroll mode, the window's buttons: Free sheet opens the book's note alone, Picture the crop screen", function()
-    view.view_mode = "scroll"
+T.case("with two pages, the window's buttons: Free sheet opens the book's note alone, Picture the crop screen", function()
+    doc.visible = 2
     -- The action does what the menu entry does.
     open_page()
     T.eq(Env.top().title, Messages.page_notes_mode(), "the action shows the same window")
@@ -247,8 +242,55 @@ T.case("in scroll mode, the window's buttons: Free sheet opens the book's note a
     crop:onClose()
     Env.tick()
     store:delete(store:find_book(book))
-    view.view_mode = "page"
+    doc.visible = 1
     Env.check_errors()
+end)
+
+T.case("scroll mode: the canvas opens at the line at the top of the screen; closed on that page the reader is at the same pixel, else at the start of the page shown", function()
+    local layout = FlowingPage.layout(doc)
+    local ids = {}
+    for _, kind in ipairs({ "page", "column" }) do
+        settings:set("page_notes", kind)
+        PageReader.scroll(reader, 5250)
+        T.eq(pen_swipe(500, 100, 400, "west"), PageNotes.ZONE, kind)
+        local c = Canvas.current()
+        T.eq(c and c.note.page.n, 5, kind)
+        -- 250 pixels into the page's text, which starts below its margin of 30.
+        T.near(c.view.y, 280, 1e-9, "the line at the top of the screen")
+        T.eq(c.note.page.layout, layout)
+        T.same({ cre.mode, cre:getCurrentPos() }, { 0, 5250 }, "crengine is as the reader has it")
+        Env.stroke({ 60, 250, 120, 280, 180, 250 })
+        local id = c.note.id
+        ids[id] = true
+        close(c)
+        T.same({ cre.mode, cre:getCurrentPos() }, { 0, 5250 }, "the same pixel")
+        T.truthy(#store:load(id).elements > 0, "the stroke is kept")
+        pages_filled(2)
+        T.truthy(store:page_picture(store:load(id)), "its picture is made while the book scrolls")
+        T.same({ cre.mode, cre:getCurrentPos() }, { 0, 5250 })
+        -- Another page, KOReader saves, and back to the page opened.
+        c = open_page()
+        local shown = c:shown_page()
+        key("RPgFwd")
+        close(c)
+        T.eq(cre:getCurrentPos(), (shown + 1) * 1000, "the start of the page shown")
+        PageReader.scroll(reader, 5250)
+        c = open_page()
+        key("RPgFwd")
+        c:onFlushSettings()
+        T.eq(cre:getCurrentPos(), (shown + 1) * 1000)
+        key("RPgBack")
+        close(c)
+        T.eq(cre:getCurrentPos(), 5250, "back on the page it opened on")
+        paint()
+        T.eq(next(overlay.shown), nil, "no ink over the scrolling page")
+    end
+    for id in pairs(ids) do
+        store:delete(id)
+    end
+    PageReader.scroll(reader, nil)
+    T.eq(#PageOverlay.places(view, 0, 0), 1)
+    settings:set("page_notes", "page")
 end)
 
 T.case("while the book is laid out again nothing opens and the owner is told", function()
@@ -966,18 +1008,18 @@ T.case("a page written on is whole though the canvas closed and opened again at 
     T.truthy(whole(id) and Canvas.current() == c, "closed and opened again")
     close(c)
     store:delete(id)
-    -- Scroll mode: nothing is done, and nothing is forgotten.
+    -- Two pages: nothing is done, and nothing is forgotten.
     go_to(24)
     c = open_page()
     id = write_page(c, 24)
     close(c)
-    view.view_mode = "scroll"
+    doc.visible = 2
     pages_filled(3)
-    T.falsy(whole(id), "not in scroll mode")
-    view.view_mode = "page"
+    T.falsy(whole(id), "not with two pages")
+    doc.visible = 1
     plugin:onChangeViewMode()
     pages_filled(1)
-    T.truthy(whole(id), "back in page mode")
+    T.truthy(whole(id), "back to one page")
     store:delete(id)
 end)
 
@@ -1101,12 +1143,21 @@ T.case("the book's line in the notes list: the page written on last where its in
     Env.dismiss("info")
     close(c)
     reader.rolling.rendering_state = nil
-    view.view_mode = "scroll"
+    doc.visible = 2
     c = from_list()
-    T.truthy(has_text(Messages.book_pages_mode()), "scroll mode")
+    T.truthy(has_text(Messages.book_pages_mode()), "two pages")
     Env.dismiss("info")
     close(c)
-    view.view_mode = "page"
+    doc.visible = 1
+    -- In scroll mode at the page, whole.
+    doc.size = 12
+    PageReader.scroll(reader, 2300)
+    c = from_list()
+    T.eq(c and c.note.id, last.id, "scroll mode")
+    T.same({ c.view.x, c.view.y }, { 0, 0 }, "the whole page on the screen")
+    close(c)
+    PageReader.scroll(reader, nil)
+    doc.size = 16
     -- No place in the text known, or none for its ink: the note itself.
     for __, id in ipairs(store:book_page_ids(book)) do
         store:delete(id)
