@@ -205,6 +205,9 @@ func TestPageTakesNothingFromTheInternet(t *testing.T) {
 	scripts, _ := fs.Glob(web.FS, "excalidraw/*.js")
 	for _, script := range scripts {
 		b, _ := fs.ReadFile(web.FS, script)
+		if strings.Contains(string(b), `"apiKey":`) {
+			t.Errorf("%s holds a key of excalidraw.com (excalidraw/build.sh takes it out)", script)
+		}
 		for _, m := range imports.FindAllStringSubmatch(string(b), -1) {
 			file := path.Join("excalidraw", m[1])
 			if strings.HasPrefix(file, "excalidraw/locales/") && !strings.HasPrefix(file, "excalidraw/locales/en-") {

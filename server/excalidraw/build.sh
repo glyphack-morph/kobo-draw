@@ -8,6 +8,9 @@ npm ci --ignore-scripts --no-audit --no-fund
 out=../web/excalidraw
 dist=node_modules/@excalidraw/excalidraw/dist/prod
 rm -rf "$out"
+# The package comes with the settings of excalidraw.com, a Google key for its
+# storage among them. Nothing here reads that one, and GitHub warns of it.
+perl -pi -e "s/(VITE_APP_FIREBASE_CONFIG:)'[^']*'/\$1\"\"/" "$dist"/chunk-*.js
 bundle() {
   npx esbuild "$@" --bundle --format=esm --minify --target=es2022 --legal-comments=eof \
     --define:process.env.NODE_ENV='"production"' --log-level=warning
