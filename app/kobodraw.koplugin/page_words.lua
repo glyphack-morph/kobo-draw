@@ -260,7 +260,7 @@ local SPACE = { [" "] = true, ["\n"] = true, ["\t"] = true, ["\r"] = true, ["\19
 
 -- The words of page n, crengine on it: { text, x, y, w, h, guess (a font), node,
 -- at (where the text starts in the node) }.
-local function words_of(cre, n)
+function PageWords.of(cre, n)
     local split = require("util").splitToChars
     local out = {}
     local function boxes(node, i, j)
@@ -282,7 +282,7 @@ local function words_of(cre, n)
     local stop = cre:getPageXPointer(n + 1)
     local stop_node, stop_at = parts(stop)
     local function next_node(xp)
-        xp = cre:getNextVisibleWordStart(xp)
+        xp = cre:getNextVisibleChar(xp)
         if xp and not (stop and cre:compareXPointers(xp, stop) ~= 1) then
             return (parts(xp))
         end
@@ -319,7 +319,7 @@ local function words_of(cre, n)
             end
             i, seen = j, j
         end
-        local after = next_node(node .. max(0, (seen or #chars) - 1))
+        local after = next_node(node .. #chars)
         node, at = after ~= node and after or nil, 0
     end
     return out
@@ -387,7 +387,7 @@ end
 -- Finds the words of page n that can be drawn sharp, crengine on it.
 local function find(cre, fonts, n, page)
     local known, was = fonts.known, fonts.was
-    local words = fonts.vain >= MOST_VAIN and {} or words_of(cre, n)
+    local words = fonts.vain >= MOST_VAIN and {} or PageWords.of(cre, n)
     -- How many words of one font and box height were tried for their size.
     local out, tried = {}, {}
 
