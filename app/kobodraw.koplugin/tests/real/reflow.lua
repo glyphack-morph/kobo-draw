@@ -132,6 +132,10 @@ local function main(ui)
     end
 
     local first = FlowingPage.layout(ui.document)
+    T.case("a book opened for the first time: its layout goes by the hash it keeps, not by the one of the first paint", function()
+        T.eq(first:match("^%S+"), tostring(ui.document:getDocumentRenderingHash(true)))
+        T.eq(select(2, next(ui.doc_settings:readSetting(FlowingPage.KEY))), first)
+    end)
     local word, drawn, before
     note("partial rerendering:", tostring(ui.rolling.partial_rerendering), "font size", font)
 

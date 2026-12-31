@@ -36,15 +36,16 @@ The hash can change although nothing moved: in some books a font size up
 and back gives the same pages under another hash, for good. So a layout
 keeps the name it got when it was first seen. A record in KOReader's
 settings of the book (KEY) says which name goes with which pages, told by
-fingerprint(): the page count, the sizes, where pages start in the text
-and where the lines of some pages lie, the same in page and scroll mode.
+fingerprint(): the page count, the sizes, the margins, where pages start in
+the text and where the lines of some pages lie, the same in page and
+scroll mode.
 It is worked out once per document and hash, by the first layout() after
-the book is laid out (the reader's first paint, page_overlay.lua): about
-50 ms on this machine for a book of 1,800 pages. When in doubt two
-layouts differ (their notes stay, listed, and come back with their
-layout), never ink over other text; without a reader, while the book is
-still being laid out or when the record fails, the name is the one of the
-hash shown.
+the book is laid out (the reader's first paint, page_overlay.lua): 25 to
+60 ms on this machine for a book of 1,800 pages. A new name is recorded
+only once the hash is final (hash_final). When in doubt two layouts
+differ (their notes stay, listed, and come back with their layout), never
+ink over other text; without a reader, while the book is still being laid
+out or when the record fails, the name is the one of the hash shown.
 
 Anchor. What holds in every layout is the text: anchor() names where
 page n starts and where the next page starts by crengine's xpointers
@@ -125,7 +126,10 @@ FlowingPage.LINES = 16
 -- What tells the layout shown by its pages, without the hash.
 local function fingerprint(document, size)
     local cre, pages = document._document, document:getPageCount()
-    local parts = {}
+    -- The lines below lie as far from their page's first: the margins and the
+    -- status line at the top say where that is.
+    local margins = document:getPageMargins()
+    local parts = { margins.left, margins.top, margins.right, margins.bottom, cre:getHeaderHeight() }
     -- Calls fn for `count` of the first `last` pages, or for all of them.
     local function spread(count, last, fn)
         count = min(count, last)
@@ -154,8 +158,18 @@ local function fingerprint(document, size)
         BookPictures.hash(table.concat(parts, " ")))
 end
 
--- The name the record of the reader's book has for the pages shown; `name`,
--- which is then recorded, when it has none.
+-- KOReader turns partial rerendering on a moment after the first paint of a
+-- book (readerrolling.lua, onReaderReady), which changes the hash once when
+-- the book was laid out and not read from crengine's cache: the notes go by
+-- the hash after it.
+local function hash_final(ui)
+    return not (ui.rolling and ui.rolling.partial_rerendering) or ui.document:isPartialRerenderingEnabled()
+        or not ui.document:canBePartiallyRerendered()
+end
+
+-- The name the record of the reader's book has for the pages shown. When it
+-- has none: `name`, which is then recorded, or nil while the hash is not
+-- final.
 local function recorded(ui, size, name)
     local ds = ui.doc_settings
     local names = ds:readSetting(FlowingPage.KEY)
@@ -164,6 +178,9 @@ local function recorded(ui, size, name)
     end
     local pages = fingerprint(ui.document, size)
     if type(names[pages]) ~= "string" then
+        if not hash_final(ui) then
+            return nil
+        end
         names[pages] = name
         ds:saveSetting(FlowingPage.KEY, names)
     end
@@ -196,6 +213,8 @@ function FlowingPage.layout(document)
     if not ok then
         require("logger").warn("kobodraw: the layout goes by its hash alone:", known)
         known = name
+    elseif not known then
+        return name
     end
     if not names then
         names = {}

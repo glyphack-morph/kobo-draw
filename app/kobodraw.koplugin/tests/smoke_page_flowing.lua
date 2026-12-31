@@ -165,8 +165,8 @@ T.case("the same pages keep the layout's name when the hash changes, other pages
     local function opened(o)
         local d = FakeDocument.flowing{ pages = o.pages or 30, size = o.size }
         d.salt = o.salt
-        if o.with then o.with(d._document) end
         reader.document = d
+        if o.with then o.with(d._document) end
         local page = d._document.page
         local ok, name = pcall(FlowingPage.layout, d)
         reader.document = doc
@@ -174,6 +174,21 @@ T.case("the same pages keep the layout's name when the hash changes, other pages
         T.eq(d._document.page, page, "crengine was left on another page")
         return name, d
     end
+    ds[FlowingPage.KEY] = nil
+    -- Before KOReader turned partial rerendering on: the name is not kept.
+    local on = false
+    reader.rolling.partial_rerendering = true
+    local function partial()
+        function reader.document:isPartialRerenderingEnabled() return on end
+        function reader.document:canBePartiallyRerendered() return true end
+    end
+    T.eq(opened{ salt = 90, with = partial }, "1102 30 600x800")
+    T.eq(ds[FlowingPage.KEY], nil, "a passing hash was recorded")
+    on = true
+    T.eq(opened{ with = partial }, "1012 30 600x800")
+    on = false
+    T.eq(opened{ salt = 90, with = partial }, "1012 30 600x800", "a recorded name counts from the first paint")
+    reader.rolling.partial_rerendering = nil
     ds[FlowingPage.KEY] = nil
     T.eq(opened{}, "1012 30 600x800", "no record: the name by the hash")
     T.eq(opened{ salt = 500 }, "1012 30 600x800", "the same pages")
@@ -187,6 +202,9 @@ T.case("the same pages keep the layout's name when the hash changes, other pages
             return out
         end
     end }, "1019 30 600x800", "the same page starts, a line that lies elsewhere")
+    T.eq(opened{ salt = 8, with = function()
+        reader.document.margins = { left = 30, right = 20, top = 30, bottom = 80 }
+    end }, "1020 30 600x800", "the same lines, all of them moved aside")
 
     -- In one document: worked out once per hash.
     local _, d = opened{ salt = 1 }
