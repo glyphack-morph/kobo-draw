@@ -325,7 +325,8 @@ function PageWords.of(cre, n)
                 if first then add(node, font, first, chars, i + 1, a - 1, hyphenated(chars[a - 1]) and hyphenated(chars[a])) end
                 add(node, font, b[2], chars, a, j)
             elseif not b[2] then
-                add(node, font, b[1], chars, i + 1, j)
+                -- Cut short by the end of the page it goes on after it.
+                add(node, font, b[1], chars, i + 1, j, chars[j + 1] and hyphenated(chars[j]) and hyphenated(chars[j + 1]))
             end
             i, seen = j, j
         end
