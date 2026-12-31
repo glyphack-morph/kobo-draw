@@ -12,11 +12,15 @@ word. A page is more than text, and gets a picture as before, when
 - a word is in a table, in a line read from right to left, or raised or
   lowered as in a formula (a raised link is the mark of a footnote): a plain
   line would say something else than the page;
-- two texts stand side by side in one line, far apart;
+- two texts stand side by side in one line: two tags far apart, or a gap much
+  wider than another in the line, where justifying widens all of them alike;
+- a line lies over another: a small block of lines inside a line;
+- it has Chinese, Japanese or Korean letters, for which the Mac has no widths;
 - something is left of the page, drawn in grey, once the words are taken from
   it (only_words): a picture, a rule, a border, the bullet or number crengine
   draws before a list item, a footnote shown at the foot of the page, a text
-  whose words are not found (one over more than two lines without a space). The line under a link counts as its text.
+  whose words are not found (one over more than two lines without a space).
+  The line under a link counts as its text.
 In doubt it is a picture.
 
 Drawing them (bitmap): in the reader's font as it is now, not the one the page
@@ -46,15 +50,22 @@ local UNDER = 1 / 3
 -- near each other, in heights of the box; this far apart two tags are two
 -- texts side by side.
 local TOUCH, APART = 1 / 20, 2
+-- So are two sides of a gap this wide, in heights of the box, when it is
+-- UNEVEN times as wide as the narrowest of its line.
+local WIDE, UNEVEN = 1, 3
+-- Lines that share more than this part of the lower one's height, and any of
+-- their width, lie over each other.
+local OVER = 1 / 4
 
 local uint8pt = ffi.typeof("uint8_t *")
 local uint32pt = ffi.typeof("uint32_t *")
 
--- True when a word cannot be part of a plain line. The bytes
--- are the first of a Hebrew, Arabic, Syriac or Thaana letter.
+-- True when a word cannot be part of a plain line. The bytes are the first
+-- of a Hebrew, Arabic, Syriac or Thaana letter, then of those from U+3000 to
+-- U+DFFF, Chinese, Japanese and Korean.
 local function not_plain(w)
     return w.node:find("/t[dh][%[/]") or w.node:find("/su[bp][%[/]") and not w.node:find("/a[%[/]")
-        or w.text:find("[\214-\223]")
+        or w.text:find("[\214-\223\227-\237]")
 end
 
 -- The words of a page (PageWords.of) as its lines { x, y, w, h, text, words },
@@ -75,16 +86,22 @@ function PageLines.join(words)
     end
     for _, line in ipairs(lines) do
         table.sort(line.words, function(a, b) return a.x < b.x end)
-        local text, last = {}, nil
+        local text, last, narrow, wide = {}, nil, math.huge, 0
         for _, w in ipairs(line.words) do
             local gap = last and w.x - last.x - last.w
             if gap and w.node ~= last.node and gap > APART * w.h then
                 return nil
             end
+            if gap and gap > TOUCH * w.h then
+                narrow, wide = min(narrow, gap), max(wide, gap)
+            end
             -- A slanted letter may reach over the space before it.
             text[#text + 1] = gap and (last.after or w.before or gap > TOUCH * w.h) and " " or ""
             text[#text + 1] = w.text
             last = w
+        end
+        if wide > WIDE * line.h and wide >= UNEVEN * narrow then
+            return nil
         end
         line.x, line.w, line.text = line.words[1].x, last.x + last.w - line.words[1].x, table.concat(text)
     end
@@ -94,6 +111,18 @@ function PageLines.join(words)
         end
         return a.x < b.x
     end)
+    for i, a in ipairs(lines) do
+        for k = i + 1, #lines do
+            local b = lines[k]
+            local shared = min(a.y + a.h, b.y + b.h) - b.y
+            if shared <= 0 then
+                break
+            end
+            if shared > OVER * min(a.h, b.h) and a.x < b.x + b.w and b.x < a.x + a.w then
+                return nil
+            end
+        end
+    end
     return lines[1] and lines
 end
 

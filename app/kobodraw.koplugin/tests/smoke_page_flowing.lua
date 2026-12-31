@@ -1143,7 +1143,16 @@ T.case("the words of a page as lines: by their box, left to right, joined by a s
     T.same(join({ "cell", 10, 0, 50, "/table/tr/td[2]/text()." }), {}, "a table")
     T.same(join({ "10", 10, 0, 50 }, { "5", 60, 0, 10, "/p/sup/text()." }), {}, "a power")
     T.eq(join({ "word", 10, 0, 50 }, { "5", 60, 0, 10, "/p/sup/a/text()." })[1][5], "word5", "a footnote's mark")
+    T.eq(#join({ "justified", 10, 0, 50, nil, nil, true }, { "gaps", 110, 0, 50, nil, true, true },
+        { "alike", 212, 0, 50, nil, true }), 1, "all gaps wide")
+    T.same(join({ "Cream", 10, 0, 50, nil, nil, true }, { "Dropped", 110, 0, 50, nil, true, true },
+        { "Eggs", 170, 0, 50, nil, true }), {}, "two dishes in a line of a menu")
+    T.same(join({ "Wales’", 10, 0, 50 }, { "Jellies", 130, 0, 50 }, { "HOME", 70, 0, 50, h = 20 },
+        { "MADE", 70, 20, 50, h = 20 }), {}, "a block of lines inside a line")
+    T.eq(#join({ "I", 10, 0, 50, h = 90 }, { "t was", 62, 5, 80 }, { "quiet", 62, 45, 80 }), 3, "a large first letter")
+    T.eq(#join({ "tight", 10, 0, 50 }, { "lines", 10, 32, 50 }), 2, "boxes that share a little")
     T.same(join({ "سلام", 10, 0, 50 }), {}, "read from the right")
+    T.same(join({ "元妃", 10, 0, 50 }), {}, "no widths for them on the Mac")
     T.same(join(), {}, "an empty page")
 end)
 
