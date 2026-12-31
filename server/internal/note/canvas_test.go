@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -31,7 +32,7 @@ func TestPageBlockRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := note.Page{N: 41, W: 1264, H: 1788.5, Of: 312}
-	if p := n.PageOf(); p == nil || *p != want {
+	if p := n.PageOf(); p == nil || !reflect.DeepEqual(*p, want) {
 		t.Fatalf("page %+v", n.PageOf())
 	}
 	b, _ := n.Encode()

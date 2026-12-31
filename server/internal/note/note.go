@@ -147,7 +147,7 @@ func (t *Time) UnmarshalJSON(b []byte) error {
 func (m Meta) Equal(o Meta) bool {
 	return m.Format == o.Format && m.ID == o.ID && m.Created == o.Created && m.Updated == o.Updated &&
 		m.Device == o.Device && m.Restored == o.Restored && maps.Equal(m.Deleted, o.Deleted) && equalBooks(m.Book, o.Book) &&
-		(m.Page == nil) == (o.Page == nil) && (m.Page == nil || *m.Page == *o.Page)
+		equalPages(m.Page, o.Page)
 }
 
 // PageOf returns the note's page block when it is a page note: one with a
@@ -418,10 +418,7 @@ func (n *Note) Clone() *Note {
 	}
 	c.Kobodraw.Deleted = maps.Clone(n.Kobodraw.Deleted)
 	c.Kobodraw.Book = n.Kobodraw.Book.clone()
-	if p := n.Kobodraw.Page; p != nil {
-		page := *p
-		c.Kobodraw.Page = &page
-	}
+	c.Kobodraw.Page = n.Kobodraw.Page.clone()
 	c.Files = maps.Clone(n.Files)
 	return &c
 }
@@ -628,8 +625,10 @@ func (n *Note) forgetOldDeleted(now int64, keep map[string]bool) {
 // the book's highlights (IsHighlight) are the tablet's alone, which ignores
 // the hub's: the note ends with exactly the document's, whatever their
 // times. The name, view and kobodraw block come from the document unless it
-// is older than the note; an older document still gives a page note without
-// a picture of its page the one it names, and a note whose book has no link
+// is older than the note, but for the lines of a page, which a document of a
+// tablet that does not know them leaves out (Page.keepLines); an older
+// document still gives a page note without a picture of its page the one it
+// names, and a note whose book has no link
 // the book's link.
 func (n *Note) Merge(snap *Note) (Merged, error) {
 	if snap.ID() != n.ID() {
@@ -697,6 +696,7 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 	if snap.Kobodraw.Updated >= n.Kobodraw.Updated {
 		head := snap.Clone()
 		head.Elements = nil
+		head.Kobodraw.Page.keepLines(n.Kobodraw.Page)
 		*n = *head
 	} else {
 		// The picture of the page, its anchor and the book's link are the
@@ -708,6 +708,7 @@ func (n *Note) Merge(snap *Note) (Merged, error) {
 			if page.Picture == "" {
 				page.Picture = sp.Picture
 			}
+			page.keepLines(sp)
 			if page.Reached == "" {
 				page.Reached = sp.Reached
 			}

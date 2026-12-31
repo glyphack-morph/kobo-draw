@@ -11,8 +11,8 @@ package hub
 //
 // Which note an element is of says its id in the canvas (see
 // note.CanvasPrefix). An element new on the Mac goes to the note whose
-// block it lies in (note.BookLayout.At). What the hub makes, the pictures
-// and labels of the pages, the labels of the layouts and the copies of
+// block it lies in (note.BookLayout.At). What the hub makes, the pictures,
+// the text and the labels of the pages, the labels of the layouts and the copies of
 // the book's highlights, goes nowhere: the hub's next write puts it back.
 //
 // The file shows the notes where some write of the hub put them, which
@@ -272,7 +272,7 @@ func heldCanvas(id string, notes []*note.Note, layout note.BookLayout, obsidian 
 }
 
 // generated reports whether id is the id of an element the hub makes in a
-// book canvas: a page, its label, the label of a layout.
+// book canvas: a page, a line of its text, its label, the label of a layout.
 func generated(id string) bool {
 	return strings.HasPrefix(id, "page_") || strings.HasPrefix(id, "label_") || strings.HasPrefix(id, "layout_")
 }
@@ -337,7 +337,8 @@ func center(els []excalidraw.Element) (x, y float64, ok bool) {
 //     note it is grouped with or holds a text of, else to the note whose
 //     block it lies in (note.BookLayout.At, the one place that decides
 //     it).
-//   - What the hub makes (generated, isHighlight) goes nowhere.
+//   - What the hub makes (generated, note.IsPageLine, isHighlight) goes
+//     nowhere.
 //
 // An edit is placed only when the file shows the note it goes to where
 // the last write put it (bookRecord.Gens); else it is unplaced. Which
@@ -423,6 +424,9 @@ func planBook(f *exportFile, rec *written, notes []*note.Note) *bookEdits {
 
 	renames := map[string]map[string]string{}
 	for _, el := range updates {
+		if note.IsPageLine(f.id, el) {
+			continue
+		}
 		n, own, direct, known := owner(el.ID)
 		heldCopy := func() (*excalidraw.Element, bool) {
 			if !known {

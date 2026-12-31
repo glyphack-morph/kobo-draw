@@ -2,6 +2,7 @@ package note
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"unicode"
@@ -130,8 +131,9 @@ func cut(s string, limit int) string {
 // it as the tablet wrote it. Picture is the file id of the tablet's picture
 // of the page, which the note's pictures hold the bytes of without an
 // element showing it; "" when there is none (a PDF page, a tablet before
-// 0.14.0 book.11). The book canvas shows it under the ink. Anchor says
-// where the page is in the book's text, in a flowing book only.
+// 0.14.0 book.11). The book canvas shows it under the ink. Lines is the
+// text of a page that shows nothing but text, which has no picture. Anchor
+// says where the page is in the book's text. Both in a flowing book only.
 type Page struct {
 	N       int     `json:"n"`
 	W       float64 `json:"w"`
@@ -139,6 +141,7 @@ type Page struct {
 	Of      int     `json:"of,omitempty"`
 	Layout  string  `json:"layout,omitempty"`
 	Picture string  `json:"picture,omitempty"`
+	Lines   []Line  `json:"lines,omitempty"`
 	Anchor  Anchor  `json:"anchor,omitzero"`
 	// Reached names the ink of the book's own notes that reached onto the
 	// page on the tablet, as the book canvas names it (CanvasPrefix and
@@ -151,7 +154,7 @@ type Page struct {
 // is the crengine xpointer of the page's start, To the one of the next
 // page's start, Text the page's text between them ("" on the last page)
 // and Chapter the title of its chapter. The zero Anchor is none. The hub
-// keeps it and shows it in the book canvas (pageElement, column).
+// keeps it and shows it in the book canvas (pageElements, column).
 type Anchor struct {
 	From    string `json:"from"`
 	To      string `json:"to,omitempty"`
@@ -208,12 +211,13 @@ func decodeAnchor(raw json.RawMessage) Anchor {
 // is an ordinary note, by the tablet's rule (Book.page in book.lua). Whole
 // numbers may come as 41.0 (see wholeNumber). A broken of is left out, as
 // is a layout that is no string or longer than maxLayout bytes, a
-// picture that is no valid file id and an anchor decodeAnchor refuses.
+// picture that is no valid file id, and the lines and the anchor that
+// decodeLines and decodeAnchor refuse.
 func decodePage(raw json.RawMessage) *Page {
 	var f struct {
 		N, W, H, Of             json.Number
 		Layout, Picture, Anchor json.RawMessage
-		Reached                 json.RawMessage
+		Reached, Lines          json.RawMessage
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &f) != nil {
 		return nil
@@ -236,6 +240,7 @@ func decodePage(raw json.RawMessage) *Page {
 	if json.Unmarshal(f.Picture, &picture) == nil && excalidraw.ValidFileID(picture) {
 		p.Picture = picture
 	}
+	p.Lines = decodeLines(f.Lines)
 	p.Anchor = decodeAnchor(f.Anchor)
 	var reached string
 	if json.Unmarshal(f.Reached, &reached) == nil && len(reached) <= maxReached {
@@ -250,6 +255,24 @@ func equalBooks(a, b *Book) bool {
 		return a == b
 	}
 	return a.Title == b.Title && a.File == b.File && a.ID == b.ID && a.Link == b.Link && slices.Equal(a.Authors, b.Authors)
+}
+
+// equalPages reports whether two page blocks hold the same values.
+func equalPages(a, b *Page) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+// clone returns a deep copy of the page block.
+func (p *Page) clone() *Page {
+	if p == nil {
+		return nil
+	}
+	c := *p
+	c.Lines = slices.Clone(p.Lines)
+	return &c
 }
 
 // clone returns a deep copy of the book.

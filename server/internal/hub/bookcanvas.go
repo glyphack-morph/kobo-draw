@@ -508,10 +508,11 @@ func (e *exporter) renderBook(id string, notes []*note.Note) bookRender {
 		var pages []note.CanvasPage
 		for _, p := range note.BookPages(ns, e.allPages, own...) {
 			p.Picture = e.pagePicture(p.Notes)
+			p.Lines = note.PageLines(p.Notes)
 			p.Anchor = note.PageAnchor(p.Notes)
-			// A page of a flowing book comes with its picture: until that
-			// is here only ink shows without it, never an empty page.
-			if ns[0].PageOf().Layout != "" && p.Picture == "" && !e.allPages && !note.HasInk(p.Notes) {
+			// A page of a flowing book comes with its picture or its text:
+			// until that is here only ink shows without it, never an empty page.
+			if ns[0].PageOf().Layout != "" && p.Picture == "" && p.Lines == nil && !e.allPages && !note.HasInk(p.Notes) {
 				continue
 			}
 			r.shown = append(r.shown, p.Notes...)
@@ -537,7 +538,7 @@ func (e *exporter) renderBook(id string, notes []*note.Note) bookRender {
 
 // pagePicture returns the picture of a page that its notes name
 // (Page.Picture) and the hub holds the bytes of, the first such; "" for
-// none, and a page with ink shows as an outline until its bytes arrive (see
+// none, and a page with ink but no lines shows as an outline until its bytes arrive (see
 // storeFile).
 func (e *exporter) pagePicture(notes []*note.Note) string {
 	for _, n := range notes {

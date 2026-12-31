@@ -49,16 +49,18 @@ func (b *Book) Key() string {
 // CanvasPage is one page a book canvas shows: page N at the size W by H,
 // with the notes written on it (none for a page without notes). Picture is
 // the file id of a picture of the page to show under them, "" for none
-// (see pageElement). Anchor is where the page is in the book's text, the
-// zero Anchor for none (see PageAnchor). Bare is a page that only has ink
-// beside it: its ink shows, the page does not. Joined is a page that lies
-// under the one before it, when that one shows, as on the tablet, since ink
-// reaches from one to the other (see BookPages).
+// (see pageElements). Lines is the page's text, for a page without a
+// picture, nil for none (see PageLines). Anchor is where the page is in the
+// book's text, the zero Anchor for none (see PageAnchor). Bare is a page
+// that only has ink beside it: its ink shows, the page does not. Joined is
+// a page that lies under the one before it, when that one shows, as on the
+// tablet, since ink reaches from one to the other (see BookPages).
 type CanvasPage struct {
 	N       int
 	W, H    float64
 	Notes   []*Note
 	Picture string
+	Lines   []Line
 	Anchor  Anchor
 	Bare    bool
 	Joined  bool
@@ -363,9 +365,10 @@ func CanvasPrefix(noteID string) string {
 // Ids: an element of a note gets CanvasPrefix of its note in front of its
 // id, and its group and frame ids and its references to other elements
 // follow. The tablet's ids are unique per note only, so the ids are unique
-// across the canvas. Page elements are page_n, their labels label_n, in
-// the columns after the first with c<i>_ in front of n (i from 1, page_c1_n);
-// the label of a column is layout_<i>.
+// across the canvas. Page elements are page_n, the lines of a page's text
+// page_n_line_i (i from 0), the labels label_n, in the columns after the
+// first with c<i>_ in front of n (i from 1, page_c1_n); the label of a
+// column is layout_<i>.
 func BookCanvas(id, name string, book *Book, sheets []*Note, columns []CanvasColumn, pdf string) (*Note, *BookLayout, []excalidraw.EmbeddedFile) {
 	c := New(id, name, 0)
 	c.Kobodraw.Book = book.clone()
@@ -460,8 +463,8 @@ type area struct{ x1, y1, x2, y2 float64 }
 // their labels, the ink, the box all of it covers and the bands of the
 // pages with notes (their x left to the caller), and puts the offset of
 // each page note into layout. Each page is a locked element at its page
-// rect (pageElement). Above it is a locked label (pageLabel) in the look
-// of the tablet's page stamps.
+// rect, with its text over it when it comes as lines (pageElements). Above it
+// is a locked label (pageLabel) in the look of the tablet's page stamps.
 //
 // x stays as in the page notes, so ink on, left and right of a page stays
 // there. Each page's block (its rect, its label and all of its ink) starts
@@ -515,7 +518,7 @@ func column(c *Note, id, prefix string, pages []CanvasPage, linked bool, layout 
 		label.Y = y - label.Height - stampGap
 		labels = append(labels, label)
 		if !p.Bare {
-			under = append(under, pageElement(id, n, p, y, linked))
+			under = append(under, pageElements(id, n, p, y, linked)...)
 		}
 		b.x2 = max(b.x2, p.W)
 		end = max(end, y+bottom)
@@ -585,16 +588,16 @@ func minTime(a, b int64) int64 {
 	return a
 }
 
-// pageElement is the locked element at the rect of page p, whose top is
-// at y, n being its number with the column's prefix, the one place that
-// decides what shows under a page's ink: with linked an image of file id
-// PageFileID, which the caller links to the PDF page; else the picture of
-// the page (p.Picture) when it has one; else a grey rectangle outline. A
-// page with an anchor keeps it in the element's customData as
-// kobodraw_page (from, to, text, chapter): where the page is in the book
-// and its text, for whoever reads the file, without a text block over the
-// canvas. Excalidraw and the Obsidian plugin keep customData as it is.
-func pageElement(id, n string, p CanvasPage, y float64, linked bool) excalidraw.Element {
+// pageElements are the locked elements of page p, whose top is at y, n
+// being its number with the column's prefix, the one place that decides
+// what shows under a page's ink. The first lies at the page's rect: with
+// linked an image of file id PageFileID, which the caller links to the PDF
+// page; else the picture of the page (p.Picture) when it has one; else a
+// grey rectangle outline, with the page's text over it (lineElements) when
+// it has that. A page with an anchor keeps it in the first one's customData
+// as kobodraw_page (from, to, text, chapter): where the page is in the book
+// and its text, for whoever reads the file. Excalidraw and the Obsidian plugin keep customData as it is.
+func pageElements(id, n string, p CanvasPage, y float64, linked bool) []excalidraw.Element {
 	file := p.Picture
 	if linked {
 		file = PageFileID(id, n)
@@ -615,7 +618,10 @@ func pageElement(id, n string, p CanvasPage, y float64, linked bool) excalidraw.
 			el.CustomData = b
 		}
 	}
-	return el
+	if file != "" {
+		return []excalidraw.Element{el}
+	}
+	return append([]excalidraw.Element{el}, lineElements(el, p.Lines)...)
 }
 
 // CanvasElements returns the elements of n, not deleted ones, as a book
