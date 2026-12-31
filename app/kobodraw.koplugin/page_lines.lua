@@ -15,6 +15,7 @@ word. A page is more than text, and gets a picture as before, when
 - two texts stand side by side in one line: two tags far apart, or a gap much
   wider than another in the line, where justifying widens all of them alike;
 - a line lies over another: a small block of lines inside a line;
+- it lies far into a tag of very many texts, an index: that takes too long;
 - it has Chinese, Japanese or Korean letters, for which the Mac has no widths;
 - something is left of the page, drawn in grey, once the words are taken from
   it (only_words): a picture, a rule, a border, the bullet or number crengine
@@ -50,6 +51,10 @@ local UNDER = 1 / 3
 -- near each other, in heights of the box; this far apart two tags are two
 -- texts side by side.
 local TOUCH, APART = 1 / 20, 2
+-- The most texts in one tag before the page's: crengine counts them for every
+-- word it is asked for, and an index of 2,500 in one paragraph takes most of a
+-- second a page on a fast computer.
+local MANY = 300
 -- So are two sides of a gap this wide, in heights of the box, when it is
 -- UNEVEN times as wide as the narrowest of its line.
 local WIDE, UNEVEN = 1, 3
@@ -165,6 +170,10 @@ end
 -- The lines of page n of the layout shown, as a page block keeps them
 -- (Book.lines); nil when the page shows more than text, or crengine cannot say.
 function PageLines.of(document, n)
+    local start = document._document:getPageXPointer(n) or ""
+    if (tonumber(start:match("text%(%)%[(%d+)%]")) or 0) > MANY then
+        return nil
+    end
     local ok, words = FlowingPage.on_page(document, n, PageWords.of, n)
     local lines = ok and PageLines.join(words)
     local kept = lines and Book.lines(lines)

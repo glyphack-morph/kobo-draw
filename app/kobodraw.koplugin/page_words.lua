@@ -287,9 +287,14 @@ function PageWords.of(cre, n)
         local node, at = (xp or ""):match("^(.*%.)(%d+)$")
         return node, tonumber(at)
     end
-    -- Empty after the last page.
-    local stop = cre:getPageXPointer(n + 1)
-    stop = stop ~= "" and stop or nil
+    -- The start of the next page that has one: it is empty for a page without
+    -- text of its own and after the last page.
+    local stop
+    for m = n + 1, cre:getPages() do
+        stop = cre:getPageXPointer(m)
+        if stop and stop ~= "" then break end
+        stop = nil
+    end
     local stop_node, stop_at = parts(stop)
     local function next_node(xp)
         xp = cre:getNextVisibleChar(xp)
