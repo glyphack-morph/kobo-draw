@@ -10,8 +10,8 @@ height; pages all over the book are drawn as in page mode; a pen stroke is kept;
 pixel, in scroll mode, its screen as it was (so no ink over it) and the
 layout's name the same; closed on another page, the reader is at that
 page's start; the place is saved while the canvas is open. The worker
-fills in the note and the pages with highlights are made while the book
-scrolls; the pen on the scrolling page writes nothing and says why. With
+fills in the note, with the lines of its page as they are made in page
+mode, and the pages with highlights are made while the book scrolls; the pen on the scrolling page writes nothing and says why. With
 Two Columns on, which scroll mode does not show, all of it works too and
 nothing is laid out again. Logs what one trip to a page costs.
 ]]
@@ -40,6 +40,7 @@ local function main(ui)
     local FlowingPage = require("kobodraw.flowing_page")
     local Highlights = require("kobodraw.highlights")
     local Messages = require("kobodraw.messages")
+    local PageLines = require("kobodraw.page_lines")
     local PageNotes = require("kobodraw.page_notes")
     local settings, store = plugin.shared.settings, plugin.shared.store
     local cre = ui.document._document
@@ -61,6 +62,12 @@ local function main(ui)
     local pages = {}
     for n = 1, #starts, 7 do
         pages[n] = drawn(n)
+    end
+    -- The lines of the pages written on and highlighted, pages of text, as
+    -- they are made in page mode.
+    local lines = {}
+    for _, n in ipairs({ PAGES.page, PAGES.column, OTHER }) do
+        lines[n] = assert(PageLines.of(ui.document, n), "page " .. n .. " is no page of text")
     end
     local function here()
         return { cre:getCurrentPos(), ui.rolling.current_pos, ui.view.view_mode,
@@ -116,7 +123,7 @@ local function main(ui)
             T.eq(#store:load(id).elements, had + 1, "the stroke")
             wait(PageNotes.PICTURE_WAIT * 3)
             local saved = store:load(id)
-            T.truthy(store:page_picture(saved), "no picture of the page")
+            T.same(saved.page.lines, lines[PAGE], "not the lines of the page")
             T.truthy(saved.page.anchor, "no place in the text")
             T.truthy(saved.elements[had + 1].customData, "no word of the ink")
             T.same(here(), at(POS))
@@ -187,7 +194,7 @@ local function main(ui)
         note(string.format("a trip to a page and back in scroll mode: %.2f ms", time.to_s(time.monotonic() - t0) * 50))
     end)
 
-    T.case("a highlight made while the book scrolls gets its page note and picture, though that page was never opened", function()
+    T.case("a highlight made while the book scrolls gets its page note with the page's lines, though that page was never opened", function()
         go(POS)
         local size = FlowingPage.size()
         local found
@@ -202,7 +209,7 @@ local function main(ui)
         local p = store:book_pages(book, layout)[OTHER]
         local n = p and store:load(p.id)
         T.truthy(n and Highlights.ids(n), "no note with the highlight")
-        T.truthy(n and store:page_picture(n), "no picture")
+        T.same(n and n.page.lines, lines[OTHER], "not the lines of the page")
         T.same(here(), at(POS))
     end)
 

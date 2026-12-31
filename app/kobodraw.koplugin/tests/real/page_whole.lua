@@ -54,10 +54,12 @@ local function main(ui)
                 local from = select(2, text:find("```json\n", 1, true)) + 1
                 local how, lines
                 for _, el in ipairs(codec.decode(text:sub(from, text:find("\n```", from, true) - 1)).elements) do
+                    local data = type(el.customData) == "table" and el.customData or {}
                     if el.id == "page_" .. n then
-                        local data = type(el.customData) == "table" and el.customData.kobodraw_page
-                        how = { el.type == "image" and "picture" or "outline", data and ", placed" or "" }
-                    elseif el.type == "text" and el.id:find("page_" .. n .. "_line_", 1, true) == 1 then
+                        how = { el.type == "image" and "picture" or "outline", data.kobodraw_page and ", placed" or "" }
+                    elseif el.type == "text" and tostring(data.kobodraw_made):find("page_" .. n .. "_line_", 1, true) == 1 then
+                        -- An Obsidian file gives a text an id of its own: the
+                        -- hub's mark says which line it is.
                         lines = true
                     end
                 end
