@@ -165,6 +165,42 @@ local function main(ui)
         end)
     end
 
+    T.case("the last line of a page at the top of the screen: one page at a time opens the page in the middle, the column the one at the top, both with the lines where the reader has them", function()
+        for kind, page in pairs({ page = PAGE + 1, column = PAGE }) do
+            settings:set("page_notes", kind)
+            local pos = starts[PAGE + 1] - 60
+            go(pos)
+            local before = screen()
+            plugin:draw_on_page()
+            wait(1.5)
+            local c = Canvas.current()
+            T.eq(c and c.note.page.n, page, kind)
+            local now = D.grab()
+            local x = math.floor(SW * 2 / 3 + 0.5)
+            -- The lines of the page in the middle, or the last line above it
+            -- right of the toolbar's corner.
+            local left, top, h = 0, D.below_toolbar(c), SH - 80 - D.below_toolbar(c)
+            if kind == "column" then
+                left, top, h = c.toolbar:corner_height(), 0, 59
+            end
+            T.eq(D.differ(now, left, top, before, x + left, top, SW - x - left - 2, h), 0, kind .. ": not the reader's pixels")
+            T.truthy(D.dark(now, left, top, SW - x - left - 2, h) > 300, kind .. ": no text")
+            now:free()
+            before:free()
+            local shown = c:shown_page()
+            c:onClose()
+            wait(0.5)
+            T.same(here(), at(pos), kind .. ": not where it was")
+            plugin:draw_on_page()
+            wait(1)
+            key("RPgFwd")
+            wait(0.5)
+            Canvas.current():onClose()
+            wait(0.5)
+            T.same(here(), at(starts[shown + 1]), kind .. ": not the page's start")
+        end
+    end)
+
     T.case("the book set to pages while the canvas is open: closed on the page it opened on, the reader shows that page", D.guarded(function()
         go(POS)
         plugin:draw_on_page()
@@ -202,10 +238,17 @@ local function main(ui)
         for n = 1, #starts - 1 do
             for _, y in ipairs({ 0, 1, math.floor((starts[n + 1] - starts[n]) / 2) }) do
                 cre:gotoPos(starts[n] + y)
-                local page, down = FlowingPage.at_top(ui.document)
+                local page, top = FlowingPage.place_at(ui.document, 0)
                 if starts[n + 1] > starts[n] + y then
                     T.eq(page, n, "at " .. y)
-                    T.eq(down == 0, y == 0, string.format("page %d at %d: %s down", n, y, down))
+                    T.eq(top == 0, y == 0, string.format("page %d at %d: its top at %s", n, y, top))
+                    -- The page in the middle of the screen, past every page
+                    -- shorter than half of it.
+                    local want = n
+                    while starts[want + 1] and starts[want + 1] <= starts[n] + y + SH / 2 do
+                        want = want + 1
+                    end
+                    T.eq((FlowingPage.place_at(ui.document, SH / 2)), want, "in the middle at " .. y)
                 end
                 T.eq(cre:getCurrentPos(), starts[n] + y)
             end

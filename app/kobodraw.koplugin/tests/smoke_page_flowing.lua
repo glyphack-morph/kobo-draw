@@ -7,8 +7,8 @@ tests/fake_document.lua in page mode.
 
 The pen swipe, the menu entry and the action open the page under the ink;
 the page keys turn pages in both ways of the setting; ink shows over the
-page in the reader; from scroll mode it opens at the line at the top
-of the screen and closes to the same pixel; with two pages a window offers the
+page in the reader; from scroll mode it opens with the lines where the
+reader shows them and closes to the same pixel; with two pages a window offers the
 free sheet or a picture of the page, and a book being laid out again is
 refused; after a layout change the old notes are not drawn, are
 listed as of another layout and open on the picture of their page (or on
@@ -317,7 +317,7 @@ T.case("with two pages, the window's buttons: Free sheet opens the book's note a
     Env.check_errors()
 end)
 
-T.case("scroll mode: the canvas opens at the line at the top of the screen; closed on that page the reader is at the same pixel, else at the start of the page shown", function()
+T.case("scroll mode: the canvas opens with the lines where the reader shows them; closed on that page the reader is at the same pixel, else at the start of the page shown", function()
     local layout = FlowingPage.layout(doc)
     local ids = {}
     for _, kind in ipairs({ "page", "column" }) do
@@ -353,6 +353,14 @@ T.case("scroll mode: the canvas opens at the line at the top of the screen; clos
         key("RPgBack")
         close(c)
         T.eq(cre:getCurrentPos(), 5250, "back on the page it opened on")
+        -- The last lines of a page at the top of the screen: the column has
+        -- the pages below them too, one page alone is the one in the middle.
+        PageReader.scroll(reader, 5950)
+        c = open_page()
+        T.eq(c.note.page.n, kind == "page" and 6 or 5, kind)
+        T.near(c.view.y, kind == "page" and -20 or 980, 1e-9, "its lines where the reader has them")
+        close(c)
+        T.eq(cre:getCurrentPos(), 5950, "the same pixel")
         paint()
         T.eq(next(overlay.shown), nil, "no ink over the scrolling page")
     end

@@ -334,17 +334,29 @@ end
 -- back whatever happens. Returns pcall's results.
 FlowingPage.on_page = Highlights.with_page
 
--- What is at the top of the screen in scroll mode: the page, and how far
--- down that page, in its note units. 0 for a page at its very start, which
--- then shows whole, its top margin too.
-function FlowingPage.at_top(document)
+-- The page `down` pixels below the top of the screen in scroll mode, and
+-- where its top edge lies on the screen, its lines being where the reader
+-- shows them. A page whose very start is at the top of the screen lies there
+-- whole, its top margin too.
+function FlowingPage.place_at(document, down)
     local cre = document._document
     local n, pos = cre:getCurrentPage(), cre:getCurrentPos()
-    local ok, start = FlowingPage.on_page(document, n, cre.getCurrentPos)
-    if not ok or pos <= start then
+    local ok, start = FlowingPage.on_page(document, n, function()
+        local start = cre:getCurrentPos()
+        while down > 0 and n < document:getPageCount() do
+            cre:gotoPage(n + 1)
+            local below = cre:getCurrentPos()
+            if below > pos + down then
+                break
+            end
+            n, start = n + 1, below
+        end
+        return start
+    end)
+    if not ok or start == pos then
         return n, 0
     end
-    return n, pos - start + document:getPageMargins().top + document:getHeaderHeight()
+    return n, start - pos - document:getPageMargins().top - document:getHeaderHeight()
 end
 
 -- The boxes { x, y, w, h } on the page crengine is on of the word from the

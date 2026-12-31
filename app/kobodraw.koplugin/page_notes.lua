@@ -15,8 +15,8 @@ PageNotes.open takes the side it is given, else PageNotes.side.
 
 A flowing book (flowing_page.lua) has a note of each page of each layout:
 the notes of the layout shown open and turn here. From scroll mode the canvas
-opens at the line at the top of the screen and closes to that very place, or
-to the start of the page it was moved to (open_place, Pages:follow). With
+opens with the lines where the reader shows them and closes to that very
+place, or to the start of the page it was moved to (open_place, Pages:follow). With
 two pages side by side the pen swipe is left to the reader, and the menu
 entry and the action say what to switch and offer the free sheet or a picture of the page (ask_instead); while
 KOReader lays the book out again they say to wait. A note of another
@@ -1033,14 +1033,16 @@ end
 
 -- Where the page the canvas opens beside lies on the reader's screen, as
 -- PageOverlay.places gives it: the page in the middle of the screen, or as
--- `how` says (open); in scroll mode the page at the top of the screen, whose
--- line there shows at the top, or the whole page.
-local function open_place(ui, how)
+-- `how` says (open). In scroll mode the column opens at the page at the top
+-- of the screen instead, as the pages after it follow there.
+local function open_place(plugin, how)
+    local ui, middle = plugin.ui, Device.screen:getHeight() / 2
     if FlowingPage.scrolls(ui.document) then
-        local n, y = FlowingPage.at_top(ui.document)
-        return { page = how.page or n, zoom = 1, ox = 0, oy = how.whole and 0 or -y }
+        local column = plugin.shared.settings:get("page_notes") == "column"
+        local n, y = FlowingPage.place_at(ui.document, column and 0 or middle)
+        return { page = how.page or n, zoom = 1, ox = 0, oy = how.whole and 0 or y }
     end
-    return PageNotes.place_at(PageOverlay.places(ui.view, 0, 0), how.y or Device.screen:getHeight() / 2, how.page)
+    return PageNotes.place_at(PageOverlay.places(ui.view, 0, 0), how.y or middle, how.page)
 end
 
 -- Opens the canvas beside the page the reader shows in the middle of the
@@ -1076,7 +1078,7 @@ function PageNotes.open(plugin, how)
         UIManager:close(open)
     end
     PageNotes.flush_ink(plugin)
-    local place = open_place(ui, how)
+    local place = open_place(plugin, how)
     if not place then
         return
     end
