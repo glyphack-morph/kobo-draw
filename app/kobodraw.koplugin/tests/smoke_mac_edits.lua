@@ -40,6 +40,7 @@ T.file("smoke_mac_edits.lua")
 
 local Fakes = require("fakes")
 local codec = require("kobodraw.jsoncodec")
+local Excalidraw = require("kobodraw.excalidraw")
 local Ink = require("kobodraw.ink")
 
 -- The fake hub.
@@ -508,6 +509,38 @@ T.case("a closed note takes the Mac's changes into its file while another note i
     local saved = assert(store:load(a_id))
     T.truthy(saved.by_id[pic.id], "the saved note holds the picture")
     T.truthy(saved.by_id[ink.id], "and the tablet's ink")
+    Env.UIManager:close(c)
+    Env.tick()
+    Env.check_errors()
+end)
+
+T.case("a line of a page copied on the Mac shows as the owner's text and keeps what it carries", function()
+    plugin:new_note()
+    Env.tick()
+    local c = canvas()
+    Env.stroke({ 100, 100, 150, 130, 200, 100 })
+    connect(c)
+    -- As the hub sends it: the mark names the line it was copied from.
+    local x, y = c.view:to_canvas(120, 400)
+    local el = Excalidraw.text("macLineCopy", "#1e1e1e", x, y, "a line of the page", 30, 1, c.note.clock() + 1000)
+    el.locked = true
+    el.customData = codec.object({ kobodraw = true, kobodraw_made = "page_3_line_7" })
+    local before = Env.full_render(c)
+    Hub.mac_update(c.note.id, el)
+    pump_until(function() return c.note.by_id[el.id] ~= nil end, "the text is in the note")
+    pump(5)
+    local sx, sy, w, h = Env.screen_rect(c.view, el)
+    T.truthy(Env.differing(before, c.canvas_bb, sx, sy, w, h) > 100, "it is drawn")
+    before:free()
+    Env.shows_full_render(c, "after the text arrived")
+    -- Saved by the tablet with ink of its own beside it, and read again.
+    Env.stroke({ 100, 600, 150, 630, 200, 600 })
+    Env.advance(3)
+    T.truthy(c.autosaver:flush(), "saved")
+    local saved = assert(store:load(c.note.id)).by_id[el.id]
+    T.eq(saved.text, "a line of the page")
+    T.eq(saved.customData.kobodraw, true)
+    T.eq(saved.customData.kobodraw_made, "page_3_line_7", "the mark is kept")
     Env.UIManager:close(c)
     Env.tick()
     Env.check_errors()

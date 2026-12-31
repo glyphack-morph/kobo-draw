@@ -1147,12 +1147,75 @@ T.case("the words of a page as lines: by their box, left to right, joined by a s
         { { 10, 0, 98, 40, "said you!”" } }, "pieces of one word; a slanted letter over the space before it")
     T.same(join({ "a", 10, 0, 10 }, { "b", 32, 0, 10, EM }), { { 10, 0, 32, 40, "a b" } }, "a space of its own tag")
     T.same(join({ "left", 10, 0, 50 }, { "right", 200, 0, 50, EM }), {}, "side by side")
-    T.eq(#join({ "wide", 10, 0, 50, nil, nil, true }, { "gap", 200, 0, 50, nil, true }), 1, "justified")
+    T.eq(#join({ "wide", 10, 0, 50, nil, nil, true }, { "gap", 120, 0, 50, nil, true }), 1, "justified")
     T.same(join({ "cell", 10, 0, 50, "/table/tr/td[2]/text()." }), {}, "a table")
     T.same(join({ "10", 10, 0, 50 }, { "5", 60, 0, 10, "/p/sup/text()." }), {}, "a power")
     T.eq(join({ "word", 10, 0, 50 }, { "5", 60, 0, 10, "/p/sup/a/text()." })[1][5], "word5", "a footnote's mark")
+    T.eq(#join({ "justified", 10, 0, 50, nil, nil, true }, { "gaps", 110, 0, 50, nil, true, true },
+        { "alike", 212, 0, 50, nil, true }), 1, "all gaps wide")
+    T.same(join({ "Cream", 10, 0, 50, nil, nil, true }, { "Dropped", 110, 0, 50, nil, true, true },
+        { "Eggs", 170, 0, 50, nil, true }), {}, "two dishes in a line of a menu")
+    T.same(join({ "*", 10, 0, 10, nil, nil, true }, { "*", 110, 0, 10, nil, true, true },
+        { "*", 210, 0, 10, nil, true }), {}, "a row of stars")
+    T.same(join({ "Wales’", 10, 0, 50 }, { "Jellies", 130, 0, 50 }, { "HOME", 70, 0, 50, h = 20 },
+        { "MADE", 70, 20, 50, h = 20 }), {}, "a block of lines inside a line")
+    T.eq(#join({ "I", 10, 0, 50, h = 90 }, { "t was", 62, 5, 80 }, { "quiet", 62, 45, 80 }), 3, "a large first letter")
+    T.eq(#join({ "tight", 10, 0, 50 }, { "lines", 10, 32, 50 }), 2, "boxes that share a little")
     T.same(join({ "سلام", 10, 0, 50 }), {}, "read from the right")
     T.same(join(), {}, "an empty page")
+end)
+
+T.case("a word broken over lines is one per line, with a hyphen only where the page shows one; the page after has no start", function()
+    local PageWords = require("kobodraw.page_words")
+    local util = require("util")
+    local real_split = util.splitToChars
+    util.splitToChars = function(str)
+        local out = {}
+        for c in str:gmatch(".") do out[#out + 1] = c end
+        return out
+    end
+    -- One text of letters 10 wide in lines 40 high; `breaks` are the numbers of
+    -- the letters that start a line.
+    local text, breaks = "ab abcdefghij z", { 1, 4, 8, 12 }
+    local NODE = "/p/text()."
+    local function line(k)
+        local l = 1
+        for i, from in ipairs(breaks) do l = k >= from and i or l end
+        return l
+    end
+    local cre = {}
+    function cre.getPages() return 3 end
+    function cre.getPageXPointer(_, n) return ({ NODE .. 0, "", "/q/text().0" })[n] end
+    function cre.getTextFromXPointer(_, xp) return xp == NODE .. 0 and text or "next page" end
+    function cre.getNextVisibleChar() return "/q/text().0" end
+    function cre.compareXPointers(_, a, b) return a == b and 0 or 1 end
+    function cre.getWordBoxesFromPositions(_, from, to)
+        local out = {}
+        for k = tonumber(from:match("%d+$")) + 1, tonumber(to:match("%d+$")) do
+            local l, last = line(k), out[#out]
+            local x = 10 * (k - breaks[l])
+            if last and last.y0 == 40 * l then
+                last.x1 = x + 10
+            else
+                out[#out + 1] = { x0 = x, y0 = 40 * l, x1 = x + 10, y1 = 40 * l + 40 }
+            end
+        end
+        return out
+    end
+    local page = Env.Blitbuffer.new(200, 250, Env.Blitbuffer.TYPE_BB8)
+    page:fill(Env.Blitbuffer.COLOR_WHITE)
+    local function words()
+        local out = {}
+        for i, w in ipairs(PageWords.of(cre, 1, function() return page end)) do out[i] = w.text end
+        return out
+    end
+    T.same(words(), { "ab", "abcd", "efgh", "ij", "z" })
+    -- A bar in the second line, a letter's foot in the third.
+    page:paintRect(32, 102, 7, 4, Env.Blitbuffer.COLOR_BLACK)
+    page:paintRect(32, 154, 7, 3, Env.Blitbuffer.COLOR_BLACK)
+    T.same(words(), { "ab", "abcd-", "efgh", "ij", "z" })
+    page:free()
+    util.splitToChars = real_split
 end)
 
 T.case("a page of nothing but text gets its lines, no picture, once; another layout opens it on them", function()
