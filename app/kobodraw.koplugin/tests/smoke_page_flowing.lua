@@ -219,7 +219,11 @@ T.case("the same pages keep the layout's name when the hash changes, other pages
     T.eq(FlowingPage.layout(d), "1014 30 600x800")
     reader.document = doc
 
-    T.eq(opened{ salt = 500, with = function(cre) cre.getFullHeight = nil end }, "1512 30 600x800",
+    -- A book opened again under a hash seen before: its pages are not asked.
+    local function unasked(cre) cre.getFullHeight = function() error("asked for a hash seen before") end end
+    T.eq(opened{ salt = 500, with = unasked }, "1012 30 600x800")
+
+    T.eq(opened{ salt = 600, with = function(cre) cre.getFullHeight = nil end }, "1612 30 600x800",
         "no fingerprint: the name by the hash")
     ds[FlowingPage.KEY] = "broken"
     T.eq(opened{ salt = 500 }, "1512 30 600x800", "a record that cannot be read")

@@ -165,6 +165,12 @@ local function fingerprint(document, size)
         BookPictures.hash(table.concat(parts, " ")))
 end
 
+-- True while KOReader is still laying the reader's book out again: its pages
+-- are not the ones to come.
+local function laying_out(ui)
+    return (ui.rolling and ui.rolling.rendering_state ~= nil) or ui.document:isRerenderingDelayed()
+end
+
 -- KOReader turns partial rerendering on a moment after the first paint of a
 -- book (readerrolling.lua, onReaderReady), which changes the hash once when
 -- the book was laid out and not read from crengine's cache: the notes go by
@@ -176,12 +182,17 @@ end
 
 -- The name the record of the reader's book has for the pages shown. When it
 -- has none: `name`, which is then recorded, or nil while the hash is not
--- final.
+-- final. The record also keeps the name under `name` itself, today's by the
+-- hash: a hash seen before needs no look at the pages, so a book opened
+-- again pays for none.
 local function recorded(ui, size, name)
     local ds = ui.doc_settings
     local names = ds:readSetting(FlowingPage.KEY)
     if type(names) ~= "table" then
         names = {}
+    end
+    if type(names[name]) == "string" then
+        return names[name]
     end
     local pages = fingerprint(ui.document, size)
     if type(names[pages]) ~= "string" then
@@ -189,8 +200,9 @@ local function recorded(ui, size, name)
             return nil
         end
         names[pages] = name
-        ds:saveSetting(FlowingPage.KEY, names)
     end
+    names[name] = names[pages]
+    ds:saveSetting(FlowingPage.KEY, names)
     return names[pages]
 end
 
@@ -212,8 +224,7 @@ function FlowingPage.layout(document)
         return names[name]
     end
     local ui = require("apps/reader/readerui").instance
-    if not (ui and ui.document == document)
-            or (ui.rolling and ui.rolling.rendering_state ~= nil) or document:isRerenderingDelayed() then
+    if not (ui and ui.document == document) or laying_out(ui) then
         return name
     end
     local ok, known = pcall(recorded, ui, size, name)
@@ -242,7 +253,7 @@ function FlowingPage.unready(ui)
     if document:getVisiblePageCount() ~= 1 then
         return "mode"
     end
-    if (ui.rolling and ui.rolling.rendering_state ~= nil) or document:isRerenderingDelayed() then
+    if laying_out(ui) then
         return "rendering"
     end
     return nil
