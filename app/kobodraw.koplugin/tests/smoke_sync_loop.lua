@@ -275,5 +275,71 @@ T.case("a canvas that closes right after a stroke: the notes are compared once m
     rests()
 end)
 
+T.case("a canvas that closes before the notes were compared: they are compared once, not twice", function()
+    plugin:new_note()
+    Env.stroke({ 100, 100, 150, 130, 200, 100 })
+    local c = Canvas.current()
+    hub.notes = {}
+    -- The pen stays near until the canvas closes.
+    for _ = 1, 40 do
+        c.pen.last_seen = Env.clock
+        loop(0.05)
+    end
+    T.truthy(sync.welcome, "the Mac's list waits for the pen")
+    UIManager:close(c)
+    loop(5)
+    T.same(hub.notes, { c.note.id })
+    rests()
+end)
+
+T.case("notes that go on changing while they are compared are looked at again a little later", function()
+    local note = page_note()
+    local changes = 0
+    hub.on_line = function(msg)
+        if msg.t == "hello" and sync.state == "ready" and changes < 2 then
+            changes = changes + 1
+            note = page_note()
+            note:touch(note.updated + 1)
+            assert(store:save(note))
+            sync:send_saved(note.id)
+        end
+    end
+    write_on_page(100)
+    loop(30)
+    hub.on_line = nil
+    T.eq(changes, 2)
+    for _, k in ipairs(hub.known) do
+        if k.id == note.id then T.eq(k.updated, note.updated, "the last change is there") end
+    end
+    loop(200)
+    rests()
+end)
+
+T.case("a picture that goes in the background waits for the pen", function()
+    local FileSync = require("kobodraw.file_sync")
+    local files, went = sync.files, 0
+    local open, busy, near = FileSync._open, sync.busy, false
+    sync.busy = function() return near end
+    -- The pen comes near as the notes were compared.
+    sync._compare = function(self)
+        getmetatable(self).__index._compare(self)
+        near = true
+    end
+    FileSync._open = function() went = went + 1 return false, { kind = "refused", error = "enough" } end
+    assert(store:write_file(page_note().id, "a1", Fakes.png(30, 20)))
+    hub.files, hub.need = true, { { note = page_note().id, file = "a1" } }
+    plugin:onNetworkConnected()
+    until_comparing()
+    loop(5)
+    T.eq(files:pending(), 1, "there is a picture to send")
+    T.eq(went, 0)
+    near = false
+    loop(5)
+    T.eq(went, 1)
+    FileSync._open, sync.busy, sync._compare, hub.files, hub.need = open, busy, nil, nil, nil
+    loop(200)
+    rests()
+end)
+
 Env.done = true
 os.exit(T.report() and 0 or 1)

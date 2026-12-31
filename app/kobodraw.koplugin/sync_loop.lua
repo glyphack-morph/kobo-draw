@@ -88,7 +88,7 @@ end
 local function agree(sync)
     sync:agree(function(result)
         SyncLoop.halt()
-        if not result.ok then
+        if not result.ok or result.left then
             again()
         end
     end)

@@ -317,8 +317,9 @@ function FileSync:_put(item)
 end
 
 -- Runs one queued transfer when it may: the stroke connection is ready,
--- the pen is away and nothing holds transfers off, or in a round the notes
--- are agreed on. Blocks while it runs.
+-- the pen is away and nothing holds transfers off, and in a round the notes
+-- are agreed on; when the screen waits for the round it goes at once. Blocks
+-- while it runs.
 -- Returns true when a transfer ran.
 function FileSync:step(now)
     local sync = self.sync
@@ -331,7 +332,9 @@ function FileSync:step(now)
         return false
     end
     local round = sync.round
-    local wait = round and not round.agreed or not round and (sync.busy() or self.hold and self.hold())
+    -- In a round without on_over the screen waits.
+    local wait = round and not round.agreed
+        or not (round and not round.on_over) and (sync.busy() or self.hold and self.hold())
     if sync.state ~= "ready" or wait or now < self.next_try then
         return false
     end

@@ -1231,7 +1231,7 @@ end
 
 -- The notes were compared: adds those asked for by id, and says how many go
 -- the first time. What the last comparison still finds is left to the next
--- sync.
+-- sync (left).
 function SyncClient:_round_compared(round)
     round.compares = round.compares + 1
     for _, id in ipairs(round.ids) do
@@ -1251,6 +1251,7 @@ function SyncClient:_round_compared(round)
     if round.compares == 1 and round.on_count then
         round.on_count(#self.resend, self.mac)
     elseif round.compares >= SyncClient.MAX_COMPARES then
+        round.left = self.resend[1] ~= nil
         self.resend = {}
     end
 end
@@ -1348,7 +1349,8 @@ function SyncClient:_round_result(round, ids)
     end
     return { ok = not failure, kind = failure and failure.kind, error = failure and failure.error, mac = round.mac,
         total = left + n.ack + n.merged, sent = n.ack + n.merged, merged = n.merged, unreadable = n.unreadable,
-        deleted = #Book.entries(round.gone, {}), pictures = round.pictures, ids_sent = ids_sent, sums = round.sums }
+        deleted = #Book.entries(round.gone, {}), pictures = round.pictures, ids_sent = ids_sent, sums = round.sums,
+        left = round.left }
 end
 
 -- A new round. asked: a hello has no welcome yet. hello_due: a whole note
@@ -1373,7 +1375,12 @@ function SyncClient:agree(on_over)
     self.active_id, self.screen = nil, nil
     self:start()
     self.round = self:_new_round({ on_over = on_over })
-    self:connect_now()
+    if self.welcome then
+        -- Not compared yet, for the pen.
+        self.round.asked = false
+    else
+        self:connect_now()
+    end
 end
 
 -- Agrees with the hub on every note and returns once that is done or
@@ -1387,7 +1394,8 @@ end
 -- whole though they are the same; on_count(total, mac), called once the
 -- notes are compared, with how many go.
 -- Returns { ok = true, mac, total, sent, merged, unreadable, deleted,
--- pictures, ids_sent, sums }, or the same with ok = false, kind and error.
+-- pictures, ids_sent, sums, left }, or the same with ok = false, kind and
+-- error.
 -- mac is the paired Mac that answered. sent counts the notes the hub
 -- answered, merged those that came back with changes made on the Mac, total
 -- also those that did not go. unreadable counts notes whose files broke
@@ -1395,7 +1403,7 @@ end
 -- notes list does (a book as one); total has neither. pictures counts the
 -- pictures that went. ids_sent: every note of ids was answered. sums: the
 -- hub compares fingerprints; one that does not cannot say that it holds
--- changes made on the Mac. kind is not_paired, no_tls, connect (nobody
+-- changes made on the Mac. left: notes went on changing meanwhile. kind is not_paired, no_tls, connect (nobody
 -- answered), tls, cert_changed, unknown_mac, denied, lost (the connection
 -- broke, a picture did not go, or the hub does not answer) or time (limit).
 function SyncClient:sync(opts)
