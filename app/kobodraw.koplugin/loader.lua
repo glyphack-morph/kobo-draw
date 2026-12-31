@@ -32,6 +32,7 @@ Loader.MODULES = {
     "canvas_highlight",
     "canvas_places",
     "cards",
+    "changes",
     "crop",
     "crop_ui",
     "deleted_browser",

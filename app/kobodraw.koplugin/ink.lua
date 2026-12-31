@@ -371,6 +371,9 @@ function Ink.new_note(fields)
         -- The page of the book a page note is beside (Book.page), or nil.
         page = fields.page,
         clock = fields.clock or function() return os.time() * 1000 end,
+        -- What the note's files hold (changes.lua), set by the store; nil
+        -- for a note that was never saved.
+        saved = nil,
         by_id = {},
         -- Bounding boxes by element (elements are never changed in place,
         -- so a box never goes stale). Weak keys: boxes of elements that
@@ -424,22 +427,11 @@ end
 -- compare: "<how many>:<8 hex digits>" of the id and the updated time of
 -- each, in the order the note is saved and sent in. Both sides compute the
 -- same (tests/sum_vectors.json); it holds nothing else of the note.
--- Every save asks for it, so the hash after each element is kept
--- (self.summed) and the elements the last time began with too, unchanged,
--- are not hashed again: that would take a quarter of the time of a save.
 function Note:sum()
-    local h, list, kept = tobit(0x811c9dc5), self:document_elements(), true
-    local done = self.summed or { els = {}, updated = {}, hash = {} }
-    self.summed = done
-    for i = 1, #list do
-        local el = list[i]
+    local h, list = tobit(0x811c9dc5), self:document_elements()
+    for _, el in ipairs(list) do
         local updated = type(el.updated) == "number" and el.updated or 0
-        kept = kept and done.els[i] == el and done.updated[i] == updated
-        if not kept then
-            done.els[i], done.updated[i] = el, updated
-            done.hash[i] = fnv(fnv(h, el.id), string.format("\t%.0f\n", updated))
-        end
-        h = done.hash[i]
+        h = fnv(fnv(h, el.id), string.format("\t%.0f\n", updated))
     end
     return #list .. ":" .. bit.tohex(h)
 end
@@ -1090,6 +1082,9 @@ function Note:revive(el)
     self.deleted[el.id] = nil
     if (tonumber(el.updated) or 0) <= at then
         el.updated = at + 1
+        if self.saved then
+            self.saved.revived[el] = true
+        end
     end
 end
 

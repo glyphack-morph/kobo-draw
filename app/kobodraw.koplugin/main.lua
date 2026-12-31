@@ -356,6 +356,7 @@ end
 -- The reader gives up the pen (what it wrote on the page is saved first).
 function KoboDraw:onCloseWidget()
     PageNotes.detach(self)
+    self.shared.store:save_index()
     if self.shared.reader == self then
         self.shared.reader = nil
     end
@@ -422,6 +423,11 @@ end
 
 KoboDraw.onPosUpdate = KoboDraw.onPageUpdate
 KoboDraw.onSuspend = KoboDraw.onPageUpdate
+
+-- A note put into the folder while the device slept is found (Store:_look).
+function KoboDraw:onResume()
+    self.shared.store.listed = false
+end
 
 -- Writes at once, for about `budget` seconds, what still waits to be
 -- written of the open book's page notes: the ink on the page or in the open

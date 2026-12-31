@@ -101,6 +101,7 @@ function DeletedNotes:_finish_moves()
     local store, trash = self.store, self.trash
     for _, name in ipairs(trash.list_dir(trash.dir)) do
         local id = name:match("^(.+)%.excalidraw$") or name:match("^(.+)%.files$") or name:match("^(.+)%.page%.png$")
+            or name:match("^(.+)%.excalidraw%.changes$")
         if id then
             local here, there = trash:exists(id), store:exists(id)
             if here and not there then

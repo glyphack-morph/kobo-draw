@@ -32,6 +32,7 @@ local CanvasColumn = require("kobodraw.canvas_column")
 local Event = require("ui/event")
 local FakeDocument = dofile(tests_dir .. "/fake_document.lua")
 local PageReader = dofile(tests_dir .. "/page_reader.lua")
+local codec = require("kobodraw.jsoncodec")
 
 local close, key = PageReader.close, PageReader.key
 
@@ -647,6 +648,45 @@ T.case("an arrow from the free sheet onto page 1 is named in page 1's note, once
         close(c)
         T.eq(store:load(assert(store:find_page(book, 1))).page.reached, names, "opening " .. i)
     end
+end)
+
+T.case("pages written on again: each page's changes, whole when KOReader saves and when the page leaves the screen", function()
+    local c = open(3)
+    local ids = { [3] = store:find_page(book, 3), [4] = store:find_page(book, 4) }
+    local function changed(n)
+        local f = io.open(store:changes_path(ids[n]), "rb")
+        return f ~= nil and f:close()
+    end
+    -- How many elements the note files have more than at the start.
+    local start = { 0, 0 }
+    local function more()
+        local out = {}
+        for i, n in ipairs({ 3, 4 }) do
+            out[i] = #codec.decode(store:read_raw(ids[n])).elements - start[i]
+        end
+        return out
+    end
+    start = more()
+    local y = 340
+    local function write_on_both()
+        y = y + 40
+        Env.stroke({ 300, y, 380, y + 10 }, { after = 0.1 })
+        Env.stroke({ 300, y + 370, 380, y + 380 }, { after = 0.1 })
+        Env.advance(3)
+        T.truthy(changed(3) and changed(4), "both on their timers")
+    end
+    write_on_both()
+    T.same(more(), { 0, 0 }, "the note files wait")
+    Env.UIManager:broadcastEvent(Event:new("FlushSettings"))
+    T.falsy(changed(3) or changed(4))
+    T.same(more(), { 1, 1 }, "the page the pen is on and the other one")
+    write_on_both()
+    pan(c, 0, -2400, 8)
+    T.eq(c.column.held[3], nil, "page 3 left the screen")
+    T.falsy(changed(3))
+    close(c)
+    T.falsy(changed(4))
+    T.same(more(), { 2, 2 })
 end)
 
 T.case("the setting switches between the two ways", function()

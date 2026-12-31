@@ -211,7 +211,7 @@ function CanvasColumn.install(Canvas)
             self:show_highlights(e.note)
         elseif load and not e.unreadable and self:book_live() then
             local wanted = Highlights.on_page(self.pages.ui, { n = n, w = L.w, h = L:height(n) })
-            local note = wanted and wanted[1] and self.pages:note(n, true)
+            local note = wanted and wanted[1] and self.pages:note(n)
             if note then
                 self:page_note_in(e, note)
                 self:show_highlights(note, note.page.w == L.w and wanted or nil)
@@ -423,7 +423,7 @@ function CanvasColumn.install(Canvas)
     function Canvas:switch_page(e, view)
         local col = self.column
         if not e.note then
-            local note = e.n == 0 and self.pages:sheet() or e.n > 0 and self.pages:note(e.n, true)
+            local note = e.n == 0 and self.pages:sheet() or e.n > 0 and self.pages:note(e.n)
             if not note then
                 return false
             end
@@ -506,7 +506,7 @@ function CanvasColumn.install(Canvas)
             local u = e.unreadable
             tell(Messages.note_unreadable(u.kind, u.err, u.path))
         elseif not note then
-            note = n == 0 and self.pages:sheet() or n > 0 and self.pages:note(n, true)
+            note = n == 0 and self.pages:sheet() or n > 0 and self.pages:note(n)
         end
         if not note then
             if not col.held[n] and e.backdrop then

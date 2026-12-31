@@ -1,8 +1,9 @@
 --[[
 TLS client that streams note changes to the hub as newline delimited JSON.
 
-It is driven by waitEvent, which UIManager calls on every pass of its main
-loop (it is registered as a message queue). waitEvent never blocks: the
+It is driven by waitEvent, which the open canvas has UIManager call on every
+pass of its main loop while there is a connection, and once a second while
+there is none (Canvas:drive_sync). waitEvent never blocks: the
 socket uses timeout 0, the TCP connect and the TLS handshake are polled, and
 partial writes keep their offset. Other code only appends messages to a Lua
 queue, so the stylus callback never touches the socket.
@@ -94,6 +95,8 @@ SyncClient.RETRYABLE = { cert_changed = true, unknown_mac = true }
 -- boolean, store (for welcome resends), live_note(id) returning the open
 -- note or nil, busy() true while the pen is down, on_status(status)
 -- optional, log optional.
+-- on_due() is set by the open canvas and hears that the next waitEvent pass
+-- would connect at once.
 -- on_background(msg) is set by the open canvas and receives background lines.
 -- on_clip(msg) is set by the open canvas and receives the hub's answers to
 -- clip requests (clip_saved lines).
@@ -118,6 +121,7 @@ function SyncClient.new(opts)
         live_note = opts.live_note or function() return nil end,
         busy = opts.busy or function() return false end,
         on_status = opts.on_status,
+        on_due = nil,
         on_background = nil,
         on_clip = nil,
         on_remote = nil,
@@ -316,13 +320,13 @@ function SyncClient:release()
 end
 
 -- True while a connection is open or being opened.
-function SyncClient:_has_socket()
+function SyncClient:has_socket()
     return self.link ~= nil or self.connector ~= nil
 end
 
 -- Drops the connection, when one is open or being opened.
 function SyncClient:_close_if_open(reason)
-    if self:_has_socket() then
+    if self:has_socket() then
         self:_disconnect(reason)
     end
 end
@@ -331,6 +335,9 @@ end
 function SyncClient:_reset_backoff()
     self.attempt = 0
     self.next_try = 0
+    if self.on_due then
+        self.on_due()
+    end
 end
 
 -- Retries right away, forgetting the backoff. While connected it says hello

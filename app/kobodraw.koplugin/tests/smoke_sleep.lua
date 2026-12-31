@@ -266,6 +266,152 @@ T.case("Sync notes now, sleep and opening a note put the same lines on the wire 
     end), sleep, "opening a note")
 end)
 
+-- KOReader's main loop (UIManager:handleInput) for `sec` seconds without
+-- input: it sleeps until the next task, and at most 50 ms while a message
+-- queue is there. Returns how often it woke.
+local function loop(sec)
+    local stop, wakes = Env.clock + sec, 0
+    while Env.clock < stop do
+        wakes = wakes + 1
+        Env.run_due()
+        local deadline = next(UIManager.zmq) and Env.clock + 0.05 or stop
+        for _, task in ipairs(Env.tasks) do deadline = math.min(deadline, task.at) end
+        for z in pairs(UIManager.zmq) do z:waitEvent() end
+        Env.clock = math.min(math.max(deadline, Env.clock), stop)
+    end
+    return wakes
+end
+
+T.case("with a note open the loop wakes for the Mac only while there is a connection, and each way back connects", function()
+    local sync = shared.sync
+    NetworkMgr.wifi = false
+    Env.advance(2)
+    plugin:new_note()
+    Env.tick()
+    local c = Canvas.current()
+    loop(5)
+    local function rests(why, most)
+        local wakes = loop(60)
+        T.truthy(wakes < (most or 75), why .. ": woke " .. wakes .. " times in a minute")
+        T.truthy(sync.state ~= "ready", why)
+    end
+    local function connects(within, why)
+        loop(within)
+        T.eq(sync.state, "ready", why)
+        T.truthy(loop(1) >= 20, why .. ": and the Mac is heard")
+    end
+    local function wifi_off()
+        NetworkMgr.wifi = false
+        c:onNetworkDisconnected()
+        loop(1)
+        rests("Wi-Fi off")
+    end
+    rests("Wi-Fi off from the start")
+    NetworkMgr.wifi = true
+    c:onNetworkConnected()
+    connects(0.3, "KOReader says Wi-Fi is there")
+    wifi_off()
+    NetworkMgr.wifi = true
+    connects(1.5, "nobody says that Wi-Fi is there")
+    c:onResume()
+    connects(0.3, "after a wake")
+    wifi_off()
+    NetworkMgr.wifi = true
+    c:onResume()
+    connects(0.3, "after a wake that brought Wi-Fi back")
+    -- The Mac goes to sleep.
+    refused, conn.recv_error = true, "closed"
+    loop(5)
+    conn.recv_error = nil
+    -- An attempt each 10 seconds, with the passes of the second it is in.
+    rests("nobody answers", 240)
+    c:sync_now()
+    loop(0.3)
+    rests("nobody answers a tap either", 240)
+    refused = false
+    connects(12, "the Mac is back")
+    sync:hold()
+    loop(1)
+    rests("while pairing")
+    sync:release()
+    connects(0.3, "after pairing")
+    sync:_block("cert_changed")
+    rests("stopped")
+    c:sync_now()
+    connects(0.3, "a tap on the sync cell")
+    c:detach_sync()
+    c:attach_sync()
+    connects(0.3, "the note told to the Mac again (Canvas:sync_page_note)")
+    -- An answer of the network brings the next attempt.
+    refused, conn.recv_error = true, "closed"
+    loop(30)
+    conn.recv_error, refused = nil, false
+    local pick = require("kobodraw.discovery").pick_reconnect
+    require("kobodraw.discovery").pick_reconnect = function()
+        return { ip = Fakes.HOST }, shared.macs:at_host(Fakes.HOST)
+    end
+    sync:_on_found({})
+    require("kobodraw.discovery").pick_reconnect = pick
+    connects(1.5, "the Mac was found")
+    UIManager:close(c)
+    Env.tick()
+    while Env.top() do UIManager:close(Env.top()) end
+    T.eq(sync.state, "off")
+    sync:pairings_changed()
+    T.eq(next(UIManager.zmq), nil)
+    Env.advance(5)
+    T.eq(#Env.tasks, 0, "nothing runs on")
+    Env.check_errors()
+end)
+
+T.case("a note file another program put in the folder is found after a sleep, a sync, in the notes list and in a new session", function()
+    local Store, Event = require("kobodraw.store"), require("ui/event")
+    local book = { title = "Dune", authors = {}, file = "/b/dune.epub", id = "md5-dune" }
+    local function new_store(dir)
+        return Store.new{ dir = dir, list_dir = store.list_dir, make_dir = store.make_dir, clock = store.clock,
+            modified = store.modified }
+    end
+    local elsewhere, n = new_store(store.dir .. "/elsewhere"), 0
+    local function put_in()
+        n = n + 1
+        local page = assert(elsewhere:new_page(1762800000 + n, book, { n = n, w = 600, h = 800 }))
+        page:put_remote(X.box("r" .. n, "rectangle", "#1e1e1e", 2, 0, 0, 50, 50, 1, 1762700000000))
+        assert(elsewhere:save(page))
+        assert(os.rename(elsewhere:path(page.id), store:path(page.id)))
+        return page.id
+    end
+    local function found(how, run)
+        T.eq(store:find_page(book, n + 1), nil)
+        local id = put_in()
+        T.eq(store:find_page(book, n), nil, "nobody looks at the folder for each page")
+        run()
+        while Env.top() do UIManager:close(Env.top()) end
+        T.eq(store:find_page(book, n), id, how)
+    end
+    found("after a sleep", function() plugin:handleEvent(Event:new("Resume")) end)
+    found("after a sync", function()
+        plugin:sync_notes()
+        Env.tick()
+    end)
+    found("in the notes list", function()
+        plugin:show_browser()
+        Env.tick()
+    end)
+    -- USB mode ends the session: the index is on disk by then, so a note
+    -- that another program saves without its block is still the page's.
+    local own = assert(store:new_page(1762900000, book, { n = 90, w = 600, h = 800 }))
+    assert(store:save(own))
+    first:handleEvent(Event:new("CloseWidget"))
+    local t = codec.decode(store:read_raw(own.id))
+    t.kobodraw = nil
+    assert(Store.write_atomic(store:path(own.id), codec.encode(t)))
+    local id, new = put_in(), new_store(store.dir)
+    T.eq(new:find_page(book, n), id, "in a new session")
+    T.eq(new:find_page(book, 90), own.id)
+    for _, one in ipairs(new:book_page_ids(book)) do new:delete(one) end
+    store:list()
+end)
+
 T.case("a fault in the sending, or before it, still sleeps once", function()
     local next_note = store.read_next
     store.read_next = function() error("a fault") end
