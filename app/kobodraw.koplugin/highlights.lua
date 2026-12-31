@@ -536,9 +536,10 @@ function Highlights.scrolls(document)
 end
 
 -- Puts the raw document in a view mode, `columns` pages side by side, and
--- returns how many there were. Rendering again finds the same layout, and
--- goes before any goto: crengine forgets its place at the first render
--- after a switch.
+-- returns how many there were. Asking for the position settles the switch:
+-- crengine renders (it finds the same layout) and goes to the text it last
+-- stood at. Left undone, the next gotoPage does that and ends there, on
+-- another page than the one asked for.
 local function view_as(document, mode, columns)
     local cre = document._document
     cre:setViewMode(mode)
@@ -547,7 +548,7 @@ local function view_as(document, mode, columns)
     if before ~= columns then
         cre:setVisiblePageCount(columns, false)
     end
-    cre:renderDocument()
+    cre:getCurrentPos()
     return before
 end
 

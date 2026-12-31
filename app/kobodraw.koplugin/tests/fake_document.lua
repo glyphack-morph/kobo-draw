@@ -180,7 +180,7 @@ raw document (base/cre.cpp):
   drawCurrentPage(bb, color, ...), which draws the page crengine is on into
   the whole of bb: 32 bit with color, 8 bit without;
 - scroll mode: _view_mode, _document:setViewMode(mode), setVisiblePageCount,
-  getCurrentPage and renderDocument. In it the document stands at any
+  and getCurrentPage. In it the document stands at any
   pixel, and drawing a page or asking for its words fails, as crengine
   would place them by the screen;
 - _document:getPageXPointer(n), getPageFromXPointer(xp),
@@ -272,20 +272,28 @@ function FakeDocument.flowing(opts)
     -- when tests/page_reader.lua made one (cre.owner).
     local function book() return cre.owner or doc end
     -- Page n starts at n * 1000; `into` is how far past it scroll mode is.
-    cre.mode, cre.into = 1, 0
-    function cre:getCurrentPos() return self.page * 1000 + self.into end
+    cre.mode, cre.into, cre.settled = 1, 0, true
+    function cre:getCurrentPos()
+        self.settled = true
+        return self.page * 1000 + self.into
+    end
     function cre:getCurrentPage() return self.page end
-    function cre:gotoPage(n) self.page, self.into = n, 0 end
+    function cre:gotoPage(n)
+        if self.settled then
+            self.page, self.into = n, 0
+        end
+        self.settled = true
+    end
     function cre:gotoPos(pos)
         self.page = math.floor(pos / 1000)
         self.into = self.mode == 0 and pos % 1000 or 0
     end
-    -- After a switch crengine forgets where it stands until it renders.
-    function cre:setViewMode(mode) self.mode, self.rendered = mode, false end
-    function cre:renderDocument() self.rendered = true end
+    -- After a switch the first gotoPage ends where crengine stood, unless
+    -- it was asked for the position before.
+    function cre:setViewMode(mode) self.mode, self.settled = mode, false end
     function cre:getVisiblePageCount() return 1 end
     local function in_pages()
-        assert(cre.mode == 1 and cre.rendered ~= false, "crengine is not in page mode, rendered")
+        assert(cre.mode == 1, "crengine is not in page mode")
     end
     -- Text, as base/cre.cpp gives it for the page crengine is on: the
     -- words are the dark rects of a line, xpointer "/p[n]/l[i]/w[j].0"

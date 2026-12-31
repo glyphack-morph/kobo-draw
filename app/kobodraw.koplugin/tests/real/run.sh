@@ -4,6 +4,7 @@
 # headless (reader.lua, with drive.lua), then with all pages in one
 # column (column.lua) on the test PDF render.lua writes and on Alice.pdf,
 # then a flowing book (flowing.lua) on the EPUB make_epub.lua writes,
+# and the canvas from scroll mode (scroll.lua) on a copy of it,
 # then the Draw menu in the real top menu (menu.lua) on the PDF and the
 # EPUB, then the Highlighter (highlight.lua) on the EPUB, Alice.pdf and a
 # scan, then taps on KOReader dialogs not painted yet (taps.lua) on the
@@ -58,7 +59,7 @@ end
 LUA
 }
 cp "$alice" "$out/Alice.pdf"
-rm -rf "$out/test.epub" "$out/test.sdr" "$out"/hl-* "$out"/hlp-* "$out"/taps-* "$out"/ink-* "$out"/reflow* "$out"/book-* "$out"/book.* "$out"/whole.*
+rm -rf "$out/test.epub" "$out/test.sdr" "$out"/hl-* "$out"/hlp-* "$out"/taps-* "$out"/ink-* "$out"/reflow* "$out"/book-* "$out"/book.* "$out"/whole.* "$out"/scroll.*
 "$build/luajit" "$plugin/tests/real/make_epub.lua" "$out/test.epub" || exit 2
 # Copies for the Highlighter, which runs in a KOReader home of its own.
 cp "$out/test.epub" "$out/hl-book.epub"
@@ -82,6 +83,8 @@ cp "$alice" "$out/ink-alice.pdf"
 "$build/luajit" "$plugin/tests/real/make_epub.lua" "$out/reflow-foot.epub" "" "aside { -cr-hint: footnote-inpage; }" || exit 2
 # And for pages written on with the hub connected.
 cp "$out/test.epub" "$out/whole.epub"
+# And for scroll mode.
+cp "$out/test.epub" "$out/scroll.epub"
 # And for one note per book.
 cp "$out/test.epub" "$out/book.epub"
 cp "$alice" "$out/book-alice.pdf"
@@ -118,7 +121,7 @@ chain_home() {
     reader flowing.lua test.epub flowing "a flowing book, test.epub"
     reader menu.lua Alice.pdf menu "the Draw menu in the real TouchMenu, upright and sideways"
     export KOBODRAW_MENU=epub
-    reader menu.lua test.epub menu-epub "the Draw menu on test.epub, and Draw on this page in scroll mode"
+    reader menu.lua test.epub menu-epub "the Draw menu on test.epub, and Draw on this page with two pages side by side"
 }
 # The Highlighter in a KOReader home of its own: its books are copies of
 # the ones above, which the notes made above would match.
@@ -131,6 +134,9 @@ chain_hl() {
     reader highlight.lua hl-alice.pdf highlight-pdf "the Highlighter on Alice.pdf"
     export KOBODRAW_HL=scan
     reader highlight.lua hl-scan.pdf highlight-scan "the Highlighter on a scan without text (2col.jbig2.pdf from vendor/koreader)"
+    make_home "$out/home-scroll"
+    export KO_HOME="$out/home-scroll"
+    reader scroll.lua scroll.epub scroll "the page canvas from scroll mode, test.epub"
 }
 chain_taps() {
     make_home "$out/home-taps"

@@ -146,7 +146,7 @@ function PageReader.scroll(reader, pos)
     reader.view.view_mode = pos and "scroll" or "page"
     doc._view_mode = pos and 0 or 1
     cre:setViewMode(doc._view_mode)
-    cre:renderDocument()
+    cre:getCurrentPos()
     -- readerrolling.lua: _gotoPos.
     function rolling:_gotoPos(to)
         cre:gotoPos(to)

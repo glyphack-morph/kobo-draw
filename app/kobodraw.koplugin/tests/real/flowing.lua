@@ -18,8 +18,8 @@ again; the note's anchor (where its page is in the text) finds the page
 of the new layout that holds the old page's start, by crengine's own text
 and xpointers, shows the grey flag there, lists the note at that page,
 and Draw on this page there asks first and opens the old note on its
-picture; scroll mode and a book being laid out again open nothing and say
-why. Times of opening the canvas are logged (run.sh's reader.lua logs the
+picture; two pages side by side and a book being laid out again open nothing
+and say why (scroll.lua has scroll mode). Times of opening the canvas are logged (run.sh's reader.lua logs the
 same for a PDF).
 ]]
 
@@ -569,12 +569,13 @@ local function main(ui)
         T.truthy(store:load(second_id), "the second note is gone")
     end)
 
-    T.case("scroll mode: a pen swipe is the reader's; Draw on this page says why in a window and opens nothing", function()
-        ui:handleEvent(Event:new("SetViewMode", "scroll"))
+    T.case("two pages side by side: a pen swipe is the reader's; Draw on this page says why in a window and opens nothing", function()
+        ui:handleEvent(Event:new("SetVisiblePages", 2))
         wait(1)
+        D.clear_popups(ui)
         contact(TOOL_PEN, 1, SW * 0.8, SH / 2, SW * 0.2, SH / 2)
         wait(1)
-        T.eq(Canvas.current(), nil, "a canvas opened in scroll mode")
+        T.eq(Canvas.current(), nil, "a canvas opened with two pages")
         plugin:draw_on_page()
         wait(0.5)
         T.eq(Canvas.current(), nil)
@@ -583,8 +584,9 @@ local function main(ui)
         T.eq(dialog.title, Messages.page_notes_mode(), "the window does not say why")
         UIManager:close(dialog)
         wait(0.3)
-        ui:handleEvent(Event:new("SetViewMode", "page"))
+        ui:handleEvent(Event:new("SetVisiblePages", 1))
         wait(1)
+        D.clear_popups(ui)
         ui:handleEvent(Event:new("GotoPage", START))
         wait(0.5)
     end)
