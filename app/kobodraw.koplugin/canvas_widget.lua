@@ -629,8 +629,9 @@ function Canvas:init()
     self.renderer = Renderer.new{ width_multiplier = settings:get("width_multiplier"),
         pen_multiplier = settings:get("pen_multiplier") }
     self.note.measure_text = function(el) return self.renderer:measure_text(el) end
-    -- The note's page pattern, painted under the ink by the renderer.
-    self.renderer.paper = Paper.new(self.renderer, Paper.of(self.note))
+    -- The page pattern, painted under the ink by the renderer: the
+    -- note's, or on a book's canvas the book's (set_paper).
+    self.renderer.paper = Paper.new(self.renderer, self.pages and self.pages:paper() or Paper.of(self.note))
     -- The document page under a page note's ink, when the canvas was
     -- given one (page_backdrop.lua): the canvas holds it and frees it
     -- when it closes.
@@ -1667,7 +1668,7 @@ function Canvas:toolbar_state()
     s.can_highlight = not self.card and self:book_live()
     s.has_sheet = self:in_column()
     s.has_selection = self:selection_deletable()
-    s.paper = Paper.of(self.note)
+    s.paper = self.renderer.paper.kind
     s.paper_on = s.paper ~= "none"
     local first = self.selection and self.selection:elements()[1]
     s.style_shown = first and Style.of(first) or nil
@@ -4584,7 +4585,7 @@ local ACTION_BUTTONS = {
     screenshot = function(self) self:request_screenshot() end,
     background_off = function(self) self:hide_background() end,
     rotate = function(self) self:rotate() end,
-    paper = function(self) self:set_paper(Paper.next(Paper.of(self.note))) end,
+    paper = function(self) self:set_paper(Paper.next(self.renderer.paper.kind)) end,
     close = function(self) self:close_or_back() end,
     done = function(self) self:leave_write_mode(true) end,
     delete = function(self) self:delete_selection() end,

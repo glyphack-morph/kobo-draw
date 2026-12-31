@@ -7,6 +7,9 @@ Paper.KEY, which the tablet's own file keeps; the hub does not keep
 unknown appState fields, so the pattern stays on the tablet. It is never
 an element and never exported as one.
 
+A book's canvas has one pattern instead, kept with the book (Pages:paper in
+page_notes.lua), so it does not change from page to page.
+
 The pattern is fixed to the canvas: it pans and zooms with the ink. Its
 spacing is in canvas units, which are screen pixels at zoom 1, so on the
 300 ppi screen lines lie about 8 mm apart and grid lines and dots about

@@ -30,6 +30,7 @@ local Canvas = require("kobodraw.canvas_widget")
 local Cards = require("kobodraw.cards")
 local Event = require("ui/event")
 local Ink = require("kobodraw.ink")
+local Paper = require("kobodraw.paper")
 local Places = require("kobodraw.places")
 local NotesBrowser = require("kobodraw.notes_browser")
 local PageReader = dofile(tests_dir .. "/page_reader.lua")
@@ -291,6 +292,49 @@ T.case("Draw note makes the card in the sheet and opens its card screen in the b
     Env.tick()
     T.eq(c.column.active, 0, "the whole sheet in the column")
     T.eq(#Cards.list(c.note), 2, "both cards show in the sheet")
+    close(c)
+end)
+
+T.case("a page pattern covers the whole canvas, beside every page and the sheet, and stays with the book", function()
+    local kind = "grid"
+    local c = open(1)
+    c:pick_popup_value("style", { key = "paper", value = kind })
+    T.truthy(c:toolbar_state().paper_on)
+    c:zoom_by(0.5 / c.view.scale)
+    Env.advance(2)
+    -- The sheet, page 1, its gap and page 2 are on the screen: grid lines run
+    -- from the top to the bottom of it, beside the pages.
+    local cv = c:column_view()
+    local L = c.column.layout
+    local line = c.renderer:color(Paper.LINE_COLOR):getColorRGB32().r
+    local __, y1 = cv:to_screen(0, L:top(1))
+    local ___, y2 = cv:to_screen(0, L:top(2))
+    T.truthy(y1 > c:drawable_top() + 20 and y2 < c.sh - 20, "both in view: " .. y1 .. ", " .. y2)
+    local px, _, pw = L:screen_rect(1, cv)
+    local lines = 0
+    for x = 0, c.sw - 1 do
+        if x < px or x >= px + pw then
+            local whole = true
+            for y = c:drawable_top(), c.sh - 1 do
+                whole = whole and c.canvas_bb:getPixel(x, y):getColorRGB32().r == line
+            end
+            lines = lines + (whole and 1 or 0)
+        end
+    end
+    T.truthy(lines >= 2, "unbroken lines beside the pages: " .. lines)
+    T.eq(c.note.app_state[Paper.KEY], nil, "no page's note holds it")
+    -- On the sheet, on another page and opened again it is the same one.
+    c:jump_to(0)
+    T.eq(c:toolbar_state().paper, kind)
+    c:jump_to(5)
+    T.eq(c:toolbar_state().paper, kind)
+    close(c)
+    c = open(7)
+    T.eq(c:toolbar_state().paper, kind)
+    c:pick_popup_value("style", { key = "paper", value = "none" })
+    close(c)
+    c = open(1)
+    T.eq(c:toolbar_state().paper, "none", "none, picked, is kept too")
     close(c)
 end)
 

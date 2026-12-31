@@ -8,7 +8,7 @@ grows up and down as pages come into view. Fingers pan and pinch across
 it as in any note; the page buttons move the view by one page.
 
 One active page. The canvas works on one note at a time (self.note, its
-view self.view, self.images, self.autosaver, the renderer's paper), so
+view self.view, self.images, self.autosaver), so
 the pen, the eraser, selection, shapes, writing in a box, pictures and
 undo work as in any note. The other pages on screen are painted as
 passive layers. When the pen goes down on another page's band, that page
@@ -20,9 +20,8 @@ page leaves the screen or when the canvas closes. So undo, selection and
 erasing act on the page they start on.
 
 What is held. A page whose band meets the screen is held: its note (when
-it has one), its document page (PageBackdrop), its pictures and its page
-pattern. When a pan, pinch or page button ends (column_moved), pages that
-came into view are loaded and pages that left are saved, if they changed,
+it has one), its document page (PageBackdrop) and its pictures. When a
+pan, pinch or page button ends (column_moved), pages that came into view are loaded and pages that left are saved, if they changed,
 and let go of. The active page stays held, but its document page is
 freed while off screen. There is no margin of pages around the screen:
 one page held at fit width is 9 MB on the Libra Colour (18 MB once a
@@ -30,8 +29,8 @@ rough frame needed its black and white copy); zoomed out to MIN_ZOOM a
 page is a sixteenth of that, and at most about five pages meet the
 screen.
 
-Painting a rect (render_column): white, each page's pattern in its band,
-each page's document page (or a thin outline where nothing is held yet),
+Painting a rect (render_column): white, the book's page pattern over all
+of it (Pages:paper), each page's document page (or a thin outline where nothing is held yet),
 then the ink of other layouts of a flowing book at its words
 (placed_ink.lua, a picture only: the pen, the eraser and selection do not
 see it), then the ink of every held note over all of it, each with its own
@@ -73,11 +72,10 @@ local Geometry = require("kobodraw.geometry")
 local Highlights = require("kobodraw.highlights")
 local Messages = require("kobodraw.messages")
 local PageBackdrop = require("kobodraw.page_backdrop")
-local Paper = require("kobodraw.paper")
 local Renderer = require("kobodraw.render")
 
 local Screen = Device.screen
-local abs, ceil, floor, max, min = math.abs, math.ceil, math.floor, math.max, math.min
+local abs = math.abs
 
 local CanvasColumn = {}
 
@@ -180,7 +178,7 @@ function CanvasColumn.install(Canvas)
     end
 
     -- A held page: { n, backdrop, note, k (column units per note unit),
-    -- images, paper, autosaver (once it was active), unreadable, placed (the
+    -- images, autosaver (once it was active), unreadable, placed (the
     -- ink of other layouts on it, placed_note) }. The note is read from disk
     -- when `load` is set and the page has one.
     function Canvas:page_entry(n, load)
@@ -236,7 +234,6 @@ function CanvasColumn.install(Canvas)
             e.k = self.column.layout.w / note.page.w
         end
         e.images = self:new_images(note)
-        e.paper = Paper.new(self.renderer, Paper.of(note))
     end
 
     -- The column viewport of the active note's viewport v (self.view by
@@ -431,14 +428,13 @@ function CanvasColumn.install(Canvas)
         end
         local old = col.held[col.active]
         if old then
-            old.images, old.paper, old.autosaver = self.images, self.renderer.paper, self.autosaver
+            old.images, old.autosaver = self.images, self.autosaver
         end
         local note = e.note
         note.view:set(view or Column.note_view(self:column_view(), self:entry_origin(e), e.k))
         col.active = e.n
         self.note, self.view = note, note.view
         self.images, self.renderer.images = e.images, e.images
-        self.renderer.paper = e.paper
         self.autosaver = e.autosaver or self:new_autosaver()
         e.autosaver = self.autosaver
         -- The highlights first: the hub is sent the note as it shows.
@@ -570,20 +566,13 @@ function CanvasColumn.install(Canvas)
         r:set_clip(x, y, w, h)
         r:fill(bb, x, y, w, h, Renderer.WHITE)
         local colored = false
+        local paper = r.paper
+        if not r.rough or paper:plain() then
+            paper:draw(bb, cv, x, y, w, h)
+        end
         local y1, y2 = cv.y + y / s, cv.y + (y + h) / s
         for __, n in ipairs(L:pages_in(y1, y2, col.active)) do
             local e = col.held[n]
-            local paper = n == col.active and r.paper or e and e.paper
-            if paper and (not r.rough or paper:plain()) then
-                local b1, b2 = L:band(n)
-                local py1 = max(y, floor((max(b1, y1) - cv.y) * s + 0.5))
-                local py2 = min(y + h, floor((min(b2, y2) - cv.y) * s + 0.5))
-                if py2 > py1 then
-                    r:set_clip(x, py1, w, py2 - py1)
-                    paper:draw(bb, Column.note_view(cv, self:entry_origin(e), e.k), x, py1, w, py2 - py1)
-                    r:set_clip(x, y, w, h)
-                end
-            end
             -- The sheet has no document page and no outline.
             if n > 0 then
                 if e and e.backdrop:draw(bb, Column.note_view(cv, L:top(n), 1), r) then
@@ -596,7 +585,7 @@ function CanvasColumn.install(Canvas)
         end
         -- The ink: that of other layouts, then the passive pages', then
         -- the active one's, each with its own view.
-        local images, hidden, paper = r.images, r.hidden, r.paper
+        local images, hidden = r.images, r.hidden
         r.paper, r.hidden, r.images = nil, nil, nil
         local order, placed = {}, {}
         for n, e in pairs(col.held) do
@@ -768,7 +757,7 @@ function CanvasColumn.install(Canvas)
         if e.images then
             e.images:free()
         end
-        e.note, e.images, e.paper, e.autosaver = nil, nil, nil, nil
+        e.note, e.images, e.autosaver = nil, nil, nil
         self:show_canvas(false, self:redraw_all(), "ui")
     end
 

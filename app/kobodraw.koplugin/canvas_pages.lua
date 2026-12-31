@@ -26,7 +26,6 @@ install(Canvas) adds the methods below to the canvas widget class.
 
 local UIManager = require("ui/uimanager")
 
-local Paper = require("kobodraw.paper")
 
 local CanvasPages = {}
 
@@ -127,7 +126,6 @@ function CanvasPages.install(Canvas)
         self.note = note
         self.view = note.view
         self.autosaver = self:new_autosaver()
-        self.renderer.paper = Paper.new(self.renderer, Paper.of(note))
         self.backdrop = pages:backdrop(note)
         self.renderer.backdrop = self.backdrop
         self:setup_pictures()

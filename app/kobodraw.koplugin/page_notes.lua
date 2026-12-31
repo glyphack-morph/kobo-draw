@@ -559,6 +559,18 @@ function PageNotes.new_book_note(shared, book)
     return note
 end
 
+-- The page pattern of the book's canvas, one for all its pages and the free
+-- sheet, so it does not end where a page's band does. KOReader keeps it with
+-- the book's settings; until one is picked it is that of new notes.
+PageNotes.PAPER_KEY = "kobodraw_paper"
+function Pages:paper()
+    return self.ui.doc_settings:readSetting(PageNotes.PAPER_KEY) or self.plugin.shared.settings:get("paper")
+end
+
+function Pages:set_paper(kind)
+    self.ui.doc_settings:saveSetting(PageNotes.PAPER_KEY, kind)
+end
+
 -- The book's own note, for the free sheet of the book canvas: the stored
 -- one, its book block brought up to date with the book open (a moved
 -- file), or a new one that is not on disk until it gets ink. A note of

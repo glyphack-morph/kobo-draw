@@ -242,17 +242,22 @@ function Tools:remove_selected(doomed)
     self:check_background()
 end
 
--- Gives the note another page pattern and repaints the whole screen. No
--- line tells the hub of a pattern, so it gets the note whole.
+-- Gives the canvas another page pattern and repaints the whole screen: a
+-- book's canvas shows one pattern everywhere, kept with the book
+-- (Pages:paper), any other that of its note. No line tells the hub of a
+-- pattern, so it gets the note whole.
 function Tools:set_paper(kind)
-    if not Paper.set(self.note, kind) then
+    if self.pages then
+        self.pages:set_paper(kind)
+    elseif Paper.set(self.note, kind) then
+        self:after_change()
+        if self.sync then
+            self.sync:send_saved(self.note.id)
+        end
+    else
         return
     end
     self.renderer.paper.kind = kind
-    self:after_change()
-    if self.sync then
-        self.sync:send_saved(self.note.id)
-    end
     self:full_repaint("partial")
 end
 
