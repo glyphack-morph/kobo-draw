@@ -6,10 +6,10 @@ built and paired with (as hub.lua; drive.lua has the input).
 What the owner does: Draw on this page, write, scroll to the page above (or
 below) in the same canvas and write there too, the Mac connected all along.
 The page scrolled to has no note before that ink. In the book's file it must
-be the picture of the page with its chapter's place, not an outline: without
-Sync notes now, and without closing the canvas. The same with one page at a
-time, and when the canvas closes right after the ink, also with the Wi-Fi
-gone for a moment then.
+be the page itself (its lines of text, or its picture) with its chapter's
+place, not an empty outline: without Sync notes now, and without closing the
+canvas. The same with one page at a time, and when the canvas closes right
+after the ink, also with the Wi-Fi gone for a moment then.
 
 Environment: as hub.lua.
 ]]
@@ -44,32 +44,40 @@ local function main(ui)
     shared.settings:set("hub_port", tonumber(pairing.addr:match("%d+$")))
     plugin:use_hub("127.0.0.1")
 
-    -- How page n shows in the book's file: "picture" or "outline", with
-    -- ", placed" when it says where the page is in the text; "nothing"
-    -- when the page is not there.
+    -- How page n shows in the book's file: "picture", "text" (an outline
+    -- with its lines of text) or "outline", with ", placed" when it says
+    -- where the page is in the text; "nothing" when the page is not there.
     local function on_mac(n)
         for name in lfs.dir(export) do
             if name:find("^[^.].*%.excalidraw%.md$") then
                 local text = read(export .. "/" .. name)
                 local from = select(2, text:find("```json\n", 1, true)) + 1
+                local how, lines
                 for _, el in ipairs(codec.decode(text:sub(from, text:find("\n```", from, true) - 1)).elements) do
                     if el.id == "page_" .. n then
                         local data = type(el.customData) == "table" and el.customData.kobodraw_page
-                        return (el.type == "image" and "picture" or "outline") .. (data and ", placed" or "")
+                        how = { el.type == "image" and "picture" or "outline", data and ", placed" or "" }
+                    elseif el.type == "text" and el.id:find("page_" .. n .. "_line_", 1, true) == 1 then
+                        lines = true
                     end
+                end
+                if how then
+                    return (lines and how[1] == "outline" and "text" or how[1]) .. how[2]
                 end
             end
         end
         return "nothing"
     end
+    -- The page shows as itself: its picture, or its lines of text.
+    local WHOLE = { ["picture, placed"] = true, ["text, placed"] = true }
     local function whole_on_mac(n)
         local how
         for _ = 1, SOON * 2 do
             how = on_mac(n)
-            if how == "picture, placed" then break end
+            if WHOLE[how] then break end
             D.wait_real(0.5)
         end
-        T.eq(how, "picture, placed", "page " .. n .. " in the Mac's file " .. SOON .. " s after the ink")
+        T.truthy(WHOLE[how], "page " .. n .. " in the Mac's file " .. SOON .. " s after the ink: " .. how)
     end
 
     -- Two strokes on page n where the canvas shows it: on the page and
@@ -162,7 +170,7 @@ local function main(ui)
         Net.isConnected = function() return false end
         D.wait(8)
         Net.isConnected = connected
-        T.truthy(on_mac(START + 10) ~= "picture, placed", "not there yet")
+        T.falsy(WHOLE[on_mac(START + 10)], "not there yet")
         whole_on_mac(START + 10)
     end)
     T.case("nothing was logged as an error by the plugin", function()
