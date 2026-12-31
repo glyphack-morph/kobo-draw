@@ -266,6 +266,104 @@ T.case("Sync notes now, sleep and opening a note put the same lines on the wire 
     end), sleep, "opening a note")
 end)
 
+-- KOReader's main loop (UIManager:handleInput) for `sec` seconds without
+-- input: it sleeps until the next task, and at most 50 ms while a message
+-- queue is there. Returns how often it woke.
+local function loop(sec)
+    local stop, wakes = Env.clock + sec, 0
+    while Env.clock < stop do
+        wakes = wakes + 1
+        Env.run_due()
+        local deadline = next(UIManager.zmq) and Env.clock + 0.05 or stop
+        for _, task in ipairs(Env.tasks) do deadline = math.min(deadline, task.at) end
+        for z in pairs(UIManager.zmq) do z:waitEvent() end
+        Env.clock = math.min(math.max(deadline, Env.clock), stop)
+    end
+    return wakes
+end
+
+T.case("with a note open the loop wakes for the Mac only while there is a connection, and each way back connects", function()
+    local sync = shared.sync
+    NetworkMgr.wifi = false
+    Env.advance(2)
+    plugin:new_note()
+    Env.tick()
+    local c = Canvas.current()
+    loop(5)
+    local function rests(why, most)
+        local wakes = loop(60)
+        T.truthy(wakes < (most or 75), why .. ": woke " .. wakes .. " times in a minute")
+        T.truthy(sync.state ~= "ready", why)
+    end
+    local function connects(within, why)
+        loop(within)
+        T.eq(sync.state, "ready", why)
+        T.truthy(loop(1) >= 20, why .. ": and the Mac is heard")
+    end
+    local function wifi_off()
+        NetworkMgr.wifi = false
+        c:onNetworkDisconnected()
+        loop(1)
+        rests("Wi-Fi off")
+    end
+    rests("Wi-Fi off from the start")
+    NetworkMgr.wifi = true
+    c:onNetworkConnected()
+    connects(0.3, "KOReader says Wi-Fi is there")
+    wifi_off()
+    NetworkMgr.wifi = true
+    connects(1.5, "nobody says that Wi-Fi is there")
+    c:onResume()
+    connects(0.3, "after a wake")
+    wifi_off()
+    NetworkMgr.wifi = true
+    c:onResume()
+    connects(0.3, "after a wake that brought Wi-Fi back")
+    -- The Mac goes to sleep.
+    refused, conn.recv_error = true, "closed"
+    loop(5)
+    conn.recv_error = nil
+    -- An attempt each 10 seconds, with the passes of the second it is in.
+    rests("nobody answers", 240)
+    c:sync_now()
+    loop(0.3)
+    rests("nobody answers a tap either", 240)
+    refused = false
+    connects(12, "the Mac is back")
+    sync:hold()
+    loop(1)
+    rests("while pairing")
+    sync:release()
+    connects(0.3, "after pairing")
+    sync:_block("cert_changed")
+    rests("stopped")
+    c:sync_now()
+    connects(0.3, "a tap on the sync cell")
+    c:detach_sync()
+    c:attach_sync()
+    connects(0.3, "the note told to the Mac again (Canvas:sync_page_note)")
+    -- An answer of the network brings the next attempt.
+    refused, conn.recv_error = true, "closed"
+    loop(30)
+    conn.recv_error, refused = nil, false
+    local pick = require("kobodraw.discovery").pick_reconnect
+    require("kobodraw.discovery").pick_reconnect = function()
+        return { ip = Fakes.HOST }, shared.macs:at_host(Fakes.HOST)
+    end
+    sync:_on_found({})
+    require("kobodraw.discovery").pick_reconnect = pick
+    connects(1.5, "the Mac was found")
+    UIManager:close(c)
+    Env.tick()
+    while Env.top() do UIManager:close(Env.top()) end
+    T.eq(sync.state, "off")
+    sync:pairings_changed()
+    T.eq(next(UIManager.zmq), nil)
+    Env.advance(5)
+    T.eq(#Env.tasks, 0, "nothing runs on")
+    Env.check_errors()
+end)
+
 T.case("a note file another program put in the folder is found after a sleep, a sync, in the notes list and in a new session", function()
     local Store, Event = require("kobodraw.store"), require("ui/event")
     local book = { title = "Dune", authors = {}, file = "/b/dune.epub", id = "md5-dune" }

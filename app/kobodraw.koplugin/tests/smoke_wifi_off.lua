@@ -36,9 +36,10 @@ local pen_tap, press_top = Env.pen_tap, Env.press_top
 
 local HOST = "192.168.1.20"
 
--- Paired with one Mac at HOST. Sync notes now sees TLS support; the
--- stroke connection does not, so it never tries to connect. Nothing uses
--- the stand-in, since the sending is a stand-in too.
+-- Paired with one Mac at HOST. Sync notes now sees TLS support. Nothing
+-- uses the stand-in, since the sending is a stand-in too and the stroke
+-- connection of an open note stays quiet.
+SyncClient.waitEvent = function() end
 shared.net = { socket = shared.net.socket, ssl = {} }
 shared.macs:add{ fingerprint = string.rep("ab", 32), token = "t", hub = "Studio", host = HOST }
 shared.settings:set("hub_host", HOST)

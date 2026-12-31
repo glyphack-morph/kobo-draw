@@ -113,8 +113,9 @@ local function fresh(two)
     plugin:new_note()
     Env.tick()
     local c = Canvas.current()
-    -- The attempts the note starts on its own fail in the background.
-    poll(20)
+    -- The attempts the note starts on its own fail in the background: the
+    -- second begins with the look after two seconds.
+    poll(25)
     return c
 end
 
