@@ -695,13 +695,14 @@ end
 -- canvas closes and whenever KOReader saves (Canvas:onFlushSettings), so the
 -- place read to in the canvas is kept however KOReader ends. In scroll mode
 -- it goes to the page's first line, and back on the page the canvas opened
--- on to the very place the reader was at (from).
+-- on to the very place the reader was at (from), while it still scrolls: the
+-- view mode can change under the canvas, in KOReader's menu.
 function Pages:follow(n)
     local ui = self.ui
     if n < 1 or n == self.first or not ui.document then
         return
     end
-    local from = self.from
+    local from = FlowingPage.scrolls(ui.document) and self.from
     if from and n == from.n then
         ui.rolling:_gotoPos(from.pos)
         ui.rolling.xpointer = ui.document:getXPointer()

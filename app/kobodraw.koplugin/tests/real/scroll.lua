@@ -9,9 +9,11 @@ page the canvas is on that page, with the reader's own pixels at the same
 height; pages all over the book are drawn as in page mode; a pen stroke is kept; closed there, the reader is at the same
 pixel, in scroll mode, its screen as it was (so no ink over it) and the
 layout's name the same; closed on another page, the reader is at that
-page's start; the place is saved while the canvas is open. The worker
-fills in the note, with the lines of its page as they are made in page
-mode, and the pages with highlights are made while the book scrolls; the pen on the scrolling page writes nothing and says why. With
+page's start; the place is saved while the canvas is open; with the book
+set to pages meanwhile the reader is on the page shown. The worker fills in
+the note, with the lines of its page as they are made in page mode, and the
+pages with highlights are made while the book scrolls; the pen on the
+scrolling page writes nothing and says why. With
 Two Columns on, which scroll mode does not show, all of it works too and
 nothing is laid out again. Logs what one trip to a page costs.
 ]]
@@ -162,6 +164,28 @@ local function main(ui)
             T.same(here(), at(POS), "not the place it opened from")
         end)
     end
+
+    T.case("the book set to pages while the canvas is open: closed on the page it opened on, the reader shows that page", D.guarded(function()
+        go(POS)
+        plugin:draw_on_page()
+        wait(1)
+        local c = Canvas.current()
+        local shown = c:shown_page()
+        key("RPgFwd")
+        wait(0.5)
+        UIManager:flushSettings()
+        ui:handleEvent(Event:new("SetViewMode", "page"))
+        key("RPgBack")
+        wait(0.5)
+        T.eq(c:shown_page(), shown)
+        c:onClose()
+        wait(0.5)
+        T.same({ ui.view.state.page, cre:getCurrentPage() }, { shown, shown })
+    end, function()
+        ui:handleEvent(Event:new("SetViewMode", "scroll"))
+        wait(1)
+        D.clear_popups(ui)
+    end))
 
     T.case("pages all over the book are drawn as in page mode, wherever the reader is", function()
         for _, pos in ipairs({ POS, starts[#starts] }) do
