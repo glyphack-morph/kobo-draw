@@ -30,10 +30,22 @@ one ReaderRolling compares to see whether the book must be laid out
 again, readerrolling.lua line 1040; it covers the fonts, sizes, margins,
 spacing, styles, hyphenation and the view's size), the page count and the
 view's size, which the hash should cover but which cost nothing to add. A
-note is drawn over a page only when its layout is the one shown. When in
-doubt they differ: a hash that changed for nothing makes the old notes
-"another layout" (they stay, listed, and come back when it does), never
-ink over other text.
+note is drawn over a page only when its layout is the one shown.
+
+The hash can change although nothing moved: in some books a font size up
+and back gives the same pages under another hash, for good. So a layout
+keeps the name it got when it was first seen. A record in KOReader's
+settings of the book (KEY) says which name goes with which pages, told by
+fingerprint(): the page count, the sizes, the margins, where pages start in
+the text and where the lines of some pages lie, the same in page and
+scroll mode.
+It is worked out once per document and hash, by the first layout() after
+the book is laid out (the reader's first paint, page_overlay.lua): 25 to
+60 ms on this machine for a book of 1,800 pages. A new name is recorded
+only once the hash is final (hash_final). When in doubt two layouts
+differ (their notes stay, listed, and come back with their layout), never
+ink over other text; without a reader, while the book is still being laid
+out or when the record fails, the name is the one of the hash shown.
 
 Anchor. What holds in every layout is the text: anchor() names where
 page n starts and where the next page starts by crengine's xpointers
@@ -88,6 +100,7 @@ local ffi = require("ffi")
 local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
 
+local BookPictures = require("kobodraw.book_pictures")
 local Highlights = require("kobodraw.highlights")
 local WordAnchor = require("kobodraw.word_anchor")
 
@@ -109,6 +122,82 @@ function FlowingPage.size()
     return { w = view and view.w or screen:getWidth(), h = view and view.h or screen:getHeight() }
 end
 
+-- The key of the record in KOReader's settings of the book: { [fingerprint]
+-- = the layout's name }.
+FlowingPage.KEY = "kobodraw_layouts"
+-- How many pages a fingerprint looks at, spread evenly over the book: where
+-- they start, and where their lines lie.
+FlowingPage.STARTS = 100
+FlowingPage.LINES = 16
+
+-- What tells the layout shown by its pages, without the hash.
+local function fingerprint(document, size)
+    local cre, pages = document._document, document:getPageCount()
+    -- The lines below lie as far from their page's first: the margins and the
+    -- status line at the top say where that is.
+    local margins = document:getPageMargins()
+    local parts = { margins.left, margins.top, margins.right, margins.bottom, cre:getHeaderHeight() }
+    -- Calls fn for `count` of the first `last` pages, or for all of them.
+    local function spread(count, last, fn)
+        count = min(count, last)
+        for k = 0, count - 1 do
+            fn(floor(k * last / count) + 1)
+        end
+    end
+    spread(FlowingPage.STARTS, pages, function(n)
+        parts[#parts + 1] = cre:getPageXPointer(n)
+    end)
+    spread(FlowingPage.LINES, pages - 1, function(n)
+        -- Up to the last letter of the page: in scroll mode the first word of
+        -- the next page is in view too.
+        local from, to = cre:getPageXPointer(n), cre:getPageXPointer(n + 1)
+        to = cre:getPrevVisibleChar(to) or to
+        local ok, boxes = FlowingPage.on_page(document, n, FlowingPage.word_boxes, from, to)
+        if not ok then
+            error(boxes, 0)
+        end
+        for _, b in ipairs(boxes or {}) do
+            parts[#parts + 1] = string.format("%d,%d,%d,%d", b[1] - boxes[1][1], b[2] - boxes[1][2], b[3], b[4])
+        end
+        parts[#parts + 1] = "/"
+    end)
+    return string.format("%d %dx%d %d %s", pages, size.w, size.h, cre:getFullHeight(),
+        BookPictures.hash(table.concat(parts, " ")))
+end
+
+-- KOReader turns partial rerendering on a moment after the first paint of a
+-- book (readerrolling.lua, onReaderReady), which changes the hash once when
+-- the book was laid out and not read from crengine's cache: the notes go by
+-- the hash after it.
+local function hash_final(ui)
+    return not (ui.rolling and ui.rolling.partial_rerendering) or ui.document:isPartialRerenderingEnabled()
+        or not ui.document:canBePartiallyRerendered()
+end
+
+-- The name the record of the reader's book has for the pages shown. When it
+-- has none: `name`, which is then recorded, or nil while the hash is not
+-- final.
+local function recorded(ui, size, name)
+    local ds = ui.doc_settings
+    local names = ds:readSetting(FlowingPage.KEY)
+    if type(names) ~= "table" then
+        names = {}
+    end
+    local pages = fingerprint(ui.document, size)
+    if type(names[pages]) ~= "string" then
+        if not hash_final(ui) then
+            return nil
+        end
+        names[pages] = name
+        ds:saveSetting(FlowingPage.KEY, names)
+    end
+    return names[pages]
+end
+
+-- The names found, by document (weak): { [name by the hash shown] = the
+-- layout's name }.
+local named = setmetatable({}, { __mode = "k" })
+
 -- The name of the layout the book is shown with now; nil for a book with
 -- fixed pages.
 function FlowingPage.layout(document)
@@ -116,8 +205,30 @@ function FlowingPage.layout(document)
         return nil
     end
     local size = FlowingPage.size()
-    return string.format("%s %d %dx%d", tostring(document:getDocumentRenderingHash(true)),
+    local name = string.format("%s %d %dx%d", tostring(document:getDocumentRenderingHash(true)),
         document:getPageCount(), size.w, size.h)
+    local names = named[document]
+    if names and names[name] then
+        return names[name]
+    end
+    local ui = require("apps/reader/readerui").instance
+    if not (ui and ui.document == document)
+            or (ui.rolling and ui.rolling.rendering_state ~= nil) or document:isRerenderingDelayed() then
+        return name
+    end
+    local ok, known = pcall(recorded, ui, size, name)
+    if not ok then
+        require("logger").warn("kobodraw: the layout goes by its hash alone:", known)
+        known = name
+    elseif not known then
+        return name
+    end
+    if not names then
+        names = {}
+        named[document] = names
+    end
+    names[name] = known
+    return known
 end
 
 -- True while the reader shows the book as one long strip.
