@@ -591,6 +591,96 @@ T.case("the anchor of a flowing page: checked, written once with the picture or 
     os.execute('rm -rf "' .. dir .. '"')
 end)
 
+T.case("the lines of a flowing page: checked, written once in place of a picture, kept, merged, not in the index", function()
+    local L = { { x = 10, y = 20.5, w = 300, h = 40, text = "It was the best of times," },
+        { x = 10, y = 60.5, w = 280, h = 40, text = "“Ä” it was the worst of" } }
+    local function lines(v) return Book.page({ n = 3, w = 6, h = 8, layout = "L", lines = v }).lines end
+    T.same(lines(L), L)
+    for _, bad in ipairs({ "x", {}, { "x" }, { {} } }) do
+        T.eq(lines(bad), nil, "no line in it")
+    end
+    local function with(field, v)
+        local l = { x = 1, y = 2, w = 3, h = 4, text = "a", more = 5 }
+        l[field] = v
+        return lines({ l, L[1] })
+    end
+    T.same(with("more", 6), { { x = 1, y = 2, w = 3, h = 4, text = "a" }, L[1] }, "unknown fields are dropped")
+    for _, b in ipairs({ { "x", "1" }, { "y", 0 / 0 }, { "x", math.huge }, { "y", -100001 }, { "w", 0 }, { "h", -1 },
+            { "w", 100001 }, { "text", "" }, { "text", 5 }, { "text", string.rep("a", 1001) } }) do
+        T.same(with(b[1], b[2]), { L[1] }, "a bad " .. b[1] .. " drops its line alone")
+    end
+    T.eq(#with("text", string.rep("a", 1000)), 2)
+    local many = {}
+    for i = 1, 205 do
+        many[i] = { x = i == 3 and "x" or i, y = 2, w = 3, h = 4, text = "a" }
+    end
+    T.eq(#lines(many), 200)
+    T.eq(lines(many)[200].x, 201, "counted without the bad one")
+
+    local dir = fresh("lines")
+    local s = new_store(dir)
+    local random = letters()
+    local PIC = string.rep("d", 40)
+    local asked, drawn = 0, 0
+    local function add(got)
+        return { picture = { id = PIC, write = function(path)
+            drawn = drawn + 1
+            write(path, "png")
+            return true
+        end, lines = function()
+            asked = asked + 1
+            return got
+        end } }
+    end
+    local function page(n)
+        local p = assert(s:new_page(1762700001, BOOK, { n = n, w = 600, h = 800, layout = "L" }, random))
+        p:apply(Ink.change({}, { box("r1") }))
+        assert(s:save(p))
+        return assert(s:load(p.id))
+    end
+    local p = page(3)
+    T.same({ s:fill_page(p, add(L), 1762700100) }, { true, nil, true })
+    local loaded = assert(s:load(p.id))
+    T.same(loaded.page.lines, L)
+    T.eq(loaded.page.picture, nil)
+    T.eq(drawn, 0, "no picture")
+    T.eq(loaded.updated, 1762700100, "a change like any other")
+    T.same(roundtrip(loaded).page.lines, L, "kept in the file")
+    T.eq(s:book_pages(BOOK, "L")[3].lines, true)
+    T.eq(new_store(dir):book_pages(BOOK, "L")[3].lines, true, "also from the index file")
+    T.falsy(read(dir .. "/" .. Store.INDEX):find("best of times", 1, true), "the index holds no text")
+    T.eq(s:fill_page(loaded, add(L), 1762700200), false, "once")
+    T.eq(asked, 1)
+    local doc = codec.decode(codec.encode(loaded:to_table()))
+    doc.kobodraw.page.lines = nil
+    doc.kobodraw.updated = 1762700300
+    loaded:merge_document(doc)
+    T.same(loaded.page.lines, L, "a hub copy without them takes nothing away")
+
+    -- More than text.
+    p = page(4)
+    T.eq(s:fill_page(p, add(nil), 1762700100), true)
+    T.eq(p.page.picture, PIC)
+    T.eq(p.page.lines, nil)
+    T.eq(s:book_pages(BOOK, "L")[4].lines, nil)
+    -- One that had a picture gets a picture again, never lines.
+    os.remove(s:files_dir(p.id) .. "/" .. PIC .. ".png")
+    asked, drawn = 0, 0
+    T.eq(s:fill_page(p, add(L), 1762700200), true)
+    T.same({ asked, drawn, p.page.lines, p.page.picture }, { 0, 1, nil, PIC })
+    local old = page(5)
+    write(s:old_page_picture(old.id), "old bytes")
+    T.eq(s:fill_page(old, add(L), 1762700200), true)
+    T.same({ asked, old.page.lines, old.page.picture }, { 0, nil, PIC })
+    -- Not saved: not there.
+    local q, save = page(6), s.save
+    s.save = function() return false, "no room" end
+    T.same({ s:fill_page(q, add(L), 1762700200) }, { nil, "no room" })
+    T.eq(q.page.lines, nil)
+    s.save = save
+    os.execute('rm -rf "' .. dir .. '"')
+end)
+
 T.case("a page with only highlights counts as empty: listed empty, not counted as written, no file of the book alone", function()
     local Highlights = require("kobodraw.highlights")
     local dir = fresh("highlight-only")

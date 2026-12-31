@@ -56,11 +56,13 @@ render_mode) and :close(), so tests pass a fake document.
 Pages that cannot zoom. A page of a flowing book (flowing_page.lua) is
 drawn by crengine at the view's size only, and a picture of a page (the
 PNG kept beside a note of a flowing book made with another layout, given
-as `picture`) is a file at one size. Both are the page at zoom 1, w by h
+as `picture`) is a file at one size. So are the lines of text
+such a note has without a picture (given as `lines`), drawn in the font of
+the open document (page_lines.lua). All are the page at zoom 1, w by h
 pixels. At zoom 1 the page of a flowing book is drawn straight into the
 held part, which is then the whole page; at any other zoom the page at
 zoom 1 is made in a buffer of its own (drawn, or decoded from the
-picture), the held part is scaled smoothly from it (scale_part) and the
+picture or drawn from the lines), the held part is scaled smoothly from it (scale_part) and the
 buffer is freed at once, so it is held only while one page renders. The
 words of a flowing book's page are drawn again at the zoom over that
 (page_words.lua), so its text is as sharp as at zoom 1, and only what else
@@ -76,6 +78,7 @@ local logger = require("logger")
 
 local FlowingPage = require("kobodraw.flowing_page")
 local Images = require("kobodraw.images")
+local PageLines = require("kobodraw.page_lines")
 local PageWords = require("kobodraw.page_words")
 local Raster = require("kobodraw.raster")
 local Stretch = require("kobodraw.stretch")
@@ -104,11 +107,13 @@ local uint8pt = ffi.typeof("uint8_t *")
 local uint32pt = ffi.typeof("uint32_t *")
 
 -- o: document, page (1 based), w, h (the page rect in note units); or
--- picture (the path of a picture of the page), w, h. settings: the
+-- picture (the path of a picture of the page) or else lines (Book.lines) with
+-- the open document for its font, w, h. settings: the
 -- plugin's, for page_text; without them the page is always drawn sharp.
 function PageBackdrop.new(o)
     return setmetatable({
         document = o.document, page = o.page, w = o.w, h = o.h, picture = o.picture,
+        lines = not o.picture and o.lines or nil,
         settings = o.settings,
         -- The held part: { bb, rough, scale, x, y, w, h, quick }, the part's
         -- rect in page pixels at scale, rough its black and white copy or
@@ -207,12 +212,18 @@ function PageBackdrop:free()
     end
 end
 
+-- True when the page is what a note kept of it, not one of the document as
+-- it shows now.
+function PageBackdrop:kept()
+    return self.picture ~= nil or self.lines ~= nil
+end
+
 -- True when the page is only to be stretched at `scale`, not drawn sharp:
 -- a page that cannot zoom, at another zoom than 1, by the setting page_text
 -- ("zoom": sharp after every zoom, "clean": once Clean is tapped, until the
 -- zoom changes, "off": never).
 function PageBackdrop:quick(scale)
-    if not (self.picture or FlowingPage.is(self.document)) or scale * self.w / self:native_w() == 1 then
+    if not (self:kept() or FlowingPage.is(self.document)) or scale * self.w / self:native_w() == 1 then
         return false
     end
     local when = self.settings and self.settings:get("page_text") or "zoom"
@@ -247,8 +258,8 @@ end
 -- Renders the part (x, y) of the page at `zoom` into bb, its size; with
 -- `quick` a page that cannot zoom is stretched.
 function PageBackdrop:render(zoom, x, y, bb, quick)
-    local flowing = not self.picture and FlowingPage.is(self.document)
-    if not (flowing or self.picture) then
+    local flowing = not self:kept() and FlowingPage.is(self.document)
+    if not (flowing or self:kept()) then
         PageBackdrop.render_part(self.document, self.page, zoom, x, y, bb)
         return
     end
@@ -260,6 +271,7 @@ function PageBackdrop:render(zoom, x, y, bb, quick)
     local full
     local function page()
         full = full or flowing and FlowingPage.bitmap(self.document, self.page, bb:getType())
+            or self.lines and PageLines.bitmap(self.document, self.lines, self.w, self.h, bb:getType())
             or PageBackdrop.load(self.picture, bb)
         return full
     end
@@ -350,7 +362,7 @@ end
 -- The page's width in its own units, asked once.
 function PageBackdrop:native_w()
     if not self.nw then
-        self.nw = self.picture and self.w or PageBackdrop.size(self.document, self.page).w
+        self.nw = self:kept() and self.w or PageBackdrop.size(self.document, self.page).w
     end
     return self.nw
 end

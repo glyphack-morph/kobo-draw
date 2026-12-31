@@ -6,8 +6,8 @@ also for pages never opened in the canvas and highlights made by hand in
 the reader.
 
 How a page reaches the Mac. A page with highlights gets a page note like
-any other (same id, same file, same picture of its page for a flowing
-book), holding the copy of its highlights. Such a note holds nothing of
+any other (same id, same file, same lines or picture of its page for a
+flowing book), holding the copy of its highlights. Such a note holds nothing of
 the owner's, so it counts as empty (Note:is_empty) and every list leaves
 it out (Notes in this book, the notes list, Delete's count), and the
 reader's overlay paints nothing of it. It is written and synced like any
@@ -51,8 +51,8 @@ A flowing book. A highlight's place on a page holds only in one layout,
 like page notes. When the layout changes, the highlight-only notes of
 the old layout (by the record) lose their copy, so they leave the Mac's
 file, and the pages of the new layout are made. Notes with ink keep what
-they have. The new notes get the picture of their page like any page note
-that lacks it (page_notes.lua).
+they have. The new notes get the lines or the picture of their page like
+any page note that lacks them (page_notes.lua).
 ]]
 
 local UIManager = require("ui/uimanager")

@@ -12,14 +12,16 @@ pixel at zoom 1; a pen swipe opens the note and a finger swipe turns the
 page; ink shows over the page in the reader; the page keys in both ways of
 the setting; after a layout change the old ink is drawn at its words only
 (reflow.lua checks where), its note
-opens on the picture of its page and a new note of the same page number
+opens on the lines of its page and a new note of the same page number
 is a note of its own, and once the old layout is back its ink is drawn
 again; the note's anchor (where its page is in the text) finds the page
 of the new layout that holds the old page's start, by crengine's own text
 and xpointers, shows the grey flag there, lists the note at that page,
 and Draw on this page there asks first and opens the old note on its
-picture; two pages side by side and a book being laid out again open nothing
-and say why (scroll.lua has scroll mode). Times of opening the canvas are logged (run.sh's reader.lua logs the
+lines; a page of text gets its lines (page_lines.lua), the one with a picture
+in the book a picture; two pages side by side and a book being laid out again
+open nothing and say why (scroll.lua has scroll mode). Times of opening the
+canvas are logged (run.sh's reader.lua logs the
 same for a PDF).
 ]]
 
@@ -86,6 +88,7 @@ local function main(ui)
     local Canvas = require("kobodraw.canvas_widget")
     local FlowingPage = require("kobodraw.flowing_page")
     local Messages = require("kobodraw.messages")
+    local PageLines = require("kobodraw.page_lines")
     local PageNotes = require("kobodraw.page_notes")
     local PageOverlay = require("kobodraw.page_overlay")
     local settings, store = plugin.shared.settings, plugin.shared.store
@@ -107,6 +110,35 @@ local function main(ui)
         local bb = Blitbuffer.new(SW, SH, Screen.bb:getType())
         FlowingPage.draw(ui.document, n, bb)
         return bb
+    end
+
+    -- Checks lines against page n by what crengine selects from one end of
+    -- each to the other, and that nothing of the page's text is left out.
+    local function same_as_page(n, lines)
+        local cre = ui.document._document
+        local all = {}
+        local ok, err = FlowingPage.on_page(ui.document, n, function()
+            for i, l in ipairs(lines) do
+                T.truthy(i == 1 or l.y > lines[i - 1].y, "not from top to bottom")
+                local y = l.y + l.h / 2
+                local got = cre:getTextFromPositions(l.x + 1, y, l.x + l.w - 1, y, false, false)
+                local text = l.text:gsub("%-$", "")
+                -- crengine gives a word broken at either end whole.
+                T.truthy(got and got.text:find(text, 1, true), "line " .. i .. " of page " .. n .. ": " .. text)
+                all[i] = l.text:find("%-$") and text or text .. " "
+            end
+        end)
+        cre:clearSelection()
+        T.truthy(ok, tostring(err))
+        local function letters(t) return (t:gsub("[%s%-]", ""):gsub("\194\173", "")) end
+        if n < ui.document:getPageCount() then
+            local page = cre:getTextFromXPointers(cre:getPageXPointer(n), cre:getPageXPointer(n + 1), false) or ""
+            cre:clearSelection()
+            T.eq(letters(table.concat(all)), letters(page), "the text of page " .. n)
+        else
+            T.truthy(table.concat(all):find("Chapter 6, paragraph 6.", 1, true), "the last paragraph is not on the last page")
+        end
+        note("page", n, "has", #lines, "lines")
     end
 
     T.case("the plugin is set up in the reader of an EPUB: the overlay and the pen swipe zones", function()
@@ -185,7 +217,7 @@ local function main(ui)
         T.eq(ui:getCurrentPage(), START, "the reader moved")
     end)
 
-    T.case("closing shows the reader with the ink over the page; the picture of the page is written after", function()
+    T.case("closing shows the reader with the ink over the page; the lines of the page are written after, no picture", function()
         c:onClose()
         wait(0.5)
         local after = grab(ui)
@@ -200,19 +232,52 @@ local function main(ui)
         T.eq(saved and saved.page.layout, FlowingPage.layout(ui.document), "the layout is not in the file")
         wait(PageNotes.PICTURE_WAIT * 3)
         saved = store:load(first_id)
-        local pic = saved and saved.page.picture
-        T.truthy(pic, "the note does not name the picture of its page")
-        local path = pic and store:page_picture(saved)
-        T.eq(path, pic and store:file_path(first_id, pic), "the picture is not in the note's pictures")
-        local f = path and io.open(path, "rb")
-        T.truthy(f, "no picture of the page")
-        if f then
-            note("picture of the page:", f:seek("end"), "bytes")
-            f:close()
+        T.truthy(saved and saved.page.lines, "the note has no lines of its page")
+        T.eq(saved.page.picture, nil, "a picture too")
+        T.eq(store:page_picture(saved), nil)
+        T.eq(#store:folder_files(first_id), 0, "a file beside the note")
+        same_as_page(START, saved.page.lines)
+        local out = os.getenv("KOBODRAW_REAL_OUT") .. "/picture-timing.png"
+        for _, w in ipairs({ { "its lines", PageLines.of }, { "its picture", FlowingPage.write_picture } }) do
+            local t0 = time.monotonic()
+            for __ = 1, 10 do w[2](ui.document, START, out) end
+            note(string.format("%s of a page: %.1f ms", w[1], ms(t0) / 10))
         end
-        local t0 = time.monotonic()
-        FlowingPage.write_picture(ui.document, START, os.getenv("KOBODRAW_REAL_OUT") .. "/picture-timing.png")
-        note(string.format("writing the picture of a page: %.1f ms", ms(t0)))
+    end)
+
+    T.case("the page with the picture in the book and the one with a footnote at its foot get a picture and no lines, all others are text; one that has a picture keeps it", function()
+        local count = ui.document:getPageCount()
+        local pic, foot
+        for n = 1, count do
+            local lines = PageLines.of(ui.document, n)
+            if not lines then
+                T.eq(foot, nil, "page " .. n .. " is no text either")
+                pic, foot = pic or n, pic and n
+            elseif n % 10 == 0 or n == count then
+                same_as_page(n, lines)
+            end
+        end
+        T.truthy(pic and foot, "less than two pages are a picture")
+        note("the picture is on page", pic, "the footnote on page", foot, "of", count)
+        local function filled(n, picture)
+            local page = store:new_page(os.time(), book, PageNotes.Pages.new(plugin, book):page_block(n))
+            page.page.picture = picture
+            assert(store:save(page))
+            if picture then
+                assert(store:write_file(page.id, picture, assert(io.open(os.getenv("KOBODRAW_REAL_OUT") .. "/picture-timing.png", "rb")):read("*a")))
+            end
+            PageNotes.wake(plugin, page.id)
+            wait(PageNotes.PICTURE_WAIT * 3)
+            local got = store:load(page.id)
+            T.eq(got.page.lines, nil, "lines on page " .. n)
+            T.truthy(store:page_picture(got), "no picture of page " .. n)
+            T.eq(#store:folder_files(page.id), 1)
+            store:delete(page.id)
+            return got.page.picture
+        end
+        filled(pic)
+        local old = ("e"):rep(40)
+        T.eq(filled(START + 2, old), old, "another picture than it had")
     end)
 
     T.case("all pages on one canvas: the page keys move by one page, closing goes to the page in the middle", function()
@@ -411,7 +476,7 @@ local function main(ui)
         T.eq(a.text, page_text(START):sub(1, #a.text), "not the page's text")
         T.truthy(#a.text > 200, "the text is short")
     end)
-    T.case("another font size: the old ink is drawn only at its words; the note is placed on the page that holds its text, flagged, listed there, and opens on its picture", function()
+    T.case("another font size: the old ink is drawn only at its words; the note is placed on the page that holds its text, flagged, listed there, and opens on the lines of its page", function()
         ui:handleEvent(Event:new("SetFontSize", font + 2))
         wait(0.5)
         local layout = FlowingPage.layout(ui.document)
@@ -500,28 +565,28 @@ local function main(ui)
         items[1].callback()
         wait(1)
         local oc = Canvas.current()
-        T.truthy(oc and oc.backdrop and oc.backdrop.picture, "not opened on its picture")
+        T.truthy(oc and oc.backdrop and oc.backdrop.lines, "not opened on its lines")
         T.eq(oc and oc.note.id, first_id)
         local now = D.grab()
         local text = D.dark(now, 0, D.below_toolbar(oc), math.floor(SW / 3) - 2, SH / 2)
-        note("dark pixels of the picture on screen:", text)
-        T.truthy(text > 5000, "the picture of the page does not show")
+        note("dark pixels of the lines on screen:", text)
+        T.truthy(text > 5000, "the lines of the page do not show")
         now:free()
-        shot("flowing-05-other-layout-on-picture")
+        shot("flowing-05-other-layout-on-lines")
         if oc then
             oc:onClose()
             wait(0.5)
         end
     end)
 
-    T.case("Draw on this page where the old note lies asks first; the old note opens on its picture", function()
+    T.case("Draw on this page where the old note lies asks first; the old note opens on its lines", function()
         ui:handleEvent(Event:new("GotoPage", anchor_page))
         wait(0.5)
         local dialog = draw_here("Note of p. " .. START .. " in the other layout")
         T.truthy(dialog, "no window")
         local oc = Canvas.current()
         T.eq(oc and oc.note.id, first_id, "not the old note")
-        T.truthy(oc and oc.backdrop and oc.backdrop.picture, "not on its picture")
+        T.truthy(oc and oc.backdrop and oc.backdrop.lines, "not on its lines")
         if oc then
             oc:onClose()
             wait(0.5)

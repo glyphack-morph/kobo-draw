@@ -258,9 +258,17 @@ end
 -- What stands between words; the last is the no-break space.
 local SPACE = { [" "] = true, ["\n"] = true, ["\t"] = true, ["\r"] = true, ["\194\160"] = true }
 
+-- A letter crengine puts a hyphen after when it breaks a word there; after a dash
+-- or a slash, or between Chinese signs, a line ends without one. The last is the
+-- soft hyphen.
+local function hyphenated(char)
+    return char:find("^[%a\195-\223\225]") or char == "\194\173"
+end
+
 -- The words of page n, crengine on it: { text, x, y, w, h, guess (a font), node,
--- at (where the text starts in the node) }.
-local function words_of(cre, n)
+-- at (where the text starts in the node), before, after (true when its node has a
+-- space there) }.
+function PageWords.of(cre, n)
     local split = require("util").splitToChars
     local out = {}
     local function boxes(node, i, j)
@@ -272,17 +280,19 @@ local function words_of(cre, n)
             local text = table.concat(chars, "", i, j):gsub("\194\173", "")
             out[#out + 1] = { text = text .. (hyphen and not text:find("-$") and "-" or ""),
                 x = b.x0, y = b.y0, w = b.x1 - b.x0, h = b.y1 - b.y0, guess = font,
-                node = node, at = i - 1 }
+                node = node, at = i - 1, before = SPACE[chars[i - 1]], after = SPACE[chars[j + 1]] }
         end
     end
     local function parts(xp)
         local node, at = (xp or ""):match("^(.*%.)(%d+)$")
         return node, tonumber(at)
     end
+    -- Empty after the last page.
     local stop = cre:getPageXPointer(n + 1)
+    stop = stop ~= "" and stop or nil
     local stop_node, stop_at = parts(stop)
     local function next_node(xp)
-        xp = cre:getNextVisibleWordStart(xp)
+        xp = cre:getNextVisibleChar(xp)
         if xp and not (stop and cre:compareXPointers(xp, stop) ~= 1) then
             return (parts(xp))
         end
@@ -312,14 +322,15 @@ local function words_of(cre, n)
                     if boxes(node, i, m)[2] then z = m else a = m + 1 end
                 end
                 local first = boxes(node, i, a - 1)[1]
-                if first then add(node, font, first, chars, i + 1, a - 1, true) end
+                if first then add(node, font, first, chars, i + 1, a - 1, hyphenated(chars[a - 1]) and hyphenated(chars[a])) end
                 add(node, font, b[2], chars, a, j)
             elseif not b[2] then
-                add(node, font, b[1], chars, i + 1, j)
+                -- Cut short by the end of the page it goes on after it.
+                add(node, font, b[1], chars, i + 1, j, chars[j + 1] and hyphenated(chars[j]) and hyphenated(chars[j + 1]))
             end
             i, seen = j, j
         end
-        local after = next_node(node .. max(0, (seen or #chars) - 1))
+        local after = next_node(node .. #chars)
         node, at = after ~= node and after or nil, 0
     end
     return out
@@ -387,7 +398,7 @@ end
 -- Finds the words of page n that can be drawn sharp, crengine on it.
 local function find(cre, fonts, n, page)
     local known, was = fonts.known, fonts.was
-    local words = fonts.vain >= MOST_VAIN and {} or words_of(cre, n)
+    local words = fonts.vain >= MOST_VAIN and {} or PageWords.of(cre, n)
     -- How many words of one font and box height were tried for their size.
     local out, tried = {}, {}
 
