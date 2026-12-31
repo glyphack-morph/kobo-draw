@@ -127,13 +127,15 @@ func linesCanvas(t *testing.T, change func(p *note.CanvasPage), pdf string) *not
 	a, b := pageNote("a", 7, 1000, 1500, 1, rect("r", 0, 0)), pageNote("b", 8, 1000, 1500, 2, rect("r", 0, 0))
 	a.Kobodraw.Page.Anchor = note.Anchor{From: "/a", Text: "words"}
 	// Widths at a font size of 1000: "Hill" 722+222+222+222 = 1388, "to be"
-	// 278+556+278+556+556 = 2224, "–ж" 556+556 (not in the table) = 1112.
+	// 278+556+278+556+556 = 2224, "–ж" 556+556 (not in the table) = 1112,
+	// "⅓中" 1000+1000 = 2000.
 	a.Kobodraw.Page.Lines = []note.Line{
-		{X: 100, Y: 50, W: 111, H: 60, Text: "Hill"},     // a heading, half as high again
-		{X: 20, Y: 110, W: 88.96, H: 40, Text: "to be"},  // asks for 40
-		{X: 20, Y: 150, W: 97.856, H: 40, Text: "to be"}, // asks for 44
-		{X: 20, Y: 190, W: 33.36, H: 40, Text: "–ж"},     // asks for 30
-		{X: 20, Y: 230, W: 111.2, H: 40, Text: "to be"},  // asks for 50
+		{X: 100, Y: 50, W: 62.46, H: 60, Text: "Hill"},  // a heading, fits at 45
+		{X: 20, Y: 110, W: 66.72, H: 40, Text: "to be"}, // fits at 30
+		{X: 20, Y: 150, W: 77.84, H: 40, Text: "to be"}, // stretched, at 35
+		{X: 20, Y: 190, W: 31.136, H: 40, Text: "–ж"},   // narrow letters, at 28
+		{X: 20, Y: 230, W: 111.2, H: 40, Text: "to be"}, // at 50, higher than the line
+		{X: 20, Y: 270, W: 62, H: 40, Text: "⅓中"},       // at 31
 	}
 	pages := note.BookPages([]*note.Note{a, b}, false)
 	pages[0].Lines, pages[0].Anchor = note.PageLines(pages[0].Notes), note.PageAnchor(pages[0].Notes)
@@ -145,15 +147,16 @@ func linesCanvas(t *testing.T, change func(p *note.CanvasPage), pdf string) *not
 }
 
 // A page with lines shows the outline with one locked text per line over
-// it, under the labels and the ink. The body lines (40 high, the most) ask
-// for 40, 44, 30 and 50: the median is 42, and the heading's 60 make 63.
+// it, under the labels and the ink. The lines 40 high fit at 30, 35, 28, 40
+// and 31: a quarter of them at 30, so that is their size, and the one that
+// fits at less keeps its own. None is wider than its box.
 func TestBookCanvasPageLines(t *testing.T) {
 	c := linesCanvas(t, nil, "")
 	var ids []string
 	for _, el := range c.Elements {
 		ids = append(ids, el.ID)
 	}
-	if got := strings.Join(ids, " "); got != "page_7 page_7_line_0 page_7_line_1 page_7_line_2 page_7_line_3 page_7_line_4 page_8 label_7 label_8 a_r b_r" {
+	if got := strings.Join(ids, " "); got != "page_7 page_7_line_0 page_7_line_1 page_7_line_2 page_7_line_3 page_7_line_4 page_7_line_5 page_8 label_7 label_8 a_r b_r" {
 		t.Fatalf("order %s", got)
 	}
 	els := byID(c.Elements)
@@ -164,10 +167,12 @@ func TestBookCanvasPageLines(t *testing.T) {
 		text                 string
 		x, y, w, h, font, lh float64
 	}{
-		"page_7_line_0": {"Hill", 100, 50, 87.444, 60, 63, 60.0 / 63},
-		"page_7_line_1": {"to be", 20, 110, 93.408, 40, 42, 40.0 / 42},
-		"page_7_line_3": {"–ж", 20, 190, 46.704, 40, 42, 40.0 / 42},
-		"page_7_line_4": {"to be", 20, 230, 93.408, 40, 42, 40.0 / 42},
+		"page_7_line_0": {"Hill", 100, 50, 62.46, 60, 45, 60.0 / 45},
+		"page_7_line_1": {"to be", 20, 110, 66.72, 40, 30, 40.0 / 30},
+		"page_7_line_2": {"to be", 20, 150, 66.72, 40, 30, 40.0 / 30},
+		"page_7_line_3": {"–ж", 20, 190, 31.136, 40, 28, 40.0 / 28},
+		"page_7_line_4": {"to be", 20, 230, 66.72, 40, 30, 40.0 / 30},
+		"page_7_line_5": {"⅓中", 20, 270, 60, 40, 30, 40.0 / 30},
 	} {
 		el := els[id]
 		if el.Text != want.text || el.OriginalText != want.text || el.X != want.x || el.Y != want.y || math.Abs(el.Width-want.w) > 1e-9 ||
@@ -183,12 +188,10 @@ func TestBookCanvasPageLines(t *testing.T) {
 		t.Error(err)
 	}
 
-	// On a tie the lower lines are the body: 20 here, which asks for 10.
-	c = linesCanvas(t, func(p *note.CanvasPage) {
-		p.Lines = []note.Line{{W: 100, H: 30, Text: "Hill"}, {W: 13.88, H: 20, Text: "Hill"}}
-	}, "")
-	if els := byID(c.Elements); els["page_7_line_0"].FontSize != 15 || els["page_7_line_1"].FontSize != 10 {
-		t.Errorf("tie: %+v", els)
+	// A line by itself in its height is never set higher than the line.
+	c = linesCanvas(t, func(p *note.CanvasPage) { p.Lines = []note.Line{{W: 900, H: 40, Text: "to be"}} }, "")
+	if el := byID(c.Elements)["page_7_line_0"]; el.FontSize != 40 || el.LineHeight != 1 {
+		t.Errorf("a wide line: %+v", el)
 	}
 }
 
@@ -271,7 +274,7 @@ func TestPageLinesInObsidian(t *testing.T) {
 			t.Error("a copy counts as the hub's")
 		}
 	}
-	if texts != 7 { // five lines, two labels
+	if texts != 8 { // six lines, two labels
 		t.Errorf("%d texts", texts)
 	}
 }
