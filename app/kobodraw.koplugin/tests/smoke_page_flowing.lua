@@ -158,6 +158,55 @@ T.case("the layout names the hash, the page count and the view's size", function
     T.eq(FlowingPage.layout(FakeDocument.new{}), nil, "fixed pages have none")
 end)
 
+T.case("the same pages keep the layout's name when the hash changes, other pages get another", function()
+    local ds = reader.doc_settings
+    local kept = ds[FlowingPage.KEY]
+    -- The layout of the book opened anew: a document nothing is known of.
+    local function opened(o)
+        local d = FakeDocument.flowing{ pages = o.pages or 30, size = o.size }
+        d.salt = o.salt
+        if o.with then o.with(d._document) end
+        reader.document = d
+        local page = d._document.page
+        local ok, name = pcall(FlowingPage.layout, d)
+        reader.document = doc
+        T.truthy(ok, tostring(name))
+        T.eq(d._document.page, page, "crengine was left on another page")
+        return name, d
+    end
+    ds[FlowingPage.KEY] = nil
+    T.eq(opened{}, "1012 30 600x800", "no record: the name by the hash")
+    T.eq(opened{ salt = 500 }, "1012 30 600x800", "the same pages")
+    T.eq(opened{ size = 16 }, "1016 30 600x800", "other lines and page starts")
+    T.eq(opened{ pages = 31, salt = 500 }, "1512 31 600x800", "another page count")
+    T.eq(opened{ salt = 7, with = function(cre)
+        local boxes = cre.getWordBoxesFromPositions
+        function cre:getWordBoxesFromPositions(...)
+            local out = boxes(self, ...)
+            out[#out].x1 = out[#out].x1 + 1
+            return out
+        end
+    end }, "1019 30 600x800", "the same page starts, a line that lies elsewhere")
+
+    -- In one document: worked out once per hash.
+    local _, d = opened{ salt = 1 }
+    local calls = d.box_calls
+    reader.document = d
+    d._document.getFullHeight = function() error("asked again") end
+    T.eq(FlowingPage.layout(d), "1012 30 600x800")
+    T.eq(d.box_calls, calls)
+    -- Not while the book is being laid out again, nor kept from then.
+    d.salt, d.delayed = 2, true
+    T.eq(FlowingPage.layout(d), "1014 30 600x800")
+    reader.document = doc
+
+    T.eq(opened{ salt = 500, with = function(cre) cre.getFullHeight = nil end }, "1512 30 600x800",
+        "no fingerprint: the name by the hash")
+    ds[FlowingPage.KEY] = "broken"
+    T.eq(opened{ salt = 500 }, "1512 30 600x800", "a record that cannot be read")
+    ds[FlowingPage.KEY] = kept
+end)
+
 T.case("the pen swipe zone runs first; a finger swipe turns the page", function()
     T.truthy(overlay, "the overlay is a view module")
     T.eq(reader.zones[1].id, PageNotes.ZONE)

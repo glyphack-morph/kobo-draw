@@ -185,6 +185,9 @@ raw document (base/cre.cpp):
   of FakeDocument.words_per_page(size) words: page n starts at word
   (n - 1) * that, xpointer "/body/w[k]", text "w<k>" separated by spaces.
   doc.selected is true while getTextFromXPointers left a selection;
+- getFullHeight(), getPrevVisibleChar(xp) and the word boxes from one page
+  start to the next: the lines of the page crengine is on. doc.salt goes
+  into the rendering hash and moves nothing;
 - _document:getTextFromPositions(x0, y0, x1, y1) over the dark words the
   page draws, the nearest word to a point as crengine gives it (also from
   the margins and between two lines), getWordBoxesFromPositions, and
@@ -257,7 +260,7 @@ function FakeDocument.flowing(opts)
     }
     function doc:getPageMargins() return { left = 20, right = 30, top = 30, bottom = 80 } end
     function doc:getPageCount() return self.pages end
-    function doc:getDocumentRenderingHash() return 1000 + self.size end
+    function doc:getDocumentRenderingHash() return 1000 + self.size + (self.salt or 0) end
     function doc:getVisiblePageCount() return self.visible end
     function doc:isRerenderingDelayed() return self.delayed end
     local cre = { page = 1 }
@@ -352,7 +355,12 @@ function FakeDocument.flowing(opts)
         return a == b and 0 or (a < b and 1 or -1)
     end
     doc.box_calls = 0
+    function cre:getFullHeight() return book().pages * 1000 end
+    function cre:getPrevVisibleChar(p) return p end
     function cre:getWordBoxesFromPositions(p0, p1)
+        if p0:find("^/body/") then
+            return words()
+        end
         book().box_calls = book().box_calls + 1
         local n0, i0, j0 = parse(p0)
         local n1, i1, j1 = parse(p1)
