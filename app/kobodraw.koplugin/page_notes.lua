@@ -42,9 +42,8 @@ layout or view mode that shows only wake it (PageNotes.wake), and it finds
 whatever lacks something then. A note it could not fill in is left alone
 until it is saved again or its layout shows again. Before notes are sent
 (KoboDraw:finish_pages) and when the book closes the same is done at once
-for a short time, and as a canvas closes the words alone (fill_now). When
-the Mac was connected as the canvas closed, what was made after it goes
-there too (send_after).
+for a short time, and as a canvas closes the words alone (fill_now). The
+Mac gets what was made whenever it was (SyncClient:send_saved).
 
 In another layout a note is placed at the page that holds its start
 (PageOverlay.moved): the reader shows a grey flag there and its ink at the
@@ -129,7 +128,6 @@ local PenInput = require("kobodraw.pen_input")
 local PlacedInk = require("kobodraw.placed_ink")
 local Pairing = require("kobodraw.pairing")
 local Paper = require("kobodraw.paper")
-local SyncNow = require("kobodraw.sync_now")
 local WordAnchor = require("kobodraw.word_anchor")
 local util = require("util")
 local T = require("ffi/util").template
@@ -703,7 +701,6 @@ function Pages:closed(n)
     if self.plugin.highlight_pages then
         self.plugin.highlight_pages:soon()
     end
-    PageNotes.send_after(self.plugin)
 end
 
 -- The longest the reader waits for the words of the ink as a canvas
@@ -713,12 +710,6 @@ PageNotes.ANCHOR_BUDGET = 0.3
 -- between two, in seconds: what the owner does goes first, and a tap, a key
 -- or a stroke gets in between two.
 PageNotes.PICTURE_WAIT = 1
--- How long after the canvas closed, in seconds, what was made after it goes
--- to the Mac (send_after); looked at again after as long while pages wait.
-PageNotes.SEND_WAIT = 3
--- How long after a send that failed the next one comes, in seconds; after
--- the last the notes wait for the next connection.
-PageNotes.SEND_AGAIN = { 10, 30, 90 }
 
 -- The pages of the open book as the plugin's reader shows them, or nil: a
 -- book with fixed pages, or one whose pages cannot show now.
@@ -792,39 +783,6 @@ function PageNotes.fill_now(plugin, budget, opts)
         if time.to_s(time.now() - t0) >= budget then
             return
         end
-    end
-end
-
--- The canvas closed: when the Mac was connected, what came too late for that
--- connection is sent as before sleep, once no page lacks anything, and
--- again after SEND_AGAIN when that failed. A canvas opened meanwhile ends
--- this: its closing asks again.
-local waiting, failed
-local function send_waiting()
-    local plugin = waiting
-    if Canvas.current() then
-        return
-    end
-    if PageNotes.pen_busy() or next_lacking(plugin) then
-        UIManager:scheduleIn(PageNotes.SEND_WAIT, send_waiting)
-        return
-    end
-    local sync = plugin.shared.sync
-    if sync.unsent and not plugin:send_quietly{ limit = SyncNow.SLEEP_LIMIT }.ok then
-        failed = failed + 1
-        if PageNotes.SEND_AGAIN[failed] then
-            UIManager:scheduleIn(PageNotes.SEND_AGAIN[failed], send_waiting)
-            return
-        end
-    end
-    sync.was_ready = false
-end
-
-function PageNotes.send_after(plugin)
-    if plugin.shared.sync.was_ready then
-        waiting, failed = plugin, 0
-        UIManager:unschedule(send_waiting)
-        UIManager:scheduleIn(PageNotes.SEND_WAIT, send_waiting)
     end
 end
 

@@ -763,6 +763,8 @@ T.case("Sync notes now brings a change of the Mac's to a note the tablet did not
     pump(5)
     Env.UIManager:close(c)
     Env.tick()
+    pump(5)
+    T.eq(shared.sync.state, "off", "compared once more, then closed")
     T.eq(Hub.sum(id), assert(store:load(id)):sum(), "both the same")
     -- The Mac moves the ink; the note's own time stays.
     local moved = {}

@@ -891,32 +891,6 @@ T.case("a font size changed right after the canvas closed: the note has its anch
     store:delete(id)
 end)
 
-T.case("the canvas closed while the Mac was connected: the picture made after it goes there too, once", function()
-    local sync, quiet, runs = plugin.shared.sync, plugin.send_quietly, 0
-    function plugin:send_quietly(opts)
-        runs = runs + 1
-        T.eq(opts.limit, 10)
-        T.truthy(store:page_picture(assert(store:load(store:book_pages(book, FlowingPage.layout(doc))[9].id))), "written by then")
-        return { ok = true }
-    end
-    for _, live in ipairs({ true, false }) do
-        go_to(9)
-        local c = open_page()
-        c.note:apply(require("kobodraw.ink").change({}, { require("kobodraw.excalidraw").box(live and "r1" or "r2", "rectangle",
-            "#1e1e1e", 2, 0, 0, 5, 5, 1, 1) }))
-        c.autosaver:mark_dirty()
-        sync.was_ready, sync.unsent = live, false
-        close(c)
-        T.eq(runs, live and 0 or 1, "the reader shows first")
-        for _ = 1, 10 do
-            Env.advance(1)
-        end
-        T.eq(runs, 1, "with the Mac there, and not again without it")
-    end
-    plugin.send_quietly = quiet
-    store:delete(store:book_pages(book, FlowingPage.layout(doc))[9].id)
-end)
-
 T.case("a page written on gets its place and its picture, and the hub hears of both, while the canvas is open", function()
     settings:set("page_notes", "column")
     go_to(20)
@@ -943,42 +917,6 @@ T.case("a page written on gets its place and its picture, and the hub hears of b
     T.truthy(anchor, "its place in the text")
     T.truthy(picture, "its picture")
     T.truthy(told[id], "the hub gets the note with them")
-end)
-
-T.case("a send after the canvas closed that failed is tried again a few times, not once a canvas is open", function()
-    local sync, quiet, runs = plugin.shared.sync, plugin.send_quietly, 0
-    local works = false
-    function plugin:send_quietly()
-        runs = runs + 1
-        sync.unsent = not works
-        return { ok = works }
-    end
-    local function after_close()
-        go_to(9)
-        local c = open_page()
-        runs, works = 0, false
-        close(c)
-        sync.was_ready, sync.unsent = true, true
-        PageNotes.send_after(plugin)
-        Env.advance(PageNotes.SEND_WAIT)
-        T.eq(runs, 1)
-    end
-    after_close()
-    works = true
-    Env.advance(PageNotes.SEND_AGAIN[1])
-    T.eq(runs, 2, "tried again")
-    Env.advance(500)
-    T.eq(runs, 2, "it went")
-    after_close()
-    Env.advance(1000)
-    T.eq(runs, 1 + #PageNotes.SEND_AGAIN, "then left for the next connection")
-    T.eq(sync.unsent, true)
-    after_close()
-    local c = open_page()
-    Env.advance(1000)
-    T.eq(runs, 1, "not under an open canvas")
-    close(c)
-    plugin.send_quietly, sync.was_ready, sync.unsent = quiet, false, false
 end)
 
 -- Writes on the page the canvas shows; the id of its note.

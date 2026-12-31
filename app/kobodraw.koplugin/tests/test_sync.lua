@@ -395,28 +395,16 @@ T.case("status is reported once per change, not on every pass", function()
     T.same(seen, { "ready:0" })
     c:stop()
     T.same(seen, { "ready:0", "off:0" })
-    -- What PageNotes.send_after asks: was the hub there, is anything new.
-    T.eq(c.was_ready, true)
-    T.eq(c.unsent, false)
-    c:send_saved("n")
-    T.eq(c.unsent, true)
-    c:stop()
-    T.eq(c.was_ready, false)
-    T.eq(c.unsent, true, "still")
 end)
 
-T.case("stopped with a note still to go whole, or before the comparison, something is unsent", function()
-    local c = ready_client()
-    c.busy = function() return true end
+T.case("a note saved while there is no connection asks for a comparison, connected it just goes", function()
+    local c, asked = ready_client(), 0
+    c.on_unsent = function() asked = asked + 1 end
     c:send_saved("n1")
-    c:waitEvent()
+    T.eq(asked, 0)
     c:stop()
-    T.eq(c.was_ready, true)
-    T.eq(c.unsent, true, "a note waited for the pen")
-    c = ready_client()
-    c.welcome = { known = {} }
-    c:stop()
-    T.eq(c.unsent, true, "the notes were not compared yet")
+    c:send_saved("n1")
+    T.eq(asked, 1)
 end)
 
 local function ready_client(live, store, busy)
@@ -1547,16 +1535,6 @@ T.case("a round opens a new connection only once: when that breaks too the round
     T.eq(result.kind, "lost")
     T.eq(got.sock.opened, 2)
     T.eq(got.client.enabled, true, "the open note goes on trying by itself")
-end)
-
-T.case("a round leaves what send_after asks as it was, but with every note agreed on nothing is unsent", function()
-    local _, __, got = round_with({ mute = true }, { before = function(c) c.was_ready, c.unsent = true, true end })
-    T.eq(got.client.was_ready, true)
-    T.eq(got.client.unsent, true, "nothing went")
-    got.hub.mute = nil
-    T.truthy(got.client:sync().ok)
-    T.eq(got.client.was_ready, true)
-    T.eq(got.client.unsent, false)
 end)
 
 T.case("with a hub that gives no sums the open note goes once in a round", function()

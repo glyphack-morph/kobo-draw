@@ -58,6 +58,7 @@ local Scroll = require("kobodraw.scroll")
 local Selection = require("kobodraw.selection")
 local Store = require("kobodraw.store")
 local Style = require("kobodraw.style")
+local SyncLoop = require("kobodraw.sync_loop")
 local Toolbar = require("kobodraw.toolbar")
 local WriteBox = require("kobodraw.writebox")
 
@@ -601,7 +602,6 @@ function Canvas:bind_tasks()
     self.settle_fn = function() self:settle() end
     self.frame_fn = function() self:due_frame() end
     self.lookup_fn = function() self:run_lookup() end
-    self.drive_fn = function() self:drive_sync() end
     self.block_fn = function() self:tell_block() end
     self.where_fn = function() self:tell_unreachable() end
     self.clip_timeout_fn = function() self:clip_timeout() end
@@ -1039,7 +1039,6 @@ function Canvas:lend_notes(open)
         return
     end
     sync.live_note = function(id) return open and self:live_note(id) or nil end
-    sync.busy = function() return open and self:pen_near() end
     sync.on_remote = open and function(msg) self:on_remote(msg) end or nil
     sync.files.on_file = open and function(note_id, file_id) self:on_picture_file(note_id, file_id) end or nil
     sync.files.hold = open and function() return self:moving() end or nil
@@ -1055,7 +1054,6 @@ function Canvas:attach_sync(later)
         return
     end
     sync.on_status = function(status) self:on_sync_status(status) end
-    sync.on_due = function() self:sync_each_pass(true) end
     sync.on_background = function(msg) self:on_background(msg) end
     sync.on_clip = function(msg) self:on_clip_saved(msg) end
     if later and not sync.ip then
@@ -1067,27 +1065,7 @@ function Canvas:attach_sync(later)
     sync:send_view(self.note, true)
     sync:set_screen(self.sw, self.sh)
     sync:start()
-    self:sync_each_pass(true)
-    UIManager:scheduleIn(sync.ONLINE_CHECK_INTERVAL, self.drive_fn)
-end
-
--- Whether KOReader's main loop runs the sync client on every pass, for
--- which it wakes 20 times a second.
-function Canvas:sync_each_pass(on)
-    UIManager:removeZMQ(self.sync)
-    if on then
-        UIManager:insertZMQ(self.sync)
-    end
-end
-
--- Once a second while the client is attached: looks for Wi-Fi and makes
--- the attempts to connect that waited for their time. Every pass runs the
--- client only while a connection is open or being opened, and when an
--- attempt is due at once (on_due), until the next look.
-function Canvas:drive_sync()
-    self.sync:waitEvent()
-    self:sync_each_pass(self.sync:has_socket())
-    UIManager:scheduleIn(self.sync.ONLINE_CHECK_INTERVAL, self.drive_fn)
+    SyncLoop.run(sync)
 end
 
 -- The note in memory with this id: the open one, or in the column of
@@ -1107,12 +1085,7 @@ function Canvas:detach_sync()
     sync.on_background = nil
     sync.on_clip = nil
     sync.on_status = nil
-    sync.on_due = nil
-    self:sync_each_pass(false)
-    UIManager:unschedule(self.drive_fn)
-    -- One last non blocking pass to hand queued messages to the socket.
-    sync:waitEvent()
-    sync:stop()
+    SyncLoop.leave(sync)
 end
 
 function Canvas:deactivate()

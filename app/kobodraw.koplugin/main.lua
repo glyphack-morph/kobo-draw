@@ -60,6 +60,7 @@ local SleepSend = require("kobodraw.sleep_send")
 local Store = require("kobodraw.store")
 local Stretch = require("kobodraw.stretch")
 local SyncClient = require("kobodraw.sync")
+local SyncLoop = require("kobodraw.sync_loop")
 local SyncNow = require("kobodraw.sync_now")
 local Tls = require("kobodraw.tls")
 local UnpaintedTaps = require("kobodraw.unpainted_taps")
@@ -111,6 +112,15 @@ local function apply_painting(settings)
     Stretch.safe = safe
 end
 
+-- Page n of `book` changed under a reader (nil: any page): it forgets the
+-- note it shows there, before the pen can write into it, and paints the page
+-- anew. A canvas over it tells the reader itself when it closes.
+local function repaint_page(book, n)
+    if PageOverlay.changed(book, n) and not Canvas.current() then
+        UIManager:setDirty("all", "ui")
+    end
+end
+
 local function shared()
     local s = PluginShare.kobodraw
     if s then
@@ -125,11 +135,10 @@ local function shared()
         clock = now_ms,
         modified = function(path) return lfs.attributes(path, "modification") end,
     }
-    -- A change from the hub was written into a note that is not open: the
-    -- reader loads that page's note again at its next paint.
+    -- A change from the hub was written into a note that is not open.
     store.on_hub_change = function(note)
         if note.page then
-            PageOverlay.changed(note.book, note.page.n)
+            repaint_page(note.book, note.page.n)
             local reader = PluginShare.kobodraw and PluginShare.kobodraw.reader
             if reader then
                 PageNotes.tell_gained(reader, note.id, true)
@@ -149,12 +158,9 @@ local function shared()
     DeletedNotes.attach(store, {
         settings = settings,
         holds = PageNotes.holds,
-        -- A reader that shows the note of the page forgets it before the pen
-        -- can write into it, and paints the page without it. The canvas
-        -- tells the reader itself when it closes.
         on_gone = function(s)
-            if s.page and PageOverlay.changed(s.book, s.page) and not Canvas.current() then
-                UIManager:setDirty("all", "ui")
+            if s.page then
+                repaint_page(s.book, s.page)
             end
         end,
     })
@@ -183,6 +189,8 @@ local function shared()
         macs = macs,
         now = now_s,
         is_online = function() return NetworkMgr:isConnected() end,
+        busy = function() return PageNotes.pen_busy() ~= nil end,
+        on_unsent = SyncLoop.soon,
         store = store,
         log = function(...) logger.info("kobodraw", ...) end,
         finder = finder,
@@ -201,6 +209,7 @@ local function shared()
     s = { settings = settings, store = store, sync = sync, net = sync.net, macs = macs, pair_run = nil,
         pair_search = false, finder = finder }
     PluginShare.kobodraw = s
+    SyncLoop.attach(s)
     return s
 end
 
@@ -354,6 +363,12 @@ function KoboDraw:onReaderReady()
     if self.highlight_pages then
         self.highlight_pages:soon()
     end
+    SyncLoop.soon()
+end
+
+-- Also at KOReader's start with Wi-Fi on already, and after sleep.
+function KoboDraw:onNetworkConnected()
+    SyncLoop.soon()
 end
 
 -- The reader gives up the pen (what it wrote on the page is saved first).

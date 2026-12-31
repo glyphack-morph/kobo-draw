@@ -43,6 +43,8 @@ end
 -- Clock and scheduler.
 
 Env.clock = 1000
+-- The wall clock at clock 0, in unix seconds (setup's epoch).
+Env.epoch = 1762700000
 Env.tasks = {}
 Env.errors = {}
 
@@ -600,7 +602,7 @@ end
 local function setup_modules(opts)
     preload("ui/time", {
         now = function() return Env.clock end,
-        realtime = function() return 1762700000 + Env.clock end,
+        realtime = function() return Env.epoch + Env.clock end,
         to_s = function(t) return t end,
         to_ms = function(t) return t * 1000 end,
         s = function(t) return t end,
@@ -1776,6 +1778,7 @@ function Env.setup(opts)
     -- The same run every time: random ids and the wall clock follow the
     -- fake clock.
     math.randomseed(opts.seed or 7)
+    Env.epoch = opts.epoch or Env.epoch
     -- The JIT may fuse a multiply and an add (on ARM64), which rounds
     -- differently from the interpreter, so a compiled render can differ
     -- from an interpreted one of the same view by a pixel. Interpreted
@@ -1786,7 +1789,7 @@ function Env.setup(opts)
         if t then
             return os_time(t)
         end
-        return 1762700000 + math.floor(Env.clock)
+        return math.floor(Env.epoch + Env.clock)
     end
     package.path = tests_dir .. "/?.lua;" .. package.path
     dofile(plugin_dir .. "/loader.lua").register(plugin_dir)

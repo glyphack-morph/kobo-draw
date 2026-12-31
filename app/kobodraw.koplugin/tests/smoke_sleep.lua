@@ -220,8 +220,9 @@ T.case("with a note open a sleep syncs on its connection, and brings the Mac's c
     UIManager:close(c)
     Env.tick()
     while Env.top() do UIManager:close(Env.top()) end
-    T.eq(shared.sync.state, "off")
     T.eq(shared.sync.live_note(id), nil, "the closed canvas holds nothing any more")
+    pump(5)
+    T.eq(shared.sync.state, "off", "compared once more, then closed")
     -- The next sleep reads the notes from their files.
     hub.notes = {}
     T.eq(go_to_sleep(), 1)
@@ -356,6 +357,7 @@ T.case("with a note open the loop wakes for the Mac only while there is a connec
     UIManager:close(c)
     Env.tick()
     while Env.top() do UIManager:close(Env.top()) end
+    loop(1)
     T.eq(sync.state, "off")
     sync:pairings_changed()
     T.eq(next(UIManager.zmq), nil)

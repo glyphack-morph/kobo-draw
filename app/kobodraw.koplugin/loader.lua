@@ -101,6 +101,7 @@ Loader.MODULES = {
     "stretch",
     "style",
     "sync",
+    "sync_loop",
     "sync_now",
     "tls",
     "toolbar",

@@ -1,9 +1,9 @@
 --[[
 TLS client that streams note changes to the hub as newline delimited JSON.
 
-It is driven by waitEvent, which the open canvas has UIManager call on every
-pass of its main loop while there is a connection, and once a second while
-there is none (Canvas:drive_sync). waitEvent never blocks: the
+It is driven by waitEvent, which UIManager calls on every pass of its main
+loop while there is a connection, and once a second while there is none
+(sync_loop.lua). waitEvent never blocks: the
 socket uses timeout 0, the TCP connect and the TLS handshake are polled, and
 partial writes keep their offset. Other code only appends messages to a Lua
 queue, so the stylus callback never touches the socket.
@@ -26,9 +26,11 @@ in a way no line tells (send_saved). Should a line ever be lost, the next
 welcome finds the difference.
 
 There is one way to agree, whoever asks. An open note does it in the main
-loop. Sync notes now, Send to Mac, the sending before sleep and the one for
-other plugins call sync(), a round: the same passes on the same connection,
-run to their end while the screen waits.
+loop and stays connected to share. Without one the client agrees and closes
+the connection, a round: agree(), in the main loop too, whenever something
+may differ (sync_loop.lua), and sync(), the same passes run to their end
+while the screen waits, for Sync notes now, Send to Mac, the sending before
+sleep and the one for other plugins.
 
 The hub's certificate must belong to one of the paired Macs, and the first
 line carries the token that Mac gave at pairing. When that fails (an
@@ -95,8 +97,9 @@ SyncClient.RETRYABLE = { cert_changed = true, unknown_mac = true }
 -- boolean, store (for welcome resends), live_note(id) returning the open
 -- note or nil, busy() true while the pen is down, on_status(status)
 -- optional, log optional.
--- on_due() is set by the open canvas and hears that the next waitEvent pass
--- would connect at once.
+-- on_due() is set by who runs waitEvent (sync_loop.lua) and hears that the
+-- next pass would connect at once. on_unsent(), optional, hears of a change
+-- while not connected.
 -- on_background(msg) is set by the open canvas and receives background lines.
 -- on_clip(msg) is set by the open canvas and receives the hub's answers to
 -- clip requests (clip_saved lines).
@@ -122,6 +125,7 @@ function SyncClient.new(opts)
         busy = opts.busy or function() return false end,
         on_status = opts.on_status,
         on_due = nil,
+        on_unsent = opts.on_unsent or function() end,
         on_background = nil,
         on_clip = nil,
         on_remote = nil,
@@ -172,15 +176,12 @@ function SyncClient.new(opts)
         stroke_source = nil,
         view_throttle = Protocol.Throttle.new(Protocol.VIEW_INTERVAL),
         resend = {},
-        -- What sync() keeps of the round under way, nil outside one:
+        -- What sync() and agree() keep of the round under way, nil outside one:
         -- notes, by id how far each is (due, out, ack, merged, deleted,
         -- unreadable or gone); gone, the summaries of the notes deleted on
         -- the Mac; failure { kind, error }, which ends it.
         round = nil,
         active_id = nil,
-        -- Set by stop and send_saved (PageNotes.send_after).
-        was_ready = false,
-        unsent = false,
         -- State and queued count last handed to on_status.
         reported_state = nil,
         reported_queued = nil,
@@ -277,8 +278,12 @@ function SyncClient:mark_offline()
     self.online_checked = self.now()
 end
 
--- Starts connecting from the next waitEvent pass.
+-- Starts connecting from the next waitEvent pass, to stay connected: a round
+-- of agree() under way goes on as the comparison of the note that opened.
 function SyncClient:start()
+    if self:_agreeing() then
+        self.round = nil
+    end
     self.enabled = true
     self.next_try = 0
     if self.state == "off" then
@@ -288,12 +293,6 @@ end
 
 function SyncClient:stop()
     self.enabled = false
-    -- For PageNotes.send_after: whether the hub was there until now, and
-    -- whether it still lacks anything: notes not compared yet, notes to go
-    -- whole, bytes the socket did not take, pictures.
-    self.was_ready = self.state == "ready"
-    self.unsent = not self.was_ready or self.welcome ~= nil or self.resend[1] ~= nil or self.queue[1] ~= nil
-        or self.out.bytes > 0 or self.files:pending() > 0
     self:_store_changes()
     self:_forget_find()
     if self.seen_due and not self.busy() then
@@ -498,13 +497,13 @@ end
 -- The note `id` changed in a way no line tells the hub, on disk outside a
 -- canvas (the picture of its page) or in memory: it goes to the hub whole
 -- once the pen is away. Not connected, the comparison at the next welcome
--- sends it; `unsent` says there is one, until a round went through (sync).
+-- sends it (on_unsent asks for one).
 function SyncClient:send_saved(id)
     self.agreed[id] = nil
     if self.state == "ready" then
         self:_resend_once(id)
     else
-        self.unsent = true
+        self.on_unsent()
     end
 end
 
@@ -610,6 +609,12 @@ function SyncClient:waitEvent()
     end
     self.files:step(now)
     self:_notify()
+    if self:_agreeing() and (self:_round_over() or self:_round_stuck(now, Tls.TIMEOUT)) then
+        local round = self.round
+        self.round = nil
+        self:stop()
+        round.on_over(self:_round_result(round))
+    end
     return nil
 end
 
@@ -691,8 +696,9 @@ end
 -- Starts asking the network for the Mac, along with an attempt at the
 -- saved address, unless a search runs already. Nothing without a finder.
 function SyncClient:_maybe_find()
-    -- The search needs the main loop, which a round holds.
-    if not self.finder or self.finding or self.round then
+    -- The search needs the main loop, which sync() holds. agree() waits for
+    -- one search (_fail).
+    if not self.finder or self.finding or self.round and not (self:_agreeing() and self.attempt == 0) then
         return
     end
     local handle
@@ -811,7 +817,7 @@ function SyncClient:_fail(now, failure)
     -- A hint that came while this attempt ran is tried at once.
     if self.hint then
         self.next_try = now
-    else
+    elseif not (self:_agreeing() and self.finding) then
         self:_end_round(failure.kind, failure.error)
     end
     self.unreachable = failure.kind == "connect" and not self.hint
@@ -1186,7 +1192,13 @@ function SyncClient:_flush()
     end
 end
 
--- A round: agreeing on every note while the screen waits.
+-- A round: agreeing on every note, in the main loop (agree) or while the
+-- screen waits (sync).
+
+-- True while the round under way is one of agree().
+function SyncClient:_agreeing()
+    return self.round ~= nil and self.round.on_over ~= nil
+end
 
 -- Ends the round, if one runs, with its first failure.
 function SyncClient:_end_round(kind, err)
@@ -1279,7 +1291,6 @@ function SyncClient:_run_round(open_timeout)
         return self:_end_round("connect", "host not found")
     end
     round.mac = self.mac
-    local before, since
     while not self:_round_over() do
         if self.now() >= round.stop then
             return self:_end_round("time")
@@ -1289,26 +1300,35 @@ function SyncClient:_run_round(open_timeout)
             -- No attempt was made: the network is down.
             self:_end_round("connect", "no network")
         end
-        local now, connector = self.now(), self.connector
-        -- What changes when the round gets on. Other lines of the hub, such as
-        -- changes being made on the Mac, do not count: they may never end.
-        round.longest = math.max(round.longest, self.reader.size)
-        local seen = table.concat({ self.state, connector and connector.stage or "", self.out.bytes, round.answers,
-            round.longest, self.files:pending() }, " ")
-        if seen ~= before or self.welcome and not self.busy() then
-            before, since = seen, now
-        elseif now - since >= (round.sums == nil and open_timeout or SyncClient.FETCH_TOTAL) then
-            local kind, err = connector and connector.stage == "connect" and "connect" or "lost", "no answer in time"
-            self:_end_round(kind, err)
-            if connector then
-                self:_fail(now, { kind = kind, error = err })
-            else
-                self:_disconnect(err)
-            end
-        else
+        if not self:_round_stuck(self.now(), open_timeout) then
             self.net.socket.sleep(SyncClient.PAUSE)
         end
     end
+end
+
+-- Ends the round when it did not get on for too long, and says so.
+function SyncClient:_round_stuck(now, open_timeout)
+    local round, connector = self.round, self.connector
+    -- What changes when the round gets on. Other lines of the hub, such as
+    -- changes being made on the Mac, do not count: they may never end.
+    round.longest = math.max(round.longest, self.reader.size)
+    local seen = table.concat({ self.state, connector and connector.stage or "", self.out.bytes, round.answers,
+        round.longest, self.files:pending() }, " ")
+    -- The screen waits for a pen that is near, the main loop goes on under it.
+    if seen ~= round.seen or self.welcome and not self.busy() or round.on_over and self.busy() then
+        round.seen, round.since = seen, now
+        return false
+    elseif now - round.since < (round.sums == nil and open_timeout or SyncClient.FETCH_TOTAL) then
+        return false
+    end
+    local kind, err = connector and connector.stage == "connect" and "connect" or "lost", "no answer in time"
+    self:_end_round(kind, err)
+    if connector then
+        self:_fail(now, { kind = kind, error = err })
+    else
+        self:_disconnect(err)
+    end
+    return true
 end
 
 -- What sync returns, from its round.
@@ -1329,6 +1349,31 @@ function SyncClient:_round_result(round, ids)
     return { ok = not failure, kind = failure and failure.kind, error = failure and failure.error, mac = round.mac,
         total = left + n.ack + n.merged, sent = n.ack + n.merged, merged = n.merged, unreadable = n.unreadable,
         deleted = #Book.entries(round.gone, {}), pictures = round.pictures, ids_sent = ids_sent, sums = round.sums }
+end
+
+-- A new round. asked: a hello has no welcome yet. hello_due: a whole note
+-- went since the last hello. agreed: only pictures are left. answers counts
+-- welcomes and answered notes, longest is the most of an unfinished line that
+-- came. fresh: the connection is not one that was ready before the round
+-- (_disconnect). seen, since: how far it was, and since when (_round_stuck).
+function SyncClient:_new_round(opts)
+    return { notes = {}, gone = {}, ids = {}, pictures = 0, compares = 0, answers = 0, longest = 0,
+        on_count = opts.on_count, on_over = opts.on_over, stop = self.now() + (opts.limit or math.huge),
+        asked = true, hello_due = false, agreed = false, fresh = self.state ~= "ready" }
+end
+
+-- Agrees with the hub on every note in the main loop: the passes of waitEvent,
+-- which the caller has it run, go on until that is done or failed. Then the
+-- connection is closed and on_over(result) called, with what sync returns.
+-- One attempt, and one more at an address the network suggests. A connection
+-- that is open is used, so what was sent on it last is known to have come.
+-- Not when an open note uses the client.
+function SyncClient:agree(on_over)
+    self.batcher:cancel()
+    self.active_id, self.screen = nil, nil
+    self:start()
+    self.round = self:_new_round({ on_over = on_over })
+    self:connect_now()
 end
 
 -- Agrees with the hub on every note and returns once that is done or
@@ -1355,15 +1400,9 @@ end
 -- broke, a picture did not go, or the hub does not answer) or time (limit).
 function SyncClient:sync(opts)
     opts = opts or {}
-    local round = { notes = {}, gone = {}, pictures = 0, compares = 0, answers = 0, longest = 0,
-        on_count = opts.on_count, stop = self.now() + (opts.limit or math.huge),
-        -- asked: a hello has no welcome yet. hello_due: a whole note went
-        -- since the last hello. agreed: only pictures are left. answers
-        -- counts welcomes and answered notes, longest is the most of an
-        -- unfinished line that came. fresh: the connection is not one that
-        -- was ready before the round (_disconnect).
-        asked = true, hello_due = false, agreed = false, fresh = self.state ~= "ready" }
-    local was_on = self.enabled
+    local round = self:_new_round(opts)
+    -- One of agree() ends here: this one does its work.
+    local was_on = self.enabled and not self:_agreeing()
     self.round = round
     -- What waited to go whole (send_saved) goes after the comparison, with
     -- the notes asked for.
@@ -1383,9 +1422,7 @@ function SyncClient:sync(opts)
     end)
     self.round = nil
     if not was_on then
-        local was_ready, unsent = self.was_ready, self.unsent
         self:stop()
-        self.was_ready, self.unsent = was_ready, unsent and not (ok and result.ok)
     end
     if not ok then
         error(result, 0)
