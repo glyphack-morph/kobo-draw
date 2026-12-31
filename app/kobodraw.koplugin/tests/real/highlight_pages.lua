@@ -10,7 +10,7 @@ its own note, a highlight made by hand through KOReader's own path on a
 page never opened in the canvas gets a written page note whose rectangles
 are KOReader's boxes of the highlight, listed nowhere (Notes in this
 book), and the line the tablet would send the hub carries the copy; on
-the EPUB the picture of the page is written (its size is logged); closing
+the EPUB the lines of the page are written; closing
 the book with a new highlight runs the pass then; deleting the highlight
 in KOReader takes the copy out and the note stays empty; on the EPUB a new
 font size takes the old layout's page out and makes the new layout's.
@@ -194,17 +194,11 @@ local function main(ui)
     end)
 
     if rolling then
-        T.case("epub: the picture of the highlight page is written; its size", function()
+        T.case("epub: the lines of the highlight page are written, no picture", function()
             wait(PageNotes.PICTURE_WAIT * 3)
             local n = store:load(hl_note_id)
-            local path = n and store:page_picture(n)
-            T.truthy(path, "no picture of the page")
-            if path then
-                local f = io.open(path, "rb")
-                local size = f:seek("end")
-                f:close()
-                note(string.format("epub: the picture of a page: %d bytes (%.0f KB)", size, size / 1024))
-            end
+            T.truthy(n and n.page.lines, "no lines of the page")
+            T.eq(n and store:page_picture(n), nil)
         end)
     end
 
@@ -356,33 +350,30 @@ local function main(ui)
     end)
 
     if rolling then
-        T.case("epub: the pictures of the highlight pages come one a second; their sizes", function()
-            local sizes
+        T.case("epub: the lines of the highlight pages come one a second, a picture of the one with a picture", function()
+            local pictures, bytes, count, missing
             for _ = 1, 50 do
                 wait(1)
-                sizes = {}
-                local missing = 0
+                pictures, bytes, count, missing = 0, 0, 0, 0
                 for _, p in pairs(store:book_pages(book(), layout())) do
                     local n = p.empty and store:load(p.id)
                     if n and #rects(n) > 0 then
-                        local path = store:page_picture(n)
-                        local f = path and io.open(path, "rb")
-                        if f then
-                            sizes[#sizes + 1] = f:seek("end")
-                            f:close()
+                        if n.page.lines then
+                            count = count + 1
+                            bytes = bytes + #require("kobodraw.jsoncodec").encode(n.page.lines)
+                        elseif store:page_picture(n) then
+                            pictures = pictures + 1
                         else
                             missing = missing + 1
                         end
                     end
                 end
-                if missing == 0 and #sizes > 0 then break end
+                if missing == 0 and count > 0 then break end
             end
-            table.sort(sizes)
-            local total = 0
-            for _, v in ipairs(sizes) do total = total + v end
-            T.truthy(#sizes >= 30, "pictures: " .. #sizes)
-            note(string.format("epub: %d page pictures: %.0f KB on average, %.0f to %.0f KB, %.1f MB in all", #sizes,
-                total / math.max(#sizes, 1) / 1024, (sizes[1] or 0) / 1024, (sizes[#sizes] or 0) / 1024, total / 1048576))
+            T.eq(missing, 0)
+            T.truthy(count >= 29 and pictures <= 1, count .. " pages with lines, " .. pictures .. " with a picture")
+            note(string.format("epub: %d pages with lines: %.1f KB on average; %d with a picture", count,
+                bytes / math.max(count, 1) / 1024, pictures))
         end)
     end
 

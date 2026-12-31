@@ -258,6 +258,13 @@ end
 -- What stands between words; the last is the no-break space.
 local SPACE = { [" "] = true, ["\n"] = true, ["\t"] = true, ["\r"] = true, ["\194\160"] = true }
 
+-- A letter crengine puts a hyphen after when it breaks a word there; after a dash
+-- or a slash, or between Chinese signs, a line ends without one. The last is the
+-- soft hyphen.
+local function hyphenated(char)
+    return char:find("^[%a\195-\223\225]") or char == "\194\173"
+end
+
 -- The words of page n, crengine on it: { text, x, y, w, h, guess (a font), node,
 -- at (where the text starts in the node), before, after (true when its node has a
 -- space there) }.
@@ -313,7 +320,7 @@ function PageWords.of(cre, n)
                     if boxes(node, i, m)[2] then z = m else a = m + 1 end
                 end
                 local first = boxes(node, i, a - 1)[1]
-                if first then add(node, font, first, chars, i + 1, a - 1, true) end
+                if first then add(node, font, first, chars, i + 1, a - 1, hyphenated(chars[a - 1]) and hyphenated(chars[a])) end
                 add(node, font, b[2], chars, a, j)
             elseif not b[2] then
                 add(node, font, b[1], chars, i + 1, j)

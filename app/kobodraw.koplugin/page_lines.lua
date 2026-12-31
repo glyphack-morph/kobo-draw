@@ -166,24 +166,26 @@ function PageLines.bitmap(document, lines, w, h, kind)
         return TextWidget:new{ text = text, face = face, padding = 0 }
     end
     -- The size of the letters by the height of the line: a line is as wide as
-    -- its text at that size, or wider when it is justified.
-    local sizes = {}
-    for _, l in ipairs(lines) do
+    -- its text at that size, or wider when it is justified. One in narrower
+    -- letters than the reader's font (slanted ones) gets the size it fits at.
+    local fits, sizes = {}, {}
+    for i, l in ipairs(lines) do
         local t = widget(l.text, TRY)
-        sizes[l.h] = sizes[l.h] or {}
-        table.insert(sizes[l.h], TRY * l.w / max(1, t:getSize().w))
+        fits[i] = max(1, min(l.h, TRY * l.w / max(1, t:getSize().w)))
         t:free()
+        sizes[l.h] = sizes[l.h] or {}
+        table.insert(sizes[l.h], fits[i])
     end
     for height, list in pairs(sizes) do
         table.sort(list)
-        sizes[height] = max(1, min(height, list[ceil(#list / 4)]))
+        sizes[height] = list[ceil(#list / 4)]
     end
     local bb = Blitbuffer.new(w, h, kind)
     bb:fill(Blitbuffer.COLOR_WHITE)
-    for _, l in ipairs(lines) do
+    for i, l in ipairs(lines) do
         local row, wide = {}, 0
         for word in l.text:gmatch("[^ ]+") do
-            local t = widget(word, sizes[l.h])
+            local t = widget(word, min(sizes[l.h], fits[i]))
             row[#row + 1], wide = t, wide + t:getSize().w
         end
         local x, gap = l.x, (l.w - wide) / max(1, #row - 1)
