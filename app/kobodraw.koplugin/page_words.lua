@@ -259,7 +259,8 @@ end
 local SPACE = { [" "] = true, ["\n"] = true, ["\t"] = true, ["\r"] = true, ["\194\160"] = true }
 
 -- The words of page n, crengine on it: { text, x, y, w, h, guess (a font), node,
--- at (where the text starts in the node) }.
+-- at (where the text starts in the node), before, after (true when its node has a
+-- space there) }.
 function PageWords.of(cre, n)
     local split = require("util").splitToChars
     local out = {}
@@ -272,7 +273,7 @@ function PageWords.of(cre, n)
             local text = table.concat(chars, "", i, j):gsub("\194\173", "")
             out[#out + 1] = { text = text .. (hyphen and not text:find("-$") and "-" or ""),
                 x = b.x0, y = b.y0, w = b.x1 - b.x0, h = b.y1 - b.y0, guess = font,
-                node = node, at = i - 1 }
+                node = node, at = i - 1, before = SPACE[chars[i - 1]], after = SPACE[chars[j + 1]] }
         end
     end
     local function parts(xp)

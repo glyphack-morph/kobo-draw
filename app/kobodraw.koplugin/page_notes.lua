@@ -18,15 +18,18 @@ the notes of the layout shown open and turn here. In scroll mode and with
 two pages side by side the pen swipe is left to the reader, and the menu
 entry and the action say what to switch and offer the free sheet or a picture of the page (ask_instead); while
 KOReader lays the book out again they say to wait. A note of another
-layout opens from Notes in this book (open_other) on the picture of its
-page kept with it; one that has none opens on white and says why.
+layout opens from Notes in this book (open_other) on the picture or the
+lines of its page kept with it; one that has neither opens on white and
+says why.
 
 What a page note of a flowing book has: where its page is in the text (the
 anchor: the xpointers of the page's start and end, its text and its
 chapter, which hold in every layout; Pages:anchor_of, the one place that
-makes it), the picture of its page, drawn in grey into the note's pictures
-folder, and for each element the word it lies at (word_anchor.lua). The
-Mac shows the picture under the page's ink in the book's file. A new note
+makes it), what shows its page: the lines of a page that is nothing but
+text (page_lines.lua), else its picture, drawn in grey into the note's
+pictures folder, and for each element the word it lies at
+(word_anchor.lua). The Mac shows the lines or the picture under the page's
+ink in the book's file. A new note
 gets its anchor as it is made (Pages:page_block) and ink of the pen on the
 page its word as the pen lifts (page_ink.lua). Everything else is read
 from the notes: Pages:lacks says what one lacks, and a worker (step) gives
@@ -121,6 +124,7 @@ local ImageFiles = require("kobodraw.image_files")
 local Ink = require("kobodraw.ink")
 local Messages = require("kobodraw.messages")
 local PageBackdrop = require("kobodraw.page_backdrop")
+local PageLines = require("kobodraw.page_lines")
 local PageOverlay = require("kobodraw.page_overlay")
 local PageInk = require("kobodraw.page_ink")
 local PagePoint = require("kobodraw.page_point")
@@ -794,10 +798,10 @@ function PageNotes.fill_now(plugin, budget, opts)
     end
 end
 
--- True when the note of a page, listed as `p`, lacks the picture of its
--- page.
+-- True when the note of a page, listed as `p`, lacks what shows its page:
+-- its lines or its picture.
 function Pages:lacks_picture(p)
-    return not (p.picture and self.store:has_file(p.id, p.picture))
+    return not (p.lines or p.picture and self.store:has_file(p.id, p.picture))
 end
 
 -- Where page n of the layout shown is in the text, with the page's text
@@ -827,7 +831,7 @@ local function live(id)
 end
 
 -- What the note of a page of the layout shown, listed as `p`, lacks: its
--- place in the text, the picture of its page, or the words of its ink. A
+-- place in the text, the lines or the picture of its page, or the words of its ink. A
 -- note the open canvas holds keeps its undo history and gets its words once
 -- the canvas let go of it. opts (optional): picture = false leaves the
 -- picture out. The one place that says so.
@@ -881,8 +885,8 @@ end
 
 -- Gives the note of page n, shown in its own layout, what it lacks (lacks,
 -- opts as there), all in one save (Store:fill_page): where its page is in
--- the text (anchor_of), the picture of its page, and each element the word
--- it lies at (anchor_words). The note in the open canvas is changed there
+-- the text (anchor_of), the lines of its page or else its picture, and each
+-- element the word it lies at (anchor_words). The note in the open canvas is changed there
 -- and saved with all the ink it holds, so nothing the pen wrote is lost and
 -- the canvas's own next save writes the same note. A note that lacks
 -- nothing, by the store's index, is not read. A picture that cannot be
@@ -897,7 +901,8 @@ function Pages:fill_page(n, opts)
     local add = { anchor = lacks.anchor and self:anchor_of(n) or nil }
     if lacks.picture then
         add.picture = { id = ImageFiles.new_id(Pairing.random_bytes),
-            write = function(path) return FlowingPage.write_picture(document, n, path) end }
+            write = function(path) return FlowingPage.write_picture(document, n, path) end,
+            lines = function() return PageLines.of(document, n) end }
     end
     if not next(add) and not lacks.words then
         return
@@ -1248,8 +1253,8 @@ function PageNotes.open_written(plugin)
 end
 
 -- Opens the note `id` of a page of a flowing book made with another
--- layout (Notes in this book): on the picture of its page, or on white
--- when it has none, and the owner is told why, placed as PageNotes.open
+-- layout (Notes in this book): on the picture or the lines of its page, or on
+-- white when it has neither, and the owner is told why, placed as PageNotes.open
 -- places a page, or with how.whole the whole page on the screen. Its page
 -- is no page of the book as shown, so the page keys do not turn it.
 function PageNotes.open_other(plugin, id, how)
@@ -1262,9 +1267,9 @@ function PageNotes.open_other(plugin, id, how)
     end
     local path = store:page_picture(note)
     local backdrop
-    if path then
-        backdrop = PageBackdrop.new{ picture = path, w = note.page.w, h = note.page.h,
-            settings = plugin.shared.settings }
+    if path or note.page.lines then
+        backdrop = PageBackdrop.new{ document = plugin.ui.document, picture = path, lines = note.page.lines,
+            w = note.page.w, h = note.page.h, settings = plugin.shared.settings }
     end
     note.view:set(how and how.whole and Geometry.Viewport.new(0, 0, 1)
         or PageNotes.view_for({ zoom = 1, oy = 0 }, note.page.w, note.page, Device.screen:getWidth(),

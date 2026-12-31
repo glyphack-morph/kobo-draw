@@ -17,6 +17,11 @@ and
            picture = the file id of the picture of the page in the note's
            pictures folder, in a flowing book only, once it is written
            (page_notes.lua; no element shows it),
+           lines = { { x, y, w, h, text }, ... }: the lines of text of a
+           page that shows nothing but text, from top to bottom, in
+           place of a picture, in a flowing book only, once they are
+           written (page_lines.lua): the box from the line's first word
+           to its last, in note units,
            anchor = { from, to, text, chapter }: where the page was in
            the book's text, in a flowing book only, once it is written
            (page_notes.lua): from the crengine xpointer of the page's
@@ -233,15 +238,37 @@ end
 -- The page block of a decoded kobodraw block as a plain table, or nil
 -- unless n is a whole number from 1 and w and h are sizes above 0. of is
 -- left out unless it is a whole number from 1, layout unless it is a
--- string, picture unless it is a file id, anchor unless Book.anchor
--- takes it; unknown fields are dropped.
+-- string, picture unless it is a file id, lines and anchor unless
+-- Book.lines and Book.anchor take them; unknown fields are dropped.
 function Book.page(t)
     if type(t) ~= "table" or not Book.page_number(t.n) or not size(t.w) or not size(t.h) then
         return nil
     end
     local picture = require("kobodraw.ink").valid_file_id(t.picture) and t.picture or nil
     return { n = t.n, w = t.w, h = t.h, of = Book.page_number(t.of), layout = str(t.layout), picture = picture,
-        anchor = Book.anchor(t.anchor), reached = str(t.reached) and #t.reached <= Book.REACHED_MAX and t.reached or nil }
+        lines = Book.lines(t.lines), anchor = Book.anchor(t.anchor), reached = str(t.reached) and #t.reached <= Book.REACHED_MAX and t.reached or nil }
+end
+
+-- The most lines a page block keeps, the most bytes of one's text and how
+-- large its numbers get (the hub's limits too).
+Book.LINES_MAX = 200
+Book.LINE_TEXT_MAX = 1000
+Book.LINE_NUMBER_MAX = 100000
+
+-- The lines of a page block (see the top) as plain tables, those that are none
+-- left out; nil when no line is left.
+function Book.lines(t)
+    local function number(v)
+        return type(v) == "number" and v >= -Book.LINE_NUMBER_MAX and v <= Book.LINE_NUMBER_MAX
+    end
+    local out = {}
+    for _, l in ipairs(type(t) == "table" and t or {}) do
+        if #out < Book.LINES_MAX and type(l) == "table" and number(l.x) and number(l.y) and number(l.w) and l.w > 0
+                and number(l.h) and l.h > 0 and str(l.text) and #l.text <= Book.LINE_TEXT_MAX then
+            out[#out + 1] = { x = l.x, y = l.y, w = l.w, h = l.h, text = l.text }
+        end
+    end
+    return out[1] and out or nil
 end
 
 -- The most bytes the reached field of a page block takes (the hub's limit
@@ -366,8 +393,16 @@ end
 -- The page block ready to encode.
 function Book.encode_page(p)
     local anchor = p.anchor and Book.encode_anchor(p.anchor) or nil
+    local lines
+    if p.lines then
+        lines = {}
+        for i, l in ipairs(p.lines) do
+            lines[i] = codec.object({ x = l.x, y = l.y, w = l.w, h = l.h, text = l.text })
+        end
+        lines = codec.array(lines)
+    end
     return codec.object({ n = p.n, w = p.w, h = p.h, of = p.of, layout = p.layout, picture = p.picture,
-        anchor = anchor, reached = p.reached })
+        lines = lines, anchor = anchor, reached = p.reached })
 end
 
 -- References to a place in the book.

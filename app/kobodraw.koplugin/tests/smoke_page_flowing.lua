@@ -1004,6 +1004,83 @@ T.case("a canvas turned on its side shows the page as the reader laid it out, wh
     store:delete(id)
 end)
 
+T.case("the words of a page as lines: by their box, left to right, joined by a space; none for more than plain text", function()
+    local PageLines = require("kobodraw.page_lines")
+    -- Words given as { text, x, y, w, node, before, after }, 40 high.
+    local function join(...)
+        local words = {}
+        for i, w in ipairs({ ... }) do
+            words[i] = { text = w[1], x = w[2], y = w[3], w = w[4], h = w.h or 40, node = w[5] or "/p/text().",
+                before = w[6], after = w[7] }
+        end
+        local out = {}
+        for i, l in ipairs(PageLines.join(words) or {}) do
+            out[i] = { l.x, l.y, l.w, l.h, l.text }
+        end
+        return out
+    end
+    T.same(join({ "times", 100, 50, 90, nil, true }, { "best", 10, 50, 60, nil, nil, true }, { "Title", 60, 0, 90, h = 50 }),
+        { { 60, 0, 90, 50, "Title" }, { 10, 50, 180, 40, "best times" } })
+    local EM = "/p/em/text()."
+    T.same(join({ "said", 10, 0, 50, nil, nil, true }, { "you", 59, 0, 40, EM }, { "!”", 98, 0, 10 }),
+        { { 10, 0, 98, 40, "said you!”" } }, "pieces of one word; a slanted letter over the space before it")
+    T.same(join({ "a", 10, 0, 10 }, { "b", 32, 0, 10, EM }), { { 10, 0, 32, 40, "a b" } }, "a space of its own tag")
+    T.same(join({ "left", 10, 0, 50 }, { "right", 200, 0, 50, EM }), {}, "side by side")
+    T.eq(#join({ "wide", 10, 0, 50, nil, nil, true }, { "gap", 200, 0, 50, nil, true }), 1, "justified")
+    T.same(join({ "cell", 10, 0, 50, "/table/tr/td[2]/text()." }), {}, "a table")
+    T.same(join({ "10", 10, 0, 50 }, { "5", 60, 0, 10, "/p/sup/text()." }), {}, "a power")
+    T.eq(join({ "word", 10, 0, 50 }, { "5", 60, 0, 10, "/p/sup/a/text()." })[1][5], "word5", "a footnote's mark")
+    T.same(join({ "سلام", 10, 0, 50 }), {}, "read from the right")
+    T.same(join(), {}, "an empty page")
+end)
+
+T.case("a page of nothing but text gets its lines, no picture, once; another layout opens it on them", function()
+    local PageLines = require("kobodraw.page_lines")
+    local real_of, real_bitmap = PageLines.of, PageLines.bitmap
+    local L = { { x = 20, y = 30, w = 500, h = 24, text = "It was the best of times" } }
+    local asked = 0
+    PageLines.of = function(_, n)
+        asked = asked + 1
+        return n == 27 and L or nil
+    end
+    go_to(27)
+    local c = open_page()
+    local id = write_page(c, 27)
+    close(c)
+    pages_filled(5)
+    local note = store:load(id)
+    T.same(note.page.lines, L)
+    T.eq(note.page.picture, nil)
+    T.eq(store:page_picture(note), nil)
+    T.eq(asked, 1, "asked once")
+    T.eq(#PageNotes.Pages.new(plugin, book):lacking(), 0, "it lacks nothing now")
+    local of_document
+    PageLines.bitmap = function(document, lines, w, h, kind)
+        of_document = document
+        T.same(lines, L)
+        local bb = Blitbuffer.new(w, h, kind)
+        bb:fill(Blitbuffer.ColorRGB32(0x40, 0x40, 0x40, 0xFF))
+        return bb
+    end
+    PageNotes.open_other(plugin, id, { whole = true })
+    Env.tick()
+    c = Canvas.current()
+    T.eq(c.note.id, id)
+    T.eq(of_document, doc, "in the font of the open book")
+    T.same(rgb(c.canvas_bb, 300, 400), { 0x40, 0x40, 0x40 }, "the page under the ink")
+    T.truthy(Env.top().kind ~= "info", "no message that it has none")
+    -- A page that cannot be drawn leaves the ink on white.
+    PageLines.bitmap = function() error("no font") end
+    c:on_button("zoom_in")
+    Env.advance(1)
+    T.eq(c.backdrop.broken, true)
+    T.eq(#c.note.elements, 1)
+    close(c)
+    PageLines.of, PageLines.bitmap = real_of, real_bitmap
+    store:delete(id)
+    Env.check_errors()
+end)
+
 T.case("a picture that cannot be written is tried once, and again when its note is saved or its layout shows", function()
     go_to(26)
     local tries, write_picture = 0, FlowingPage.write_picture

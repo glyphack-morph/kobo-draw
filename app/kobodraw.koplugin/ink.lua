@@ -713,7 +713,8 @@ end
 -- Short summary used for listings and the welcome comparison. files lists
 -- the file ids the note's pictures show; book is { id, file } of the book
 -- of a book note or page note, page the page number of a page note, w and h
--- the page's size, layout its layout, picture the file id of the picture of its page and
+-- the page's size, layout its layout, picture the file id of the picture of its page,
+-- lines true when it has the lines of its page instead (Book.lines) and
 -- anchor the xpointer of where the page started in the text (from of
 -- Book.anchor, without the text, which the index need not hold; flowing
 -- books only) and anchor_to that of the next page's start, empty as
@@ -731,7 +732,8 @@ function Note:summary()
         placed, loose, unplaced = WordAnchor.counts(self)
     end
     return { id = self.id, name = self.name, created = self.created, updated = self.updated, files = self:file_ids(),
-        book = book, page = page.n, w = page.w, h = page.h, layout = page.layout, picture = page.picture, anchor = page.anchor and page.anchor.from,
+        book = book, page = page.n, w = page.w, h = page.h, layout = page.layout, picture = page.picture,
+        lines = page.lines ~= nil or nil, anchor = page.anchor and page.anchor.from,
         anchor_to = page.anchor and page.anchor.to, placed = placed, loose = loose, unplaced = unplaced,
         written = self:written(), empty = self:is_empty(), sum = self:sum() }
 end

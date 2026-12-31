@@ -306,11 +306,13 @@ end
 
 -- Gives the page note `note` of a flowing book, which loaded from disk,
 -- what its page block lacks of `add`, in one save: add.anchor (where the
--- page is in the text, Book.anchor), once, and add.picture = { id, write }
--- the picture of its page, once: unless its page block names a picture
--- that is on disk, the one 0.14.0 book.10 and before kept beside the note
--- is moved into its pictures folder, or else write(path) writes it there,
--- as the picture `id` (a new id, ImageFiles.new_id). add.words: the caller
+-- page is in the text, Book.anchor), once, and add.picture = { id, write,
+-- lines } what shows its page, once: unless its page block has lines or
+-- names a picture that is on disk, it gets the lines of its page (Book.lines)
+-- when lines() (optional) gives any and it never had a picture; else the one
+-- 0.14.0 book.10 and before kept beside the note is moved into its pictures
+-- folder, or else write(path) writes it there, as the picture `id` (a new
+-- id, ImageFiles.new_id). add.words: the caller
 -- gave elements their words (word_anchor.lua), so the note is saved also
 -- when the page block lacks nothing; words alone are no change of the
 -- note, which keeps its updated time then: they reach the hub the next
@@ -331,11 +333,17 @@ function Store:fill_page(note, add, now)
     end
     local anchor = not page.anchor and Book.anchor(add.anchor) or nil
     local picture = add.picture
-    if picture and (not Ink.valid_file_id(picture.id) or (page.picture and self:has_file(note.id, page.picture))) then
+    if picture and (not Ink.valid_file_id(picture.id) or page.lines
+            or (page.picture and self:has_file(note.id, page.picture))) then
         picture = nil
     end
     if not (anchor or picture or add.words) then
         return false
+    end
+    local lines
+    if picture and picture.lines and not page.picture and not file_size(self:old_page_picture(note.id)) then
+        lines = Book.lines(picture.lines())
+        picture = not lines and picture or nil
     end
     local path, old, moved, failed
     if picture then
@@ -361,13 +369,15 @@ function Store:fill_page(note, add, now)
     local had_picture, had_anchor, updated = page.picture, page.anchor, note.updated
     page.picture = picture and picture.id or had_picture
     page.anchor = anchor or had_anchor
-    local more = anchor ~= nil or picture ~= nil
+    page.lines = lines or page.lines
+    local more = anchor ~= nil or picture ~= nil or lines ~= nil
     if more then
         note:touch(math.max(now, note.updated + 1))
     end
     local ok, err = self:save(note)
     if not ok then
         page.picture, page.anchor, note.updated = had_picture, had_anchor, updated
+        page.lines = not lines and page.lines or nil
         if picture and moved then
             os.rename(path, old)
         elseif picture then
@@ -789,6 +799,7 @@ function Store:load_index()
             if not Ink.valid_file_id(s.picture) then
                 s.picture = nil
             end
+            s.lines = s.lines == true or nil
             s.anchor = Book.anchor({ from = s.anchor }) and s.anchor or nil
             s.anchor_to = Book.anchor({ from = s.anchor_to }) and s.anchor_to or nil
             s.placed, s.loose, s.unplaced = count(s.placed), count(s.loose), count(s.unplaced)
@@ -813,7 +824,7 @@ function Store:_save_index()
         t[id] = { name = s.name, created = s.created, updated = s.updated, size = s.size, modified = s.modified,
             files = codec.array(s.files or {}),
             book = s.book and codec.object({ id = s.book.id, file = s.book.file }) or nil,
-            page = s.page, w = s.w, h = s.h, layout = s.layout, picture = s.picture, empty = s.empty,
+            page = s.page, w = s.w, h = s.h, layout = s.layout, picture = s.picture, lines = s.lines, empty = s.empty,
             anchor = s.anchor, anchor_to = s.anchor_to, placed = s.placed, loose = s.loose,
             unplaced = s.unplaced, written = s.written, sum = s.sum }
     end
@@ -1049,7 +1060,8 @@ end
 -- The page notes of a book, from the index without decoding a note, by
 -- layout ("" for a book with fixed pages, whose notes have none) and page:
 -- { [layout] = { [n] = { id = note id, empty = true when it has no
--- elements, picture = the file id of the picture of its page, anchor =
+-- elements, picture = the file id of the picture of its page, lines =
+-- true when it has the lines of its page instead, anchor =
 -- the xpointer of where the page started in the text (Note:summary),
 -- updated = when the note last changed, anchor_to, written, placed, loose
 -- and unplaced as in Note:summary (nil: not known) } } }. The reader asks at
@@ -1079,7 +1091,7 @@ function Store:page_notes(book)
         out[layout] = {}
         for n, b in pairs(pages) do
             out[layout][n] = { id = b.s.id, empty = not b.bad and b.s.empty == true, picture = b.s.picture,
-                anchor = b.s.anchor, updated = b.s.updated, anchor_to = b.s.anchor_to, placed = b.s.placed,
+                lines = b.s.lines, anchor = b.s.anchor, updated = b.s.updated, anchor_to = b.s.anchor_to, placed = b.s.placed,
                 loose = b.s.loose, unplaced = b.s.unplaced, written = b.s.written }
         end
     end
@@ -1100,7 +1112,7 @@ function Store:has_book_notes(book)
 end
 
 -- The page notes of a book shown with `layout` (nil for fixed pages):
--- { [n] = { id, empty, picture, anchor } } as for page_notes.
+-- { [n] = { id, empty, picture, lines, anchor } } as for page_notes.
 function Store:book_pages(book, layout)
     return self:page_notes(book)[layout or ""] or {}
 end
