@@ -350,7 +350,7 @@ local function main(ui)
     end)
 
     if rolling then
-        T.case("epub: the lines of the highlight pages come one a second, a picture of the one with a picture", function()
+        T.case("epub: the lines of the highlight pages come one a second, pictures of the ones with a picture and a footnote", function()
             local pictures, bytes, count, missing
             for _ = 1, 50 do
                 wait(1)
@@ -371,7 +371,7 @@ local function main(ui)
                 if missing == 0 and count > 0 then break end
             end
             T.eq(missing, 0)
-            T.truthy(count >= 29 and pictures <= 1, count .. " pages with lines, " .. pictures .. " with a picture")
+            T.truthy(count >= 28 and pictures <= 2, count .. " pages with lines, " .. pictures .. " with a picture")
             note(string.format("epub: %d pages with lines: %.1f KB on average; %d with a picture", count,
                 bytes / math.max(count, 1) / 1024, pictures))
         end)

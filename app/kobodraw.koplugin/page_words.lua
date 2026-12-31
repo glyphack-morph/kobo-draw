@@ -287,7 +287,9 @@ function PageWords.of(cre, n)
         local node, at = (xp or ""):match("^(.*%.)(%d+)$")
         return node, tonumber(at)
     end
+    -- Empty after the last page.
     local stop = cre:getPageXPointer(n + 1)
+    stop = stop ~= "" and stop or nil
     local stop_node, stop_at = parts(stop)
     local function next_node(xp)
         xp = cre:getNextVisibleChar(xp)

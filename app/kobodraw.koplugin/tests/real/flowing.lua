@@ -122,16 +122,21 @@ local function main(ui)
                 local y = l.y + l.h / 2
                 local got = cre:getTextFromPositions(l.x + 1, y, l.x + l.w - 1, y, false, false)
                 local text = l.text:gsub("%-$", "")
-                T.eq(text, got and got.text:gsub("%s+$", ""):gsub("%-$", ""), "line " .. i .. " of page " .. n)
+                -- crengine gives a word broken at either end whole.
+                T.truthy(got and got.text:find(text, 1, true), "line " .. i .. " of page " .. n .. ": " .. text)
                 all[i] = l.text:find("%-$") and text or text .. " "
             end
         end)
         cre:clearSelection()
         T.truthy(ok, tostring(err))
-        local page = cre:getTextFromXPointers(cre:getPageXPointer(n), cre:getPageXPointer(n + 1), false) or ""
-        cre:clearSelection()
         local function letters(t) return (t:gsub("[%s%-]", ""):gsub("\194\173", "")) end
-        T.eq(letters(table.concat(all)), letters(page), "the text of page " .. n)
+        if n < ui.document:getPageCount() then
+            local page = cre:getTextFromXPointers(cre:getPageXPointer(n), cre:getPageXPointer(n + 1), false) or ""
+            cre:clearSelection()
+            T.eq(letters(table.concat(all)), letters(page), "the text of page " .. n)
+        else
+            T.truthy(table.concat(all):find("Chapter 6, paragraph 6.", 1, true), "the last paragraph is not on the last page")
+        end
         note("page", n, "has", #lines, "lines")
     end
 
@@ -239,20 +244,20 @@ local function main(ui)
         end
     end)
 
-    T.case("the page with the picture in the book is the one that gets a picture and no lines; one that has a picture keeps it", function()
+    T.case("the page with the picture in the book and the one with a footnote at its foot get a picture and no lines, all others are text; one that has a picture keeps it", function()
         local count = ui.document:getPageCount()
-        local pic
+        local pic, foot
         for n = 1, count do
             local lines = PageLines.of(ui.document, n)
             if not lines then
-                T.eq(pic, nil, "page " .. n .. " is no text either")
-                pic = n
-            elseif n % 10 == 0 then
+                T.eq(foot, nil, "page " .. n .. " is no text either")
+                pic, foot = pic or n, pic and n
+            elseif n % 10 == 0 or n == count then
                 same_as_page(n, lines)
             end
         end
-        T.truthy(pic, "no page is a picture")
-        note("the picture is on page", pic, "of", count)
+        T.truthy(pic and foot, "less than two pages are a picture")
+        note("the picture is on page", pic, "the footnote on page", foot, "of", count)
         local function filled(n, picture)
             local page = store:new_page(os.time(), book, PageNotes.Pages.new(plugin, book):page_block(n))
             page.page.picture = picture

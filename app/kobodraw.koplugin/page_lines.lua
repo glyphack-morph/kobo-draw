@@ -15,8 +15,8 @@ word. A page is more than text, and gets a picture as before, when
 - two texts stand side by side in one line, far apart;
 - something is left of the page, drawn in grey, once the words are taken from
   it (only_words): a picture, a rule, a border, the bullet or number crengine
-  draws before a list item, a text words are not found of (one longer than two
-  lines without a space). The line under a link counts as its text.
+  draws before a list item, a footnote shown at the foot of the page, a text
+  whose words are not found (one over more than two lines without a space). The line under a link counts as its text.
 In doubt it is a picture.
 
 Drawing them (bitmap): in the reader's font as it is now, not the one the page
