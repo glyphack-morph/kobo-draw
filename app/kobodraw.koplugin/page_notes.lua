@@ -445,6 +445,14 @@ function PageNotes.pen_busy(asked)
     return nil
 end
 
+-- True while the pen writes or is near, on the open canvas or on the page:
+-- the sync goes on after it. That passes by itself, also while the screen
+-- waits for a sync, which what else pen_busy counts does not.
+function PageNotes.pen_near()
+    local canvas = Canvas.current()
+    return canvas ~= nil and canvas:pen_near() or watch.ink ~= nil and watch.ink:pen_near()
+end
+
 -- True while the note `id` is in memory and may be written from there: the
 -- open canvas has it, or the pen wrote it on the page. A deletion made on
 -- the Mac leaves it then (deleted_notes.lua).

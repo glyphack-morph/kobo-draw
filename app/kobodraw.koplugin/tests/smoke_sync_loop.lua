@@ -209,6 +209,21 @@ T.case("Sync notes now while the notes are compared already goes on with that co
     rests()
 end)
 
+T.case("Sync notes now waits for the pen alone, not for what goes on only when the screen is free again", function()
+    plugin:new_note()
+    loop(5)
+    local c = Canvas.current()
+    c.moving = function() return true end
+    local from = Env.clock
+    plugin:sync_notes()
+    T.truthy(Env.top().text:find("hold the same notes", 1, true), Env.top().text)
+    T.truthy(Env.clock - from < 2, "at once")
+    while Env.top() ~= c do UIManager:close(Env.top()) end
+    UIManager:close(c)
+    loop(5)
+    rests()
+end)
+
 T.case("a canvas that opens while the notes are compared stays connected on that connection", function()
     write_on_page(220)
     local before = tcp_mod.opened

@@ -348,12 +348,15 @@ function PageInk:palm(ges)
     return PenInput.palm(pen, now_s(), ges.ges == "touch" and ges or nil)
 end
 
+function PageInk:pen_near()
+    return self.pen.down or now_s() - self.pen.last_seen < PEN_NEAR
+end
+
 -- True while the pen writes or is near, or a held note waits to be saved:
 -- work on the book's notes in the background waits then
 -- (PageNotes.pen_busy). `asked`: the pen being near does not count.
 function PageInk:busy(asked)
-    local pen = self.pen
-    return pen.down or not asked and now_s() - pen.last_seen < PEN_NEAR or next(self.held) ~= nil
+    return self.pen.down or not asked and self:pen_near() or next(self.held) ~= nil
 end
 
 -- True when the reader is the topmost widget shown, under toasts (the
@@ -643,7 +646,7 @@ function PageInk:hold_note(n, layout, note)
         delay = PageInk.SAVE_DELAY,
         schedule = function(sec, fn) UIManager:scheduleIn(sec, fn) end,
         unschedule = function(fn) UIManager:unschedule(fn) end,
-        busy = function() return ink.pen.down or now_s() - ink.pen.last_seen < PEN_NEAR end,
+        busy = function() return ink:pen_near() end,
         down = function() return ink.pen.down end,
         max_age = STALE_SAVE,
     }

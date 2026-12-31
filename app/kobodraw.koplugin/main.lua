@@ -189,7 +189,7 @@ local function shared()
         macs = macs,
         now = now_s,
         is_online = function() return NetworkMgr:isConnected() end,
-        busy = function() return PageNotes.pen_busy() ~= nil end,
+        busy = PageNotes.pen_near,
         on_unsent = SyncLoop.soon,
         store = store,
         log = function(...) logger.info("kobodraw", ...) end,
