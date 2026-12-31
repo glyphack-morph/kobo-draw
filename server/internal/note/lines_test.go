@@ -175,7 +175,7 @@ func TestBookCanvasPageLines(t *testing.T) {
 			t.Errorf("%s: %+v", id, el)
 		}
 		if el.Type != excalidraw.Text || !el.Locked || el.FontFamily != 2 || el.TextAlign != "left" || el.VerticalAlign != "top" ||
-			!el.AutoResize || el.ContainerID != nil || !note.IsPageLine("book-1", el) {
+			!el.AutoResize || el.ContainerID != nil || !note.IsMade("book-1", el) {
 			t.Errorf("%s: %+v", id, el)
 		}
 	}
@@ -253,22 +253,25 @@ func TestPageLinesInObsidian(t *testing.T) {
 		t.Fatal(err)
 	}
 	els, _ := scene.DecodeElements()
-	lines := 0
+	texts := 0
 	for _, el := range els {
-		if !note.IsPageLine("book-1", el) {
+		if el.Type != excalidraw.Text {
 			continue
 		}
-		lines++
+		texts++
+		if !note.IsMade("book-1", el) {
+			t.Errorf("not told as the hub's: %+v", el)
+		}
 		if len(el.ID) != 8 || !strings.Contains(string(b), "\n"+el.Text+" ^"+el.ID+"\n\n") {
 			t.Errorf("no block for %+v", el)
 		}
 		// A copy of it is the owner's.
 		el.ID = "abcd1234"
-		if note.IsPageLine("book-1", el) {
+		if note.IsMade("book-1", el) {
 			t.Error("a copy counts as the hub's")
 		}
 	}
-	if lines != 5 {
-		t.Errorf("%d lines", lines)
+	if texts != 7 { // five lines, two labels
+		t.Errorf("%d texts", texts)
 	}
 }

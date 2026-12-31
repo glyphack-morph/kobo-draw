@@ -114,30 +114,10 @@ func lineElements(page excalidraw.Element, lines []Line) []excalidraw.Element {
 		}, l.Text)
 		el.OriginalText = el.Text
 		el.Locked, el.Seed = true, page.Seed
-		el.CustomData, _ = json.Marshal(lineMark{Kobodraw: true, Line: el.ID})
+		markMade(&el)
 		out = append(out, el)
 	}
 	return out
-}
-
-// lineMark is the customData of a line's text in a book canvas: the id the
-// hub gave it.
-type lineMark struct {
-	Kobodraw bool   `json:"kobodraw"`
-	Line     string `json:"kobodraw_line"`
-}
-
-// IsPageLine reports whether el, an element of the file of the book canvas
-// id, is the hub's own text of a line of a page: it names itself so and
-// still has that id, or the block id an Obsidian file has for it. So a line
-// is known in a file older than the canvas too, and a copy the owner made
-// of one is the owner's.
-func IsPageLine(id string, el excalidraw.Element) bool {
-	var mark lineMark
-	if el.Type != excalidraw.Text || json.Unmarshal(el.CustomData, &mark) != nil || mark.Line == "" {
-		return false
-	}
-	return el.ID == mark.Line || el.ID == excalidraw.BlockID(id, mark.Line)
 }
 
 // bodySize returns the font size at which the body lines of a page are as

@@ -271,10 +271,13 @@ func heldCanvas(id string, notes []*note.Note, layout note.BookLayout, obsidian 
 	return c
 }
 
-// generated reports whether id is the id of an element the hub makes in a
-// book canvas: a page, a line of its text, its label, the label of a layout.
-func generated(id string) bool {
-	return strings.HasPrefix(id, "page_") || strings.HasPrefix(id, "label_") || strings.HasPrefix(id, "layout_")
+// generated is the one place that says whether el, an element of the file of
+// the book canvas id, is one the hub makes there: a page, a line of its text,
+// its label, the label of a layout. A text names itself (note.IsMade); the
+// labels in files of earlier hubs do not, and are told by their id, as a page
+// is.
+func generated(id string, el excalidraw.Element) bool {
+	return note.IsMade(id, el) || strings.HasPrefix(el.ID, "page_") || strings.HasPrefix(el.ID, "label_") || strings.HasPrefix(el.ID, "layout_")
 }
 
 // customKeys returns the keys of el's customData.
@@ -291,9 +294,10 @@ func isHighlight(el excalidraw.Element) bool {
 }
 
 // plainInk reports whether el carries nothing of the tablet's own in its
-// customData (a card, a stamp, a highlight), only ink.
+// customData (a card, a stamp, a highlight), only ink. The owner's copy of a
+// text of the hub's is ink too.
 func plainInk(el excalidraw.Element) bool {
-	return !slices.ContainsFunc(customKeys(el), func(k string) bool { return strings.HasPrefix(k, "kobodraw_") })
+	return !slices.ContainsFunc(customKeys(el), func(k string) bool { return strings.HasPrefix(k, "kobodraw_") && k != note.MadeKey })
 }
 
 // cluster is what moves as one between notes: the outermost group of an
@@ -337,8 +341,7 @@ func center(els []excalidraw.Element) (x, y float64, ok bool) {
 //     note it is grouped with or holds a text of, else to the note whose
 //     block it lies in (note.BookLayout.At, the one place that decides
 //     it).
-//   - What the hub makes (generated, note.IsPageLine, isHighlight) goes
-//     nowhere.
+//   - What the hub makes (generated, isHighlight) goes nowhere.
 //
 // An edit is placed only when the file shows the note it goes to where
 // the last write put it (bookRecord.Gens); else it is unplaced. Which
@@ -424,7 +427,7 @@ func planBook(f *exportFile, rec *written, notes []*note.Note) *bookEdits {
 
 	renames := map[string]map[string]string{}
 	for _, el := range updates {
-		if note.IsPageLine(f.id, el) {
+		if generated(f.id, el) {
 			continue
 		}
 		n, own, direct, known := owner(el.ID)
@@ -436,8 +439,6 @@ func planBook(f *exportFile, rec *written, notes []*note.Note) *bookEdits {
 		}
 		h, isHeld := heldCopy()
 		switch {
-		case !known && generated(el.ID):
-			continue
 		case isHighlight(el), isHeld && isHighlight(*h):
 			p.ignored = append(p.ignored, el.ID)
 			continue

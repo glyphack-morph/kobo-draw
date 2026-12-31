@@ -571,11 +571,35 @@ func sheetsAbove(sheets []*Note, top float64, layout *BookLayout) ([]excalidraw.
 	return out, bands
 }
 
+// MadeKey is the customData key by which a text the hub makes in a book
+// canvas, a label or a line of a page, names itself: it holds the id the
+// hub gave the text.
+const MadeKey = "kobodraw_made"
+
+// markMade makes the text el name itself as the hub's (MadeKey).
+func markMade(el *excalidraw.Element) {
+	el.CustomData, _ = json.Marshal(map[string]any{"kobodraw": true, MadeKey: el.ID})
+}
+
+// IsMade reports whether el, an element of the file of the book canvas id,
+// is a text the hub made there: it names itself so and still has that id, or
+// the block id an Obsidian file has for it. So it is known in a file older
+// than the canvas too, and a copy the owner made of one is the owner's.
+func IsMade(id string, el excalidraw.Element) bool {
+	var custom map[string]json.RawMessage
+	var made string
+	if el.Type != excalidraw.Text || json.Unmarshal(el.CustomData, &custom) != nil || json.Unmarshal(custom[MadeKey], &made) != nil || made == "" {
+		return false
+	}
+	return el.ID == made || el.ID == excalidraw.BlockID(id, made)
+}
+
 // stampText is a locked label in the look of the tablet's page stamps.
 func stampText(id, text string, seed int64) excalidraw.Element {
 	label := excalidraw.Defaults(excalidraw.Text)
 	label.ID, label.Text, label.FontSize, label.StrokeColor = id, text, stampSize, stampColor
 	label.Locked, label.Seed = true, seed
+	markMade(&label)
 	label.Normalize()
 	return label
 }

@@ -4,6 +4,7 @@ package hub
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -83,7 +84,7 @@ func TestHubPageLinesReachTheFile(t *testing.T) {
 		t.Errorf("page %+v", els["page_68"])
 	}
 	for _, el := range els {
-		if note.IsPageLine(id, el) {
+		if strings.HasPrefix(el.ID, "page_68_line_") || el.Text == "it was the worst" {
 			t.Errorf("a line beside the picture: %+v", el)
 		}
 	}
@@ -163,25 +164,102 @@ func TestPageLinesSurvivePluginSave(t *testing.T) {
 	}
 }
 
-// An app saves a copy of the file from before the page left it: its lines
-// do not come into the note of the page above as texts of the owner.
-func TestPageLinesInAnOlderSave(t *testing.T) {
+// An app saves a copy of the file from before a page left it: neither the
+// page's lines nor its label, whose id an Obsidian file hashes from page 100
+// on, nor the label of the tenth earlier layout, come into the note of the
+// page above as texts of the owner.
+func TestHubTextsInAnOlderSave(t *testing.T) {
 	for _, obsidian := range []bool{true, false} {
-		p, q := linedPage("n1", 68, []string{"one", "two"}, "ink"), linedPage("n2", 9, []string{"three"}, "ink")
-		h := bookHub(t, obsidian, p, q)
+		p, q := linedPage("n1", 168, []string{"one", "two"}, "ink"), linedPage("n2", 9, []string{"three"}, "ink")
+		notes := []*note.Note{p, q}
+		q.Kobodraw.Updated = 100
+		for i := range 10 {
+			old := epubPage(fmt.Sprintf("old%d", i), 9, fmt.Sprintf("layout %d", i), "ink")
+			old.Kobodraw.Updated = int64(50 - i)
+			notes = append(notes, old)
+		}
+		h := bookHub(t, obsidian, notes...)
 		id := bookFile(p)
 		path := writeCanvas(t, h, id)
 		older := readString(t, path)
-		gone := p.Clone()
-		gone.Delete([]string{"ink"}, 2000)
-		putNotes(h, gone)
+		if n := strings.Count(older, `"text":"Earlier layout`); n != 10 {
+			t.Fatalf("%d labels of earlier layouts", n)
+		}
+		for _, n := range []*note.Note{p, notes[len(notes)-1]} {
+			n.Delete([]string{"ink"}, 2000)
+			putNotes(h, n)
+		}
 		writeCanvas(t, h, id)
 		saveOnMac(t, path, older)
 		readCanvas(h, id)
-		for _, want := range []*note.Note{gone, q} {
+		for _, want := range notes {
 			if held := heldNote(t, h, want.ID()); !held.SameDrawing(want) {
 				t.Errorf("obsidian %v: %s holds %v", obsidian, want.ID(), held.Elements)
 			}
 		}
+	}
+}
+
+// A copy the owner makes of a label is the owner's, and moves from page to
+// page like other ink; the label it is of stays the hub's.
+func TestLabelCopiedOnMac(t *testing.T) {
+	for _, obsidian := range []bool{true, false} {
+		p, q := linedPage("n1", 168, nil, "ink"), linedPage("n2", 190, nil, "ink")
+		h := bookHub(t, obsidian, p, q)
+		id := bookFile(p)
+		path := writeCanvas(t, h, id)
+		editCanvas(t, path, func(els []map[string]any) []map[string]any {
+			label := lineIn(t, els, "p. 168")
+			copied := drawnOnMac(t, els, label["id"].(string), "maccopy1", 200, 300)
+			copied["customData"] = label["customData"]
+			label["x"] = 500.0
+			changedOnMac(label)
+			return append(els, copied)
+		})
+		readCanvas(h, id)
+		if held := heldNote(t, h, "n1"); len(held.Elements) != 2 || held.Elements[1].ID != "maccopy1" || held.Elements[1].Text != "p. 168" {
+			t.Fatalf("obsidian %v: page 168 holds %v", obsidian, held.Elements)
+		}
+		writeCanvas(t, h, id)
+		editCanvas(t, path, func(els []map[string]any) []map[string]any {
+			for _, el := range els {
+				if el["text"] == "p. 168" && el["x"] == 200.0 {
+					el["y"] = elByID(t, els, "page_190")["y"].(float64) + 300
+					changedOnMac(el)
+				}
+			}
+			return els
+		})
+		readCanvas(h, id)
+		if a, b := heldNote(t, h, "n1"), heldNote(t, h, "n2"); len(a.Elements) != 1 || len(b.Elements) != 2 || b.Elements[1].Text != "p. 168" {
+			t.Errorf("obsidian %v: after the move: %v and %v", obsidian, elementIDs(a.Elements), elementIDs(b.Elements))
+		}
+	}
+}
+
+// The file an earlier hub wrote has labels that do not name themselves:
+// moved, retyped or measured anew by the plugin, they stay the hub's.
+func TestLabelsWithoutTheMark(t *testing.T) {
+	p := linedPage("n1", 168, nil, "ink")
+	h := bookHub(t, true, p)
+	id := bookFile(p)
+	path := writeCanvas(t, h, id)
+	mark := `,"` + note.MadeKey + `":"label_168"`
+	if !strings.Contains(readString(t, path), mark) {
+		t.Fatal("the label does not name itself")
+	}
+	editCanvas(t, path, func(els []map[string]any) []map[string]any {
+		label := lineIn(t, els, "p. 168")
+		label["customData"], label["x"], label["text"], label["originalText"] = map[string]any{"kobodraw": true}, 90.0, "p. 1!", "p. 1!"
+		changedOnMac(label)
+		return els
+	})
+	pluginSave(t, path)
+	readCanvas(h, id)
+	if held := heldNote(t, h, "n1"); !held.SameDrawing(p) {
+		t.Errorf("the note holds %v", held.Elements)
+	}
+	if text := readString(t, writeCanvas(t, h, id)); !strings.Contains(text, mark) || strings.Contains(text, "p. 1!") {
+		t.Error("the label was not put back")
 	}
 }
