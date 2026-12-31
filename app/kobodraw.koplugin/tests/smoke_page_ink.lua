@@ -760,7 +760,7 @@ T.case("a flowing book: a new note all erased, then another font size, then the 
     local pages = store:book_pages(book, new)
     T.truthy(pages[5], "the note of page 5 of the new layout is on disk")
     T.eq(#store:load(pages[5].id).elements, 1, "with the stroke")
-    T.eq(store:book_pages(book, old)[5], nil, "the note left empty was never written")
+    T.eq(store:book_pages(book, old)[5].empty, true, "the note of the old layout stays, empty")
     local o = PageOverlay.of(r)
     T.eq(next(o.held), nil, "nothing held any more")
     T.truthy(draw({ 100, 500, 200, 500 }), "and the next stroke there")

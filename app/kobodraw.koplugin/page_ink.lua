@@ -627,7 +627,7 @@ function PageInk:hold_note(n, layout, note)
     local ink = self
     -- The saver writes through save_held, which puts this pen's changes
     -- into the stored note again when it changed on disk meanwhile. A new
-    -- note the pen left empty (all erased) is never written: let go.
+    -- note that never held ink is not written: let go.
     h.saver = Store.Autosaver.new{
         store = {
             unwritten = function(_, __)

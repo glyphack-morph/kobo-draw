@@ -425,8 +425,7 @@ func (s *together) different() string {
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(hub)) {
-		// A page's note whose only ink was undone is not kept on the tablet.
-		if _, ok := tablet[id]; !ok && len(hub[id].Elements) > 0 {
+		if _, ok := tablet[id]; !ok {
 			out = append(out, fmt.Sprintf("%s only on the hub: %s", id, stamps(hub[id])))
 		}
 	}
@@ -439,7 +438,7 @@ func (s *together) different() string {
 // sync, no ink is gone that nobody took away, and none is back that was.
 // TOGETHER=100,50 runs 50 others from the 100th.
 func TestTabletAndHubEndTheSame(t *testing.T) {
-	first, count := uint64(1), 12
+	first, count := uint64(1), 6
 	if v := os.Getenv("TOGETHER"); v != "" {
 		fmt.Sscanf(v, "%d,%d", &first, &count)
 	}

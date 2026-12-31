@@ -1143,9 +1143,10 @@ end
 -- as nothing): there is nothing to write, and the hub is not told of it,
 -- so a page only looked at, or only highlighted, in the canvas leaves no
 -- file and sends nothing. The note of a page with highlights is written
--- by highlight_pages.lua alone, after the canvas closed.
+-- by highlight_pages.lua alone, after the canvas closed. One whose ink was
+-- all taken away again is written: the hub may have heard of that ink.
 function Store:unwritten(note)
-    return self.reserved[note.id] == true and note:is_empty()
+    return self.reserved[note.id] == true and note:is_empty() and next(note.deleted) == nil
 end
 
 -- A new, empty note of a book, named after its title, under a free id it
